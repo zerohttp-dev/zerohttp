@@ -2,6 +2,7 @@ package idempotency
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -49,7 +50,7 @@ func (s *MemoryStore) Get(_ context.Context, key string) (Record, bool, error) {
 		return Record{}, false, nil
 	}
 
-	if time.Now().After(entry.expiry) {
+	if !entry.expiry.IsZero() && time.Now().After(entry.expiry) {
 		return Record{}, false, nil
 	}
 
@@ -58,6 +59,14 @@ func (s *MemoryStore) Get(_ context.Context, key string) (Record, bool, error) {
 
 // Set stores a response in the cache with the given TTL.
 func (s *MemoryStore) Set(_ context.Context, key string, record Record, ttl time.Duration) error {
+	if ttl < 0 {
+		return fmt.Errorf("idempotency: negative TTL %v", ttl)
+	}
+	expiry := time.Time{}
+	if ttl > 0 {
+		expiry = time.Now().Add(ttl)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -71,7 +80,7 @@ func (s *MemoryStore) Set(_ context.Context, key string, record Record, ttl time
 
 	s.entries[key] = &idempotencyEntry{
 		record: record,
-		expiry: time.Now().Add(ttl),
+		expiry: expiry,
 	}
 
 	return nil
@@ -90,7 +99,7 @@ func (s *MemoryStore) Delete(_ context.Context, key string) error {
 func (s *MemoryStore) removeExpired() {
 	now := time.Now()
 	for key, entry := range s.entries {
-		if now.After(entry.expiry) {
+		if !entry.expiry.IsZero() && now.After(entry.expiry) {
 			delete(s.entries, key)
 		}
 	}
@@ -102,9 +111,20 @@ func (s *MemoryStore) removeOldest() {
 	var oldestExpiry time.Time
 
 	for key, entry := range s.entries {
+		if entry.expiry.IsZero() {
+			continue
+		}
 		if oldestKey == "" || entry.expiry.Before(oldestExpiry) {
 			oldestKey = key
 			oldestExpiry = entry.expiry
+		}
+	}
+
+	if oldestKey == "" {
+		// Every entry is persistent; evict an arbitrary one to make room.
+		for key := range s.entries {
+			oldestKey = key
+			break
 		}
 	}
 

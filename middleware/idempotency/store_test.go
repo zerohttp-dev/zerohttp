@@ -65,6 +65,26 @@ func TestIdempotencyMemoryStore(t *testing.T) {
 	})
 }
 
+func TestIdempotencyMemoryStore_ZeroTTLPersists(t *testing.T) {
+	store := NewMemoryStore(10)
+	ctx := context.Background()
+	record := Record{StatusCode: 201, Body: []byte("persistent")}
+
+	zhtest.AssertNoError(t, store.Set(ctx, "key", record, 0))
+
+	retrieved, found, err := store.Get(ctx, "key")
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertTrue(t, found)
+	zhtest.AssertEqual(t, "persistent", string(retrieved.Body))
+}
+
+func TestIdempotencyMemoryStore_NegativeTTL(t *testing.T) {
+	store := NewMemoryStore(10)
+
+	err := store.Set(context.Background(), "key", Record{}, -time.Second)
+	zhtest.AssertError(t, err)
+}
+
 func TestIdempotencyMemoryStore_Close(t *testing.T) {
 	store := NewMemoryStore(100)
 
