@@ -3,11 +3,34 @@ package websocket
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
+
+// gorillaCloseError mirrors gorilla/websocket.CloseError, which adapters may
+// return from their Connection implementations.
+type gorillaCloseError struct {
+	Code int
+	Text string
+}
+
+func (e *gorillaCloseError) Error() string { return "websocket: close" }
+
+type closeCoderError struct {
+	code int
+}
+
+func (e *closeCoderError) Error() string  { return "close" }
+func (e *closeCoderError) CloseCode() int { return e.code }
+
+type codeFieldError struct {
+	Code int
+}
+
+func (e *codeFieldError) Error() string { return "code" }
 
 func TestCloseError(t *testing.T) {
 	tests := []struct {
@@ -66,6 +89,30 @@ func TestIsCloseError(t *testing.T) {
 			codes: []CloseCode{1000},
 			want:  false,
 		},
+		{
+			name:  "gorilla close error",
+			err:   &gorillaCloseError{Code: 1000},
+			codes: []CloseCode{1000},
+			want:  true,
+		},
+		{
+			name:  "wrapped gorilla close error",
+			err:   fmt.Errorf("wrapped: %w", &gorillaCloseError{Code: 1001}),
+			codes: []CloseCode{1001},
+			want:  true,
+		},
+		{
+			name:  "CloseCode method",
+			err:   &closeCoderError{code: 1002},
+			codes: []CloseCode{1002},
+			want:  true,
+		},
+		{
+			name:  "non-close Code field",
+			err:   &codeFieldError{Code: 404},
+			codes: []CloseCode{404},
+			want:  false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -104,6 +151,18 @@ func TestIsUnexpectedCloseError(t *testing.T) {
 		{
 			name:          "not a CloseError",
 			err:           errors.New("some error"),
+			expectedCodes: []CloseCode{1000},
+			want:          false,
+		},
+		{
+			name:          "gorilla close error unexpected",
+			err:           &gorillaCloseError{Code: 1002},
+			expectedCodes: []CloseCode{1000, 1001},
+			want:          true,
+		},
+		{
+			name:          "gorilla close error expected",
+			err:           &gorillaCloseError{Code: 1000},
 			expectedCodes: []CloseCode{1000},
 			want:          false,
 		},

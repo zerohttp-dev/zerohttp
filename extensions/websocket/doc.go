@@ -68,4 +68,9 @@
 //	if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 //	    // Client disconnected normally
 //	}
+//
+// IsCloseError and IsUnexpectedCloseError recognize zerohttp's [CloseError],
+// errors with a CloseCode() int method, and adapter errors with an integer
+// Code field, such as gorilla/websocket.CloseError. Use [CloseCodeFromError]
+// to read the code directly.
 package websocket
