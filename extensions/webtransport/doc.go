@@ -42,7 +42,9 @@
 // an adapter when sessions must not be terminated abruptly.
 //
 // WebTransport servers that support autocert can implement ServerWithAutocert
-// for automatic certificate management.
+// for automatic certificate management. ServerWithShutdown composes the shared
+// extensions.ServerWithShutdown capability, and ServerWithAutocert composes
+// autocert.ServerWithAutocert.
 //
 // Do not configure both HTTP3Server and WebTransportServer with wrappers over
 // the same underlying HTTP/3 server. zerohttp starts each extension, which

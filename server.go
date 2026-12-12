@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.zerohttp.dev/zerohttp/v2/extensions"
 	"go.zerohttp.dev/zerohttp/v2/extensions/autocert"
 	"go.zerohttp.dev/zerohttp/v2/extensions/http3"
 	"go.zerohttp.dev/zerohttp/v2/extensions/websocket"
@@ -739,7 +740,7 @@ func (s *Server) Start(ctx context.Context) error {
 					return
 				}
 				s.logger.Info("Starting HTTP/3 server with AutoTLS")
-				if h3Autocert, ok := s.http3Server.(http3.ServerWithAutocert); ok {
+				if h3Autocert, ok := s.http3Server.(autocert.ServerWithAutocert); ok {
 					if err := h3Autocert.ListenAndServeTLSWithAutocert(autoTLSState.manager); err != nil && !errors.Is(err, http.ErrServerClosed) {
 						errCh <- fmt.Errorf("HTTP/3 server error: %w", err)
 					}
@@ -785,7 +786,7 @@ func (s *Server) Start(ctx context.Context) error {
 					return
 				}
 				s.logger.Info("Starting WebTransport server with AutoTLS")
-				if wtAutocert, ok := s.webTransportServer.(webtransport.ServerWithAutocert); ok {
+				if wtAutocert, ok := s.webTransportServer.(autocert.ServerWithAutocert); ok {
 					if err := wtAutocert.ListenAndServeTLSWithAutocert(autoTLSState.manager); err != nil && !errors.Is(err, http.ErrServerClosed) {
 						errCh <- fmt.Errorf("WebTransport server error: %w", err)
 					}
@@ -1061,7 +1062,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 			var err error
 			if forceClose {
 				err = s.webTransportServer.Close()
-			} else if graceful, ok := s.webTransportServer.(webtransport.ServerWithShutdown); ok {
+			} else if graceful, ok := s.webTransportServer.(extensions.ServerWithShutdown); ok {
 				err = graceful.Shutdown(ctx)
 				if err != nil && ctx.Err() != nil {
 					_ = s.webTransportServer.Close()

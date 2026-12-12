@@ -1,8 +1,7 @@
 package webtransport
 
 import (
-	"context"
-
+	"go.zerohttp.dev/zerohttp/v2/extensions"
 	"go.zerohttp.dev/zerohttp/v2/extensions/autocert"
 )
 
@@ -24,30 +23,24 @@ type Server interface {
 }
 
 // ServerWithShutdown is an optional interface for WebTransport servers that
-// can drain open sessions before closing. Start prefers Shutdown during a
-// graceful server shutdown and falls back to Close when the server does not
-// implement it or when the shutdown context expires.
+// can drain open sessions before closing. It composes the shared
+// [extensions.ServerWithShutdown] capability with [Server]. Start prefers
+// Shutdown during a graceful server shutdown and falls back to Close when the
+// server does not implement it or when the shutdown context expires.
 type ServerWithShutdown interface {
 	Server
-
-	// Shutdown gracefully shuts down the WebTransport server.
-	Shutdown(ctx context.Context) error
+	extensions.ServerWithShutdown
 }
 
 // ServerWithAutocert is an optional interface for WebTransport servers that support
-// automatic certificate management via autocert.Manager. If a WebTransport server
-// implements this interface, it will be used by Start to configure
-// WebTransport with Let's Encrypt certificates.
+// automatic certificate management via autocert.Manager. It composes the
+// shared [autocert.ServerWithAutocert] capability with [Server].
 //
 // webtransport-go's Server has no ListenAndServeTLSWithAutocert method, so use
 // an adapter that implements this interface for AutoTLS.
 type ServerWithAutocert interface {
 	Server
-
-	// ListenAndServeTLSWithAutocert starts the WebTransport server with automatic
-	// certificate management using the provided autocert manager.
-	// The manager's GetCertificate function is used to obtain TLS certificates.
-	ListenAndServeTLSWithAutocert(manager autocert.Manager) error
+	autocert.ServerWithAutocert
 }
 
 // ServerWithTLSConfig is an optional interface for WebTransport servers whose

@@ -34,5 +34,7 @@
 //
 // AutoTLS and zerohttp-managed TLS options require an adapter that implements
 // ServerWithAutocert or ServerWithTLSConfig. quic-go's server does not
-// implement those optional interfaces directly.
+// implement those optional interfaces directly. ServerWithAutocert composes
+// the shared autocert.ServerWithAutocert capability, and ServerWithTLSConfig
+// composes autocert.TLSConfigServer.
 package http3
