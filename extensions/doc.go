@@ -29,9 +29,9 @@
 //	)
 //
 //	// HTTP/3 with autocert. The injected server must implement the optional
-//	// http3.ServerWithAutocert interface; quic-go's http3.Server needs an
+//	// autocert.ServerWithAutocert capability; quic-go's http3.Server needs an
 //	// adapter for this.
-//	mgr := &autocert.Manager{...}
+//	var mgr autocert.Manager = myManager
 //	app := zh.New(zh.Config{
 //	    Extensions: zh.ExtensionsConfig{
 //	        AutocertManager: mgr,
@@ -41,4 +41,18 @@
 //
 // Each extension package defines interfaces that third-party libraries can
 // implement to integrate with zerohttp.
+//
+// # Optional Capabilities
+//
+// Optional capabilities use one pattern. The package that owns a capability
+// defines a small interface for it, and the extension interfaces compose that
+// capability with their required base interface:
+//
+//   - autocert.ServerWithAutocert: start a QUIC server with autocert.
+//   - autocert.TLSConfigServer: let zerohttp manage a QUIC server's TLS config.
+//   - ServerWithShutdown: drain open work before closing.
+//
+// Capabilities are injected through ExtensionsConfig fields. zerohttp checks
+// optional interfaces with a type assertion at startup, so an adapter only
+// implements the capabilities it supports.
 package extensions

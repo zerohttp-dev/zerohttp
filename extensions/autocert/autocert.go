@@ -42,3 +42,12 @@ type TLSConfigServer interface {
 	// SetTLSConfig sets the server's TLS config.
 	SetTLSConfig(cfg *tls.Config)
 }
+
+// ServerWithAutocert is an optional capability for servers that can start
+// with automatic certificate management. The HTTP/3 and WebTransport packages
+// compose it into their own ServerWithAutocert interfaces.
+type ServerWithAutocert interface {
+	// ListenAndServeTLSWithAutocert starts the server with automatic
+	// certificate management using the provided manager.
+	ListenAndServeTLSWithAutocert(manager Manager) error
+}

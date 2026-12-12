@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 
+	"go.zerohttp.dev/zerohttp/v2/extensions"
 	"go.zerohttp.dev/zerohttp/v2/extensions/autocert"
 )
 
@@ -18,8 +19,11 @@ func (testServer) SetTLSConfig(*tls.Config)               {}
 
 // The TLS config accessors are shared with HTTP/3 through autocert.
 var (
-	_ Server                   = testServer{}
-	_ ServerWithShutdown       = testServer{}
-	_ ServerWithTLSConfig      = testServer{}
-	_ autocert.TLSConfigServer = testServer{}
+	_ Server                        = testServer{}
+	_ ServerWithShutdown            = testServer{}
+	_ ServerWithTLSConfig           = testServer{}
+	_ autocert.TLSConfigServer      = testServer{}
+	_ extensions.ServerWithShutdown = ServerWithShutdown(nil)
+	_ autocert.ServerWithAutocert   = ServerWithAutocert(nil)
+	_ autocert.TLSConfigServer      = ServerWithTLSConfig(nil)
 )

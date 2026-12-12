@@ -18,7 +18,9 @@ func (testServer) SetTLSConfig(*tls.Config)               {}
 
 // The TLS config accessors are shared with WebTransport through autocert.
 var (
-	_ Server                   = testServer{}
-	_ ServerWithTLSConfig      = testServer{}
-	_ autocert.TLSConfigServer = testServer{}
+	_ Server                      = testServer{}
+	_ ServerWithTLSConfig         = testServer{}
+	_ autocert.TLSConfigServer    = testServer{}
+	_ autocert.ServerWithAutocert = ServerWithAutocert(nil)
+	_ autocert.TLSConfigServer    = ServerWithTLSConfig(nil)
 )
