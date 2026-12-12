@@ -193,6 +193,26 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				}
 			}()
 
+			// Another request may have stored a response between the first Get
+			// and the lock acquisition. Re-check while holding the lock so a
+			// concurrent response is replayed instead of overwritten.
+			record, found, err = store.Get(r.Context(), cacheKey)
+			if err != nil {
+				log.FromContext(r.Context()).Error("Idempotency store get after lock failed", "error", err)
+				found = false
+			}
+			if found && validStoredStatus(record.StatusCode) {
+				if !fingerprintMatches(record, fingerprint) {
+					renderFingerprintMismatch(w, r)
+					return
+				}
+				replayHeaders(w, record.Headers)
+				w.Header().Set(httpx.HeaderXIdempotencyReplay, "true")
+				w.WriteHeader(record.StatusCode)
+				_, _ = w.Write(record.Body)
+				return
+			}
+
 			maxResponseSize := *c.MaxResponseSize
 			recorder := &idempotencyResponseRecorder{
 				ResponseBuffer:  rwutil.NewResponseBuffer(w, maxResponseSize),

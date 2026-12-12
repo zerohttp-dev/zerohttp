@@ -111,6 +111,54 @@ func TestIdempotency_Basic(t *testing.T) {
 	})
 }
 
+// secondGetStore returns a stored record only after the first Get and the
+// lock acquisition, simulating a concurrent request that stored a response
+// between the middleware's two steps.
+type secondGetStore struct {
+	*MemoryStore
+	gets   int
+	record Record
+}
+
+func (s *secondGetStore) Get(context.Context, string) (Record, bool, error) {
+	s.gets++
+	if s.gets >= 2 {
+		return s.record, true, nil
+	}
+	return Record{}, false, nil
+}
+
+func TestIdempotency_RechecksAfterLock(t *testing.T) {
+	store := &secondGetStore{
+		MemoryStore: NewMemoryStore(10),
+		record: Record{
+			StatusCode: http.StatusCreated,
+			Headers:    []string{"X-Cached", "yes"},
+			Body:       []byte(`{"cached":true}`),
+		},
+	}
+
+	called := false
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+	})
+
+	middleware := New(Config{Store: store, TTL: time.Hour})
+	req := httptest.NewRequest(http.MethodPost, "/api/payments", bytes.NewReader([]byte(`{"amount":100}`)))
+	req.Header.Set(httpx.HeaderIdempotencyKey, "key-race")
+	w := httptest.NewRecorder()
+
+	middleware(handler).ServeHTTP(w, req)
+
+	zhtest.AssertFalse(t, called)
+	zhtest.AssertWith(t, w).
+		Status(http.StatusCreated).
+		Header(httpx.HeaderXIdempotencyReplay, "true").
+		Header("X-Cached", "yes").
+		Body(`{"cached":true}`)
+	zhtest.AssertEqual(t, 2, store.gets)
+}
+
 func TestIdempotency_Methods(t *testing.T) {
 	t.Run("only applies to state-changing methods", func(t *testing.T) {
 		callCount := 0
