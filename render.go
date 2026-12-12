@@ -150,13 +150,15 @@ func (r *defaultRenderer) JSON(w http.ResponseWriter, statusCode int, data any) 
 		w.WriteHeader(statusCode)
 		return nil
 	}
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(data); err != nil {
+	body, err := json.Marshal(data)
+	if err != nil {
 		return err
 	}
+	// json.Encoder.Encode appends a newline; keep the response shape.
+	body = append(body, '\n')
 	w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationJSONCharset)
 	w.WriteHeader(statusCode)
-	_, err := w.Write(buf.Bytes())
+	_, err = w.Write(body)
 	return err
 }
 
