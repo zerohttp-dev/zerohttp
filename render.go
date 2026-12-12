@@ -37,13 +37,10 @@ type M map[string]any
 //	// File download
 //	zh.Render.File(w, r, "/path/to/document.pdf")
 //
-// For convenience, use the [R] alias.
+// Render is a process-wide default. Assign a custom implementation during
+// program initialization, before any server starts, and do not reassign it
+// while requests are in flight.
 var Render Renderer = &defaultRenderer{}
-
-// R is a short alias for [Render].
-//
-//	return zh.R.JSON(w, http.StatusOK, data)
-var R = Render
 
 // JSONRenderer writes JSON responses.
 type JSONRenderer interface {

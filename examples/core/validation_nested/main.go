@@ -62,7 +62,7 @@ func bulkCreateHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message":        "Bulk operation completed",
 		"tags_count":     len(req.Tags),
 		"products_count": len(req.Products),
@@ -75,7 +75,7 @@ func createOrganizationHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message": "Organization created",
 		"name":    req.Name,
 		"slug":    req.Slug,

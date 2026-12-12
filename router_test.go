@@ -70,7 +70,7 @@ func TestHandlerFunc(t *testing.T) {
 	t.Run("success case", func(t *testing.T) {
 		router := NewRouter()
 		handler := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-			return R.JSON(w, http.StatusOK, M{"message": "success"})
+			return Render.JSON(w, http.StatusOK, M{"message": "success"})
 		})
 		router.GET("/test", handler)
 
@@ -119,7 +119,7 @@ func TestHandlerFunc(t *testing.T) {
 		router := NewRouter(mw)
 		handler := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 			calls = append(calls, "handler")
-			return R.Text(w, http.StatusOK, "middleware test")
+			return Render.Text(w, http.StatusOK, "middleware test")
 		})
 		router.GET("/middleware", handler)
 
@@ -134,7 +134,7 @@ func TestHandlerFunc(t *testing.T) {
 	t.Run("HEAD request discards body writes", func(t *testing.T) {
 		handler := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 			// Headers are still sent for HEAD; net/http discards the body.
-			return R.Text(w, http.StatusOK, "this should not appear in HEAD response")
+			return Render.Text(w, http.StatusOK, "this should not appear in HEAD response")
 		})
 
 		router := NewRouter()
@@ -161,7 +161,7 @@ func TestHandlerFunc(t *testing.T) {
 		})
 
 		handler := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-			return R.Text(w, http.StatusOK, "interface test")
+			return Render.Text(w, http.StatusOK, "interface test")
 		})
 		mux := http.NewServeMux()
 		mux.Handle("/interface", handler)

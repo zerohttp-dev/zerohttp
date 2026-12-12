@@ -39,7 +39,7 @@ import (
 func main() {
     app := zh.New()
     app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-        return zh.R.Text(w, http.StatusOK, "ok")
+        return zh.Render.Text(w, http.StatusOK, "ok")
     }))
     log.Fatal(app.Start(context.Background()))
 }

@@ -25,7 +25,7 @@ func main() {
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		app.Logger().Info("I'm a log!")
-		return zh.R.JSON(w, 200, zh.M{"message": "Hello, World!"})
+		return zh.Render.JSON(w, 200, zh.M{"message": "Hello, World!"})
 	}))
 
 	if err := app.Start(context.Background()); err != nil {

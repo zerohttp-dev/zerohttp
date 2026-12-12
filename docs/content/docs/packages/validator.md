@@ -20,7 +20,7 @@ if err := v.Struct(&user); err != nil {
 }
 ```
 
-The framework exposes a shared instance as `zh.Validate` (alias `zh.V`), which `zh.BindAndValidate` uses. Use `validator.New()` when you want an isolated instance, especially when registering custom rules.
+The framework exposes a shared instance as `zh.Validate`, which `zh.BindAndValidate` uses. Use `validator.New()` when you want an isolated instance, especially when registering custom rules.
 
 ## Built-in rules
 
@@ -44,7 +44,7 @@ an absolute URI with a scheme, including opaque URIs such as `mailto:` and
 ## Validation errors
 
 ```go
-err := zh.V.Struct(&user)
+err := zh.Validate.Struct(&user)
 var verrs validator.ValidationErrors
 if errors.As(err, &verrs) {
     for field, messages := range verrs {

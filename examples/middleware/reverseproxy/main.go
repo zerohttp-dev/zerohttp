@@ -46,7 +46,7 @@ func main() {
 
 	// Direct response (not proxied)
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{"message": "Hello from zerohttp!"})
+		return zh.Render.JSON(w, http.StatusOK, zh.M{"message": "Hello from zerohttp!"})
 	}))
 
 	log.Fatal(app.Start(context.Background()))

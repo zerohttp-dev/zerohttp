@@ -26,7 +26,7 @@ func main() {
 		doWork(r.Context())
 		duration := time.Since(start)
 
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"request_id":  requestID,
 			"duration_ms": duration.Milliseconds(),
 			"message":     "Request traced successfully",
@@ -41,7 +41,7 @@ func main() {
 		// propagated in the outgoing request headers
 		subRequestID := callDownstreamService(r.Context(), requestID)
 
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"request_id":    requestID,
 			"downstream_id": subRequestID,
 			"chain":         "complete",

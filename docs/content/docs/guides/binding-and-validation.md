@@ -19,7 +19,7 @@ app.POST("/users", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) e
     if err := zh.BindAndValidate(r, &req); err != nil {
         return err
     }
-    return zh.R.JSON(w, http.StatusCreated, req)
+    return zh.Render.JSON(w, http.StatusCreated, req)
 }))
 ```
 
@@ -66,7 +66,7 @@ app.GET("/search", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) e
     if err := zh.BindAndValidate(r, &req); err != nil {
         return err
     }
-    return zh.R.JSON(w, http.StatusOK, zh.M{"results": []string{}})
+    return zh.Render.JSON(w, http.StatusOK, zh.M{"results": []string{}})
 }))
 ```
 

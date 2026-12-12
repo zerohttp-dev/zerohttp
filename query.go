@@ -30,7 +30,10 @@ import (
 	"net/http"
 )
 
-// Query is the default query extractor instance used by the package
+// Query is the default query extractor instance used by the package.
+// It is a process-wide default; assign a custom implementation during program
+// initialization, before any server starts, and do not reassign it while
+// requests are in flight.
 var Query = &defaultQueryExtractor{}
 
 // QueryExtractor defines the interface for query parameter extraction

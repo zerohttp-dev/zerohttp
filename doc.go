@@ -235,7 +235,8 @@
 //	    return decoder.Decode(dst)
 //	}
 //
-//	// Replace default binder
+//	// Replace the default binder during program initialization,
+//	// before any server starts.
 //	zh.Bind = &MyBinder{Binder: zh.Bind}
 //
 // # Type Conversion
@@ -332,7 +333,7 @@
 //
 // # Custom Validators
 //
-// Register custom validators with V.Register:
+// Register custom validators with Validate.Register:
 //
 //	zh.Validate.Register("even", func(value reflect.Value, param string) error {
 //	    if value.Kind() != reflect.Int {
@@ -676,12 +677,17 @@
 //
 // See package zhtest for detailed testing documentation.
 //
-// # Short Aliases
+// # Package-Level Defaults
 //
-// For convenience, common types have short aliases:
+// Bind, Render, Validate, Query, and Params are process-wide default
+// instances. They are safe for concurrent use. Assign a custom implementation
+// during program initialization, before any server starts, and do not
+// reassign it while requests are in flight. Use [Config.Validator] for a
+// per-server validator.
 //
-//	zh.M      // map[string]any - for JSON responses
-//	zh.B      // Bind (alias for Bind)
-//	zh.R      // Render (alias for Render)
-//	zh.V      // Validate (alias for Validate)
+// # Convenience Types
+//
+// M is a shorthand for map[string]any, useful for quick JSON responses:
+//
+//	zh.M{"message": "Hello"}
 package zerohttp

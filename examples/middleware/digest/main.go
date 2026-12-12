@@ -14,14 +14,14 @@ func main() {
 
 	// Compute Content-Digest and Repr-Digest with SHA-256.
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "check the Content-Digest and Repr-Digest headers",
 		})
 	}), digest.New())
 
 	// Use SHA-512 for this route.
 	app.GET("/sha512", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "this response uses SHA-512",
 		})
 	}),
@@ -32,7 +32,7 @@ func main() {
 
 	// Only send Content-Digest.
 	app.GET("/content-only", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "this response only has Content-Digest",
 		})
 	}),

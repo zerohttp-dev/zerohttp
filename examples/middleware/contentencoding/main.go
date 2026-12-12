@@ -19,7 +19,7 @@ func main() {
 	}))
 
 	app.POST("/api/data", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Data received with valid encoding",
 		})
 	}))

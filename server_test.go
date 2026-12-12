@@ -545,13 +545,13 @@ func TestServer_LoggerIsolation(t *testing.T) {
 	firstServer := New(Config{Logger: first.Logger()})
 	firstServer.GET("/", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		log.FromContext(r.Context()).Info("from first server")
-		return R.Text(w, http.StatusOK, "first")
+		return Render.Text(w, http.StatusOK, "first")
 	}))
 
 	secondServer := New(Config{Logger: second.Logger()})
 	secondServer.GET("/", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		log.FromContext(r.Context()).Info("from second server")
-		return R.Text(w, http.StatusOK, "second")
+		return Render.Text(w, http.StatusOK, "second")
 	}))
 
 	firstServer.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
@@ -567,7 +567,7 @@ func TestServer_DefaultMiddlewaresUseConfiguredLogger(t *testing.T) {
 	handler := slogtest.New()
 	server := New(Config{Logger: handler.Logger()})
 	server.GET("/", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.Text(w, http.StatusOK, "ok")
+		return Render.Text(w, http.StatusOK, "ok")
 	}))
 	server.GET("/panic", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		panic("boom")
@@ -585,7 +585,7 @@ func TestServer_RequestContextLogger(t *testing.T) {
 	server := New(Config{Logger: handler.Logger()})
 	server.GET("/log", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		log.FromContext(r.Context()).Info("logged from handler")
-		return R.Text(w, http.StatusOK, "ok")
+		return Render.Text(w, http.StatusOK, "ok")
 	}))
 
 	rec := httptest.NewRecorder()
@@ -1113,7 +1113,7 @@ func TestServer_Start_UsesConfiguredListener(t *testing.T) {
 		},
 	})
 	app.GET("/ping", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.Text(w, http.StatusOK, "pong")
+		return Render.Text(w, http.StatusOK, "pong")
 	}))
 
 	go func() { _ = app.Start(context.Background()) }()
@@ -1139,7 +1139,7 @@ func TestServer_Start_EphemeralPort(t *testing.T) {
 		},
 	})
 	app.GET("/ping", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.Text(w, http.StatusOK, "pong")
+		return Render.Text(w, http.StatusOK, "pong")
 	}))
 
 	go func() { _ = app.Start(context.Background()) }()
@@ -1232,7 +1232,7 @@ func TestServer_Start_StopsAllServersOnFatalError(t *testing.T) {
 		},
 	})
 	app.GET("/ping", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.Text(w, http.StatusOK, "pong")
+		return Render.Text(w, http.StatusOK, "pong")
 	}))
 
 	startDone := make(chan error, 1)

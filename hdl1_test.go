@@ -18,7 +18,7 @@ func TestHEAD_PreservesETag(t *testing.T) {
 	app := New(Config{Logger: slog.New(slog.DiscardHandler)})
 	app.Use(etag.New())
 	app.GET("/data", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.JSON(w, http.StatusOK, M{"ok": true})
+		return Render.JSON(w, http.StatusOK, M{"ok": true})
 	}))
 
 	get := httptest.NewRecorder()
@@ -37,7 +37,7 @@ func TestHEAD_PreservesCompressionHeaders(t *testing.T) {
 	app := New(Config{Logger: slog.New(slog.DiscardHandler)})
 	app.Use(compress.New())
 	app.GET("/data", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.JSON(w, http.StatusOK, M{"ok": true})
+		return Render.JSON(w, http.StatusOK, M{"ok": true})
 	}))
 
 	req := httptest.NewRequest(http.MethodHead, "/data", nil)

@@ -17,7 +17,7 @@ type ListRequest struct {
 
 app.GET("/items", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
     var req ListRequest
-    if err := zh.B.Query(r, &req); err != nil {
+    if err := zh.Bind.Query(r, &req); err != nil {
         return err
     }
 
@@ -29,7 +29,7 @@ app.GET("/items", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) er
 }))
 ```
 
-`zh.B.Query` binds `page` and `per_page` and validates them with `omitempty,min=1`.
+`zh.Bind.Query` binds `page` and `per_page` and validates them with `omitempty,min=1`.
 
 Defaults and limits are applied inside `LimitSkip`, `Headers`, `WriteHeaders`, and the other calculation methods, so the query values and response headers always agree. Calling `Defaults` explicitly is optional.
 

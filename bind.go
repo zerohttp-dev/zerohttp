@@ -37,15 +37,10 @@ var ErrFileClosed = bind.ErrFileClosed
 //	    return err
 //	}
 //
-// For convenience, use the [B] alias.
+// Bind is a process-wide default. Assign a custom implementation during
+// program initialization, before any server starts, and do not reassign it
+// while requests are in flight.
 var Bind Binder = &defaultBinder{}
-
-// B is a short alias for [Bind].
-//
-//	if err := zh.B.JSON(r.Body, &req); err != nil {
-//	    return err
-//	}
-var B = Bind
 
 // Binder handles request binding and parsing for various content types.
 // It provides methods to decode request data into Go structs.

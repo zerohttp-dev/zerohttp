@@ -35,12 +35,12 @@ func main() {
 	app.Pre(v.Middleware())
 
 	app.GET("/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.Text(w, http.StatusOK, "ok")
+		return zh.Render.Text(w, http.StatusOK, "ok")
 	}))
 
 	v1 := v.Group(app, "v1")
 	v1.GET("/users", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"version": "v1",
 			"users":   []string{"alice", "bob"},
 		})
@@ -48,7 +48,7 @@ func main() {
 
 	v2 := v.Group(app, "v2")
 	v2.GET("/users", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"version": "v2",
 			"users": []zh.M{
 				{"id": 1, "name": "alice"},
@@ -61,7 +61,7 @@ func main() {
 	// 410 Gone with a successor-version link for requests that select v3.
 	v3 := v.Group(app, "v3")
 	v3.GET("/users", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{"version": "v3"})
+		return zh.Render.JSON(w, http.StatusOK, zh.M{"version": "v3"})
 	}))
 
 	log.Fatal(app.Start(context.Background()))

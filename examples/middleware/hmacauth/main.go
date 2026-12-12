@@ -19,7 +19,7 @@ func main() {
 	app := zh.New()
 
 	app.GET("/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{"status": "healthy"})
+		return zh.Render.JSON(w, http.StatusOK, zh.M{"status": "healthy"})
 	}))
 
 	app.Group(func(api zh.Router) {
@@ -32,7 +32,7 @@ func main() {
 
 		api.GET("/api/data", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 			accessKeyID := hmacauth.GetAccessKeyID(r)
-			return zh.R.JSON(w, http.StatusOK, zh.M{
+			return zh.Render.JSON(w, http.StatusOK, zh.M{
 				"message":          "Hello from protected API",
 				"authenticated_as": accessKeyID,
 			})
@@ -50,7 +50,7 @@ func main() {
 
 		api.GET("/api/download", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 			accessKeyID := hmacauth.GetAccessKeyID(r)
-			return zh.R.JSON(w, http.StatusOK, zh.M{
+			return zh.Render.JSON(w, http.StatusOK, zh.M{
 				"message":          "Download access granted",
 				"authenticated_as": accessKeyID,
 			})

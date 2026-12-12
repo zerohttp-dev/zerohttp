@@ -49,5 +49,5 @@ func NewTemplateManager(templatesFS embed.FS, patterns ...string) (TemplateRende
 
 // Render renders the specified template with the given data and status code
 func (tm *TemplateManager) Render(w http.ResponseWriter, code int, name string, data any) error {
-	return R.Template(w, code, tm.templates, name, data)
+	return Render.Template(w, code, tm.templates, name, data)
 }

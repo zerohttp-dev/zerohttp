@@ -944,7 +944,7 @@ func (s *Server) Logger() *slog.Logger {
 
 // Validator returns the configured struct validator (if any).
 // Returns nil if no custom validator has been configured - in this case,
-// the default built-in validator (zh.V) should be used.
+// the default built-in validator (zh.Validate) should be used.
 func (s *Server) Validator() Validator {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

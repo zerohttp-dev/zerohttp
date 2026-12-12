@@ -400,7 +400,7 @@ func BenchmarkRouter_HEADRequest(b *testing.B) {
 		router := newRouter(slog.New(slog.DiscardHandler))
 		router.GET("/test", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 			w.Header().Set(httpx.HeaderContentType, httpx.MIMETextPlain)
-			return R.Text(w, http.StatusOK, "response body content")
+			return Render.Text(w, http.StatusOK, "response body content")
 		}))
 
 		req := httptest.NewRequest(http.MethodHead, "/test", nil)

@@ -24,7 +24,7 @@ func main() {
 		if err != nil {
 			return err
 		}
-		return zh.R.JSON(w, http.StatusOK, zh.M{"url": link})
+		return zh.Render.JSON(w, http.StatusOK, zh.M{"url": link})
 	}))
 
 	// Protect the file routes with the same signer.
@@ -32,7 +32,7 @@ func main() {
 		g.Use(signer.Middleware())
 
 		g.GET("/files/{name}", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-			return zh.R.Text(w, http.StatusOK, "contents of "+zh.Param(r, "name"))
+			return zh.Render.Text(w, http.StatusOK, "contents of "+zh.Param(r, "name"))
 		}))
 	})
 

@@ -100,20 +100,20 @@ func indexHandler(w http.ResponseWriter, _ *http.Request) error {
     </div>
 </body>
 </html>`
-	return zh.R.HTML(w, http.StatusOK, html)
+	return zh.Render.HTML(w, http.StatusOK, html)
 }
 
 func searchHandler(w http.ResponseWriter, r *http.Request) error {
 	var req SearchRequest
-	if err := zh.B.Query(r, &req); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
+	if err := zh.Bind.Query(r, &req); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
 	}
 
 	if req.Category == "" {
 		req.Category = "all"
 	}
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"query":    req.Query,
 		"category": req.Category,
 		"tags":     req.Tags,
@@ -122,8 +122,8 @@ func searchHandler(w http.ResponseWriter, r *http.Request) error {
 
 func itemsHandler(w http.ResponseWriter, r *http.Request) error {
 	var req PaginationRequest
-	if err := zh.B.Query(r, &req); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
+	if err := zh.Bind.Query(r, &req); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
 	}
 
 	if req.Page < 1 {
@@ -149,16 +149,16 @@ func itemsHandler(w http.ResponseWriter, r *http.Request) error {
 		response["is_admin_provided"] = false
 	}
 
-	return zh.R.JSON(w, http.StatusOK, response)
+	return zh.Render.JSON(w, http.StatusOK, response)
 }
 
 func productsHandler(w http.ResponseWriter, r *http.Request) error {
 	var req FilterRequest
-	if err := zh.B.Query(r, &req); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
+	if err := zh.Bind.Query(r, &req); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
 	}
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"ids":       req.IDs,
 		"statuses":  req.Statuses,
 		"min_price": req.MinPrice,
@@ -169,8 +169,8 @@ func productsHandler(w http.ResponseWriter, r *http.Request) error {
 
 func listUsersHandler(w http.ResponseWriter, r *http.Request) error {
 	var req ListRequest
-	if err := zh.B.Query(r, &req); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
+	if err := zh.Bind.Query(r, &req); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
 	}
 
 	if req.Page < 1 {
@@ -180,7 +180,7 @@ func listUsersHandler(w http.ResponseWriter, r *http.Request) error {
 		req.Limit = 20
 	}
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"search": req.Search,
 		"page":   req.Page,
 		"limit":  req.Limit,
@@ -190,23 +190,23 @@ func listUsersHandler(w http.ResponseWriter, r *http.Request) error {
 func extractHandler(w http.ResponseWriter, r *http.Request) error {
 	userID, err := zh.QueryParamAs[int](r, "user_id")
 	if err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, "Invalid user_id: "+err.Error()))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, "Invalid user_id: "+err.Error()))
 	}
 
 	score, err := zh.QueryParamAs[float64](r, "score")
 	if err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, "Invalid score: "+err.Error()))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, "Invalid score: "+err.Error()))
 	}
 
 	active, err := zh.QueryParamAs[bool](r, "active")
 	if err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, "Invalid active: "+err.Error()))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, "Invalid active: "+err.Error()))
 	}
 
 	name := zh.QueryParamAsOrDefault(r, "name", "Anonymous")
 	limit := zh.QueryParamAsOrDefault(r, "limit", 10)
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"user_id": userID,
 		"active":  active,
 		"score":   score,

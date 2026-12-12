@@ -42,14 +42,14 @@ func main() {
 	}))
 
 	app.GET("/fast", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "fast response",
 		})
 	}))
 
 	app.GET("/slow", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		time.Sleep(100 * time.Millisecond)
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "slow response",
 		})
 	}))

@@ -110,7 +110,7 @@ func TestBinder_JSON(t *testing.T) {
 				Age  *int    `json:"age"`
 			}
 
-			err := B.JSON(reader, &result)
+			err := Bind.JSON(reader, &result)
 
 			if tt.wantError {
 				zhtest.AssertError(t, err)
@@ -224,7 +224,7 @@ func TestBinder_Form(t *testing.T) {
 			req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationFormURLEncoded)
 
 			var result testFormStruct
-			err := B.Form(req, &result)
+			err := Bind.Form(req, &result)
 
 			if tt.wantError {
 				zhtest.AssertError(t, err)
@@ -287,7 +287,7 @@ func TestBinder_Form_Errors(t *testing.T) {
 			req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationFormURLEncoded)
 
 			var result testFormStruct
-			err := B.Form(req, &result)
+			err := Bind.Form(req, &result)
 
 			zhtest.AssertError(t, err)
 			zhtest.AssertErrorContains(t, err, tt.errMsg)
@@ -323,7 +323,7 @@ func TestBinder_Form_InvalidDestination(t *testing.T) {
 			if tt.dst == nil {
 				err = bindValues(url.Values{"name": []string{"test"}}, tt.dst, "form", bindConfig{unknownFields: UnknownFieldsIgnore})
 			} else {
-				err = B.Form(req, tt.dst)
+				err = Bind.Form(req, tt.dst)
 			}
 
 			zhtest.AssertError(t, err)
@@ -410,7 +410,7 @@ func TestBinder_Multipart(t *testing.T) {
 			req.Header.Set(httpx.HeaderContentType, writer.FormDataContentType())
 
 			var result testMultipartStruct
-			err := B.Multipart(req, &result)
+			err := Bind.Multipart(req, &result)
 
 			if tt.wantError {
 				zhtest.AssertError(t, err)
@@ -633,7 +633,7 @@ func TestBinder_Query(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/?"+tt.query, nil)
 
 			var result testQueryStruct
-			err := B.Query(req, &result)
+			err := Bind.Query(req, &result)
 
 			if tt.wantError {
 				zhtest.AssertError(t, err)
@@ -654,7 +654,7 @@ func TestBinder_Query_EmbeddedStruct(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/?page=2&limit=50&search=test", nil)
 
 	var result testQueryContainer
-	err := B.Query(req, &result)
+	err := Bind.Query(req, &result)
 	zhtest.AssertNoError(t, err)
 
 	zhtest.AssertEqual(t, 2, result.Page)
@@ -706,7 +706,7 @@ func TestBinder_Query_PointerFields(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/?"+tt.query, nil)
 
 			var result testQueryPointers
-			err := B.Query(req, &result)
+			err := Bind.Query(req, &result)
 			zhtest.AssertNoError(t, err)
 
 			tt.expected(t, &result)
@@ -760,7 +760,7 @@ func TestBinder_Query_SliceTypes(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/?"+tt.query, nil)
 
 			var result testQuerySlices
-			err := B.Query(req, &result)
+			err := Bind.Query(req, &result)
 			zhtest.AssertNoError(t, err)
 
 			tt.expected(t, &result)
@@ -779,7 +779,7 @@ func TestBinder_Query_ImplicitSnakeCase(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/?user_name=johndoe&first_name=John&last_name=Doe&h_t_t_p_method=GET", nil)
 
 	var result ImplicitNaming
-	err := B.Query(req, &result)
+	err := Bind.Query(req, &result)
 	zhtest.AssertNoError(t, err)
 
 	zhtest.AssertEqual(t, "johndoe", result.UserName)
@@ -815,7 +815,7 @@ func TestBinder_Query_InvalidDestination(t *testing.T) {
 			if tt.dst == nil {
 				err = bindValues(req.URL.Query(), tt.dst, "query", bindConfig{unknownFields: UnknownFieldsIgnore})
 			} else {
-				err = B.Query(req, tt.dst)
+				err = Bind.Query(req, tt.dst)
 			}
 
 			zhtest.AssertError(t, err)
@@ -832,7 +832,7 @@ func TestBinder_Query_URLEncodedValues(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/?search=hello%20world&path=%2Ffoo%2Fbar", nil)
 
 	var result URLValues
-	err := B.Query(req, &result)
+	err := Bind.Query(req, &result)
 	zhtest.AssertNoError(t, err)
 
 	zhtest.AssertEqual(t, "hello world", result.Search)
@@ -926,7 +926,7 @@ func TestBindFileField_NonPointerFileHeader(t *testing.T) {
 	req.Header.Set(httpx.HeaderContentType, writer.FormDataContentType())
 
 	var result WithNonPointerFileHeader
-	err := B.Multipart(req, &result)
+	err := Bind.Multipart(req, &result)
 	zhtest.AssertError(t, err)
 	zhtest.AssertErrorContains(t, err, "must be a pointer")
 }
@@ -954,7 +954,7 @@ func TestBindEmbeddedStruct_WithFiles(t *testing.T) {
 	req.Header.Set(httpx.HeaderContentType, writer.FormDataContentType())
 
 	var result Wrapper
-	err := B.Multipart(req, &result)
+	err := Bind.Multipart(req, &result)
 	zhtest.AssertNoError(t, err)
 
 	zhtest.AssertEqual(t, "TestName", result.Name)
@@ -1080,7 +1080,7 @@ func TestBinder_Form_ParseFormError(t *testing.T) {
 	req.Body = &errReader{}
 
 	var result testFormStruct
-	err := B.Form(req, &result)
+	err := Bind.Form(req, &result)
 	zhtest.AssertError(t, err)
 }
 
@@ -1101,7 +1101,7 @@ func TestBinder_Multipart_ParseError(t *testing.T) {
 	req.Header.Set(httpx.HeaderContentType, "multipart/form-data; boundary=xyz")
 
 	var result testMultipartStruct
-	err := B.Multipart(req, &result)
+	err := Bind.Multipart(req, &result)
 	zhtest.AssertError(t, err)
 }
 
@@ -1120,7 +1120,7 @@ func TestBinder_Multipart_NoFormData(t *testing.T) {
 	req.MultipartForm = nil
 
 	var result testMultipartStruct
-	err := B.Multipart(req, &result)
+	err := Bind.Multipart(req, &result)
 	zhtest.AssertError(t, err)
 }
 
@@ -1175,7 +1175,7 @@ func TestBinder_Path(t *testing.T) {
 		PostID int    `path:"post_id"`
 		Slug   string `path:"slug"`
 	}
-	if err := B.Path(req, &dst); err != nil {
+	if err := Bind.Path(req, &dst); err != nil {
 		t.Fatalf("Bind.Path() error = %v", err)
 	}
 
@@ -1194,7 +1194,7 @@ func TestBinder_Path_DefaultsAndPointers(t *testing.T) {
 		Name     *string
 		Other    *string `path:"other"` // missing -> nil
 	}
-	if err := B.Path(req, &dst); err != nil {
+	if err := Bind.Path(req, &dst); err != nil {
 		t.Fatalf("Bind.Path() error = %v", err)
 	}
 
@@ -1217,7 +1217,7 @@ func TestBinder_Path_EmbeddedStruct(t *testing.T) {
 		ID int `path:"id"`
 		embedded
 	}
-	if err := B.Path(req, &dst); err != nil {
+	if err := Bind.Path(req, &dst); err != nil {
 		t.Fatalf("Bind.Path() error = %v", err)
 	}
 
@@ -1232,20 +1232,20 @@ func TestBinder_Path_Errors(t *testing.T) {
 	var dst struct {
 		ID int `path:"id"`
 	}
-	if err := B.Path(req, &dst); err == nil {
+	if err := Bind.Path(req, &dst); err == nil {
 		t.Fatal("expected error for invalid integer")
 	}
 
-	if err := B.Path(req, nil); err == nil {
+	if err := Bind.Path(req, nil); err == nil {
 		t.Fatal("expected error for nil destination")
 	}
 
 	var notStruct int
-	if err := B.Path(req, &notStruct); err == nil {
+	if err := Bind.Path(req, &notStruct); err == nil {
 		t.Fatal("expected error for non-struct destination")
 	}
 
-	if err := B.Path(req, dst); err == nil {
+	if err := Bind.Path(req, dst); err == nil {
 		t.Fatal("expected error for non-pointer destination")
 	}
 }
@@ -1268,14 +1268,14 @@ func TestBinder_JSON_UnknownFieldsOption(t *testing.T) {
 		Name string `json:"name"`
 	}
 
-	err := B.JSON(strings.NewReader(`{"name":"John","extra":"x"}`), &dst)
+	err := Bind.JSON(strings.NewReader(`{"name":"John","extra":"x"}`), &dst)
 	zhtest.AssertError(t, err)
 	zhtest.AssertTrue(t, IsUnknownFieldError(err))
 
 	dst = struct {
 		Name string `json:"name"`
 	}{}
-	err = B.JSON(strings.NewReader(`{"name":"John","extra":"x"}`), &dst, WithUnknownFields(UnknownFieldsIgnore))
+	err = Bind.JSON(strings.NewReader(`{"name":"John","extra":"x"}`), &dst, WithUnknownFields(UnknownFieldsIgnore))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertEqual(t, "John", dst.Name)
 }
@@ -1386,7 +1386,7 @@ func TestBinder_Multipart_UnknownKeys(t *testing.T) {
 
 	t.Run("ignored by default", func(t *testing.T) {
 		var dst testMultipartStruct
-		err := B.Multipart(newMultipartRequest(t, build), &dst)
+		err := Bind.Multipart(newMultipartRequest(t, build), &dst)
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertEqual(t, "John", dst.Name)
 		zhtest.AssertNotNil(t, dst.Document)
@@ -1394,7 +1394,7 @@ func TestBinder_Multipart_UnknownKeys(t *testing.T) {
 
 	t.Run("unknown value key is rejected", func(t *testing.T) {
 		var dst testMultipartStruct
-		err := B.Multipart(newMultipartRequest(t, build), &dst, WithUnknownFields(UnknownFieldsReject))
+		err := Bind.Multipart(newMultipartRequest(t, build), &dst, WithUnknownFields(UnknownFieldsReject))
 
 		var ufe *validator.UnknownFieldError
 		zhtest.AssertTrue(t, errors.As(err, &ufe))
@@ -1409,7 +1409,7 @@ func TestBinder_Multipart_UnknownKeys(t *testing.T) {
 		})
 
 		var dst testMultipartStruct
-		err := B.Multipart(req, &dst, WithUnknownFields(UnknownFieldsReject))
+		err := Bind.Multipart(req, &dst, WithUnknownFields(UnknownFieldsReject))
 
 		var ufe *validator.UnknownFieldError
 		zhtest.AssertTrue(t, errors.As(err, &ufe))
@@ -1424,7 +1424,7 @@ func TestBinder_Multipart_UnknownKeys(t *testing.T) {
 		})
 
 		var dst testMultipartStruct
-		err := B.Multipart(req, &dst, WithUnknownFields(UnknownFieldsReject))
+		err := Bind.Multipart(req, &dst, WithUnknownFields(UnknownFieldsReject))
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertLen(t, dst.Attachments, 1)
 	})
@@ -1439,7 +1439,7 @@ func TestBinder_Multipart_MaxFiles(t *testing.T) {
 	})
 
 	var dst testMultipartStruct
-	err := B.Multipart(req, &dst, WithMaxFiles(1))
+	err := Bind.Multipart(req, &dst, WithMaxFiles(1))
 	zhtest.AssertError(t, err)
 	zhtest.AssertErrorContains(t, err, "limit is 1")
 }
@@ -1451,7 +1451,7 @@ func TestBinder_Multipart_MaxMemory(t *testing.T) {
 	})
 
 	var dst testMultipartStruct
-	err := B.Multipart(req, &dst, WithMaxMemory(0))
+	err := Bind.Multipart(req, &dst, WithMaxMemory(0))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertNotNil(t, dst.Document)
 
@@ -1471,7 +1471,7 @@ func TestBinder_Multipart_FileTagOptions(t *testing.T) {
 	})
 
 	var dst Request
-	err := B.Multipart(req, &dst)
+	err := Bind.Multipart(req, &dst)
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertNotNil(t, dst.Document)
 	zhtest.AssertEqual(t, "test.txt", dst.Document.Filename)

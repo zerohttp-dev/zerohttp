@@ -17,7 +17,7 @@ app.GET("/users/{id}", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Reques
     if user == nil {
         return zh.NewProblemDetail(http.StatusNotFound, "user not found")
     }
-    return zh.R.JSON(w, http.StatusOK, user)
+    return zh.Render.JSON(w, http.StatusOK, user)
 }))
 ```
 
@@ -125,7 +125,7 @@ response.
 
 ## Validation responses
 
-Validation failures returned by `zh.BindAndValidate` and `zh.V.Struct` are
+Validation failures returned by `zh.BindAndValidate` and `zh.Validate.Struct` are
 rendered as 422 responses with an `errors` list:
 
 ```json

@@ -42,8 +42,8 @@ func (s *ProductStore) ListProducts(w http.ResponseWriter, r *http.Request) erro
 		pagination.Request
 	}
 
-	if err := zh.B.Query(r, &req); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
+	if err := zh.Bind.Query(r, &req); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
 	}
 
 	params := req.Request.Params().Defaults()
@@ -58,7 +58,7 @@ func (s *ProductStore) ListProducts(w http.ResponseWriter, r *http.Request) erro
 	// Write pagination headers
 	params.WriteHeaders(w, r.URL, len(s.products))
 
-	return zh.R.JSON(w, http.StatusOK, items)
+	return zh.Render.JSON(w, http.StatusOK, items)
 }
 
 // SearchProducts handles GET /products/search with filtering and pagination
@@ -68,8 +68,8 @@ func (s *ProductStore) SearchProducts(w http.ResponseWriter, r *http.Request) er
 		Query string `query:"q"`
 	}
 
-	if err := zh.B.Query(r, &req); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
+	if err := zh.Bind.Query(r, &req); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
 	}
 
 	params := req.Request.Params().Defaults()
@@ -99,7 +99,7 @@ func (s *ProductStore) SearchProducts(w http.ResponseWriter, r *http.Request) er
 	// Write pagination headers
 	params.WriteHeaders(w, r.URL, len(filtered))
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"query":   req.Query,
 		"results": items,
 		"total":   len(filtered),

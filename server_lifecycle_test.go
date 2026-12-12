@@ -745,7 +745,7 @@ func TestServer_Shutdown_CanceledContextStopsServers(t *testing.T) {
 		},
 	})
 	app.GET("/ping", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.Text(w, http.StatusOK, "pong")
+		return Render.Text(w, http.StatusOK, "pong")
 	}))
 
 	startDone := make(chan error, 1)
@@ -810,7 +810,7 @@ func TestServer_StartupHooksRunBeforeAccepting(t *testing.T) {
 		},
 	})
 	app.GET("/ping", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.Text(w, http.StatusOK, "pong")
+		return Render.Text(w, http.StatusOK, "pong")
 	}))
 
 	go func() { _ = app.Start(context.Background()) }()

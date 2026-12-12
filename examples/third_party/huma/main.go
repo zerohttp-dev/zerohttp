@@ -25,7 +25,7 @@ func main() {
 	app := zh.New()
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, 200, zh.M{"message": "Hello, World!"})
+		return zh.Render.JSON(w, 200, zh.M{"message": "Hello, World!"})
 	}))
 
 	config := huma.DefaultConfig("My API", "1.0.0")

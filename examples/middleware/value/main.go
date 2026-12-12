@@ -29,7 +29,7 @@ func userHandler(w http.ResponseWriter, r *http.Request) error {
 	userID, _ := value.Get(r, userIDKey)
 	role, _ := value.Get(r, roleKey)
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"user_id": userID,
 		"role":    role,
 	})

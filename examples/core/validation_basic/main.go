@@ -36,7 +36,7 @@ func createUserHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message":  "User created",
 		"name":     req.Name,
 		"email":    req.Email,
@@ -62,5 +62,5 @@ func updateUserHandler(w http.ResponseWriter, r *http.Request) error {
 		response["age"] = *req.Age
 	}
 
-	return zh.R.JSON(w, http.StatusOK, response)
+	return zh.Render.JSON(w, http.StatusOK, response)
 }

@@ -58,6 +58,31 @@ Constructors snapshot the values they are given. After `New` returns, changing
 the config value or mutating a slice, map, or pointer target it refers to does
 not change the running server.
 
+## Package-level data-plane defaults
+
+`zh.Bind`, `zh.Render`, `zh.Validate`, `zh.Query`, and `zh.Params` remain as
+the process-wide default instances for handler code. They are safe for
+concurrent use. Assign a custom implementation during program initialization,
+before any server starts, and do not reassign it while requests are in flight.
+
+The `zh.B`, `zh.R`, and `zh.V` aliases are removed. Each alias copied the
+interface value at package initialization, so reassigning `zh.Bind`,
+`zh.Render`, or `zh.Validate` left the alias pointing at the old
+implementation. Use the full names:
+
+```go
+zh.Bind.JSON(r.Body, &req)
+zh.Render.JSON(w, http.StatusOK, data)
+zh.Validate.Struct(&req)
+```
+
+`DefaultMultipartMaxMemory` is a constant. Pass `zh.WithMaxMemory` to set a
+per-call multipart memory limit.
+
+Use `Config.Validator` for a per-server validator. It is routed through the
+request context and takes precedence over the package-level `Validate` for
+`BindAndValidate` and OpenAPI typed handlers.
+
 ## Built-in and pre-routing middleware
 
 The built-in middleware chain and application middleware now have distinct

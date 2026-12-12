@@ -21,14 +21,14 @@ func main() {
 
 	// This endpoint has global headers
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Check response headers",
 		})
 	}))
 
 	// This endpoint has additional route-specific headers
 	app.GET("/api", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "API endpoint",
 		})
 	}),

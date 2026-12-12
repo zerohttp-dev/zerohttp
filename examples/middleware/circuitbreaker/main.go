@@ -34,13 +34,13 @@ func main() {
 
 		// Fail first 5 requests, then succeed
 		if count <= 5 {
-			return zh.R.JSON(w, http.StatusInternalServerError, map[string]any{
+			return zh.Render.JSON(w, http.StatusInternalServerError, map[string]any{
 				"error":   "Service error",
 				"request": count,
 			})
 		}
 
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"message": "Service is working",
 			"request": count,
 		})
@@ -48,7 +48,7 @@ func main() {
 
 	// Always working endpoint
 	app.GET("/healthy", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"status": "healthy",
 		})
 	}))

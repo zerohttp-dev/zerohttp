@@ -98,7 +98,7 @@ func main() {
 	)
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.File(w, r, "static/index.html")
+		return zh.Render.File(w, r, "static/index.html")
 	}))
 
 	app.GET("/ws", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {

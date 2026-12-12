@@ -23,7 +23,7 @@ func main() {
 	)
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, 200, zh.M{
+		return zh.Render.JSON(w, 200, zh.M{
 			"message": "Hello, World!",
 			"tls":     r.TLS != nil,
 		})

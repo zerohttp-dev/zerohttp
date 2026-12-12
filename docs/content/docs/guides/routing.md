@@ -24,7 +24,7 @@ the error-returning handler style:
 ```go
 app.GET("/users/{id}", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
     id := zh.Param(r, "id")
-    return zh.R.JSON(w, http.StatusOK, zh.M{"id": id})
+    return zh.Render.JSON(w, http.StatusOK, zh.M{"id": id})
 }))
 ```
 
