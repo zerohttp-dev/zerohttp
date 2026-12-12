@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
@@ -108,7 +109,7 @@ func TestSend(t *testing.T) {
 	zhtest.AssertEqual(t, 2, len(headers[0].Values(httpx.HeaderLink)))
 	zhtest.AssertEqual(t, "ok", string(body))
 	zhtest.AssertEqual(t, http.StatusOK, resp.StatusCode)
-	// RFC 8297 permits keeping the headers on the final response.
+	// The headers remain in the header map and are sent with the final response.
 	zhtest.AssertTrue(t, strings.Contains(resp.Header.Get(httpx.HeaderLink), "</styles.css>"))
 }
 
@@ -131,6 +132,52 @@ func TestSend_NoLinks(t *testing.T) {
 
 	zhtest.AssertEqual(t, 0, len(w.codes))
 	zhtest.AssertEqual(t, "", w.Header().Get(httpx.HeaderLink))
+}
+
+func TestSendAfterCommit(t *testing.T) {
+	rr := httptest.NewRecorder()
+	w := rwutil.NewResponseWriter(rr)
+	w.WriteHeader(http.StatusOK)
+
+	Send(w, `</styles.css>; rel="preload"`)
+
+	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+	zhtest.AssertEqual(t, "", rr.Header().Get(httpx.HeaderLink))
+}
+
+func TestSendThroughMiddleware(t *testing.T) {
+	var codes []int
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw := rwutil.NewResponseWriter(w)
+		Send(rw, `</styles.css>; rel="preload"`)
+		rw.WriteHeader(http.StatusOK)
+		_, _ = rw.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	trace := &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+			codes = append(codes, code)
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(
+		httptrace.WithClientTrace(context.Background(), trace),
+		http.MethodGet, srv.URL, nil,
+	)
+	zhtest.AssertNoError(t, err)
+
+	resp, err := http.DefaultClient.Do(req)
+	zhtest.AssertNoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	zhtest.AssertNoError(t, err)
+
+	zhtest.AssertEqual(t, []int{http.StatusEarlyHints}, codes)
+	zhtest.AssertEqual(t, http.StatusOK, resp.StatusCode)
+	zhtest.AssertEqual(t, "ok", string(body))
 }
 
 type trackingWriter struct {

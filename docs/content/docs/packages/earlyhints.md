@@ -38,7 +38,9 @@ earlyhints.SendLinks(w,
 
 ## Final response headers
 
-Per RFC 8297, headers set for the informational response are not cleared before the final response. The `Link` headers remain visible there, so the final response also advertises the preloads.
+The `Link` headers added by `Send` stay in the response header map, so they also appear on the final response unless the handler clears them. RFC 8297 does not require this; it follows from reusing the same header map. Call `w.Header().Del("Link")` before writing the final response when the preload hints should not be advertised again.
+
+`Send` does nothing when the response has already been committed.
 
 ## Middleware
 

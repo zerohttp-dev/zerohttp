@@ -26,10 +26,13 @@
 //
 // # Headers on the final response
 //
-// Per RFC 8297 the headers set for the informational response are not cleared
-// for the final response, so the Link headers remain visible there. This is
-// allowed and can be useful, but it means the final response also advertises
-// the preloads.
+// The Link headers added by Send stay in the response header map, so they also
+// appear on the final response unless the handler clears them. RFC 8297 does
+// not require this; it follows from reusing the same header map. Call
+// w.Header().Del("Link") before writing the final response when the preload
+// hints should not be advertised again.
+//
+// Send does nothing when the response has already been committed.
 //
 // # Middleware
 //
@@ -132,7 +135,7 @@ func SendLinks(w http.ResponseWriter, links ...Link) {
 }
 
 func send(w http.ResponseWriter, links []string) {
-	if w == nil {
+	if w == nil || responseCommitted(w) {
 		return
 	}
 
@@ -148,4 +151,17 @@ func send(w http.ResponseWriter, links []string) {
 	if added {
 		w.WriteHeader(http.StatusEarlyHints)
 	}
+}
+
+// responseCommitted reports whether the final response has started. Writing a
+// 103 after that point has no effect, so Send avoids both the write and the
+// useless header mutation when the writer exposes its state.
+func responseCommitted(w http.ResponseWriter) bool {
+	if c, ok := w.(interface{ Committed() bool }); ok {
+		return c.Committed()
+	}
+	if hw, ok := w.(interface{ HeaderWritten() bool }); ok {
+		return hw.HeaderWritten()
+	}
+	return false
 }
