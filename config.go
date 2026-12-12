@@ -380,6 +380,7 @@ type HTTP3AltSvcConfig struct {
 	MaxAge time.Duration
 }
 
+// ExtensionsConfig configures optional protocol extensions.
 type ExtensionsConfig struct {
 	// AutocertManager is an optional autocert manager for automatic
 	// certificate management (AutoTLS). Users can inject their own

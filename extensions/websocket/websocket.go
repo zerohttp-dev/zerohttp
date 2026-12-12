@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"reflect"
 	"slices"
 )
 
@@ -90,30 +91,84 @@ const (
 	PongMessage   MessageType = 10
 )
 
-// IsCloseError returns true if the error is a WebSocket close error
-// with one of the specified codes.
-func IsCloseError(err error, codes ...CloseCode) bool {
+// CloseCodeFromError returns the close code carried by err and reports
+// whether err is a WebSocket close error. It recognizes zerohttp's
+// [CloseError], errors with a CloseCode() int method, and struct errors with
+// an integer Code field, such as gorilla/websocket.CloseError. Wrapped errors
+// are unwrapped.
+func CloseCodeFromError(err error) (CloseCode, bool) {
 	if err == nil {
-		return false
+		return 0, false
 	}
 
 	if ce, ok := errors.AsType[*CloseError](err); ok {
-		return slices.Contains(codes, ce.Code)
+		return ce.Code, true
 	}
 
-	return false
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if code, ok := closeCodeFromValue(e); ok {
+			return code, true
+		}
+	}
+	return 0, false
+}
+
+// closeCodeFromValue extracts a close code from a single error value.
+func closeCodeFromValue(err error) (CloseCode, bool) {
+	if cc, ok := err.(interface{ CloseCode() int }); ok {
+		code := CloseCode(cc.CloseCode())
+		if validCloseCode(code) {
+			return code, true
+		}
+		return 0, false
+	}
+
+	v := reflect.ValueOf(err)
+	for v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return 0, false
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return 0, false
+	}
+
+	f := v.FieldByName("Code")
+	if !f.IsValid() {
+		return 0, false
+	}
+
+	var code CloseCode
+	switch f.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		code = CloseCode(f.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		code = CloseCode(f.Uint())
+	default:
+		return 0, false
+	}
+	if !validCloseCode(code) {
+		return 0, false
+	}
+	return code, true
+}
+
+// validCloseCode reports whether code is in the RFC 6455 close code range.
+func validCloseCode(code CloseCode) bool {
+	return code >= 1000 && code <= 4999
+}
+
+// IsCloseError returns true if the error is a WebSocket close error
+// with one of the specified codes.
+func IsCloseError(err error, codes ...CloseCode) bool {
+	code, ok := CloseCodeFromError(err)
+	return ok && slices.Contains(codes, code)
 }
 
 // IsUnexpectedCloseError returns true if the error is a close error
 // with a code not in the expected list.
 func IsUnexpectedCloseError(err error, expectedCodes ...CloseCode) bool {
-	if err == nil {
-		return false
-	}
-
-	if ce, ok := errors.AsType[*CloseError](err); ok {
-		return !slices.Contains(expectedCodes, ce.Code)
-	}
-
-	return false
+	code, ok := CloseCodeFromError(err)
+	return ok && !slices.Contains(expectedCodes, code)
 }
