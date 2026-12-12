@@ -20,7 +20,7 @@ func main() {
 	}))
 
 	app.GET("/fast", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Fast response",
 		})
 	}))
@@ -33,7 +33,7 @@ func main() {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(processTime):
-			return zh.R.JSON(w, http.StatusOK, map[string]string{
+			return zh.Render.JSON(w, http.StatusOK, map[string]string{
 				"message": "Slow response completed",
 			})
 		}

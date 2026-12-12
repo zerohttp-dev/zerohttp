@@ -48,7 +48,7 @@ func main() {
 	})
 
 	app.POST("/api/login", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"status":  "success",
 			"message": "Login successful",
 			"token":   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
@@ -56,13 +56,13 @@ func main() {
 	}))
 
 	app.GET("/admin/users", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"users": []string{"user1", "user2", "user3"},
 		})
 	}))
 
 	app.GET("/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"status": "healthy",
 		})
 	}))

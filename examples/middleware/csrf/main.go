@@ -118,7 +118,7 @@ curl -X POST http://localhost:8080/submit \
     </ul>
 </body>
 </html>`
-	return zh.R.HTML(w, http.StatusOK, html)
+	return zh.Render.HTML(w, http.StatusOK, html)
 }
 
 func formHandler(w http.ResponseWriter, r *http.Request) error {
@@ -171,7 +171,7 @@ func formHandler(w http.ResponseWriter, r *http.Request) error {
     </ol>
 </body>
 </html>`
-	return zh.R.HTML(w, http.StatusOK, html)
+	return zh.Render.HTML(w, http.StatusOK, html)
 }
 
 func submitHandler(w http.ResponseWriter, r *http.Request) error {
@@ -180,7 +180,7 @@ func submitHandler(w http.ResponseWriter, r *http.Request) error {
 	email := r.FormValue("email")
 	message := r.FormValue("message")
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"success": true,
 		"message": "Form submitted successfully (CSRF token validated)",
 		"data": zh.M{
@@ -310,13 +310,13 @@ fetch('/api/update', {
     </script>
 </body>
 </html>`
-	return zh.R.HTML(w, http.StatusOK, html)
+	return zh.Render.HTML(w, http.StatusOK, html)
 }
 
 func apiUpdateHandler(w http.ResponseWriter, r *http.Request) error {
 	// If we get here, CSRF validation passed
 	message := r.FormValue("message")
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"success": true,
 		"message": "API update successful (CSRF token validated)",
 		"data": zh.M{

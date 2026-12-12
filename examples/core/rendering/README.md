@@ -20,14 +20,14 @@ go run .
 
 ## Available Renderers
 
-| Method                 | Description     | Content-Type               |
-|------------------------|-----------------|----------------------------|
-| `zh.R.JSON()`          | JSON encoding   | `application/json`         |
-| `zh.R.Text()`          | Plain text      | `text/plain`               |
-| `zh.R.HTML()`          | HTML content    | `text/html`                |
-| `zh.R.Blob()`          | Binary data     | Specified                  |
-| `zh.R.Stream()`        | Streaming I/O   | Specified                  |
-| `zh.R.File()`          | File serving    | Auto-detected              |
-| `zh.R.ProblemDetail()` | RFC 9457 errors | `application/problem+json` |
+| Method                      | Description     | Content-Type               |
+|-----------------------------|-----------------|----------------------------|
+| `zh.Render.JSON()`          | JSON encoding   | `application/json`         |
+| `zh.Render.Text()`          | Plain text      | `text/plain`               |
+| `zh.Render.HTML()`          | HTML content    | `text/html`                |
+| `zh.Render.Blob()`          | Binary data     | Specified                  |
+| `zh.Render.Stream()`        | Streaming I/O   | Specified                  |
+| `zh.Render.File()`          | File serving    | Auto-detected              |
+| `zh.Render.ProblemDetail()` | RFC 9457 errors | `application/problem+json` |
 
-Use `zh.Render` or the short alias `zh.R`.
+Use `zh.Render`.

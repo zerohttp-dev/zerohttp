@@ -26,7 +26,7 @@ func main() {
 			return err
 		}
 
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"message": "Data received successfully",
 			"size":    len(body),
 		})
@@ -38,7 +38,7 @@ func main() {
 		if err != nil {
 			return err
 		}
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Webhook received",
 		})
 	}))

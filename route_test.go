@@ -285,7 +285,7 @@ func TestServer_MetricsUsesRoutePattern(t *testing.T) {
 	})
 
 	app.GET("/users/{id}", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.JSON(w, http.StatusOK, M{"id": Param(r, "id")})
+		return Render.JSON(w, http.StatusOK, M{"id": Param(r, "id")})
 	}))
 
 	w := httptest.NewRecorder()

@@ -82,7 +82,7 @@ func TestServer_MetricsExplicitEmptyServerAddr(t *testing.T) {
 
 	// Register a test route
 	srv.GET("/test", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.JSON(w, http.StatusOK, M{"ok": true})
+		return Render.JSON(w, http.StatusOK, M{"ok": true})
 	}))
 
 	// Create test server
@@ -347,7 +347,7 @@ func TestServer_MetricsRecordsErrors(t *testing.T) {
 
 	// Register a simple GET endpoint
 	app.GET("/api/users", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.JSON(w, http.StatusOK, M{"users": []string{"alice", "bob"}})
+		return Render.JSON(w, http.StatusOK, M{"users": []string{"alice", "bob"}})
 	}))
 
 	// Create test server
@@ -413,7 +413,7 @@ func TestServer_MetricsUsesRoutePatterns(t *testing.T) {
 	})
 
 	ok := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.JSON(w, http.StatusOK, M{"ok": true})
+		return Render.JSON(w, http.StatusOK, M{"ok": true})
 	})
 	app.GET("/api/users", ok)
 	app.GET("/users/{id}", ok)

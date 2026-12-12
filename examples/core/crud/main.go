@@ -36,7 +36,7 @@ func (s *UserStore) GetUser(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	userID, err := strconv.Atoi(id)
 	if err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(400, "Invalid user ID"))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(400, "Invalid user ID"))
 	}
 
 	s.mu.RLock()
@@ -44,10 +44,10 @@ func (s *UserStore) GetUser(w http.ResponseWriter, r *http.Request) error {
 
 	user, exists := s.users[userID]
 	if !exists {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(404, "User not found"))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(404, "User not found"))
 	}
 
-	return zh.R.JSON(w, 200, user)
+	return zh.Render.JSON(w, 200, user)
 }
 
 // ListUsers handles GET /users
@@ -60,7 +60,7 @@ func (s *UserStore) ListUsers(w http.ResponseWriter, r *http.Request) error {
 		users = append(users, user)
 	}
 
-	return zh.R.JSON(w, 200, zh.M{"users": users, "count": len(users)})
+	return zh.Render.JSON(w, 200, zh.M{"users": users, "count": len(users)})
 }
 
 // CreateUser handles POST /users
@@ -70,12 +70,12 @@ func (s *UserStore) CreateUser(w http.ResponseWriter, r *http.Request) error {
 		Age  int    `json:"age"`
 	}
 
-	if err := zh.B.JSON(r.Body, &req); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(400, "Invalid JSON"))
+	if err := zh.Bind.JSON(r.Body, &req); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(400, "Invalid JSON"))
 	}
 
 	if req.Name == "" {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(400, "Name is required"))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(400, "Name is required"))
 	}
 
 	s.mu.Lock()
@@ -89,7 +89,7 @@ func (s *UserStore) CreateUser(w http.ResponseWriter, r *http.Request) error {
 	s.users[s.nextID] = user
 	s.nextID++
 
-	return zh.R.JSON(w, 201, user)
+	return zh.Render.JSON(w, 201, user)
 }
 
 // UpdateUser handles PUT /users/{id}
@@ -97,7 +97,7 @@ func (s *UserStore) UpdateUser(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	userID, err := strconv.Atoi(id)
 	if err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(400, "Invalid user ID"))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(400, "Invalid user ID"))
 	}
 
 	var req struct {
@@ -105,8 +105,8 @@ func (s *UserStore) UpdateUser(w http.ResponseWriter, r *http.Request) error {
 		Age  int    `json:"age"`
 	}
 
-	if err := zh.B.JSON(r.Body, &req); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(400, "Invalid JSON"))
+	if err := zh.Bind.JSON(r.Body, &req); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(400, "Invalid JSON"))
 	}
 
 	s.mu.Lock()
@@ -114,7 +114,7 @@ func (s *UserStore) UpdateUser(w http.ResponseWriter, r *http.Request) error {
 
 	user, exists := s.users[userID]
 	if !exists {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(404, "User not found"))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(404, "User not found"))
 	}
 
 	// Update fields if provided
@@ -126,7 +126,7 @@ func (s *UserStore) UpdateUser(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	s.users[userID] = user
-	return zh.R.JSON(w, 200, user)
+	return zh.Render.JSON(w, 200, user)
 }
 
 // DeleteUser handles DELETE /users/{id}
@@ -134,18 +134,18 @@ func (s *UserStore) DeleteUser(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	userID, err := strconv.Atoi(id)
 	if err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(400, "Invalid user ID"))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(400, "Invalid user ID"))
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if _, exists := s.users[userID]; !exists {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(404, "User not found"))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(404, "User not found"))
 	}
 
 	delete(s.users, userID)
-	return zh.R.JSON(w, 200, zh.M{"message": "User deleted successfully"})
+	return zh.Render.JSON(w, 200, zh.M{"message": "User deleted successfully"})
 }
 
 func main() {

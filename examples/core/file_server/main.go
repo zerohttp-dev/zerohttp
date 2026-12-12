@@ -17,7 +17,7 @@ func main() {
 
 	// API routes
 	app.GET("/api/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, 200, zh.M{"status": "healthy"})
+		return zh.Render.JSON(w, 200, zh.M{"status": "healthy"})
 	}))
 
 	// Serve embedded files

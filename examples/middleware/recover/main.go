@@ -35,7 +35,7 @@ func main() {
 
 	// This endpoint works normally
 	app.GET("/healthy", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"status": "ok",
 		})
 	}))

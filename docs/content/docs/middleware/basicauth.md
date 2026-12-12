@@ -42,9 +42,9 @@ app.Use(basicauth.New(basicauth.Config{
 app.GET("/whoami", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
     username, ok := basicauth.GetIdentity(r)
     if !ok {
-        return zh.R.JSON(w, http.StatusUnauthorized, zh.M{"error": "not authenticated"})
+        return zh.Render.JSON(w, http.StatusUnauthorized, zh.M{"error": "not authenticated"})
     }
-    return zh.R.JSON(w, http.StatusOK, zh.M{"user": username})
+    return zh.Render.JSON(w, http.StatusOK, zh.M{"user": username})
 }))
 ```
 

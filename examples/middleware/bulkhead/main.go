@@ -24,7 +24,7 @@ func main() {
 
 	app.GET("/quick", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		time.Sleep(100 * time.Millisecond)
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"message": "quick request completed",
 			"time":    time.Now().UTC().Format(time.RFC3339Nano),
 		})
@@ -33,14 +33,14 @@ func main() {
 	// Slow enough to keep slots occupied while other requests arrive.
 	app.GET("/slow", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		time.Sleep(2 * time.Second)
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"message": "slow request completed",
 			"time":    time.Now().UTC().Format(time.RFC3339Nano),
 		})
 	}))
 
 	app.GET("/unlimited", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"message": "excluded from the bulkhead",
 		})
 	}))

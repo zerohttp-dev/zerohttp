@@ -59,7 +59,7 @@ func main() {
 
 func createUserHandler(w http.ResponseWriter, r *http.Request) error {
 	var req UserRequest
-	if err := zh.B.JSON(r.Body, &req); err != nil {
+	if err := zh.Bind.JSON(r.Body, &req); err != nil {
 		return err
 	}
 
@@ -76,7 +76,7 @@ func createUserHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message":  "User created",
 		"name":     req.Name,
 		"email":    req.Email,

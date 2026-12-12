@@ -22,7 +22,7 @@ func main() {
 
 		time.Sleep(5 * time.Millisecond)
 
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "check the Server-Timing response header",
 		})
 	}))
@@ -33,7 +33,7 @@ func main() {
 		time.Sleep(10 * time.Millisecond)
 		servertiming.AddDuration(r.Context(), "db", time.Since(start))
 
-		return zh.R.JSON(w, http.StatusOK, []map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, []map[string]string{
 			{"id": "1", "name": "Alice"},
 			{"id": "2", "name": "Bob"},
 		})

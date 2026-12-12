@@ -21,7 +21,7 @@ func main() {
 		// Get request ID from context
 		requestID := requestid.Get(r.Context())
 
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message":    "Hello!",
 			"request_id": requestID,
 		})
@@ -32,7 +32,7 @@ func main() {
 		// The middleware automatically sets the response header
 		requestID := w.Header().Get(httpx.HeaderXRequestId)
 
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message":    "Check response headers too!",
 			"request_id": requestID,
 		})
@@ -42,7 +42,7 @@ func main() {
 	app.GET("/custom", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		requestID := requestid.Get(r.Context())
 
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message":    "Custom generator used",
 			"request_id": requestID,
 		})

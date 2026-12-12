@@ -58,7 +58,7 @@ func main() {
 
 	// Example 5: Exclude health check from rate limiting
 	app.GET("/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{"status": "healthy"})
+		return zh.Render.JSON(w, http.StatusOK, zh.M{"status": "healthy"})
 	}), ratelimit.New(ratelimit.Config{
 		Rate:           10,
 		Window:         time.Second,
@@ -80,7 +80,7 @@ func main() {
 }
 
 func responseJSON(w http.ResponseWriter, _ *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"status": "ok",
 		"quota":  w.Header().Get(httpx.HeaderRateLimit),
 		"policy": w.Header().Get(httpx.HeaderRateLimitPolicy),
@@ -88,7 +88,7 @@ func responseJSON(w http.ResponseWriter, _ *http.Request) error {
 }
 
 func legacyResponseJSON(w http.ResponseWriter, _ *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"status":    "ok",
 		"limit":     w.Header().Get(httpx.HeaderXRateLimitLimit),
 		"remaining": w.Header().Get(httpx.HeaderXRateLimitRemaining),

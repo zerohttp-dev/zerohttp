@@ -26,15 +26,11 @@ import (
 //	    return err
 //	}
 //
-// For convenience, use the [V] alias or [BindAndValidate] for combined binding and validation.
+// Validate is a process-wide default. Assign a custom implementation during
+// program initialization, before any server starts, and do not reassign it
+// while requests are in flight. Use [Config.Validator] for a per-server
+// validator, or [BindAndValidate] for combined binding and validation.
 var Validate = validator.New()
-
-// V is a short alias for [Validate].
-//
-//	if err := zh.V.Struct(&req); err != nil {
-//	    return err
-//	}
-var V = Validate
 
 // Ensure the built-in validator satisfies the public Validator interface.
 var _ Validator = validator.Validator(nil)
@@ -205,7 +201,7 @@ func RenderAndValidate(w http.ResponseWriter, status int, data any) error {
 		// Use %v (not %w) to prevent errors.As from matching ValidationErrorer
 		return fmt.Errorf("invalid response data: %v", err)
 	}
-	return R.JSON(w, status, data)
+	return Render.JSON(w, status, data)
 }
 
 // validateResponseData validates the struct values in data. Nil values,
@@ -223,7 +219,7 @@ func validateResponseData(data any) error {
 
 	switch v.Kind() {
 	case reflect.Struct:
-		return V.Struct(v.Interface())
+		return Validate.Struct(v.Interface())
 
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < v.Len(); i++ {
@@ -231,7 +227,7 @@ func validateResponseData(data any) error {
 			if !elem.IsValid() || elem.Kind() != reflect.Struct {
 				continue
 			}
-			if err := V.Struct(elem.Interface()); err != nil {
+			if err := Validate.Struct(elem.Interface()); err != nil {
 				return err
 			}
 		}

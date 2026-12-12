@@ -14,14 +14,14 @@ func main() {
 	app := zh.New()
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"endpoints": []string{"/v1/users", "/v1/legacy"},
 		})
 	}))
 
 	// Route-specific deprecation.
 	app.GET("/v1/users", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, []map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, []map[string]string{
 			{"id": "1", "name": "Alice"},
 			{"id": "2", "name": "Bob"},
 		})
@@ -42,7 +42,7 @@ func main() {
 		}))
 
 		v1.GET("/v1/legacy", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-			return zh.R.JSON(w, http.StatusOK, map[string]string{
+			return zh.Render.JSON(w, http.StatusOK, map[string]string{
 				"message": "this endpoint is deprecated",
 			})
 		}))

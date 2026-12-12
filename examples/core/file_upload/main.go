@@ -55,18 +55,18 @@ func uploadFormHandler(w http.ResponseWriter, _ *http.Request) error {
     </form>
 </body>
 </html>`
-	return zh.R.HTML(w, 200, html)
+	return zh.Render.HTML(w, 200, html)
 }
 
 func uploadHandler(w http.ResponseWriter, r *http.Request) error {
 	var form UploadForm
 
-	if err := zh.B.Multipart(r, &form, zh.WithMaxMemory(maxFormSize)); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(400, "Failed to parse form"))
+	if err := zh.Bind.Multipart(r, &form, zh.WithMaxMemory(maxFormSize)); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(400, "Failed to parse form"))
 	}
 
 	if len(form.Files) == 0 {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(400, "No files uploaded"))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(400, "No files uploaded"))
 	}
 
 	var uploadedFiles []zh.M
@@ -136,7 +136,7 @@ func uploadHandler(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set(httpx.HeaderLocation, uploadedFiles[0]["download_url"].(string))
 	}
 
-	return zh.R.JSON(w, statusCode, response)
+	return zh.Render.JSON(w, statusCode, response)
 }
 
 func downloadHandler(w http.ResponseWriter, r *http.Request) error {
@@ -144,8 +144,8 @@ func downloadHandler(w http.ResponseWriter, r *http.Request) error {
 	filePath := filepath.Join(uploadDir, filename)
 
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(404, "File not found"))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(404, "File not found"))
 	}
 
-	return zh.R.File(w, r, filePath)
+	return zh.Render.File(w, r, filePath)
 }

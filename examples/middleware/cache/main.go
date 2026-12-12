@@ -34,7 +34,7 @@ func main() {
 	// Origin freshness and stale-while-revalidate.
 	app.GET("/api/public/data", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set(httpx.HeaderCacheControl, "public, max-age=30, stale-while-revalidate=60")
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"message": "freshness comes from the handler's Cache-Control",
 			"time":    time.Now().UTC().Format(time.RFC3339Nano),
 		})
@@ -53,7 +53,7 @@ func main() {
 
 		w.Header().Set(httpx.HeaderCacheControl, "public, max-age=0")
 		w.Header().Set(httpx.HeaderETag, revalidateETag)
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"message": "this body survives a 304 revalidation",
 			"time":    time.Now().UTC().Format(time.RFC3339Nano),
 		})
@@ -69,7 +69,7 @@ func main() {
 		}
 		w.Header().Set(httpx.HeaderVary, httpx.HeaderAcceptLanguage)
 		w.Header().Set(httpx.HeaderCacheControl, "public, max-age=60")
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"id":       r.PathValue("id"),
 			"language": language,
 			"greeting": greeting,
@@ -80,7 +80,7 @@ func main() {
 	// Unsafe methods invalidate the URL's cached variants.
 	app.GET("/api/records", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set(httpx.HeaderCacheControl, "public, max-age=60")
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"version": recordsVersion.Load(),
 			"time":    time.Now().UTC().Format(time.RFC3339Nano),
 		})
@@ -98,11 +98,11 @@ func main() {
 		w.Header().Set(httpx.HeaderCacheControl, "public, max-age=0, stale-if-error=60")
 		w.Header().Set(httpx.HeaderETag, `"flaky-v1"`)
 		if r.Header.Get("X-Fail") == "1" {
-			return zh.R.JSON(w, http.StatusInternalServerError, map[string]string{
+			return zh.Render.JSON(w, http.StatusInternalServerError, map[string]string{
 				"error": "origin failed",
 			})
 		}
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"message": "served stale when the origin fails",
 			"time":    time.Now().UTC().Format(time.RFC3339Nano),
 		})
@@ -110,7 +110,7 @@ func main() {
 
 	// Excluded path. The cache middleware ignores it entirely.
 	app.GET("/api/live", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"status":    "ok",
 			"timestamp": time.Now().UTC().Format(time.RFC3339Nano),
 		})
@@ -119,7 +119,7 @@ func main() {
 	// Long-lived config.
 	app.GET("/api/config", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set(httpx.HeaderCacheControl, "public, max-age=3600, immutable")
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"version":     "1.0.0",
 			"features":    []string{"cache", "etag", "ratelimit"},
 			"maintenance": false,
@@ -138,7 +138,7 @@ func main() {
 </body>
 </html>`, time.Now().UTC().Format(time.RFC3339))
 		w.Header().Set(httpx.HeaderCacheControl, "public, max-age=120")
-		return zh.R.HTML(w, http.StatusOK, html)
+		return zh.Render.HTML(w, http.StatusOK, html)
 	}))
 
 	log.Fatal(app.Start(context.Background()))

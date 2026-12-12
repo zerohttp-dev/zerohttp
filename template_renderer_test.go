@@ -49,6 +49,19 @@ func TestTemplateManager_Render(t *testing.T) {
 			BodyContains("Test Page")
 	})
 
+	t.Run("uses the current package renderer", func(t *testing.T) {
+		original := Render
+		defer func() { Render = original }()
+
+		renderer := &recordingRenderer{Renderer: original}
+		Render = renderer
+
+		w := httptest.NewRecorder()
+		err := tm.Render(w, http.StatusOK, "test.html", map[string]string{"Title": "Test Page"})
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertTrue(t, renderer.templateCalled)
+	})
+
 	t.Run("returns error for missing template", func(t *testing.T) {
 		w := httptest.NewRecorder()
 

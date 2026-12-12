@@ -29,7 +29,7 @@ func main() {
 
     app.GET("/hello/{name}", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
         name := zh.Param(r, "name")
-        return zh.R.JSON(w, http.StatusOK, zh.M{"message": "Hello, " + name + "!"})
+        return zh.Render.JSON(w, http.StatusOK, zh.M{"message": "Hello, " + name + "!"})
     }))
 
     app.POST("/users", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
@@ -37,7 +37,7 @@ func main() {
         if err := zh.BindAndValidate(r, &req); err != nil {
             return err
         }
-        return zh.R.JSON(w, http.StatusCreated, req)
+        return zh.Render.JSON(w, http.StatusCreated, req)
     }))
 
     log.Fatal(app.Start(context.Background()))
@@ -85,7 +85,7 @@ curl -X POST http://localhost:8080/users \
 - `zh.Param` reads a path wildcard registered with `{name}` syntax.
 - `zh.BindAndValidate` decodes JSON, form, multipart, or query parameters
   based on the request, then runs `validate` tags.
-- `zh.R` is the default renderer. It has helpers for JSON, text, HTML, and
+- `zh.Render` is the default renderer. It has helpers for JSON, text, HTML, and
   redirects.
 
 ## Next

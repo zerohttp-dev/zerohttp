@@ -145,7 +145,7 @@ app.POST("/users", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) e
         return err // Automatic Problem Details response
     }
     // Process valid request...
-    return zh.R.JSON(w, http.StatusCreated, req)
+    return zh.Render.JSON(w, http.StatusCreated, req)
 }))
 ```
 
@@ -173,7 +173,7 @@ app.GET("/search", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) e
     if err := zh.BindAndValidate(r, &req); err != nil {
         return err
     }
-    return zh.R.JSON(w, http.StatusOK, zh.M{"results": []string{}})
+    return zh.Render.JSON(w, http.StatusOK, zh.M{"results": []string{}})
 }))
 ```
 
@@ -187,7 +187,7 @@ app.GET("/users/{id}", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Reques
         // Returned errors become RFC 9457 responses automatically.
         return zh.NewProblemDetail(http.StatusNotFound, "user not found")
     }
-    return zh.R.JSON(w, http.StatusOK, user)
+    return zh.Render.JSON(w, http.StatusOK, user)
 }))
 ```
 
@@ -219,11 +219,11 @@ JSON only: no UI, no YAML. Schemas are derived from the same structs and `valida
 
 ```go
 app.GET("/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-    return zh.R.Text(w, http.StatusOK, "healthy")
+    return zh.Render.Text(w, http.StatusOK, "healthy")
 }))
 
 app.GET("/docs", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-    return zh.R.Redirect(w, r, "https://pkg.go.dev/go.zerohttp.dev/zerohttp/v2", http.StatusFound)
+    return zh.Render.Redirect(w, r, "https://pkg.go.dev/go.zerohttp.dev/zerohttp/v2", http.StatusFound)
 }))
 ```
 

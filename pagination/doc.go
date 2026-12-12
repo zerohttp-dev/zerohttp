@@ -13,7 +13,7 @@
 //	    var req struct {
 //	        pagination.Request
 //	    }
-//	    if err := zh.B.Query(r, &req); err != nil {
+//	    if err := zh.Bind.Query(r, &req); err != nil {
 //	        return err
 //	    }
 //
@@ -22,7 +22,7 @@
 //	    items, total := fetchItems(limit, skip)
 //
 //	    params.WriteHeaders(w, r.URL, total)
-//	    return zh.R.JSON(w, http.StatusOK, items)
+//	    return zh.Render.JSON(w, http.StatusOK, items)
 //	}
 //
 // Defaults and limits are applied by Defaults, Offset, LimitSkip, TotalPages,

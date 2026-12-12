@@ -13,7 +13,7 @@ import (
 
 func init() {
 	// Register custom validators at startup
-	zh.V.Register("strong_password", func(value reflect.Value, param string) error {
+	zh.Validate.Register("strong_password", func(value reflect.Value, param string) error {
 		if value.Kind() != reflect.String {
 			return fmt.Errorf("strong_password only supports strings")
 		}
@@ -97,7 +97,7 @@ func createOrderHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message":     "Order created",
 		"customer_id": req.CustomerID,
 		"status":      req.Status,
@@ -112,7 +112,7 @@ func registerHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message": "Registration successful",
 		"email":   req.Email,
 	})

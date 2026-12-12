@@ -25,9 +25,9 @@ func main() {
 
 func customReadinessHandler(w http.ResponseWriter, _ *http.Request) error {
 	if !isReady() {
-		return zh.R.Text(w, http.StatusInternalServerError, "not ready")
+		return zh.Render.Text(w, http.StatusInternalServerError, "not ready")
 	}
-	return zh.R.Text(w, http.StatusOK, "ready")
+	return zh.Render.Text(w, http.StatusOK, "ready")
 }
 
 func isReady() bool {

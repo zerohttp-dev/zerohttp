@@ -564,7 +564,7 @@ func TestValidationHTTPResponse(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusCreated, M{"name": req.Name, "email": req.Email})
+		return Render.JSON(w, http.StatusCreated, M{"name": req.Name, "email": req.Email})
 	})
 
 	server := httptest.NewServer(handler)
@@ -642,7 +642,7 @@ func TestBindingHTTPResponse(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusOK, M{"name": req.Name})
+		return Render.JSON(w, http.StatusOK, M{"name": req.Name})
 	})
 
 	server := httptest.NewServer(handler)
@@ -696,7 +696,7 @@ func TestUnknownFieldHTTPResponse(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusOK, M{"name": req.Name})
+		return Render.JSON(w, http.StatusOK, M{"name": req.Name})
 	})
 
 	server := httptest.NewServer(handler)
@@ -743,7 +743,7 @@ func TestCrossFieldValidationHTTP(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusCreated, M{"total": req.Total})
+		return Render.JSON(w, http.StatusCreated, M{"total": req.Total})
 	})
 
 	server := httptest.NewServer(handler)
@@ -778,7 +778,7 @@ func TestEachValidationHTTP(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusCreated, M{"tags": req.Tags})
+		return Render.JSON(w, http.StatusCreated, M{"tags": req.Tags})
 	})
 
 	server := httptest.NewServer(handler)
@@ -818,7 +818,7 @@ func TestValidationWithAndWithoutRecoverMiddleware(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusOK, M{"name": req.Name, "email": req.Email})
+		return Render.JSON(w, http.StatusOK, M{"name": req.Name, "email": req.Email})
 	})
 
 	// Test without Recover middleware (direct handler)

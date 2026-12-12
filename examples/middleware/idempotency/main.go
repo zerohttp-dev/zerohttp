@@ -20,7 +20,7 @@ func main() {
 		// In a real app, process the payment here
 		paymentID := fmt.Sprintf("pay_%d", time.Now().Unix())
 
-		return zh.R.JSON(w, http.StatusCreated, map[string]any{
+		return zh.Render.JSON(w, http.StatusCreated, map[string]any{
 			"id":        paymentID,
 			"status":    "completed",
 			"amount":    100.00,
@@ -39,7 +39,7 @@ func main() {
 	app.POST("/api/transfers", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		transferID := fmt.Sprintf("xfer_%d", time.Now().Unix())
 
-		return zh.R.JSON(w, http.StatusCreated, map[string]any{
+		return zh.Render.JSON(w, http.StatusCreated, map[string]any{
 			"id":        transferID,
 			"status":    "pending",
 			"from":      "account_a",
@@ -58,7 +58,7 @@ func main() {
 	// Webhook endpoint - excluded from idempotency
 	// External systems may retry webhooks with same payload
 	app.POST("/api/webhooks", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"status":  "received",
 			"message": "Webhook processed",
 		})
@@ -72,7 +72,7 @@ func main() {
 
 	// Large request body - not cached if exceeds limit
 	app.POST("/api/bulk-import", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusAccepted, map[string]any{
+		return zh.Render.JSON(w, http.StatusAccepted, map[string]any{
 			"jobId":       fmt.Sprintf("job_%d", time.Now().Unix()),
 			"status":      "queued",
 			"recordCount": 10000,
@@ -86,7 +86,7 @@ func main() {
 
 	// Regular GET endpoint - idempotency only applies to state-changing methods
 	app.GET("/api/status", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"status": "operational",
 		})
 	}),

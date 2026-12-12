@@ -31,7 +31,7 @@ func main() {
 	// Public endpoints (no auth required)
 	app.POST("/login", loginHandler(jwtCfg))
 	app.POST("/register", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"message": "registration endpoint - implement your logic here",
 		})
 	}))
@@ -53,13 +53,13 @@ func loginHandler(cfg jwtauth.Config) zh.HandlerFunc {
 			Password string `json:"password"`
 		}
 
-		if err := zh.B.JSON(r.Body, &req); err != nil {
-			return zh.R.JSON(w, http.StatusBadRequest, zh.M{"error": "invalid request"})
+		if err := zh.Bind.JSON(r.Body, &req); err != nil {
+			return zh.Render.JSON(w, http.StatusBadRequest, zh.M{"error": "invalid request"})
 		}
 
 		// In production, verify against database
 		if req.Username != "alice" || req.Password != "secret" {
-			return zh.R.JSON(w, http.StatusUnauthorized, zh.M{"error": "invalid credentials"})
+			return zh.Render.JSON(w, http.StatusUnauthorized, zh.M{"error": "invalid credentials"})
 		}
 
 		// Create claims
@@ -71,10 +71,10 @@ func loginHandler(cfg jwtauth.Config) zh.HandlerFunc {
 		// Generate token
 		token, err := jwtauth.GenerateAccessToken(r, claims, cfg)
 		if err != nil {
-			return zh.R.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate token"})
+			return zh.Render.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate token"})
 		}
 
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"access_token": token,
 			"token_type":   "Bearer",
 			"expires_in":   int(cfg.AccessTokenTTL.Seconds()),
@@ -85,7 +85,7 @@ func loginHandler(cfg jwtauth.Config) zh.HandlerFunc {
 func profileHandler(w http.ResponseWriter, r *http.Request) error {
 	jwt := jwtauth.GetClaims(r)
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"subject": jwt.Subject(),
 		"scopes":  jwt.Scopes(),
 		"message": "This is your profile",
@@ -95,10 +95,10 @@ func profileHandler(w http.ResponseWriter, r *http.Request) error {
 func adminHandler(w http.ResponseWriter, r *http.Request) error {
 	// Check for admin scope
 	if !jwtauth.GetClaims(r).HasScope("admin") {
-		return zh.R.JSON(w, http.StatusForbidden, zh.M{"error": "admin scope required"})
+		return zh.Render.JSON(w, http.StatusForbidden, zh.M{"error": "admin scope required"})
 	}
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"message": "Admin access granted",
 	})
 }

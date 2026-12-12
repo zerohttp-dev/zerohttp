@@ -17,7 +17,7 @@ func main() {
 	app.Use(prefer.New())
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"endpoints": []string{"/items", "/jobs"},
 		})
 	}))
@@ -34,7 +34,7 @@ func main() {
 
 		prefer.Apply(w, p, prefer.Wait, prefer.Return)
 
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"items": []map[string]string{
 				{"id": "1", "name": "Alice"},
 				{"id": "2", "name": "Bob"},
@@ -50,12 +50,12 @@ func main() {
 
 		if p.RespondAsync {
 			prefer.Apply(w, p, prefer.RespondAsync)
-			return zh.R.JSON(w, http.StatusAccepted, map[string]string{
+			return zh.Render.JSON(w, http.StatusAccepted, map[string]string{
 				"status": "queued",
 			})
 		}
 
-		return zh.R.JSON(w, http.StatusCreated, map[string]string{
+		return zh.Render.JSON(w, http.StatusCreated, map[string]string{
 			"status": "completed",
 		})
 	}))

@@ -96,7 +96,7 @@ func main() {
 	})
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, 200, zh.M{"message": "Hello, World!"})
+		return zh.Render.JSON(w, 200, zh.M{"message": "Hello, World!"})
 	}))
 
 	// Start shuts down gracefully when the signal context is canceled.

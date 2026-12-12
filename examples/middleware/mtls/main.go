@@ -51,7 +51,7 @@ func main() {
 		cert, _ := mtls.CertificateFromContext(r.Context())
 		commonName, _ := mtls.CommonNameFromContext(r.Context())
 
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"message":   "hello " + commonName,
 			"common":    commonName,
 			"serial":    cert.SerialNumber.String(),

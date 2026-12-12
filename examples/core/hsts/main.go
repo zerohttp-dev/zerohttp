@@ -30,7 +30,7 @@ func main() {
 	)
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"message": "HSTS enabled!",
 			"tls":     r.TLS != nil,
 		})

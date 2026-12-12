@@ -29,7 +29,10 @@ import (
 	"strconv"
 )
 
-// Params is the default params extractor instance used by the package
+// Params is the default params extractor instance used by the package.
+// It is a process-wide default; assign a custom implementation during program
+// initialization, before any server starts, and do not reassign it while
+// requests are in flight.
 var Params = &defaultParamsExtractor{}
 
 // ParamType is a type constraint for supported path parameter types.

@@ -67,16 +67,16 @@ func indexHandler(w http.ResponseWriter, _ *http.Request) error {
     <a href="/upload">Multi-File Upload</a>
 </body>
 </html>`
-	return zh.R.HTML(w, http.StatusOK, html)
+	return zh.Render.HTML(w, http.StatusOK, html)
 }
 
 func loginHandler(w http.ResponseWriter, r *http.Request) error {
 	var form LoginForm
-	if err := zh.B.Form(r, &form); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
+	if err := zh.Bind.Form(r, &form); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
 	}
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"message":  "Login form received",
 		"username": form.Username,
 		"remember": form.Remember,
@@ -85,8 +85,8 @@ func loginHandler(w http.ResponseWriter, r *http.Request) error {
 
 func searchHandler(w http.ResponseWriter, r *http.Request) error {
 	var form SearchForm
-	if err := zh.B.Form(r, &form); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
+	if err := zh.Bind.Form(r, &form); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
 	}
 
 	if form.Page < 1 {
@@ -96,7 +96,7 @@ func searchHandler(w http.ResponseWriter, r *http.Request) error {
 		form.Limit = 20
 	}
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"query":    form.Query,
 		"category": form.Category,
 		"tags":     form.Tags,
@@ -145,13 +145,13 @@ func contactFormHandler(w http.ResponseWriter, _ *http.Request) error {
     </form>
 </body>
 </html>`
-	return zh.R.HTML(w, http.StatusOK, html)
+	return zh.Render.HTML(w, http.StatusOK, html)
 }
 
 func contactHandler(w http.ResponseWriter, r *http.Request) error {
 	var form ContactForm
-	if err := zh.B.Multipart(r, &form); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
+	if err := zh.Bind.Multipart(r, &form); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
 	}
 
 	response := zh.M{
@@ -176,7 +176,7 @@ func contactHandler(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	return zh.R.JSON(w, http.StatusOK, response)
+	return zh.Render.JSON(w, http.StatusOK, response)
 }
 
 func uploadFormHandler(w http.ResponseWriter, _ *http.Request) error {
@@ -207,13 +207,13 @@ func uploadFormHandler(w http.ResponseWriter, _ *http.Request) error {
     </form>
 </body>
 </html>`
-	return zh.R.HTML(w, http.StatusOK, html)
+	return zh.Render.HTML(w, http.StatusOK, html)
 }
 
 func uploadHandler(w http.ResponseWriter, r *http.Request) error {
 	var form UploadForm
-	if err := zh.B.Multipart(r, &form); err != nil {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
+	if err := zh.Bind.Multipart(r, &form); err != nil {
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
 	}
 
 	files := make([]zh.M, len(form.Documents))
@@ -224,7 +224,7 @@ func uploadHandler(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"message":     fmt.Sprintf("Received %d file(s)", len(form.Documents)),
 		"description": form.Description,
 		"files":       files,

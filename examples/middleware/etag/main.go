@@ -28,7 +28,7 @@ func main() {
 			"timestamp": time.Now().Unix(),
 			"message":   "This response has an ETag header",
 		}
-		return zh.R.JSON(w, http.StatusOK, data)
+		return zh.Render.JSON(w, http.StatusOK, data)
 	}))
 
 	// Endpoint that returns consistent content (good for 304 testing)
@@ -37,7 +37,7 @@ func main() {
 			"version": "1.0.0",
 			"name":    "ETag Demo",
 		}
-		return zh.R.JSON(w, http.StatusOK, data)
+		return zh.Render.JSON(w, http.StatusOK, data)
 	}))
 
 	// Serve static files with file-based ETags
@@ -53,13 +53,13 @@ func main() {
 
 		file, err := os.Open(filePath)
 		if err != nil {
-			return zh.R.Text(w, http.StatusNotFound, "File not found")
+			return zh.Render.Text(w, http.StatusNotFound, "File not found")
 		}
 		defer func() { _ = file.Close() }()
 
 		stat, err := file.Stat()
 		if err != nil {
-			return zh.R.Text(w, http.StatusInternalServerError, "Error reading file")
+			return zh.Render.Text(w, http.StatusInternalServerError, "Error reading file")
 		}
 
 		// Generate file-based ETag using modTime and size

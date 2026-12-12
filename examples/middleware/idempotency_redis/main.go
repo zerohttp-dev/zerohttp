@@ -189,15 +189,15 @@ func main() {
 			To       string  `json:"to"`
 		}
 
-		if err := zh.B.JSON(r.Body, &req); err != nil {
-			return zh.R.JSON(w, http.StatusBadRequest, zh.M{"error": "invalid request"})
+		if err := zh.Bind.JSON(r.Body, &req); err != nil {
+			return zh.Render.JSON(w, http.StatusBadRequest, zh.M{"error": "invalid request"})
 		}
 
 		// Simulate payment processing
 		time.Sleep(100 * time.Millisecond)
 
 		// Return success response
-		return zh.R.JSON(w, http.StatusCreated, zh.M{
+		return zh.Render.JSON(w, http.StatusCreated, zh.M{
 			"id":       fmt.Sprintf("pay_%d", time.Now().Unix()),
 			"amount":   req.Amount,
 			"currency": req.Currency,
@@ -214,7 +214,7 @@ func main() {
 
 	// Regular endpoint without idempotency (for comparison)
 	app.POST("/api/regular", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"message":   "This endpoint is not idempotent",
 			"timestamp": time.Now().Unix(),
 		})
