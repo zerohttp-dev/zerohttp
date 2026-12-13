@@ -26,6 +26,7 @@ type mockWebSocketConn struct {
 	closed     bool
 	remoteAddr net.Addr
 	readIndex  int
+	readLimit  int64
 	writeErr   error
 	closeErr   error
 }
@@ -48,6 +49,10 @@ func (m *mockWebSocketConn) WriteMessage(_ context.Context, messageType websocke
 		data    []byte
 	}{messageType, data})
 	return nil
+}
+
+func (m *mockWebSocketConn) SetReadLimit(limit int64) {
+	m.readLimit = limit
 }
 
 func (m *mockWebSocketConn) Close() error {

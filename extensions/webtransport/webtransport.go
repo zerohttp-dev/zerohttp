@@ -3,6 +3,7 @@ package webtransport
 import (
 	"go.zerohttp.dev/zerohttp/v2/extensions"
 	"go.zerohttp.dev/zerohttp/v2/extensions/autocert"
+	"go.zerohttp.dev/zerohttp/v2/extensions/http3"
 )
 
 // Server is the interface that WebTransport servers must implement
@@ -20,6 +21,15 @@ type Server interface {
 
 	// Close immediately closes the WebTransport server, terminating open sessions.
 	Close() error
+}
+
+// ServerWithHTTP3 is an optional interface for WebTransport servers that run
+// on an HTTP/3 server. When the returned server matches the configured
+// Extensions.HTTP3Server, zerohttp starts it once through the WebTransport
+// extension, which also serves HTTP/3 requests.
+type ServerWithHTTP3 interface {
+	// HTTP3Server returns the HTTP/3 server the WebTransport server runs on.
+	HTTP3Server() http3.Server
 }
 
 // ServerWithShutdown is an optional interface for WebTransport servers that

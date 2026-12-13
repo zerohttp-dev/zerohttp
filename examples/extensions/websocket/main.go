@@ -71,6 +71,10 @@ func (c *myConn) WriteMessage(ctx context.Context, messageType zws.MessageType, 
 	return c.conn.WriteMessage(int(messageType), data)
 }
 
+func (c *myConn) SetReadLimit(limit int64) {
+	c.conn.SetReadLimit(limit)
+}
+
 func (c *myConn) Close() error {
 	return c.conn.Close()
 }
@@ -80,11 +84,10 @@ func (c *myConn) RemoteAddr() net.Addr {
 }
 
 func main() {
-	gupgrader := &websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool {
-			return true // Allow all origins for demo
-		},
-	}
+	// CheckOrigin is left nil. gorilla/websocket then accepts same-origin
+	// requests only; do not override it to allow every origin unless the
+	// handler authenticates the connection independently.
+	gupgrader := &websocket.Upgrader{}
 
 	// Create zerohttp server with WebSocket support
 	// Disable built-in middlewares to avoid CSP blocking inline styles/scripts in the demo
@@ -112,6 +115,9 @@ func main() {
 			return err
 		}
 		defer ws.Close()
+
+		// Bound the size of a single message. The library default is unlimited.
+		ws.SetReadLimit(1 << 20)
 
 		clientAddr := ws.RemoteAddr().String()
 		log.Printf("WebSocket client connected: %s", clientAddr)

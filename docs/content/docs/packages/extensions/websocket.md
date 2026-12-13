@@ -15,6 +15,7 @@ type Upgrader interface {
 type Connection interface {
     ReadMessage(ctx context.Context) (MessageType, []byte, error)
     WriteMessage(ctx context.Context, messageType MessageType, data []byte) error
+    SetReadLimit(limit int64)
     Close() error
     RemoteAddr() net.Addr
 }
@@ -23,6 +24,28 @@ type Connection interface {
 Message types are typed `MessageType` constants: `TextMessage`, `BinaryMessage`, `CloseMessage`, `PingMessage`, and `PongMessage`. Close codes are typed `CloseCode` values, so `IsCloseError(err, websocket.CloseNormalClosure)` compiles without conversions. `RemoteAddr` returns the peer address for logging and rate limiting.
 
 Implementations must honor the context passed to `ReadMessage` and `WriteMessage`: return promptly when it is canceled and map its deadline to the underlying connection's read or write deadline.
+
+## Origins and read limits
+
+Leave `Upgrader.CheckOrigin` unset to keep gorilla/websocket's same-origin
+check. Returning `true` for every request lets any website open a connection
+with the user's cookies; only do that when the handler authenticates the
+connection independently.
+
+`SetReadLimit` bounds the size of a single incoming message. The default is
+unlimited, so set a positive limit before reading from untrusted peers:
+
+```go
+ws, err := upgrader.Upgrade(w, r)
+if err != nil {
+    return err
+}
+defer func() { _ = ws.Close() }()
+ws.SetReadLimit(1 << 20) // 1 MiB
+```
+
+The `zerohttp-contrib` gorilla adapter also exposes `SetReadDeadline` and
+`SetWriteDeadline` for code that manages deadlines outside the context.
 
 ## Adapter
 

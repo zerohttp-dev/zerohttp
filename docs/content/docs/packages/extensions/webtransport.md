@@ -48,11 +48,18 @@ log.Fatal(app.Start(ctx))
 
 The WebTransport server is configured once at construction through `Extensions.WebTransportServer`. It starts automatically with TLS; you do not call its `ListenAndServeTLS` yourself.
 
+## Origins
+
+Leave the server's `CheckOrigin` field unset to keep webtransport-go's
+same-origin default. Returning `true` for every request lets any website
+create a session with the user's cookies; only do that when the `CONNECT`
+handler authenticates the request independently.
+
 ## Relationship to HTTP/3
 
 WebTransport runs on top of an HTTP/3 server. The same QUIC listener can serve HTTP/3 requests and WebTransport sessions.
 
-Do not set both `Extensions.HTTP3Server` and `Extensions.WebTransportServer` when they wrap the same underlying HTTP/3 server. zerohttp starts each extension, which would bind the same QUIC address twice. In that case configure only `WebTransportServer`, point its HTTP/3 server handler at the app, and add the `Alt-Svc` header in the application if clients also need HTTP/3.
+When `Extensions.HTTP3Server` and `Extensions.WebTransportServer` wrap the same underlying HTTP/3 server, expose that server through `http3.ServerWithUnderlying` and `webtransport.ServerWithHTTP3`. The zerohttp-contrib adapters do this. zerohttp then starts and shuts down the shared server once through the WebTransport extension, which also serves HTTP/3 requests. Without those interfaces zerohttp cannot tell the servers apart and would bind the same QUIC address twice, so configure only `WebTransportServer` in that case.
 
 ## API reference
 

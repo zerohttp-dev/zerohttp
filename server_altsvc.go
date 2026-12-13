@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"go.zerohttp.dev/zerohttp/v2/extensions/http3"
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 )
@@ -16,10 +15,11 @@ import (
 // defaultAltSvcMaxAge is how long an Alt-Svc advertisement is valid by default.
 const defaultAltSvcMaxAge = 24 * time.Hour
 
-// buildAltSvcHeader returns the Alt-Svc header value advertising server, or
-// an empty string when advertising is disabled or no server is configured.
-func buildAltSvcHeader(server http3.Server, cfg HTTP3AltSvcConfig, tlsAddr string) string {
-	if server == nil || !zconfig.OrDefault(cfg.Enabled, true) {
+// buildAltSvcHeader returns the Alt-Svc header value advertising HTTP/3, or an
+// empty string when advertising is disabled or neither HTTP/3 nor WebTransport
+// is configured.
+func buildAltSvcHeader(configured bool, cfg HTTP3AltSvcConfig, tlsAddr string) string {
+	if !configured || !zconfig.OrDefault(cfg.Enabled, true) {
 		return ""
 	}
 
@@ -47,7 +47,8 @@ func buildAltSvcHeader(server http3.Server, cfg HTTP3AltSvcConfig, tlsAddr strin
 // after the TLS listener is bound, so the advertised port is the one actually
 // in use, including an ephemeral port.
 func (s *Server) refreshAltSvcHeader(tlsAddr string) {
-	value := buildAltSvcHeader(s.http3Server, s.altSvc, tlsAddr)
+	configured := s.http3Server != nil || s.webTransportServer != nil
+	value := buildAltSvcHeader(configured, s.altSvc, tlsAddr)
 	s.altSvcHeader.Store(&value)
 }
 
