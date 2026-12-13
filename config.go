@@ -268,6 +268,26 @@ type TLSConfig struct {
 	// Default: true (for security, redirects to HTTPS by default)
 	RedirectHTTP *bool
 
+	// RedirectHosts lists the hostnames accepted by the automatic HTTP to
+	// HTTPS redirect. A request whose Host is not in the list is rejected with
+	// 400 Bad Request instead of being redirected to that host, which prevents
+	// an attacker-controlled Host from turning the redirect into an open
+	// redirect.
+	//
+	// Entries are exact hostnames, compared case-insensitively; a port is
+	// ignored. The configured spelling is used as the canonical host in the
+	// Location header.
+	//
+	// When empty, hostnames reported by an Extensions.AutocertManager that
+	// implements autocert.HostnamesProvider are used. If none are available,
+	// hostnames are derived from the certificates configured on TLS.Server.
+	// When no allowlist can be derived, redirects fail closed with 400.
+	//
+	// Set this explicitly when using AutoTLS with a manager that cannot report
+	// its hostnames, such as golang.org/x/crypto/acme/autocert.Manager.
+	// Default: nil
+	RedirectHosts []string
+
 	// MinVersion is the minimum TLS version accepted, e.g. tls.VersionTLS13.
 	// Configs created by zerohttp start at tls.VersionTLS13; a tls.Config
 	// supplied through TLS.Server keeps its own value unless this field is set.
@@ -558,6 +578,9 @@ func (c TLSConfig) withDefaults(base TLSConfig) TLSConfig {
 	}
 	if c.RedirectHTTP != nil {
 		d.RedirectHTTP = zconfig.ClonePtr(c.RedirectHTTP)
+	}
+	if c.RedirectHosts != nil {
+		d.RedirectHosts = slices.Clone(c.RedirectHosts)
 	}
 	if c.MinVersion != 0 {
 		d.MinVersion = c.MinVersion

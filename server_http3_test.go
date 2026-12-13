@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -645,4 +646,79 @@ func TestServer_SharedHTTP3ServerStartsOnce(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timeout waiting for Start to return")
 	}
+}
+
+// stubbornCloseHTTP3Server simulates a QUIC server whose context-less Close
+// waits for a connection handler that ignores cancellation. Shutdown honors
+// the deadline.
+type stubbornCloseHTTP3Server struct {
+	closeStarted chan struct{}
+	release      chan struct{}
+	closeOnce    sync.Once
+}
+
+func newStubbornCloseHTTP3Server() *stubbornCloseHTTP3Server {
+	return &stubbornCloseHTTP3Server{
+		closeStarted: make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+}
+
+func (m *stubbornCloseHTTP3Server) ListenAndServe() error                  { return nil }
+func (m *stubbornCloseHTTP3Server) ListenAndServeTLS(string, string) error { return nil }
+
+func (m *stubbornCloseHTTP3Server) Shutdown(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (m *stubbornCloseHTTP3Server) Close() error {
+	m.closeOnce.Do(func() { close(m.closeStarted) })
+	<-m.release
+	return nil
+}
+
+func TestServer_Close_BoundsBlockedHTTP3Close(t *testing.T) {
+	h3Server := newStubbornCloseHTTP3Server()
+	app := newServerWithHTTP3(h3Server)
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- app.Close() }()
+
+	select {
+	case <-h3Server.closeStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("HTTP/3 Close was not called")
+	}
+
+	select {
+	case err := <-closeDone:
+		zhtest.AssertError(t, err)
+		zhtest.AssertTrue(t, strings.Contains(err.Error(), "did not finish"))
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close blocked on a QUIC server whose handler ignores cancellation")
+	}
+
+	close(h3Server.release)
+}
+
+func TestServer_Shutdown_BoundsBlockedHTTP3Close(t *testing.T) {
+	h3Server := newStubbornCloseHTTP3Server()
+	app := newServerWithHTTP3(h3Server)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	err := app.Shutdown(ctx)
+	zhtest.AssertErrorIs(t, err, context.DeadlineExceeded)
+
+	// The internal shutdown must still reach the stopped state after the
+	// bounded QUIC close, instead of hanging in quic-go's Close forever.
+	waitUntil(t, func() bool {
+		app.mu.RLock()
+		defer app.mu.RUnlock()
+		return app.state == stateStopped
+	})
+
+	close(h3Server.release)
 }

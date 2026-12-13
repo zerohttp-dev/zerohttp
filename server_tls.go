@@ -5,11 +5,13 @@ package zerohttp
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -236,6 +238,7 @@ func (s *Server) newACMEServer() *http.Server {
 		ReadHeaderTimeout: s.server.ReadHeaderTimeout,
 		WriteTimeout:      s.server.WriteTimeout,
 		IdleTimeout:       s.server.IdleTimeout,
+		MaxHeaderBytes:    s.server.MaxHeaderBytes,
 		ErrorLog:          s.server.ErrorLog,
 		BaseContext: func(net.Listener) context.Context {
 			return s.baseCtx
@@ -253,6 +256,9 @@ func (s *Server) newACMEServer() *http.Server {
 	}
 	if srv.IdleTimeout <= 0 {
 		srv.IdleTimeout = DefaultIdleTimeout
+	}
+	if srv.MaxHeaderBytes <= 0 {
+		srv.MaxHeaderBytes = DefaultMaxHeaderBytes
 	}
 	if srv.ErrorLog == nil {
 		srv.ErrorLog = log.StdLogger(s.logger)
@@ -475,30 +481,126 @@ func (s *Server) ListenerTLSAddr() net.Addr {
 // running in AutoTLS mode to ensure all traffic is encrypted.
 //
 // The redirect preserves the original request path and query parameters.
+// Only hosts in the configured allowlist are redirected; any other Host header
+// is rejected with 400 Bad Request so the handler cannot be used as an open
+// redirect. The allowlist comes from TLS.RedirectHosts, the autocert manager
+// when it reports hostnames, or the configured certificates. When no hostnames
+// are known the handler fails closed.
+//
 // Returns an http.Handler that performs permanent redirects (301) to HTTPS.
 func (s *Server) createHTTPSRedirectHandler() http.Handler {
 	httpsPort := s.httpsRedirectPort()
+	hosts := s.httpsRedirectHosts()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Extract host from the request (without port)
-		host, _, err := net.SplitHostPort(r.Host)
-		if err != nil {
-			// No port in Host, use as-is
-			host = r.Host
+		host := stripHostPort(r.Host)
+		canonical, ok := hosts[strings.ToLower(strings.TrimSuffix(host, "."))]
+		if !ok {
+			s.logger.Debug("Rejecting HTTP to HTTPS redirect for unrecognized host", "host", host)
+			http.Error(w, "Unrecognized host", http.StatusBadRequest)
+			return
 		}
 
 		// Build HTTPS URL by copying the URL and changing scheme
 		target := *r.URL
 		target.Scheme = "https"
-		target.Host = host + httpsPort
+		if httpsPort != "" {
+			target.Host = net.JoinHostPort(canonical, strings.TrimPrefix(httpsPort, ":"))
+		} else if strings.Contains(canonical, ":") {
+			target.Host = "[" + canonical + "]"
+		} else {
+			target.Host = canonical
+		}
 
 		httpsURL := target.String()
 		s.logger.Debug("Redirecting HTTP to HTTPS",
 			"from", r.URL.String(),
 			"to", httpsURL)
-		//nolint:gosec // the target is the same host and request path with the TLS scheme
+		//nolint:gosec // the target host comes from a validated allowlist
 		http.Redirect(w, r, httpsURL, http.StatusMovedPermanently)
 	})
+}
+
+// httpsRedirectHosts returns the allowlist for HTTP to HTTPS redirects, keyed
+// by lowercase hostname and mapped to the configured canonical spelling.
+// Explicit RedirectHosts take precedence; otherwise hostnames are taken from
+// the autocert manager or the configured certificates.
+func (s *Server) httpsRedirectHosts() map[string]string {
+	hosts := make(map[string]string)
+	add := func(host string) {
+		canonical := strings.TrimSuffix(stripHostPort(host), ".")
+		if canonical == "" {
+			return
+		}
+		key := strings.ToLower(canonical)
+		if _, exists := hosts[key]; !exists {
+			hosts[key] = canonical
+		}
+	}
+
+	for _, host := range s.redirectHosts {
+		add(host)
+	}
+	if len(hosts) == 0 && s.autocertManager != nil {
+		if provider, ok := s.autocertManager.(autocert.HostnamesProvider); ok {
+			for _, host := range provider.Hostnames() {
+				add(host)
+			}
+		}
+	}
+	if len(hosts) == 0 {
+		s.mu.RLock()
+		srv := s.tlsServer
+		s.mu.RUnlock()
+		if srv != nil && srv.TLSConfig != nil {
+			for i := range srv.TLSConfig.Certificates {
+				addCertificateHosts(&srv.TLSConfig.Certificates[i], add)
+			}
+		}
+	}
+	// Certificate reload mode keeps the pair behind a GetCertificate hook
+	// instead of storing it in the config, so read it once to derive hostnames.
+	if len(hosts) == 0 && s.certFile != "" && s.keyFile != "" {
+		if pair, err := tls.LoadX509KeyPair(s.certFile, s.keyFile); err == nil {
+			addCertificateHosts(&pair, add)
+		}
+	}
+	return hosts
+}
+
+// addCertificateHosts adds the names a configured certificate is valid for.
+// The leaf is parsed when the certificate loader did not populate it.
+func addCertificateHosts(cert *tls.Certificate, add func(string)) {
+	leaf := cert.Leaf
+	if leaf == nil && len(cert.Certificate) > 0 {
+		parsed, err := x509.ParseCertificate(cert.Certificate[0])
+		if err != nil {
+			return
+		}
+		leaf = parsed
+	}
+	if leaf == nil {
+		return
+	}
+	for _, name := range leaf.DNSNames {
+		add(name)
+	}
+	if leaf.Subject.CommonName != "" {
+		add(leaf.Subject.CommonName)
+	}
+	for _, ip := range leaf.IPAddresses {
+		add(ip.String())
+	}
+}
+
+// stripHostPort removes a port and IPv6 brackets from a host, preserving its
+// spelling.
+func stripHostPort(host string) string {
+	host = strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 }
 
 // httpsRedirectPort returns the ":port" suffix for HTTPS redirects, or "" when

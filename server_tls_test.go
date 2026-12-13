@@ -38,7 +38,7 @@ func TestServer_ListenerTLSAddr(t *testing.T) {
 
 func TestServer_CreateHTTPSRedirectHandler(t *testing.T) {
 	t.Run("default port 443", func(t *testing.T) {
-		server := New()
+		server := New(Config{TLS: TLSConfig{RedirectHosts: []string{"example.com"}}})
 		handler := server.createHTTPSRedirectHandler()
 
 		req := httptest.NewRequest(http.MethodGet, "http://example.com/path?query=value", nil)
@@ -57,9 +57,10 @@ func TestServer_CreateHTTPSRedirectHandler(t *testing.T) {
 
 		server := New(Config{
 			TLS: TLSConfig{
-				Addr:     "localhost:8443",
-				CertFile: certFile,
-				KeyFile:  keyFile,
+				Addr:          "localhost:8443",
+				CertFile:      certFile,
+				KeyFile:       keyFile,
+				RedirectHosts: []string{"example.com"},
 			},
 		})
 		handler := server.createHTTPSRedirectHandler()
@@ -81,9 +82,10 @@ func TestServer_CreateHTTPSRedirectHandler(t *testing.T) {
 
 		server := New(Config{
 			TLS: TLSConfig{
-				Addr:     "example.com:443",
-				CertFile: certFile,
-				KeyFile:  keyFile,
+				Addr:          "example.com:443",
+				CertFile:      certFile,
+				KeyFile:       keyFile,
+				RedirectHosts: []string{"example.com"},
 			},
 		})
 		handler := server.createHTTPSRedirectHandler()
@@ -101,6 +103,119 @@ func TestServer_CreateHTTPSRedirectHandler(t *testing.T) {
 	})
 }
 
+func TestServer_CreateHTTPSRedirectHandler_RejectsUnknownHost(t *testing.T) {
+	server := New(Config{TLS: TLSConfig{RedirectHosts: []string{"example.com"}}})
+	handler := server.createHTTPSRedirectHandler()
+
+	req := httptest.NewRequest(http.MethodGet, "http://attacker.example/phish", nil)
+	req.Host = "attacker.example"
+	w := httptest.NewRecorder()
+
+	handler.ServeHTTP(w, req)
+
+	zhtest.AssertEqual(t, http.StatusBadRequest, w.Code)
+	zhtest.AssertEmpty(t, w.Header().Get(httpx.HeaderLocation))
+}
+
+func TestServer_CreateHTTPSRedirectHandler_CanonicalHost(t *testing.T) {
+	server := New(Config{TLS: TLSConfig{RedirectHosts: []string{"Example.COM"}}})
+	handler := server.createHTTPSRedirectHandler()
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com:8080/path", nil)
+	req.Host = "EXAMPLE.com:8080"
+	w := httptest.NewRecorder()
+
+	handler.ServeHTTP(w, req)
+
+	zhtest.AssertWith(t, w).
+		Status(http.StatusMovedPermanently).
+		Header(httpx.HeaderLocation, "https://Example.COM/path")
+}
+
+func TestServer_CreateHTTPSRedirectHandler_FailsClosedWithoutHosts(t *testing.T) {
+	server := New()
+	handler := server.createHTTPSRedirectHandler()
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/path", nil)
+	req.Host = "example.com"
+	w := httptest.NewRecorder()
+
+	handler.ServeHTTP(w, req)
+
+	zhtest.AssertEqual(t, http.StatusBadRequest, w.Code)
+	zhtest.AssertEmpty(t, w.Header().Get(httpx.HeaderLocation))
+}
+
+func TestServer_CreateHTTPSRedirectHandler_UsesAutocertHostnames(t *testing.T) {
+	server := New(Config{
+		TLS:        TLSConfig{Addr: ":443"},
+		Extensions: ExtensionsConfig{AutocertManager: &mockAutocertManager{}},
+	})
+	handler := server.createHTTPSRedirectHandler()
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/path", nil)
+	req.Host = "example.com"
+	w := httptest.NewRecorder()
+
+	handler.ServeHTTP(w, req)
+
+	zhtest.AssertWith(t, w).
+		Status(http.StatusMovedPermanently).
+		Header(httpx.HeaderLocation, "https://example.com/path")
+}
+
+func TestServer_CreateHTTPSRedirectHandler_UsesCertificateHostnames(t *testing.T) {
+	certFile, keyFile := writeTestCertFiles(t)
+	server := New(Config{
+		TLS: TLSConfig{Addr: ":443", CertFile: certFile, KeyFile: keyFile},
+	})
+	zhtest.AssertNoError(t, server.loadTLSCertificate(certFile, keyFile))
+
+	handler := server.createHTTPSRedirectHandler()
+
+	// The test certificate is issued for localhost.
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/path", nil)
+	req.Host = "localhost"
+	w := httptest.NewRecorder()
+
+	handler.ServeHTTP(w, req)
+
+	zhtest.AssertWith(t, w).
+		Status(http.StatusMovedPermanently).
+		Header(httpx.HeaderLocation, "https://localhost/path")
+
+	req = httptest.NewRequest(http.MethodGet, "http://other.example/path", nil)
+	req.Host = "other.example"
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	zhtest.AssertEqual(t, http.StatusBadRequest, w.Code)
+}
+
+func TestServer_CreateHTTPSRedirectHandler_UsesReloadedCertificateHostnames(t *testing.T) {
+	certFile, keyFile := writeTestCertFiles(t)
+	server := New(Config{
+		TLS: TLSConfig{
+			Addr:               ":443",
+			CertFile:           certFile,
+			KeyFile:            keyFile,
+			ReloadCertificates: new(true),
+		},
+	})
+	zhtest.AssertNoError(t, server.loadTLSCertificate(certFile, keyFile))
+	// Reload mode keeps the pair behind GetCertificate.
+	zhtest.AssertNil(t, server.tlsServer.TLSConfig.Certificates)
+
+	handler := server.createHTTPSRedirectHandler()
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/path", nil)
+	req.Host = "localhost"
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	zhtest.AssertWith(t, w).
+		Status(http.StatusMovedPermanently).
+		Header(httpx.HeaderLocation, "https://localhost/path")
+}
+
 func TestServer_CreateHTTPSRedirectHandler_UsesBoundListenerPort(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	zhtest.AssertNoError(t, err)
@@ -111,8 +226,9 @@ func TestServer_CreateHTTPSRedirectHandler_UsesBoundListenerPort(t *testing.T) {
 	server := New(Config{
 		HTTP: HTTPConfig{Enabled: new(false)},
 		TLS: TLSConfig{
-			Addr:     "localhost:443",
-			Listener: listener,
+			Addr:          "localhost:443",
+			Listener:      listener,
+			RedirectHosts: []string{"example.com"},
 		},
 	})
 	_, port, err := net.SplitHostPort(listener.Addr().String())
@@ -1041,6 +1157,9 @@ func TestServer_Start_AutoTLS_GracefulShutdown(t *testing.T) {
 		HTTP: HTTPConfig{
 			Addr: "127.0.0.1:0",
 		},
+		TLS: TLSConfig{
+			RedirectHosts: []string{"127.0.0.1"},
+		},
 		Extensions: ExtensionsConfig{AutocertManager: mgr},
 	})
 
@@ -1063,12 +1182,17 @@ func TestServer_Start_AutoTLS_GracefulShutdown(t *testing.T) {
 	zhtest.AssertNotNil(t, addr)
 
 	// The tracked ACME server uses the framework timeouts and error log.
-	app.mu.RLock()
-	acmeServer := app.acmeServer
-	app.mu.RUnlock()
-	zhtest.AssertNotNil(t, acmeServer)
+	// Start publishes it after binding the listeners, so wait for it.
+	var acmeServer *http.Server
+	waitUntil(t, func() bool {
+		app.mu.RLock()
+		acmeServer = app.acmeServer
+		app.mu.RUnlock()
+		return acmeServer != nil
+	})
 	zhtest.AssertTrue(t, acmeServer.ReadHeaderTimeout > 0)
 	zhtest.AssertNotNil(t, acmeServer.ErrorLog)
+	zhtest.AssertEqual(t, DefaultMaxHeaderBytes, acmeServer.MaxHeaderBytes)
 
 	// Wait until the ACME HTTP server accepts requests (it redirects to HTTPS).
 	client := &http.Client{

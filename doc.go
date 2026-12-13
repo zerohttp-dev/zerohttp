@@ -518,6 +518,12 @@
 //	}
 //
 //	app := zh.New(zh.Config{
+//	    TLS: zh.TLSConfig{
+//	        // The x/crypto manager does not report hostnames, so the HTTP to
+//	        // HTTPS redirect needs the allowed hosts. Unknown Host headers are
+//	        // rejected instead of becoming an open redirect.
+//	        RedirectHosts: []string{"example.com"},
+//	    },
 //	    Extensions: zh.ExtensionsConfig{
 //	        AutocertManager: manager,
 //	    },

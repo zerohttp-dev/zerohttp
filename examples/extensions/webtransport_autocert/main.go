@@ -74,10 +74,11 @@ func main() {
 	// Create HTTP/3 server
 	h3 := &http3.Server{Addr: ":443"}
 
-	// Create WebTransport server
+	// Create WebTransport server. CheckOrigin is left nil so webtransport-go
+	// keeps its same-origin default; browsers send cookies on the handshake,
+	// so an always-true check would enable cross-site connection abuse.
 	wt := &webtransport.Server{
-		H3:          h3,
-		CheckOrigin: func(r *http.Request) bool { return true },
+		H3: h3,
 	}
 
 	// Wire WebTransport into HTTP/3 server
@@ -93,6 +94,9 @@ func main() {
 			HTTP:                      zh.HTTPConfig{Addr: ":80"}, // HTTP port for ACME challenges
 			TLS: zh.TLSConfig{
 				Addr: ":443", // HTTPS port
+				// The x/crypto manager does not report its hostnames, so list
+				// them here. The HTTP to HTTPS redirect rejects any other Host.
+				RedirectHosts: []string{*domain},
 			},
 			Extensions: zh.ExtensionsConfig{
 				AutocertManager:    mgr,

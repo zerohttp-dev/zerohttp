@@ -745,6 +745,49 @@ func TestDefaultTLSServer(t *testing.T) {
 	zhtest.AssertEqual(t, uint16(tls.VersionTLS13), srv2.TLSConfig.MinVersion)
 }
 
+func TestServer_NewACMEServer_MaxHeaderBytes(t *testing.T) {
+	t.Run("copies the configured value", func(t *testing.T) {
+		const custom = 64 * 1024
+		app := New(Config{
+			HTTP: HTTPConfig{
+				Server: &http.Server{
+					Addr:              "127.0.0.1:0",
+					MaxHeaderBytes:    custom,
+					ReadHeaderTimeout: time.Second,
+				},
+			},
+			Extensions: ExtensionsConfig{AutocertManager: &mockAutocertManager{}},
+		})
+
+		srv := app.newACMEServer()
+		zhtest.AssertEqual(t, custom, srv.MaxHeaderBytes)
+	})
+
+	t.Run("falls back to the framework default", func(t *testing.T) {
+		app := New(Config{
+			HTTP: HTTPConfig{
+				Server: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second},
+			},
+			Extensions: ExtensionsConfig{AutocertManager: &mockAutocertManager{}},
+		})
+
+		srv := app.newACMEServer()
+		zhtest.AssertEqual(t, DefaultMaxHeaderBytes, srv.MaxHeaderBytes)
+	})
+}
+
+func TestServer_MetricsServer_MaxHeaderBytes(t *testing.T) {
+	app := New(Config{
+		Metrics: metrics.Config{
+			Enabled:    new(true),
+			ServerAddr: new("127.0.0.1:0"),
+		},
+	})
+
+	zhtest.AssertNotNil(t, app.metricsServer)
+	zhtest.AssertEqual(t, DefaultMaxHeaderBytes, app.metricsServer.MaxHeaderBytes)
+}
+
 func TestCreateTLSServer_TLSVersionAndCiphers(t *testing.T) {
 	suites := []uint16{
 		tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
@@ -1036,6 +1079,79 @@ func TestApplyHTTP3TLSConfig(t *testing.T) {
 		})
 		// Must not panic.
 		server.applyHTTP3TLSConfig(&mockAutocertManager{})
+	})
+}
+
+func TestServer_ValidateQUICTLSConfig(t *testing.T) {
+	t.Run("raw server without options or AutoTLS is allowed", func(t *testing.T) {
+		app := New(Config{Extensions: ExtensionsConfig{HTTP3Server: &mockHTTP3Server{}}})
+		zhtest.AssertNoError(t, app.validateQUICTLSConfig(false))
+	})
+
+	t.Run("TLSConfigServer accepts options", func(t *testing.T) {
+		app := New(Config{
+			TLS:        TLSConfig{ClientAuth: tls.RequireAndVerifyClientCert},
+			Extensions: ExtensionsConfig{HTTP3Server: &quicTLSConfigServer{}},
+		})
+		zhtest.AssertNoError(t, app.validateQUICTLSConfig(false))
+	})
+
+	t.Run("ServerWithAutocert accepts AutoTLS without options", func(t *testing.T) {
+		app := New(Config{
+			Extensions: ExtensionsConfig{
+				AutocertManager: &mockAutocertManager{},
+				HTTP3Server:     &mockHTTP3ServerWithAutocert{},
+			},
+		})
+		zhtest.AssertNoError(t, app.validateQUICTLSConfig(true))
+	})
+
+	t.Run("WebTransport is validated too", func(t *testing.T) {
+		app := New(Config{
+			TLS:        TLSConfig{SessionTicketsDisabled: true},
+			Extensions: ExtensionsConfig{WebTransportServer: &mockWebTransportServer{}},
+		})
+		err := app.validateQUICTLSConfig(false)
+		zhtest.AssertError(t, err)
+		zhtest.AssertTrue(t, strings.Contains(err.Error(), "WebTransport"))
+	})
+}
+
+func TestServer_Start_RejectsQUICServerWithoutTLSConfig(t *testing.T) {
+	t.Run("mTLS options", func(t *testing.T) {
+		h3 := &mockHTTP3Server{}
+		app := New(Config{
+			HTTP: HTTPConfig{Addr: "localhost:0"},
+			TLS: TLSConfig{
+				Addr:       "localhost:0",
+				CertFile:   "cert.pem",
+				KeyFile:    "key.pem",
+				ClientAuth: tls.RequireAndVerifyClientCert,
+			},
+			Extensions: ExtensionsConfig{HTTP3Server: h3},
+		})
+
+		err := app.Start(context.Background())
+		zhtest.AssertError(t, err)
+		zhtest.AssertTrue(t, strings.Contains(err.Error(), "TLSConfigServer"))
+		zhtest.AssertTrue(t, strings.Contains(err.Error(), "HTTP/3"))
+	})
+
+	t.Run("AutoTLS without an adapter", func(t *testing.T) {
+		h3 := &mockHTTP3Server{}
+		app := New(Config{
+			HTTP: HTTPConfig{Addr: "localhost:0"},
+			TLS:  TLSConfig{Addr: "localhost:0"},
+			Extensions: ExtensionsConfig{
+				AutocertManager: &mockAutocertManager{},
+				HTTP3Server:     h3,
+			},
+		})
+
+		err := app.Start(context.Background())
+		zhtest.AssertError(t, err)
+		zhtest.AssertTrue(t, strings.Contains(err.Error(), "ServerWithAutocert"))
+		zhtest.AssertTrue(t, strings.Contains(err.Error(), "AutoTLS"))
 	})
 }
 
