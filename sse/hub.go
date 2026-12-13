@@ -115,10 +115,25 @@ func (h *Hub) Unregister(_ context.Context, conn Connection) {
 // replay are buffered and flushed afterwards, and events whose IDs were already
 // replayed are skipped. With an empty afterID it is equivalent to Register.
 //
+// The optional topics declare the topics conn will subscribe to. When topics
+// are supplied with a non-empty afterID, replay is restricted to them, and a
+// replayer that cannot filter by topic is rejected. Without topics the replay
+// is whatever replayer.Replay returns, which must only be used for a stream
+// that is not partitioned by topic; otherwise a client can receive retained
+// events for topics it never subscribes to. WithReplay with WithTopics is the
+// high-level form of this method.
+//
 // On error the connection is unregistered and the caller should close conn.
-func (h *Hub) RegisterWithReplay(ctx context.Context, conn Connection, replayer Replayer, afterID string) error {
+func (h *Hub) RegisterWithReplay(ctx context.Context, conn Connection, replayer Replayer, afterID string, topics ...string) error {
 	if err := validateReplayPrerequisites(replayer, afterID); err != nil {
 		return err
+	}
+	if afterID != "" && len(topics) > 0 {
+		scoped, err := scopeReplay(replayer, topics)
+		if err != nil {
+			return err
+		}
+		replayer = scoped
 	}
 	return h.registerWithReplay(ctx, conn, replayer, afterID)
 }

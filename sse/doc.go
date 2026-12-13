@@ -113,6 +113,22 @@
 //
 //	stream, err := sse.WithReplay(w, r, replayer, sse.WithHub(hub))
 //
+// When connections subscribe to topics, declare the topics with WithTopics.
+// Replay is then restricted to them, so a reconnecting client cannot receive
+// events retained for another topic. Store topic events with StoreTopic, and
+// note that a replayer which cannot filter by topic is rejected instead of
+// replaying every topic:
+//
+//	event := replayer.StoreTopic("tenant-a", sse.Event{Name: "message", Data: []byte(msg)})
+//	hub.BroadcastTo(ctx, "tenant-a", event)
+//
+//	stream, err := sse.WithReplay(w, r, replayer, sse.WithHub(hub), sse.WithTopics("tenant-a"))
+//
+// Without WithTopics replay is unscoped, which is only appropriate for a
+// stream that is not partitioned by topic. MemoryReplayer stores events for a
+// topic with StoreTopic and returns them from ReplayTopics only when that
+// topic is requested.
+//
 // MemoryReplayer enforces its TTL on both Store and Replay, so expired events
 // are never sent to a reconnecting client.
 //
