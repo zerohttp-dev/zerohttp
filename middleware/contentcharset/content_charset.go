@@ -5,18 +5,21 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/problem"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/problem"
 )
 
 // New creates a content charset middleware with the provided configuration that validates request charset and returns
 // 415 Unsupported Media Type if the charset doesn't match the allowed list
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("contentcharset.New", cfg); ok {
+		c = user.withDefaults()
 	}
+
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "contentcharset")
 
 	// Normalize charsets to lowercase
 	normalizedCharsets := make([]string, len(c.Charsets))
@@ -26,10 +29,17 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !mwutil.ShouldProcessRequest(r, c.IncludedPaths, c.ExcludedPaths) {
+				next.ServeHTTP(w, r)
+				return
+			}
+
 			if !contentEncoding(r.Header.Get(httpx.HeaderContentType), normalizedCharsets...) {
 				detail := problem.NewDetail(http.StatusUnsupportedMediaType, "Unsupported charset")
 				if len(c.Charsets) > 0 {
-					w.Header().Set(httpx.HeaderAcceptPost, httpx.MIMEApplicationJSON+"; charset="+c.Charsets[0])
+					// Accept-Post advertises media types, not charsets, so the
+					// supported values belong in the problem details body.
+					detail.Set("allowedCharsets", c.Charsets)
 				}
 				_ = detail.RenderAuto(w, r)
 				return

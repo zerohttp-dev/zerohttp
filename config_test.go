@@ -5,57 +5,266 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"net"
 	"net/http"
 	"reflect"
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/middleware/recover"
-	"github.com/alexferl/zerohttp/middleware/requestbodysize"
-	"github.com/alexferl/zerohttp/middleware/requestid"
-	"github.com/alexferl/zerohttp/sse"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/middleware/recover"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestbodysize"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestid"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestlogger"
+	"go.zerohttp.dev/zerohttp/v2/sse"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestDefaultConfigValues(t *testing.T) {
-	cfg := DefaultConfig
-	zhtest.AssertEqual(t, cfg.Addr, "localhost:8080")
+	cfg := DefaultConfig()
+	zhtest.AssertEqual(t, cfg.HTTP.Addr, "localhost:8080")
 	zhtest.AssertEqual(t, cfg.TLS.Addr, "localhost:8443")
-	zhtest.AssertFalse(t, cfg.DisableDefaultMiddlewares)
-	zhtest.AssertNil(t, cfg.DefaultMiddlewares)
+	zhtest.AssertFalse(t, cfg.DisableBuiltinMiddlewares)
 	zhtest.AssertNil(t, cfg.Logger)
 	zhtest.AssertEqual(t, cfg.TLS.CertFile, "")
 	zhtest.AssertEqual(t, cfg.TLS.KeyFile, "")
+	zhtest.AssertNotNil(t, cfg.TLS.RedirectHTTP)
+	zhtest.AssertTrue(t, *cfg.TLS.RedirectHTTP)
 	zhtest.AssertNil(t, cfg.Extensions.AutocertManager)
-	zhtest.AssertNil(t, cfg.Server)
+	zhtest.AssertNil(t, cfg.HTTP.Server)
 	zhtest.AssertNil(t, cfg.TLS.Server)
-	zhtest.AssertNil(t, cfg.Listener)
+	zhtest.AssertNil(t, cfg.HTTP.Listener)
 	zhtest.AssertNil(t, cfg.TLS.Listener)
 
 	// Test middleware configs are initialized with defaults
-	zhtest.AssertEqual(t, cfg.Recover.StackSize, recover.DefaultConfig.StackSize)
-	zhtest.AssertEqual(t, cfg.RequestBodySize.MaxBytes, requestbodysize.DefaultConfig.MaxBytes)
-	zhtest.AssertEqual(t, cfg.RequestID.Header, requestid.DefaultConfig.Header)
+	zhtest.AssertEqual(t, cfg.Recover.StackSize, recover.DefaultConfig().StackSize)
+	zhtest.AssertEqual(t, cfg.RequestBodySize.MaxBytes, requestbodysize.DefaultConfig().MaxBytes)
+	zhtest.AssertEqual(t, cfg.RequestID.Header, requestid.DefaultConfig().Header)
+}
+
+func TestDefaultConfig_ReturnsIndependentCopies(t *testing.T) {
+	first := DefaultConfig()
+	second := DefaultConfig()
+
+	first.HTTP.Addr = ":9999"
+	first.TLS.Addr = ":9443"
+	*first.TLS.RedirectHTTP = false
+	*first.Extensions.HTTP3AltSvc.Enabled = false
+	first.Extensions.HTTP3AltSvc.Port = "443"
+	*first.Recover.EnableStackTrace = false
+	first.Lifecycle.StartupHooks = append(first.Lifecycle.StartupHooks, StartupHookConfig{Name: "test"})
+
+	if second.HTTP.Addr != "localhost:8080" {
+		t.Fatalf("second default Addr = %q, want localhost:8080", second.HTTP.Addr)
+	}
+	if second.TLS.Addr != "localhost:8443" {
+		t.Fatalf("second default TLS.Addr = %q, want localhost:8443", second.TLS.Addr)
+	}
+	if second.TLS.RedirectHTTP == first.TLS.RedirectHTTP {
+		t.Fatal("DefaultConfig calls share the RedirectHTTP pointer")
+	}
+	if !*second.TLS.RedirectHTTP {
+		t.Fatal("second default RedirectHTTP was changed")
+	}
+	if second.Extensions.HTTP3AltSvc.Enabled == first.Extensions.HTTP3AltSvc.Enabled {
+		t.Fatal("DefaultConfig calls share the HTTP3AltSvc.Enabled pointer")
+	}
+	if !*second.Extensions.HTTP3AltSvc.Enabled {
+		t.Fatal("second default HTTP3AltSvc.Enabled was changed")
+	}
+	if second.Extensions.HTTP3AltSvc.Port != "" {
+		t.Fatalf("second default HTTP3AltSvc.Port = %q, want empty", second.Extensions.HTTP3AltSvc.Port)
+	}
+	if second.Recover.EnableStackTrace == first.Recover.EnableStackTrace {
+		t.Fatal("DefaultConfig calls share the Recover.EnableStackTrace pointer")
+	}
+	if len(second.Lifecycle.StartupHooks) != 0 {
+		t.Fatal("DefaultConfig calls share lifecycle hook slices")
+	}
+}
+
+func TestConfigWithDefaults_ClonesCallerReferences(t *testing.T) {
+	startupHooks := []StartupHookConfig{{Name: "before"}}
+	redirectHTTP := true
+	user := Config{
+		TLS:       TLSConfig{RedirectHTTP: &redirectHTTP},
+		Lifecycle: LifecycleConfig{StartupHooks: startupHooks},
+	}
+
+	got := user.withDefaults()
+
+	*user.TLS.RedirectHTTP = false
+	startupHooks[0].Name = "after"
+
+	if !*got.TLS.RedirectHTTP {
+		t.Fatal("withDefaults retained the caller RedirectHTTP pointer")
+	}
+	if got.Lifecycle.StartupHooks[0].Name != "before" {
+		t.Fatalf("withDefaults retained the caller startup hook slice: %q", got.Lifecycle.StartupHooks[0].Name)
+	}
+}
+
+func TestNew_AppliesAddrToCustomServers(t *testing.T) {
+	app := New(Config{
+		HTTP: HTTPConfig{
+			Addr:   ":9090",
+			Server: &http.Server{ReadHeaderTimeout: time.Second},
+		},
+	})
+	if app.server == nil {
+		t.Fatal("HTTP server is nil")
+	}
+	if app.server.Addr != ":9090" {
+		t.Fatalf("HTTP server address = %q, want :9090", app.server.Addr)
+	}
+
+	app = New(Config{HTTP: HTTPConfig{Server: DefaultHTTPServer()}})
+	if app.server.Addr != "localhost:8080" {
+		t.Fatalf("default custom server address = %q, want localhost:8080", app.server.Addr)
+	}
+
+	app = New(Config{TLS: TLSConfig{Server: &http.Server{ReadHeaderTimeout: time.Second}}})
+	if app.tlsServer == nil {
+		t.Fatal("TLS server is nil")
+	}
+	if app.tlsServer.Addr != "localhost:8443" {
+		t.Fatalf("TLS server address = %q, want localhost:8443", app.tlsServer.Addr)
+	}
+}
+
+func TestNew_RejectsConflictingServerAddrs(t *testing.T) {
+	zhtest.AssertPanicContains(t, func() {
+		New(Config{
+			HTTP: HTTPConfig{
+				Addr:   ":8080",
+				Server: &http.Server{Addr: ":9090", ReadHeaderTimeout: time.Second},
+			},
+		})
+	}, "HTTP.Addr \":8080\" conflicts with HTTP.Server.Addr \":9090\"")
+
+	zhtest.AssertPanicContains(t, func() {
+		New(Config{
+			TLS: TLSConfig{
+				Addr:   ":8443",
+				Server: &http.Server{Addr: ":9443", ReadHeaderTimeout: time.Second},
+			},
+		})
+	}, "TLS.Addr \":8443\" conflicts with TLS.Server.Addr \":9443\"")
+
+	if app := New(Config{
+		HTTP: HTTPConfig{
+			Addr:   ":8080",
+			Server: &http.Server{Addr: ":8080", ReadHeaderTimeout: time.Second},
+		},
+	}); app.server.Addr != ":8080" {
+		t.Fatalf("matching addresses produced %q, want :8080", app.server.Addr)
+	}
+}
+
+func newTestListener(t *testing.T) net.Listener {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln
+}
+
+func TestNew_HTTPDisabled(t *testing.T) {
+	app := New(Config{HTTP: HTTPConfig{Enabled: new(false)}})
+	if app.server != nil {
+		t.Fatal("HTTP server was created while HTTP.Enabled is false")
+	}
+	if app.listener != nil {
+		t.Fatal("HTTP listener was retained while HTTP.Enabled is false")
+	}
+
+	app = New(Config{
+		HTTP: HTTPConfig{Enabled: new(false)},
+		TLS: TLSConfig{
+			CertFile: "cert.pem",
+			KeyFile:  "key.pem",
+		},
+	})
+	if app.server != nil {
+		t.Fatal("HTTP server was created with HTTP.Enabled false and TLS configured")
+	}
+	if app.tlsServer == nil {
+		t.Fatal("TLS server was not created with HTTP.Enabled false")
+	}
+
+	zhtest.AssertPanicContains(t, func() {
+		New(Config{HTTP: HTTPConfig{Enabled: new(false), Server: &http.Server{ReadHeaderTimeout: time.Second}}})
+	}, "HTTP.Enabled is false but HTTP.Server is set")
+
+	zhtest.AssertPanicContains(t, func() {
+		New(Config{HTTP: HTTPConfig{Enabled: new(false), Listener: newTestListener(t)}})
+	}, "HTTP.Enabled is false but HTTP.Listener is set")
+}
+
+func TestNew_TLSDisabled(t *testing.T) {
+	app := New(Config{TLS: TLSConfig{
+		Enabled:  new(false),
+		CertFile: "cert.pem",
+		KeyFile:  "key.pem",
+	}})
+	if app.tlsServer != nil {
+		t.Fatal("TLS server was created while TLS.Enabled is false")
+	}
+	if app.tlsListener != nil {
+		t.Fatal("TLS listener was retained while TLS.Enabled is false")
+	}
+
+	zhtest.AssertPanicContains(t, func() {
+		New(Config{TLS: TLSConfig{Enabled: new(false), Server: &http.Server{ReadHeaderTimeout: time.Second}}})
+	}, "TLS.Enabled is false but TLS.Server is set")
+
+	zhtest.AssertPanicContains(t, func() {
+		New(Config{TLS: TLSConfig{Enabled: new(false), Listener: newTestListener(t)}})
+	}, "TLS.Enabled is false but TLS.Listener is set")
+
+	zhtest.AssertPanicContains(t, func() {
+		New(Config{
+			TLS:        TLSConfig{Enabled: new(false), CertFile: "cert.pem", KeyFile: "key.pem"},
+			Extensions: ExtensionsConfig{AutocertManager: &mockAutocertManager{}},
+		})
+	}, "TLS.Enabled is false but Extensions.AutocertManager is set")
+}
+
+func TestNew_TLSEnabledRequiresCertificateSource(t *testing.T) {
+	zhtest.AssertPanicContains(t, func() {
+		New(Config{TLS: TLSConfig{Enabled: new(true)}})
+	}, "no certificate source is configured")
+
+	app := New(Config{TLS: TLSConfig{
+		Enabled:  new(true),
+		CertFile: "cert.pem",
+		KeyFile:  "key.pem",
+	}})
+	if app.tlsServer == nil {
+		t.Fatal("TLS server was not created")
+	}
 }
 
 func TestConfigZeroValues(t *testing.T) {
 	var cfg Config
-	zhtest.AssertEqual(t, cfg.Addr, "")
+	zhtest.AssertEqual(t, cfg.HTTP.Addr, "")
 	zhtest.AssertEqual(t, cfg.TLS.Addr, "")
-	zhtest.AssertFalse(t, cfg.DisableDefaultMiddlewares)
-	zhtest.AssertNil(t, cfg.DefaultMiddlewares)
+	zhtest.AssertFalse(t, cfg.DisableBuiltinMiddlewares)
 	zhtest.AssertNil(t, cfg.Logger)
-	zhtest.AssertNil(t, cfg.Server)
+	zhtest.AssertNil(t, cfg.HTTP.Server)
 	zhtest.AssertNil(t, cfg.TLS.Server)
-	zhtest.AssertNil(t, cfg.Listener)
+	zhtest.AssertNil(t, cfg.HTTP.Listener)
 	zhtest.AssertNil(t, cfg.TLS.Listener)
 	zhtest.AssertEqual(t, cfg.TLS.CertFile, "")
 	zhtest.AssertEqual(t, cfg.TLS.KeyFile, "")
+	zhtest.AssertNil(t, cfg.TLS.RedirectHTTP)
 	zhtest.AssertNil(t, cfg.Extensions.AutocertManager)
 }
 
 func TestWithWebTransportServer(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	mockServer := &mockWebTransportServer{}
 	cfg.Extensions.WebTransportServer = mockServer
 
@@ -68,7 +277,7 @@ func TestShutdownHookWithError(t *testing.T) {
 		return expectedErr
 	}
 
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	cfg.Lifecycle.ShutdownHooks = []ShutdownHookConfig{{Name: "error-hook", Hook: hook}}
 
 	err := cfg.Lifecycle.ShutdownHooks[0].Hook(context.Background())
@@ -85,7 +294,7 @@ func TestShutdownHookContextCancellation(t *testing.T) {
 		}
 	}
 
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	cfg.Lifecycle.ShutdownHooks = []ShutdownHookConfig{{Name: "ctx-hook", Hook: hook}}
 
 	// Test with cancelled context
@@ -97,7 +306,7 @@ func TestShutdownHookContextCancellation(t *testing.T) {
 }
 
 func TestValidator(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	mockVal := &mockValidator{}
 	cfg.Validator = mockVal
 
@@ -118,7 +327,7 @@ func TestValidator(t *testing.T) {
 }
 
 func TestWebSocketUpgrader(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	mockUpgrader := &mockWebSocketUpgrader{}
 	cfg.Extensions.WebSocketUpgrader = mockUpgrader
 
@@ -132,6 +341,7 @@ func (m *mockSSEConnection) Send(event sse.Event) error       { return nil }
 func (m *mockSSEConnection) SendComment(comment string) error { return nil }
 func (m *mockSSEConnection) Close() error                     { return nil }
 func (m *mockSSEConnection) SetRetry(d time.Duration) error   { return nil }
+func (m *mockSSEConnection) Done() <-chan struct{}            { return nil }
 
 // mockSSEProvider is a mock implementation of SSEProvider for testing
 type mockSSEProvider struct{}
@@ -141,7 +351,7 @@ func (m *mockSSEProvider) New(w http.ResponseWriter, r *http.Request) (sse.Conne
 }
 
 func TestSSEProvider(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	mockProvider := &mockSSEProvider{}
 	cfg.Extensions.SSEProvider = mockProvider
 
@@ -162,7 +372,7 @@ func TestApplyTLSOptions_ClientAuth(t *testing.T) {
 }
 
 func TestApplyTLSConfig_ClientAuthCreatesConfig(t *testing.T) {
-	srv := &http.Server{}
+	srv := &http.Server{ReadHeaderTimeout: time.Second}
 
 	applyTLSConfig(TLSConfig{ClientAuth: tls.RequireAnyClientCert}, srv)
 
@@ -172,7 +382,7 @@ func TestApplyTLSConfig_ClientAuthCreatesConfig(t *testing.T) {
 
 func TestApplyTLSConfig_ClientCAsCreatesConfig(t *testing.T) {
 	pool := x509.NewCertPool()
-	srv := &http.Server{}
+	srv := &http.Server{ReadHeaderTimeout: time.Second}
 
 	applyTLSConfig(TLSConfig{ClientCAs: pool}, srv)
 
@@ -181,9 +391,68 @@ func TestApplyTLSConfig_ClientCAsCreatesConfig(t *testing.T) {
 }
 
 func TestApplyTLSConfig_NoOptions(t *testing.T) {
-	srv := &http.Server{}
+	srv := &http.Server{ReadHeaderTimeout: time.Second}
 
 	applyTLSConfig(TLSConfig{}, srv)
 
 	zhtest.AssertNil(t, srv.TLSConfig)
+}
+
+func TestConfig_WithDefaults_PartialNestedConfigs(t *testing.T) {
+	cfg := Config{
+		HTTP: HTTPConfig{
+			Addr: "127.0.0.1:8080",
+		},
+		TLS: TLSConfig{
+			CertFile: "cert.pem",
+		},
+		Recover: recover.Config{
+			StackSize: 1024,
+		},
+		RequestLogger: requestlogger.Config{
+			Enabled: new(false),
+		},
+		Metrics: metrics.Config{
+			Endpoint: "/custom-metrics",
+		},
+	}.withDefaults()
+
+	// The nested TLS config keeps its defaults for unset fields.
+	zhtest.AssertEqual(t, "127.0.0.1:8080", cfg.HTTP.Addr)
+	zhtest.AssertEqual(t, "localhost:8443", cfg.TLS.Addr)
+	zhtest.AssertEqual(t, "cert.pem", cfg.TLS.CertFile)
+	zhtest.AssertNotNil(t, cfg.TLS.RedirectHTTP)
+	zhtest.AssertTrue(t, *cfg.TLS.RedirectHTTP)
+
+	// Nested middleware configs combine user fields with package defaults.
+	zhtest.AssertEqual(t, int64(1024), cfg.Recover.StackSize)
+	zhtest.AssertEqual(t, recover.DefaultConfig().RequestIDHeader, cfg.Recover.RequestIDHeader)
+	zhtest.AssertNotNil(t, cfg.RequestLogger.Enabled)
+	zhtest.AssertFalse(t, *cfg.RequestLogger.Enabled)
+	zhtest.AssertEqual(t, requestlogger.DefaultConfig().MaxBodySize, cfg.RequestLogger.MaxBodySize)
+	zhtest.AssertEqual(t, "/custom-metrics", cfg.Metrics.Endpoint)
+	zhtest.AssertEqual(t, metrics.DefaultConfig().DurationBuckets, cfg.Metrics.DurationBuckets)
+}
+
+func TestConfig_WithDefaults_ExplicitZeroPointers(t *testing.T) {
+	cfg := Config{
+		TLS: TLSConfig{RedirectHTTP: new(false)},
+		Metrics: metrics.Config{
+			Enabled:    new(false),
+			ServerAddr: new(""),
+		},
+	}.withDefaults()
+
+	zhtest.AssertNotNil(t, cfg.TLS.RedirectHTTP)
+	zhtest.AssertFalse(t, *cfg.TLS.RedirectHTTP)
+	zhtest.AssertNotNil(t, cfg.Metrics.Enabled)
+	zhtest.AssertFalse(t, *cfg.Metrics.Enabled)
+	zhtest.AssertNotNil(t, cfg.Metrics.ServerAddr)
+	zhtest.AssertEqual(t, "", *cfg.Metrics.ServerAddr)
+}
+
+func TestNew_RejectsMultipleConfigs(t *testing.T) {
+	zhtest.AssertPanicContains(t, func() {
+		New(Config{}, Config{})
+	}, "zerohttp.New: accepts at most one config")
 }

@@ -2,36 +2,49 @@ package idempotency
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"io"
 	"math"
 	"math/rand"
 	"net/http"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/internal/problem"
-	"github.com/alexferl/zerohttp/internal/rwutil"
-	"github.com/alexferl/zerohttp/log"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/problem"
 )
 
 // New creates an idempotency middleware with the provided configuration that handles
 // idempotent requests. It caches responses for state-changing operations and replays
 // them for identical requests.
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("idempotency.New", cfg); ok {
+		c = user.withDefaults()
+	}
+
+	if c.MaxBodySize != nil && *c.MaxBodySize < 0 {
+		panic("idempotency: MaxBodySize must not be negative")
+	}
+	if c.MaxResponseSize != nil && *c.MaxResponseSize < 0 {
+		panic("idempotency: MaxResponseSize must not be negative")
+	}
+	if c.MaxKeys != nil && *c.MaxKeys < 0 {
+		panic("idempotency: MaxKeys must not be negative")
 	}
 
 	var store Store
 	if c.Store != nil {
 		store = c.Store
 	} else {
-		store = NewMemoryStore(zconfig.OrDefault(c.MaxKeys, 10000))
+		store = NewMemoryStore(*c.MaxKeys)
 	}
 
 	stateChangingMethods := map[string]bool{
@@ -41,7 +54,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 		http.MethodDelete: true,
 	}
 
-	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "Idempotency")
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "idempotency")
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -50,7 +63,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			if !mwutil.ShouldProcessMiddleware(mwutil.OriginalPath(r), c.IncludedPaths, c.ExcludedPaths) {
+			if !mwutil.ShouldProcessRequest(r, c.IncludedPaths, c.ExcludedPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -68,31 +81,47 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			body, err := io.ReadAll(io.LimitReader(r.Body, c.MaxBodySize+1))
+			body, tooLarge, err := readRequestBody(r, *c.MaxBodySize)
 			if err != nil {
-				log.GetGlobalLogger().Error("Failed to read request body for idempotency", log.E(err))
+				if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+					detail := problem.NewDetail(http.StatusRequestEntityTooLarge, "Request body exceeds maximum allowed size")
+					_ = detail.RenderAuto(w, r)
+					return
+				}
+				log.FromContext(r.Context()).Error("Failed to read request body for idempotency", "error", err)
 				detail := problem.NewDetail(http.StatusInternalServerError, "Failed to read request body")
 				_ = detail.RenderAuto(w, r)
 				return
 			}
-			_ = r.Body.Close()
 
-			if int64(len(body)) > c.MaxBodySize {
-				r.Body = io.NopCloser(bytes.NewReader(body))
+			if tooLarge {
+				// The body exceeds the hash limit, so it is not cached. The
+				// full stream is restored for the handler; nothing was lost.
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			r.Body = io.NopCloser(bytes.NewReader(body))
-
 			bodyHash := sha256.Sum256(body)
-			cacheKey := idempotencyKey + ":" + r.Method + ":" + r.URL.Path + ":" + hex.EncodeToString(bodyHash[:])
+			fingerprint := hex.EncodeToString(bodyHash[:])
+			cacheKey := idempotencyCacheKey(idempotencyKey, r)
 
 			record, found, err := store.Get(r.Context(), cacheKey)
 			if err != nil {
 				// Log error and continue (fail open)
-				log.GetGlobalLogger().Error("Idempotency store get failed", log.E(err), log.F("key", cacheKey))
-			} else if found {
+				log.FromContext(r.Context()).Error("Idempotency store get failed", "error", err)
+				found = false
+			}
+			if found && !validStoredStatus(record.StatusCode) {
+				// A record written with an incompatible schema can decode
+				// without a status. Replaying it would call WriteHeader(0) and
+				// panic, so treat it as a miss.
+				found = false
+			}
+			if found {
+				if !fingerprintMatches(record, fingerprint) {
+					renderFingerprintMismatch(w, r)
+					return
+				}
 				// Replay headers from cached record, avoiding duplicates from other middleware
 				replayHeaders(w, record.Headers)
 				w.Header().Set(httpx.HeaderXIdempotencyReplay, "true")
@@ -101,9 +130,9 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			locked, err := store.Lock(r.Context(), cacheKey)
+			lockToken, locked, err := store.Lock(r.Context(), cacheKey)
 			if err != nil {
-				log.GetGlobalLogger().Error("Idempotency store lock failed", log.E(err), log.F("key", cacheKey))
+				log.FromContext(r.Context()).Error("Idempotency store lock failed", "error", err)
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -128,11 +157,15 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 					record, found, err = store.Get(r.Context(), cacheKey)
 					if err != nil {
-						log.GetGlobalLogger().Error("Idempotency store get failed while waiting", log.E(err), log.F("key", cacheKey))
+						log.FromContext(r.Context()).Error("Idempotency store get failed while waiting", "error", err)
 						next.ServeHTTP(w, r)
 						return
 					}
-					if found {
+					if found && validStoredStatus(record.StatusCode) {
+						if !fingerprintMatches(record, fingerprint) {
+							renderFingerprintMismatch(w, r)
+							return
+						}
 						// Replay headers from cached record, avoiding duplicates from other middleware
 						replayHeaders(w, record.Headers)
 						w.Header().Set(httpx.HeaderXIdempotencyReplay, "true")
@@ -147,14 +180,40 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
+			// The response may already be committed when the handler returns, so
+			// the record write and the unlock must still run after the client
+			// disconnects or the request deadline expires. Values on the request
+			// context, including the logger, are retained.
+			storeCtx := context.WithoutCancel(r.Context())
+
 			// Ensure unlock happens even if handler panics
 			defer func() {
-				if err := store.Unlock(r.Context(), cacheKey); err != nil {
-					log.GetGlobalLogger().Error("Idempotency store unlock failed", log.E(err), log.F("key", cacheKey))
+				if err := store.Unlock(storeCtx, cacheKey, lockToken); err != nil {
+					log.FromContext(storeCtx).Error("Idempotency store unlock failed", "error", err)
 				}
 			}()
 
-			maxResponseSize := zconfig.OrDefault(c.MaxResponseSize, int64(10*1024*1024))
+			// Another request may have stored a response between the first Get
+			// and the lock acquisition. Re-check while holding the lock so a
+			// concurrent response is replayed instead of overwritten.
+			record, found, err = store.Get(r.Context(), cacheKey)
+			if err != nil {
+				log.FromContext(r.Context()).Error("Idempotency store get after lock failed", "error", err)
+				found = false
+			}
+			if found && validStoredStatus(record.StatusCode) {
+				if !fingerprintMatches(record, fingerprint) {
+					renderFingerprintMismatch(w, r)
+					return
+				}
+				replayHeaders(w, record.Headers)
+				w.Header().Set(httpx.HeaderXIdempotencyReplay, "true")
+				w.WriteHeader(record.StatusCode)
+				_, _ = w.Write(record.Body)
+				return
+			}
+
+			maxResponseSize := *c.MaxResponseSize
 			recorder := &idempotencyResponseRecorder{
 				ResponseBuffer:  rwutil.NewResponseBuffer(w, maxResponseSize),
 				maxResponseSize: maxResponseSize,
@@ -163,17 +222,28 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			next.ServeHTTP(recorder, r)
 
+			if recorder.Hijacked {
+				return
+			}
+
 			if recorder.cacheable && recorder.HasWritten && recorder.Status >= 200 && recorder.Status < 300 {
 				record := Record{
 					StatusCode: recorder.Status,
 					Headers:    recorder.headers,
 					Body:       recorder.Buf.Bytes(),
+					BodyHash:   fingerprint,
 					CreatedAt:  time.Now().UTC(),
 				}
 
-				if err := store.Set(r.Context(), cacheKey, record, c.TTL); err != nil {
-					log.GetGlobalLogger().Error("Idempotency store set failed", log.E(err), log.F("key", cacheKey))
+				if err := store.Set(storeCtx, cacheKey, record, c.TTL); err != nil {
+					log.FromContext(storeCtx).Error("Idempotency store set failed", "error", err)
 				}
+			}
+
+			// Persist before the client sees a success response. Responses that
+			// streamed because they exceeded MaxResponseSize were already sent.
+			if recorder.HasWritten {
+				recorder.Commit()
 			}
 		})
 	}
@@ -203,6 +273,13 @@ var skippedReplayHeaders = map[string]struct{}{
 }
 
 func (i *idempotencyResponseRecorder) WriteHeader(statusCode int) {
+	// Informational responses are forwarded once and never become the cached
+	// final status or headers of the idempotency record.
+	if rwutil.IsInformational(statusCode) {
+		i.ResponseWriter.WriteHeader(statusCode)
+		return
+	}
+
 	if i.HasWritten {
 		return
 	}
@@ -217,12 +294,8 @@ func (i *idempotencyResponseRecorder) WriteHeader(statusCode int) {
 			i.headers = append(i.headers, k, val)
 		}
 	}
-
-	i.ResponseWriter.WriteHeader(statusCode)
-	i.HeaderWritten = true
 }
 
-// Write captures the response body and forwards to the underlying ResponseWriter.
 // ReadFrom implements io.ReaderFrom through Write so the response size limit
 // and cacheability rules apply to io.Copy-based handlers too. The promoted
 // ResponseBuffer.ReadFrom would bypass them.
@@ -230,21 +303,84 @@ func (i *idempotencyResponseRecorder) ReadFrom(r io.Reader) (int64, error) {
 	return io.Copy(struct{ io.Writer }{i}, r)
 }
 
+// Write buffers the response so the record can be persisted before the client
+// sees it, then relays it. The writes go through an io.Writer view because the
+// middleware only relays bytes produced by the handler; keeping the static
+// type free of http.ResponseWriter makes that relay explicit and avoids
+// false-positive XSS reports from taint analysis.
 func (i *idempotencyResponseRecorder) Write(p []byte) (int, error) {
 	if !i.HasWritten {
 		i.WriteHeader(http.StatusOK)
 	}
-	// Buffer for caching and write through to client. Once the response
-	// exceeds MaxResponseSize, stop buffering and stream it without caching.
-	if i.cacheable {
-		if i.maxResponseSize > 0 && int64(i.Buf.Len()+len(p)) > i.maxResponseSize {
-			i.cacheable = false
-			i.Buf.Reset()
-		} else {
-			_, _ = i.Buf.Write(p)
-		}
+	if i.Hijacked || !i.Buffering {
+		return io.Writer(i.ResponseWriter).Write(p)
 	}
-	return i.ResponseWriter.Write(p)
+	// Once the response exceeds MaxResponseSize, stop buffering and stream it
+	// without caching.
+	if i.maxResponseSize > 0 && int64(i.Buf.Len()+len(p)) > i.maxResponseSize {
+		i.cacheable = false
+		i.Buffering = false
+		i.CommitHeader()
+		if i.Buf.Len() > 0 {
+			_, _ = io.Writer(i.ResponseWriter).Write(i.Buf.Bytes())
+			i.Buf.Reset()
+		}
+		return io.Writer(i.ResponseWriter).Write(p)
+	}
+	return i.Buf.Write(p)
+}
+
+// Flush commits the buffered response and flushes the underlying writer. A
+// flushed response is streamed and is not recorded for replay.
+func (i *idempotencyResponseRecorder) Flush() {
+	if i.Buffering {
+		i.cacheable = false
+		i.Commit()
+	}
+	if f, ok := i.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// idempotencyCacheKey builds a length-prefixed digest of the request identity.
+// Length prefixes keep the components injective, and the host and query string
+// are part of the identity so different targets cannot share a record.
+//
+// The request body is deliberately not part of the key. Reusing a key with a
+// different payload must be detected against the stored record so the caller
+// gets an explicit mismatch error instead of a silent second execution.
+func idempotencyCacheKey(key string, r *http.Request) string {
+	h := sha256.New()
+	for _, part := range []string{
+		key,
+		r.Host,
+		r.Method,
+		r.URL.EscapedPath(),
+		r.URL.RawQuery,
+	} {
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(part)))
+		h.Write(size[:])
+		h.Write([]byte(part))
+	}
+	return key + ":" + hex.EncodeToString(h.Sum(nil))
+}
+
+// fingerprintMatches reports whether a stored record was created from the same
+// request body as the current request. An empty stored hash means the record
+// predates fingerprinting or was written by a custom store; those records are
+// replayed for backward compatibility.
+func fingerprintMatches(record Record, fingerprint string) bool {
+	return record.BodyHash == "" || record.BodyHash == fingerprint
+}
+
+func renderFingerprintMismatch(w http.ResponseWriter, r *http.Request) {
+	detail := problem.NewDetail(http.StatusUnprocessableEntity, "Idempotency-Key was reused with a different request body")
+	_ = detail.RenderAuto(w, r)
+}
+
+func validStoredStatus(code int) bool {
+	return code >= 100 && code <= 999
 }
 
 // replayHeaders writes cached headers to the response, skipping headers
@@ -282,6 +418,55 @@ func replayHeaders(w http.ResponseWriter, headers []string) {
 // Uses math/rand (not crypto/rand) since jitter doesn't need cryptographic randomness.
 func addJitter(base time.Duration) time.Duration {
 	// Random value between 0.5 and 1.5 (represents +/- 50% jitter)
-	jitter := 0.5 + rand.Float64()
+	jitter := 0.5 + rand.Float64() //nolint:gosec // jitter needs no cryptographic randomness
 	return time.Duration(float64(base) * jitter)
+}
+
+// prefixReadCloser exposes buffered bytes followed by the unread remainder of
+// the original body, and closes the original body once.
+type prefixReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
+// readRequestBody buffers up to maxSize bytes of the request body so it can be
+// hashed. A body larger than maxSize is not truncated for the handler: the
+// buffered prefix and the unread remainder are restored as one stream.
+// Errors from the underlying reader, including *http.MaxBytesError from an
+// inner body-size limit, are returned unchanged.
+func readRequestBody(r *http.Request, maxSize int64) ([]byte, bool, error) {
+	if r.Body == nil {
+		r.Body = http.NoBody
+		return nil, false, nil
+	}
+	if r.Body == http.NoBody {
+		return nil, false, nil
+	}
+
+	if maxSize == 0 {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return body, false, err
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		return body, false, nil
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxSize+1))
+	if err != nil {
+		return body, false, err
+	}
+
+	if int64(len(body)) > maxSize {
+		r.Body = &prefixReadCloser{
+			Reader: io.MultiReader(bytes.NewReader(body), r.Body),
+			Closer: r.Body,
+		}
+		return body, true, nil
+	}
+
+	// The entire body was read, so reading from a buffer is equivalent for the
+	// handler and keeps the bytes available for it.
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return body, false, nil
 }

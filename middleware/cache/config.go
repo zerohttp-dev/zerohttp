@@ -1,10 +1,12 @@
 package cache
 
 import (
-	"context"
+	"slices"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/storage"
 )
 
 // Store is the interface for cache storage backends.
@@ -13,25 +15,11 @@ import (
 // Implement this if you only need cache storage.
 // For a backend shared with other middlewares, implement storage.Storage
 // and use cache.NewStorageAdapter instead.
-type Store interface {
-	// Get retrieves a cached response by key.
-	// Returns the cached record, true if found, and any error.
-	// If not found, returns false and nil error.
-	// If an error occurs (e.g., network error), returns false and the error.
-	Get(ctx context.Context, key string) (Record, bool, error)
-
-	// Set stores a response in the cache with the given TTL.
-	// Returns an error if the operation fails (e.g., network error for external stores).
-	Set(ctx context.Context, key string, record Record, ttl time.Duration) error
-
-	// Delete removes a cached response by key.
-	// Returns an error if the operation fails.
-	Delete(ctx context.Context, key string) error
-
-	// Close releases resources associated with the store.
-	// Returns an error if the close operation fails.
-	Close() error
-}
+//
+// The middleware never calls Close. The caller that created the store owns its
+// lifecycle and calls Close once, after in-flight requests. The store created
+// internally by New is in-memory and its Close is a no-op.
+type Store = storage.RecordStore[Record]
 
 // Record represents a cached HTTP response.
 type Record struct {
@@ -95,12 +83,15 @@ type Config struct {
 	Singleflight *bool
 
 	// MaxBodySize is the maximum response body size to cache (in bytes).
-	// Responses larger than this are not cached.
+	// Responses larger than this are not cached. Nil uses the default; an
+	// explicit 0 means unlimited; a negative value panics.
+	// Use a pointer to distinguish between "not set" and an explicit 0.
 	// Default: 10MB
-	MaxBodySize int64
+	MaxBodySize *int64
 
 	// MaxEntries is the maximum number of entries to keep in the in-memory cache.
-	// Set to 0 for unlimited (not recommended for production).
+	// Nil uses the default; an explicit 0 means unlimited (not recommended for
+	// production); a negative value panics.
 	// Use a pointer to distinguish between "not set" and an explicit 0.
 	// Default: 10000
 	MaxEntries *int
@@ -123,8 +114,10 @@ type Config struct {
 	// CacheAuthenticated allows caching responses to requests that carry an
 	// Authorization or Cookie header. The cache is shared between clients, so
 	// this is disabled by default to prevent one user's authenticated response
-	// from being served to another. Use a pointer to distinguish between
-	// "not set" and explicitly true.
+	// from being served to another. When enabled, the credential values are
+	// hashed into the cache key and responses advertise Vary: Authorization,
+	// Cookie, so each identity gets its own cached entries. Use a pointer to
+	// distinguish between "not set" and explicitly true.
 	// Default: false
 	CacheAuthenticated *bool
 
@@ -161,7 +154,9 @@ type Config struct {
 	// RespectOrigin enables RFC 9111 handling of response Cache-Control,
 	// Expires, response Vary, request cache directives, conditional
 	// revalidation, and stale-if-error. Disable to keep the configured TTL and
-	// Vary behavior of earlier releases.
+	// Vary behavior of earlier releases. When disabled, origin directives such
+	// as no-store and private are ignored, and CachePrivate and CacheSetCookie
+	// are not consulted.
 	// Default: true
 	RespectOrigin *bool
 
@@ -185,7 +180,7 @@ type Config struct {
 	CacheStatusHeader *string
 
 	// HeaderStyle selects which cache status headers are sent. Unknown values
-	// fall back to HeaderStyleStandard.
+	// panic.
 	// Default: HeaderStyleStandard
 	HeaderStyle HeaderStyle
 
@@ -203,25 +198,101 @@ const DefaultMaxEntries = 10000
 // DefaultRefreshTimeout bounds a background stale-while-revalidate refresh.
 const DefaultRefreshTimeout = 30 * time.Second
 
-// DefaultConfig is the default configuration for the cache middleware.
-var DefaultConfig = Config{
-	CacheControl:         "private, max-age=60",
-	DefaultTTL:           time.Minute,
-	StaleTTL:             0,
-	RefreshTimeout:       DefaultRefreshTimeout,
-	Singleflight:         new(true),
-	MaxBodySize:          10 * 1024 * 1024,
-	MaxEntries:           new(DefaultMaxEntries),
-	ETag:                 new(true),
-	LastModified:         new(true),
-	Vary:                 []string{httpx.HeaderAccept, httpx.HeaderAcceptEncoding, httpx.HeaderAcceptLanguage},
-	ExcludedPaths:        []string{},
-	IncludedPaths:        []string{},
-	StatusCodes:          []int{200, 201, 204, 301, 302, 304, 307, 308},
-	RespectOrigin:        new(true),
-	CachePrivate:         new(false),
-	CacheSetCookie:       new(false),
-	BypassRequestHeaders: []string{},
-	HeaderStyle:          HeaderStyleStandard,
-	CacheName:            DefaultCacheName,
+// DefaultConfig returns the default configuration for the cache middleware.
+func DefaultConfig() Config {
+	return Config{
+		CacheControl:         "private, max-age=60",
+		DefaultTTL:           time.Minute,
+		StaleTTL:             0,
+		RefreshTimeout:       DefaultRefreshTimeout,
+		Singleflight:         new(true),
+		MaxBodySize:          new(int64(10 * 1024 * 1024)),
+		MaxEntries:           new(DefaultMaxEntries),
+		ETag:                 new(true),
+		LastModified:         new(true),
+		Vary:                 []string{httpx.HeaderAccept, httpx.HeaderAcceptEncoding, httpx.HeaderAcceptLanguage},
+		ExcludedPaths:        []string{},
+		IncludedPaths:        []string{},
+		StatusCodes:          []int{200, 201, 204, 301, 302, 304, 307, 308},
+		RespectOrigin:        new(true),
+		CachePrivate:         new(false),
+		CacheSetCookie:       new(false),
+		BypassRequestHeaders: []string{},
+		HeaderStyle:          HeaderStyleStandard,
+		CacheName:            DefaultCacheName,
+	}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.CacheControl != "" {
+		d.CacheControl = c.CacheControl
+	}
+	if c.DefaultTTL != 0 {
+		d.DefaultTTL = c.DefaultTTL
+	}
+	if c.StaleTTL != 0 {
+		d.StaleTTL = c.StaleTTL
+	}
+	if c.RefreshTimeout != 0 {
+		d.RefreshTimeout = c.RefreshTimeout
+	}
+	if c.Singleflight != nil {
+		d.Singleflight = zconfig.ClonePtr(c.Singleflight)
+	}
+	if c.MaxBodySize != nil {
+		d.MaxBodySize = zconfig.ClonePtr(c.MaxBodySize)
+	}
+	if c.MaxEntries != nil {
+		d.MaxEntries = zconfig.ClonePtr(c.MaxEntries)
+	}
+	if c.ETag != nil {
+		d.ETag = zconfig.ClonePtr(c.ETag)
+	}
+	if c.LastModified != nil {
+		d.LastModified = zconfig.ClonePtr(c.LastModified)
+	}
+	if c.Vary != nil {
+		d.Vary = slices.Clone(c.Vary)
+	}
+	if c.CacheAuthenticated != nil {
+		d.CacheAuthenticated = zconfig.ClonePtr(c.CacheAuthenticated)
+	}
+	if c.BypassRequestHeaders != nil {
+		d.BypassRequestHeaders = slices.Clone(c.BypassRequestHeaders)
+	}
+	if c.Store != nil {
+		d.Store = c.Store
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	if c.StatusCodes != nil {
+		d.StatusCodes = slices.Clone(c.StatusCodes)
+	}
+	if c.RespectOrigin != nil {
+		d.RespectOrigin = zconfig.ClonePtr(c.RespectOrigin)
+	}
+	if c.CachePrivate != nil {
+		d.CachePrivate = zconfig.ClonePtr(c.CachePrivate)
+	}
+	if c.CacheSetCookie != nil {
+		d.CacheSetCookie = zconfig.ClonePtr(c.CacheSetCookie)
+	}
+	if c.CacheStatusHeader != nil {
+		d.CacheStatusHeader = zconfig.ClonePtr(c.CacheStatusHeader)
+	}
+	if c.HeaderStyle != "" {
+		d.HeaderStyle = c.HeaderStyle
+	}
+	if c.CacheName != "" {
+		d.CacheName = c.CacheName
+	}
+	return d
 }

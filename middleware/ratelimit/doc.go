@@ -1,11 +1,12 @@
 // Package ratelimit provides rate limiting middleware.
 //
-// Supports token bucket and sliding window algorithms with configurable
-// key extractors for per-client, per-user, or custom rate limiting.
+// Supports token bucket, fixed window, and sliding window algorithms with
+// configurable key extractors for per-client, per-user, or custom rate
+// limiting.
 //
 // # Usage
 //
-//	import "github.com/alexferl/zerohttp/middleware/ratelimit"
+//	import "go.zerohttp.dev/zerohttp/v2/middleware/ratelimit"
 //
 //	// Per-IP rate limiting (default)
 //	app.Use(ratelimit.New(ratelimit.Config{
@@ -45,6 +46,25 @@
 //	}))
 //	app.Use(ratelimit.New())
 //
+// # Limits and keys
+//
+// Rate and Window must be positive; New panics otherwise. The default
+// in-memory store keeps at most MaxKeys entries and evicts the least recently
+// used one. MaxKeys of 0 means unlimited, and negative values are rejected.
+//
+// Keys longer than 256 bytes are replaced with their SHA-256 digest before
+// they reach the store, so attacker-controlled headers cannot grow store
+// memory without bound. Metric labels are hashed and capped at 1000 distinct
+// values; remaining keys share the "other" label. Raw client keys are never
+// used as metric labels.
+//
+// # Store errors
+//
+// Store.CheckAndRecord returns an error when the backend cannot evaluate a
+// request. By default the middleware fails closed with 503 Service Unavailable,
+// which is distinguishable from a 429 rate limit denial. Set FailOpen to allow
+// the request when the store is unavailable.
+//
 // # Custom Store
 //
 // Use Redis for distributed rate limiting:
@@ -53,14 +73,28 @@
 //	    Store: myRedisRateLimitStore,
 //	}))
 //
+// Custom stores receive a [CheckRequest] with the request key, current time,
+// and the Limit (rate, window, and algorithm) configured on the middleware.
+// They return a [CheckResult] with whether the request is allowed, the
+// remaining quota, and the reset time, plus an error when the decision cannot
+// be made.
+//
+// # Store Lifecycle
+//
+// The middleware never calls Close. The caller that created the store owns it
+// and calls Close once, after in-flight requests. The in-memory store created
+// internally by New needs no close.
+//
 // # Headers
 //
-// Standard RateLimit-* headers are sent by default:
+// Standard headers from the current IETF rate limit draft are sent by default:
 //
-//	RateLimit-Limit: 100
-//	RateLimit-Remaining: 95
-//	RateLimit-Reset: 45
 //	RateLimit-Policy: "default";q=100;w=60
+//	RateLimit: "default";a=95;w=60
+//
+// q is the policy quota, a is the quota available when the response was
+// generated, and w is the window in seconds. The pre--07 fields
+// RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset are not emitted.
 //
 // Select a different style with HeaderStyle:
 //
@@ -70,6 +104,8 @@
 //	// Both header sets
 //	ratelimit.New(ratelimit.Config{HeaderStyle: ratelimit.HeaderStyleBoth})
 //
-// RateLimit-Reset is the number of seconds until the quota resets, while the
-// legacy X-RateLimit-Reset is a Unix timestamp.
+// The legacy X-RateLimit-Reset is a Unix timestamp. Denials include
+// Retry-After rounded up to at least one second. Rate limit headers are
+// skipped when the client explicitly accepts text/event-stream, so they do
+// not interfere with streaming responses.
 package ratelimit

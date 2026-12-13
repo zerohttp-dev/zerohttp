@@ -1,5 +1,7 @@
 package host
 
+import "slices"
+
 // Config allows customization of Host header validation
 type Config struct {
 	// AllowedHosts is a list of allowed host values (e.g., "api.example.com", "example.com").
@@ -47,13 +49,47 @@ type Config struct {
 	IncludedPaths []string
 }
 
-// DefaultConfig contains default values for host validation
-var DefaultConfig = Config{
-	AllowedHosts:    []string{},
-	AllowSubdomains: false,
-	StrictPort:      false,
-	StatusCode:      400,
-	Message:         "Invalid Host header",
-	ExcludedPaths:   []string{},
-	IncludedPaths:   []string{},
+// DefaultConfig returns default values for host validation
+func DefaultConfig() Config {
+	return Config{
+		AllowedHosts:    []string{},
+		AllowSubdomains: false,
+		StrictPort:      false,
+		StatusCode:      400,
+		Message:         "Invalid Host header",
+		ExcludedPaths:   []string{},
+		IncludedPaths:   []string{},
+	}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.AllowedHosts != nil {
+		d.AllowedHosts = slices.Clone(c.AllowedHosts)
+	}
+	if c.AllowSubdomains {
+		d.AllowSubdomains = true
+	}
+	if c.StrictPort {
+		d.StrictPort = true
+	}
+	if c.Port != 0 {
+		d.Port = c.Port
+	}
+	if c.StatusCode != 0 {
+		d.StatusCode = c.StatusCode
+	}
+	if c.Message != "" {
+		d.Message = c.Message
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	return d
 }

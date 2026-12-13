@@ -3,30 +3,24 @@ package jwtauth
 import (
 	"net/http"
 
-	zconfig "github.com/alexferl/zerohttp/internal/config"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 )
 
 // SetCookie sets the JWT token as a cookie with the configured cookie settings.
 // Uses Config.Cookie for cookie attributes. MaxAge defaults to AccessTokenTTL if not set.
 func SetCookie(w http.ResponseWriter, token string, cfg Config) {
-	cookieCfg := cfg.Cookie
-	if cookieCfg.Name == "" {
-		cookieCfg.Name = DefaultCookieConfig.Name
-	}
-	if cookieCfg.Path == "" {
-		cookieCfg.Path = DefaultCookieConfig.Path
-	}
+	cookieCfg := cfg.Cookie.withDefaults()
 
 	maxAge := cookieCfg.MaxAge
 	if maxAge == 0 {
 		ttl := cfg.AccessTokenTTL
 		if ttl == 0 {
-			ttl = DefaultConfig.AccessTokenTTL
+			ttl = DefaultConfig().AccessTokenTTL
 		}
 		maxAge = int(ttl.Seconds())
 	}
 
-	cookie := &http.Cookie{
+	cookie := &http.Cookie{ //nolint:gosec // Secure defaults to true; explicit opt-out is supported
 		Name:     cookieCfg.Name,
 		Value:    token,
 		Path:     cookieCfg.Path,
@@ -44,15 +38,9 @@ func SetCookie(w http.ResponseWriter, token string, cfg Config) {
 
 // DeleteCookie deletes the JWT cookie by setting MaxAge to -1.
 func DeleteCookie(w http.ResponseWriter, cfg Config) {
-	cookieCfg := cfg.Cookie
-	if cookieCfg.Name == "" {
-		cookieCfg.Name = DefaultCookieConfig.Name
-	}
-	if cookieCfg.Path == "" {
-		cookieCfg.Path = DefaultCookieConfig.Path
-	}
+	cookieCfg := cfg.Cookie.withDefaults()
 
-	cookie := &http.Cookie{
+	cookie := &http.Cookie{ //nolint:gosec // Secure defaults to true; explicit opt-out is supported
 		Name:     cookieCfg.Name,
 		Value:    "",
 		Path:     cookieCfg.Path,
@@ -71,20 +59,12 @@ func DeleteCookie(w http.ResponseWriter, cfg Config) {
 // DeleteRefreshCookie deletes the refresh token cookie by setting MaxAge to -1.
 // Uses Config.Cookie.RefreshName and Config.Cookie.RefreshPath.
 func DeleteRefreshCookie(w http.ResponseWriter, cfg Config) {
-	cookieCfg := cfg.Cookie
-	name := cookieCfg.RefreshName
-	if name == "" {
-		name = DefaultCookieConfig.RefreshName
-	}
-	path := cookieCfg.RefreshPath
-	if path == "" {
-		path = DefaultCookieConfig.RefreshPath
-	}
+	cookieCfg := cfg.Cookie.withDefaults()
 
-	cookie := &http.Cookie{
-		Name:     name,
+	cookie := &http.Cookie{ //nolint:gosec // Secure defaults to true; explicit opt-out is supported
+		Name:     cookieCfg.RefreshName,
 		Value:    "",
-		Path:     path,
+		Path:     cookieCfg.RefreshPath,
 		Domain:   cookieCfg.Domain,
 		MaxAge:   -1,
 		Secure:   zconfig.OrDefault(cookieCfg.Secure, true),
@@ -100,29 +80,21 @@ func DeleteRefreshCookie(w http.ResponseWriter, cfg Config) {
 // SetRefreshCookie sets the refresh token as a cookie with RefreshPath and RefreshName.
 // Uses Config.Cookie.RefreshPath for the cookie path. MaxAge defaults to RefreshTokenTTL.
 func SetRefreshCookie(w http.ResponseWriter, token string, cfg Config) {
-	cookieCfg := cfg.Cookie
-	name := cookieCfg.RefreshName
-	if name == "" {
-		name = DefaultCookieConfig.RefreshName
-	}
-	path := cookieCfg.RefreshPath
-	if path == "" {
-		path = DefaultCookieConfig.RefreshPath
-	}
+	cookieCfg := cfg.Cookie.withDefaults()
 
 	maxAge := cookieCfg.MaxAge
 	if maxAge == 0 {
 		ttl := cfg.RefreshTokenTTL
 		if ttl == 0 {
-			ttl = DefaultConfig.RefreshTokenTTL
+			ttl = DefaultConfig().RefreshTokenTTL
 		}
 		maxAge = int(ttl.Seconds())
 	}
 
-	cookie := &http.Cookie{
-		Name:     name,
+	cookie := &http.Cookie{ //nolint:gosec // Secure defaults to true; explicit opt-out is supported
+		Name:     cookieCfg.RefreshName,
 		Value:    token,
-		Path:     path,
+		Path:     cookieCfg.RefreshPath,
 		Domain:   cookieCfg.Domain,
 		MaxAge:   maxAge,
 		Secure:   zconfig.OrDefault(cookieCfg.Secure, true),

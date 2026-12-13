@@ -1,11 +1,12 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 //go:embed static
@@ -16,14 +17,14 @@ func main() {
 
 	// API routes
 	app.GET("/api/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, 200, zh.M{"status": "healthy"})
+		return zh.Render.JSON(w, 200, zh.M{"status": "healthy"})
 	}))
 
 	// Serve embedded files
-	app.Files("/static/", staticFiles, "static")
+	app.FilesFS("/static/", staticFiles, "static")
 
 	// Serve directory files
 	app.FilesDir("/uploads/", "./upload_dir")
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

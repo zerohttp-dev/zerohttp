@@ -2,6 +2,7 @@ package signedurl
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
 	"net/url"
@@ -9,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/metrics"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 var testSecret = []byte("0123456789abcdef0123456789abcdef")
@@ -405,12 +406,12 @@ func TestMiddlewareMetrics(t *testing.T) {
 	zhtest.AssertNoError(t, err)
 	serve(invalid + "&a=1") // invalid
 
-	zhtest.AssertEqual(t, uint64(1), signedURLRejections(reg, "missing"))
-	zhtest.AssertEqual(t, uint64(1), signedURLRejections(reg, "expired"))
-	zhtest.AssertEqual(t, uint64(1), signedURLRejections(reg, "invalid"))
+	zhtest.AssertEqual(t, float64(1), signedURLRejections(reg, "missing"))
+	zhtest.AssertEqual(t, float64(1), signedURLRejections(reg, "expired"))
+	zhtest.AssertEqual(t, float64(1), signedURLRejections(reg, "invalid"))
 }
 
-func signedURLRejections(reg metrics.Registry, reason string) uint64 {
+func signedURLRejections(reg metrics.Registry, reason string) float64 {
 	for _, family := range reg.Gather() {
 		if family.Name != "signedurl_rejected_total" {
 			continue
@@ -534,6 +535,136 @@ func BenchmarkSign(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func TestSignedURLConfig_ReturnsIndependentCopies(t *testing.T) {
+	first := DefaultConfig()
+	second := DefaultConfig()
+
+	*first.BindHost = false
+
+	if !*second.BindHost {
+		t.Fatal("second default BindHost was changed")
+	}
+	if first.BindHost == second.BindHost {
+		t.Fatal("DefaultConfig calls share the BindHost pointer")
+	}
+}
+
+func TestSignedURLConfig_ClonesCallerSecrets(t *testing.T) {
+	secret := []byte("first-key")
+	secrets := map[string][]byte{"key-1": secret}
+	cfg := Config{
+		Secret:      secret,
+		Secrets:     secrets,
+		ActiveKeyID: "key-1",
+	}.withDefaults()
+
+	secret[0] = 'X'
+	secrets["key-1"][0] = 'Y'
+	secrets["key-2"] = []byte("second-key")
+
+	if string(cfg.Secret) != "first-key" {
+		t.Fatalf("withDefaults retained the caller Secret slice: %q", cfg.Secret)
+	}
+	if string(cfg.Secrets["key-1"]) != "first-key" {
+		t.Fatalf("withDefaults retained the caller Secrets value: %q", cfg.Secrets["key-1"])
+	}
+	if _, ok := cfg.Secrets["key-2"]; ok {
+		t.Fatal("withDefaults retained the caller Secrets map")
+	}
+}
+
+func TestVerifySchemeBinding(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	signer := NewSigner(Config{Secret: testSecret})
+
+	signed, err := signer.Sign("https://example.com/files", http.MethodGet, now.Add(time.Hour))
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertNoError(t, signer.Verify(signed, http.MethodGet, now))
+
+	// The same URL over http does not verify.
+	zhtest.AssertErrorIs(t,
+		signer.Verify(strings.Replace(signed, "https://", "http://", 1), http.MethodGet, now),
+		ErrInvalid,
+	)
+
+	// Disabling scheme binding allows the scheme to change.
+	loose := NewSigner(Config{Secret: testSecret, BindScheme: new(false)})
+	signed, err = loose.Sign("https://example.com/files", http.MethodGet, now.Add(time.Hour))
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertNoError(t, loose.Verify(strings.Replace(signed, "https://", "http://", 1), http.MethodGet, now))
+}
+
+func TestMiddlewareSchemeBinding(t *testing.T) {
+	now := time.Now()
+	signer := NewSigner(Config{Secret: testSecret, Now: func() time.Time { return now }})
+	handler := signer.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signed, err := signer.Sign("https://example.com/files", http.MethodGet, now.Add(time.Hour))
+	zhtest.AssertNoError(t, err)
+
+	plain := zhtest.NewRequest(http.MethodGet, signed).Build()
+	plain.URL.Scheme = ""
+	plain.Host = "example.com"
+	plain.TLS = nil
+	zhtest.AssertWith(t, zhtest.Serve(handler, plain)).Status(http.StatusForbidden)
+
+	secure := zhtest.NewRequest(http.MethodGet, signed).Build()
+	secure.URL.Scheme = ""
+	secure.Host = "example.com"
+	secure.TLS = &tls.ConnectionState{}
+	zhtest.AssertWith(t, zhtest.Serve(handler, secure)).Status(http.StatusOK)
+}
+
+func TestMiddlewareTrustForwardedProto(t *testing.T) {
+	now := time.Now()
+	signer := NewSigner(Config{
+		Secret:              testSecret,
+		Now:                 func() time.Time { return now },
+		TrustForwardedProto: new(true),
+	})
+	handler := signer.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signed, err := signer.Sign("https://example.com/files", http.MethodGet, now.Add(time.Hour))
+	zhtest.AssertNoError(t, err)
+
+	req := zhtest.NewRequest(http.MethodGet, signed).Build()
+	req.URL.Scheme = ""
+	req.Host = "example.com"
+	req.Header.Set(httpx.HeaderXForwardedProto, "https")
+	zhtest.AssertWith(t, zhtest.Serve(handler, req)).Status(http.StatusOK)
+}
+
+func TestMiddlewarePreservesRawQuery(t *testing.T) {
+	now := time.Now()
+	signer := NewSigner(Config{Secret: testSecret, Now: func() time.Time { return now }})
+
+	var gotQuery string
+	handler := signer.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signed, err := signer.Sign("http://example.com/files?b=a%20b&a=1", http.MethodGet, now.Add(time.Hour))
+	zhtest.AssertNoError(t, err)
+	u, err := url.Parse(signed)
+	zhtest.AssertNoError(t, err)
+	params := u.Query()
+
+	// The signature canonicalizes the query, so a reordered request still
+	// verifies. The handler must see the original order and encoding.
+	req := zhtest.NewRequest(http.MethodGet,
+		"http://example.com/files?b=a%20b&a=1&exp="+params.Get("exp")+"&sig="+params.Get("sig"),
+	).Build()
+	rec := zhtest.Serve(handler, req)
+
+	zhtest.AssertWith(t, rec).Status(http.StatusOK)
+	zhtest.AssertEqual(t, "b=a%20b&a=1", gotQuery)
 }
 
 func BenchmarkVerify(b *testing.B) {

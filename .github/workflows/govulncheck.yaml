@@ -1,0 +1,38 @@
+name: govulncheck
+
+on:
+  push:
+    branches:
+      - master
+      - main
+  pull_request:
+  schedule:
+    - cron: '0 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch Repository
+        uses: actions/checkout@v7
+
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          check-latest: true
+
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: Run govulncheck (examples)
+        working-directory: examples
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: Run govulncheck (benchmarks)
+        working-directory: benchmarks
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

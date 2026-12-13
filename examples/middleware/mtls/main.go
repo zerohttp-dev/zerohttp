@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"log"
@@ -8,8 +9,8 @@ import (
 	"os"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/mtls"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/mtls"
 )
 
 func main() {
@@ -24,7 +25,7 @@ func main() {
 	}
 
 	app := zh.New(zh.Config{
-		Addr: "localhost:8080",
+		HTTP: zh.HTTPConfig{Addr: "localhost:8080"},
 		TLS: zh.TLSConfig{
 			Addr:     "localhost:8443",
 			CertFile: "certs/server.pem",
@@ -50,7 +51,7 @@ func main() {
 		cert, _ := mtls.CertificateFromContext(r.Context())
 		commonName, _ := mtls.CommonNameFromContext(r.Context())
 
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"message":   "hello " + commonName,
 			"common":    commonName,
 			"serial":    cert.SerialNumber.String(),
@@ -59,5 +60,5 @@ func main() {
 		})
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

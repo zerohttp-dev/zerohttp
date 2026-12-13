@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/jwtauth"
-	"github.com/alexferl/zerohttp/middleware/securityheaders"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
+	"go.zerohttp.dev/zerohttp/v2/middleware/securityheaders"
 )
 
 var jwtSecret = []byte("your-secret-key-change-in-production")
@@ -146,13 +146,13 @@ func main() {
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		nonce := securityheaders.GetCSPNonce(r)
 		html := strings.ReplaceAll(indexHTML, "{{nonce}}", nonce)
-		return zh.R.HTML(w, http.StatusOK, html)
+		return zh.Render.HTML(w, http.StatusOK, html)
 	}))
 
 	// Public endpoints
 	app.POST("/login", loginHandler(jwtCfg))
 	app.POST("/register", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"message": "registration endpoint - implement your logic here",
 		})
 	}))
@@ -167,7 +167,7 @@ func main() {
 	app.GET("/api/profile", zh.HandlerFunc(profileHandler))
 	app.GET("/api/admin", zh.HandlerFunc(adminHandler))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 // loginHandler authenticates users and sets JWT tokens
@@ -178,13 +178,13 @@ func loginHandler(cfg jwtauth.Config) zh.HandlerFunc {
 			Password string `json:"password"`
 		}
 
-		if err := zh.B.JSON(r.Body, &req); err != nil {
-			return zh.R.JSON(w, http.StatusBadRequest, zh.M{"error": "invalid request"})
+		if err := zh.Bind.JSON(r.Body, &req); err != nil {
+			return zh.Render.JSON(w, http.StatusBadRequest, zh.M{"error": "invalid request"})
 		}
 
 		// In production, verify against database
 		if req.Username != "alice" || req.Password != "secret" {
-			return zh.R.JSON(w, http.StatusUnauthorized, zh.M{"error": "invalid credentials"})
+			return zh.Render.JSON(w, http.StatusUnauthorized, zh.M{"error": "invalid credentials"})
 		}
 
 		// Create claims with jti for revocation tracking
@@ -196,13 +196,13 @@ func loginHandler(cfg jwtauth.Config) zh.HandlerFunc {
 		// Generate access token
 		accessToken, err := jwtauth.GenerateAccessToken(r, claims, cfg)
 		if err != nil {
-			return zh.R.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate access token"})
+			return zh.Render.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate access token"})
 		}
 
 		// Generate refresh token
 		refreshToken, err := jwtauth.GenerateRefreshToken(r, claims, cfg)
 		if err != nil {
-			return zh.R.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate refresh token"})
+			return zh.Render.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate refresh token"})
 		}
 
 		// Set access token cookie (Path: /) and refresh token cookie (Path: /auth)
@@ -210,7 +210,7 @@ func loginHandler(cfg jwtauth.Config) zh.HandlerFunc {
 		jwtauth.SetCookie(w, accessToken, cfg)
 		jwtauth.SetRefreshCookie(w, refreshToken, cfg)
 
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"message": "logged in successfully",
 		})
 	}
@@ -219,7 +219,7 @@ func loginHandler(cfg jwtauth.Config) zh.HandlerFunc {
 func profileHandler(w http.ResponseWriter, r *http.Request) error {
 	jwt := jwtauth.GetClaims(r)
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"subject": jwt.Subject(),
 		"scopes":  jwt.Scopes(),
 		"message": "This is your profile",
@@ -228,10 +228,10 @@ func profileHandler(w http.ResponseWriter, r *http.Request) error {
 
 func adminHandler(w http.ResponseWriter, r *http.Request) error {
 	if !jwtauth.GetClaims(r).HasScope("admin") {
-		return zh.R.JSON(w, http.StatusForbidden, zh.M{"error": "admin scope required"})
+		return zh.Render.JSON(w, http.StatusForbidden, zh.M{"error": "admin scope required"})
 	}
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"message": "Admin access granted",
 	})
 }

@@ -1,12 +1,13 @@
-// This file provides HTTP/3 server support. See [Server.ListenAndServeHTTP3].
+// This file provides HTTP/3 server support. See [Server.Start].
 
 package zerohttp
 
 import (
-	"github.com/alexferl/zerohttp/extensions/autocert"
-	"github.com/alexferl/zerohttp/extensions/http3"
-	"github.com/alexferl/zerohttp/extensions/webtransport"
-	"github.com/alexferl/zerohttp/log"
+	"reflect"
+
+	"go.zerohttp.dev/zerohttp/v2/extensions/autocert"
+	"go.zerohttp.dev/zerohttp/v2/extensions/http3"
+	"go.zerohttp.dev/zerohttp/v2/extensions/webtransport"
 )
 
 // applyHTTP3TLSConfig copies the TLS options from the server's TLSConfig to
@@ -20,72 +21,37 @@ import (
 // applyQUICTLSConfig).
 func (s *Server) applyHTTP3TLSConfig(manager autocert.Manager) {
 	if s.http3Server != nil {
-		if applier, ok := s.http3Server.(http3.ServerWithTLSConfig); ok {
+		if applier, ok := s.http3Server.(autocert.TLSConfigServer); ok {
 			applyQUICTLSConfig(s.tlsOptions, applier, manager)
 		}
 	}
 	if s.webTransportServer != nil {
-		if applier, ok := s.webTransportServer.(webtransport.ServerWithTLSConfig); ok {
+		if applier, ok := s.webTransportServer.(autocert.TLSConfigServer); ok {
 			applyQUICTLSConfig(s.tlsOptions, applier, manager)
 		}
 	}
 }
 
-// ListenAndServeHTTP3 starts the HTTP/3 server with the specified certificate files.
-// HTTP/3 requires TLS and uses the provided certificate and key files for encryption.
-// If the HTTP/3 server is not configured, this method logs a debug message and returns nil without error.
-//
-// Parameters:
-//   - certFile: Path to the TLS certificate file in PEM format
-//   - keyFile: Path to the TLS private key file in PEM format
-//
-// This method blocks until the server encounters an error or is shut down.
-// Returns any error encountered while starting or running the HTTP/3 server.
-func (s *Server) ListenAndServeHTTP3(certFile, keyFile string) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	if s.http3Server == nil {
-		s.logger.Debug("HTTP/3 server not configured, skipping")
-		return nil
+// sharesHTTP3Server reports whether the configured HTTP/3 and WebTransport
+// extensions wrap the same underlying HTTP/3 server. Adapters expose that
+// server through optional interfaces; without them zerohttp cannot tell the
+// servers apart and starts both.
+func (s *Server) sharesHTTP3Server() bool {
+	if s.http3Server == nil || s.webTransportServer == nil {
+		return false
 	}
-
-	s.logger.Info("Starting HTTP/3 server",
-		log.F("cert_file", certFile),
-		log.F("key_file", keyFile))
-
-	// Apply the TLS options to the HTTP/3 server so QUIC traffic enforces the
-	// same settings as the HTTPS server.
-	s.applyHTTP3TLSConfig(nil)
-
-	return s.http3Server.ListenAndServeTLS(certFile, keyFile)
-}
-
-// StartHTTP3 starts only the HTTP/3 server with the specified certificate files.
-// This is a convenience method for starting just HTTP/3 without HTTP or HTTPS.
-// If the HTTP/3 server is not configured, this method returns nil without error.
-//
-// Parameters:
-//   - certFile: Path to the TLS certificate file in PEM format
-//   - keyFile: Path to the TLS private key file in PEM format
-//
-// This is equivalent to calling ListenAndServeHTTP3 directly.
-// Returns any error encountered while starting or running the HTTP/3 server.
-func (s *Server) StartHTTP3(certFile, keyFile string) error {
-	return s.ListenAndServeHTTP3(certFile, keyFile)
-}
-
-// SetHTTP3Server sets the HTTP/3 server instance. This can be used to inject
-// an HTTP/3 implementation (e.g., quic-go/http3) after creating the server.
-//
-// The HTTP/3 server will be started automatically when ListenAndServeTLS or StartTLS
-// is called. You don't need to call ListenAndServeTLS on the HTTP/3 server yourself.
-//
-// Parameters:
-//   - server: An HTTP/3 server instance implementing the HTTP3Server interface
-func (s *Server) SetHTTP3Server(server http3.Server) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.http3Server = server
-	s.altSvcHeader = buildAltSvcHeader(server, s.altSvc, s.tlsOptions.Addr)
+	h3Adapter, ok := s.http3Server.(http3.ServerWithUnderlying)
+	if !ok {
+		return false
+	}
+	wtAdapter, ok := s.webTransportServer.(webtransport.ServerWithHTTP3)
+	if !ok {
+		return false
+	}
+	a, b := h3Adapter.UnderlyingServer(), wtAdapter.HTTP3Server()
+	av, bv := reflect.ValueOf(a), reflect.ValueOf(b)
+	if !av.IsValid() || !bv.IsValid() || av.Kind() != reflect.Pointer || bv.Kind() != reflect.Pointer {
+		return false
+	}
+	return av.Type() == bv.Type() && av.Pointer() == bv.Pointer()
 }

@@ -1,6 +1,11 @@
 package securityheaders
 
-import "strings"
+import (
+	"slices"
+	"strings"
+
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+)
 
 // https://www.permissionspolicy.com/
 var permissionPolicyFeatures = []string{
@@ -37,27 +42,53 @@ type StrictTransportSecurity struct {
 	// Default: 0 (disabled)
 	MaxAge int
 
-	// ExcludeSubdomains specifies whether the HSTS policy applies to all subdomains.
+	// IncludeSubdomains adds the includeSubDomains directive, applying the
+	// policy to every subdomain. Enable it only when every subdomain is served
+	// over HTTPS.
 	// Default: false
-	ExcludeSubdomains bool
+	IncludeSubdomains bool
 
 	// PreloadEnabled adds the preload directive to the header.
 	// Default: false
 	PreloadEnabled bool
 }
 
-// DefaultStrictTransportSecurity contains default values for HSTS configuration.
-var DefaultStrictTransportSecurity = StrictTransportSecurity{
-	MaxAge:            0, // Disabled by default
-	ExcludeSubdomains: false,
-	PreloadEnabled:    false,
+// DefaultStrictTransportSecurity returns the default HSTS configuration.
+// Each call returns a fresh copy so callers cannot change package defaults.
+func DefaultStrictTransportSecurity() StrictTransportSecurity {
+	return StrictTransportSecurity{
+		MaxAge:            0, // Disabled by default
+		IncludeSubdomains: false,
+		PreloadEnabled:    false,
+	}
 }
 
-// cspNonceContextKey is the context key type for CSP nonce values.
-type cspNonceContextKey struct{}
+// WithDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c StrictTransportSecurity) withDefaults() StrictTransportSecurity {
+	d := DefaultStrictTransportSecurity()
+	if c.MaxAge != 0 {
+		d.MaxAge = c.MaxAge
+	}
+	if c.IncludeSubdomains {
+		d.IncludeSubdomains = true
+	}
+	if c.PreloadEnabled {
+		d.PreloadEnabled = true
+	}
+	return d
+}
 
-// CSPNonceContextKey is the context key for CSP nonces.
-var CSPNonceContextKey = cspNonceContextKey{}
+// Key is the context key type for CSP nonce values. It is comparable, so it
+// can always be used with context.WithValue. Use distinct Name values for
+// distinct keys.
+type Key struct {
+	Name string
+}
+
+// CSPNonceContextKey is the default context key for CSP nonces.
+var CSPNonceContextKey = Key{Name: "zerohttp.securityheaders.csp-nonce"}
 
 const (
 	// CSPNoncePlaceholder is the placeholder string replaced with the actual nonce
@@ -68,7 +99,7 @@ const (
 type Config struct {
 	// ContentSecurityPolicy sets the `Content-Security-Policy` header.
 	// Use "{{nonce}}" placeholder to enable nonce generation (e.g., script-src 'nonce-{{nonce}}').
-	// Default: "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; frame-ancestors 'self'; form-action 'self';"
+	// Default: "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'; form-action 'self';"
 	ContentSecurityPolicy string
 
 	// ContentSecurityPolicyReportOnly sets the policy in report-only mode.
@@ -80,9 +111,10 @@ type Config struct {
 	// Default: false
 	ContentSecurityPolicyNonceEnabled bool
 
-	// ContentSecurityPolicyNonceContextKey overrides the default context key for storing the nonce.
+	// ContentSecurityPolicyNonceContextKey overrides the default context key
+	// for storing the nonce. Use a Key with a unique Name.
 	// Default: CSPNonceContextKey
-	ContentSecurityPolicyNonceContextKey any
+	ContentSecurityPolicyNonceContextKey Key
 
 	// CrossOriginEmbedderPolicy sets the `Cross-Origin-Embedder-Policy` header.
 	// Default: "require-corp"
@@ -109,15 +141,22 @@ type Config struct {
 	Server string
 
 	// StrictTransportSecurity configures HSTS header.
-	// Default: MaxAge=0 (disabled), ExcludeSubdomains=false, PreloadEnabled=false
+	// Default: MaxAge=0 (disabled), IncludeSubdomains=false, PreloadEnabled=false
 	StrictTransportSecurity StrictTransportSecurity
+
+	// TrustForwardedProto trusts X-Forwarded-Proto and X-Forwarded-Protocol
+	// when deciding whether a request is HTTPS. Enable it only when a trusted
+	// proxy sets those headers. Otherwise a client can make HSTS appear on a
+	// plain HTTP connection.
+	// Default: false
+	TrustForwardedProto *bool
 
 	// XContentTypeOptions sets the `X-Content-Type-Options` header.
 	// Default: "nosniff"
 	XContentTypeOptions string
 
 	// XFrameOptions sets the `X-Frame-Options` header.
-	// Default: "DENY"
+	// Default: "DENY" (matches the default CSP frame-ancestors 'none')
 	XFrameOptions string
 
 	// DisableHeaders lists header names to omit, even when their value is set.
@@ -141,18 +180,79 @@ type Config struct {
 	IncludedPaths []string
 }
 
-// DefaultConfig contains the default values for security headers configuration.
-var DefaultConfig = Config{
-	ContentSecurityPolicy:     "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; frame-ancestors 'self'; form-action 'self';",
-	CrossOriginEmbedderPolicy: "require-corp",
-	CrossOriginOpenerPolicy:   "same-origin",
-	CrossOriginResourcePolicy: "same-origin",
-	PermissionsPolicy:         strings.Join(permissionPolicyFeatures, ", "),
-	ReferrerPolicy:            "no-referrer",
-	StrictTransportSecurity:   DefaultStrictTransportSecurity,
-	XContentTypeOptions:       "nosniff",
-	XFrameOptions:             "DENY",
-	DisableHeaders:            []string{},
-	ExcludedPaths:             []string{},
-	IncludedPaths:             []string{},
+// DefaultConfig returns the default values for security headers configuration.
+func DefaultConfig() Config {
+	return Config{
+		ContentSecurityPolicy:                "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'; form-action 'self';",
+		ContentSecurityPolicyNonceContextKey: CSPNonceContextKey,
+		CrossOriginEmbedderPolicy:            "require-corp",
+		CrossOriginOpenerPolicy:              "same-origin",
+		CrossOriginResourcePolicy:            "same-origin",
+		PermissionsPolicy:                    strings.Join(permissionPolicyFeatures, ", "),
+		ReferrerPolicy:                       "no-referrer",
+		StrictTransportSecurity:              DefaultStrictTransportSecurity(),
+		TrustForwardedProto:                  new(false),
+		XContentTypeOptions:                  "nosniff",
+		XFrameOptions:                        "DENY",
+		DisableHeaders:                       []string{},
+		ExcludedPaths:                        []string{},
+		IncludedPaths:                        []string{},
+	}
+}
+
+// WithDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) WithDefaults() Config {
+	d := DefaultConfig()
+	if c.ContentSecurityPolicy != "" {
+		d.ContentSecurityPolicy = c.ContentSecurityPolicy
+	}
+	if c.ContentSecurityPolicyReportOnly {
+		d.ContentSecurityPolicyReportOnly = true
+	}
+	if c.ContentSecurityPolicyNonceEnabled {
+		d.ContentSecurityPolicyNonceEnabled = true
+	}
+	if c.ContentSecurityPolicyNonceContextKey != (Key{}) {
+		d.ContentSecurityPolicyNonceContextKey = c.ContentSecurityPolicyNonceContextKey
+	}
+	if c.CrossOriginEmbedderPolicy != "" {
+		d.CrossOriginEmbedderPolicy = c.CrossOriginEmbedderPolicy
+	}
+	if c.CrossOriginOpenerPolicy != "" {
+		d.CrossOriginOpenerPolicy = c.CrossOriginOpenerPolicy
+	}
+	if c.CrossOriginResourcePolicy != "" {
+		d.CrossOriginResourcePolicy = c.CrossOriginResourcePolicy
+	}
+	if c.PermissionsPolicy != "" {
+		d.PermissionsPolicy = c.PermissionsPolicy
+	}
+	if c.ReferrerPolicy != "" {
+		d.ReferrerPolicy = c.ReferrerPolicy
+	}
+	if c.Server != "" {
+		d.Server = c.Server
+	}
+	d.StrictTransportSecurity = c.StrictTransportSecurity.withDefaults()
+	if c.TrustForwardedProto != nil {
+		d.TrustForwardedProto = zconfig.ClonePtr(c.TrustForwardedProto)
+	}
+	if c.XContentTypeOptions != "" {
+		d.XContentTypeOptions = c.XContentTypeOptions
+	}
+	if c.XFrameOptions != "" {
+		d.XFrameOptions = c.XFrameOptions
+	}
+	if c.DisableHeaders != nil {
+		d.DisableHeaders = slices.Clone(c.DisableHeaders)
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	return d
 }

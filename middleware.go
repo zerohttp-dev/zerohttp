@@ -1,31 +1,35 @@
 package zerohttp
 
 import (
-	"github.com/alexferl/zerohttp/log"
-	"github.com/alexferl/zerohttp/middleware/recover"
-	"github.com/alexferl/zerohttp/middleware/requestbodysize"
-	"github.com/alexferl/zerohttp/middleware/requestid"
-	"github.com/alexferl/zerohttp/middleware/requestlogger"
-	"github.com/alexferl/zerohttp/middleware/securityheaders"
+	"go.zerohttp.dev/zerohttp/v2/middleware/recover"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestbodysize"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestid"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestlogger"
+	"go.zerohttp.dev/zerohttp/v2/middleware/securityheaders"
 )
 
-// DefaultMiddlewares returns the default set of middlewares with the provided configuration.
+// BuiltinMiddlewares returns the built-in middleware chain with the provided configuration.
 // The returned middlewares are applied in the following order:
 //   - RequestID: Assigns a unique request ID to each request
 //   - Recover: Recovers from panics and logs errors
-//   - RequestBodySize: Limits the maximum request body size
-//   - SecurityHeaders: Adds security-related HTTP headers
 //   - RequestLogger: Logs HTTP requests and responses
-func DefaultMiddlewares(cfg Config, logger log.Logger) []MiddlewareFunc {
+//   - SecurityHeaders: Adds security-related HTTP headers
+//   - RequestBodySize: Limits the maximum request body size
+//
+// RequestLogger runs outside RequestBodySize because it only tees the request
+// body as the handler reads it. Placing the body limit inside body-capturing
+// middleware keeps http.MaxBytesReader authoritative: the handler reads through
+// it, so oversized bodies still fail with *http.MaxBytesError.
+func BuiltinMiddlewares(cfg Config) []MiddlewareFunc {
 	// Sync RequestID header configuration with Recover config
 	recoverConfig := cfg.Recover
 	recoverConfig.RequestIDHeader = cfg.RequestID.Header
 
 	return []MiddlewareFunc{
 		requestid.New(cfg.RequestID),
-		recover.New(logger, recoverConfig),
-		requestbodysize.New(cfg.RequestBodySize),
+		recover.New(recoverConfig),
+		requestlogger.New(cfg.RequestLogger),
 		securityheaders.New(cfg.SecurityHeaders),
-		requestlogger.New(logger, cfg.RequestLogger),
+		requestbodysize.New(cfg.RequestBodySize),
 	}
 }

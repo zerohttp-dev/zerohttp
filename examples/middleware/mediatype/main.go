@@ -1,11 +1,12 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/mediatype"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/mediatype"
 )
 
 func main() {
@@ -26,7 +27,7 @@ func main() {
 
 		if accept == "application/vnd.api.v2+json" {
 			// V2: full user data with metadata
-			return zh.R.JSON(w, http.StatusOK, map[string]any{
+			return zh.Render.JSON(w, http.StatusOK, map[string]any{
 				"data": []map[string]any{
 					{"id": "1", "name": "Alice", "email": "alice@example.com", "role": "admin"},
 					{"id": "2", "name": "Bob", "email": "bob@example.com", "role": "user"},
@@ -39,11 +40,11 @@ func main() {
 		}
 
 		// V1 (default): simple user list
-		return zh.R.JSON(w, http.StatusOK, []map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, []map[string]string{
 			{"id": "1", "name": "Alice"},
 			{"id": "2", "name": "Bob"},
 		})
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

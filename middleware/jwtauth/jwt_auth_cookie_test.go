@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestSetCookie(t *testing.T) {
@@ -68,7 +68,7 @@ func TestSetCookie_ExplicitInsecure(t *testing.T) {
 }
 
 // A partial CookieConfig must not clear the Secure/HttpOnly defaults. Regression
-// test for a merge that copied zero-value bools over DefaultCookieConfig.
+// test for a merge that copied zero-value bools over DefaultCookieConfig().
 func TestCookieConfig_PartialMergeKeepsSecureDefaults(t *testing.T) {
 	cfg := Config{
 		Cookie: CookieConfig{

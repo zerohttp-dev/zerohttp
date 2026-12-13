@@ -1,35 +1,37 @@
 package zerohttp
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/alexferl/zerohttp/extensions/websocket"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/extensions/websocket"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 // mockWebSocketConn is a mock implementation of WebSocketConn for testing.
 type mockWebSocketConn struct {
 	readMessages []struct {
-		msgType int
+		msgType websocket.MessageType
 		data    []byte
 		err     error
 	}
 	writeMessages []struct {
-		msgType int
+		msgType websocket.MessageType
 		data    []byte
 	}
 	closed     bool
 	remoteAddr net.Addr
 	readIndex  int
+	readLimit  int64
 	writeErr   error
 	closeErr   error
 }
 
-func (m *mockWebSocketConn) ReadMessage() (int, []byte, error) {
+func (m *mockWebSocketConn) ReadMessage(context.Context) (websocket.MessageType, []byte, error) {
 	if m.readIndex >= len(m.readMessages) {
 		return 0, nil, errors.New("no more messages")
 	}
@@ -38,15 +40,19 @@ func (m *mockWebSocketConn) ReadMessage() (int, []byte, error) {
 	return msg.msgType, msg.data, msg.err
 }
 
-func (m *mockWebSocketConn) WriteMessage(messageType int, data []byte) error {
+func (m *mockWebSocketConn) WriteMessage(_ context.Context, messageType websocket.MessageType, data []byte) error {
 	if m.writeErr != nil {
 		return m.writeErr
 	}
 	m.writeMessages = append(m.writeMessages, struct {
-		msgType int
+		msgType websocket.MessageType
 		data    []byte
 	}{messageType, data})
 	return nil
+}
+
+func (m *mockWebSocketConn) SetReadLimit(limit int64) {
+	m.readLimit = limit
 }
 
 func (m *mockWebSocketConn) Close() error {
@@ -74,23 +80,13 @@ func TestWebSocketConnInterface(t *testing.T) {
 	var _ websocket.Upgrader = (*mockWebSocketUpgrader)(nil)
 }
 
-func TestServerWebSocketUpgrader(t *testing.T) {
-	// Test that WebSocket upgrader can be set and retrieved
+func TestServerWebSocketUpgraderDefault(t *testing.T) {
 	app := New()
-
-	// Initially should be nil
 	zhtest.AssertNil(t, app.WebSocketUpgrader())
-
-	// Set upgrader
-	mockUpgrader := &mockWebSocketUpgrader{}
-	app.SetWebSocketUpgrader(mockUpgrader)
-
-	// Should be retrievable
-	zhtest.AssertEqual(t, mockUpgrader, app.WebSocketUpgrader())
 }
 
 func TestServerWithWebSocketUpgrader(t *testing.T) {
-	// Test that WebSocket upgrader can be set via config option
+	// Test that WebSocket upgrader configured at construction is retrievable
 	mockUpgrader := &mockWebSocketUpgrader{}
 	app := New(Config{Extensions: ExtensionsConfig{WebSocketUpgrader: mockUpgrader}})
 
@@ -101,12 +97,12 @@ func TestWebSocketHandler(t *testing.T) {
 	// Create mock connection
 	mockConn := &mockWebSocketConn{
 		readMessages: []struct {
-			msgType int
+			msgType websocket.MessageType
 			data    []byte
 			err     error
 		}{
-			{msgType: 1, data: []byte("hello")},
-			{msgType: 1, data: []byte("world")},
+			{msgType: websocket.TextMessage, data: []byte("hello")},
+			{msgType: websocket.TextMessage, data: []byte("world")},
 			{err: errors.New("connection closed")},
 		},
 	}
@@ -124,11 +120,11 @@ func TestWebSocketHandler(t *testing.T) {
 
 		// Echo loop
 		for {
-			mt, msg, err := ws.ReadMessage()
+			mt, msg, err := ws.ReadMessage(r.Context())
 			if err != nil {
 				break
 			}
-			if err := ws.WriteMessage(mt, msg); err != nil {
+			if err := ws.WriteMessage(r.Context(), mt, msg); err != nil {
 				break
 			}
 		}

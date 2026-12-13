@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 
-	zh "github.com/alexferl/zerohttp"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 func ExampleHandlerFunc() {
@@ -126,8 +126,10 @@ func ExampleRouter_Routes() {
 	}
 	// Output:
 	// GET /
+	// HEAD /
 	// POST /users
 	// GET /users/{id}
+	// HEAD /users/{id}
 }
 
 func ExampleRouter_RoutePattern() {
@@ -136,7 +138,7 @@ func ExampleRouter_RoutePattern() {
 		return nil
 	}))
 
-	pattern, ok := router.RoutePattern(http.MethodGet, "/users/42")
+	pattern, ok := router.RoutePattern(httptest.NewRequest(http.MethodGet, "/users/42", nil))
 	fmt.Println(pattern, ok)
 	// Output:
 	// /users/{id} true

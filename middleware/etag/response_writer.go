@@ -1,8 +1,7 @@
 package etag
 
 import (
-	"bytes"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // MD5 ETags are an explicit opt-in algorithm
 	"encoding/hex"
 	"fmt"
 	"hash"
@@ -13,19 +12,13 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/internal/rwutil"
-	"github.com/alexferl/zerohttp/metrics"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/conditional"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
 )
 
 var (
-	// etagBufferPool is used to pool response buffers for New generation
-	etagBufferPool = sync.Pool{
-		New: func() any {
-			return new(bytes.Buffer)
-		},
-	}
-
 	// hashPool pools hash instances to reduce allocations
 	fnvHashPool = sync.Pool{
 		New: func() any {
@@ -35,7 +28,7 @@ var (
 
 	md5HashPool = sync.Pool{
 		New: func() any {
-			return md5.New()
+			return md5.New() //nolint:gosec // MD5 ETags are an explicit opt-in algorithm
 		},
 	}
 )
@@ -45,8 +38,8 @@ type etagResponseWriter struct {
 	*rwutil.ResponseBuffer
 	config          Config
 	hash            hash.Hash
-	written         int64
 	skipETag        bool
+	isHeadRequest   bool
 	ifNoneMatch     string
 	ifMatch         string
 	ifRange         string
@@ -59,14 +52,15 @@ type etagResponseWriter struct {
 }
 
 // newETagResponseWriter creates a new etagResponseWriter
-func newETagResponseWriter(w http.ResponseWriter, cfg Config, ifNoneMatch, ifMatch, ifRange, rangeHeader string, reg metrics.Registry) *etagResponseWriter {
+func newETagResponseWriter(w http.ResponseWriter, cfg Config, r *http.Request, reg metrics.Registry) *etagResponseWriter {
 	return &etagResponseWriter{
-		ResponseBuffer: rwutil.NewResponseBuffer(w, cfg.MaxBufferSize),
+		ResponseBuffer: rwutil.NewResponseBuffer(w, *cfg.MaxBufferSize),
 		config:         cfg,
-		ifNoneMatch:    ifNoneMatch,
-		ifMatch:        ifMatch,
-		ifRange:        ifRange,
-		rangeHeader:    rangeHeader,
+		isHeadRequest:  r.Method == http.MethodHead,
+		ifNoneMatch:    r.Header.Get(httpx.HeaderIfNoneMatch),
+		ifMatch:        r.Header.Get(httpx.HeaderIfMatch),
+		ifRange:        r.Header.Get(httpx.HeaderIfRange),
+		rangeHeader:    r.Header.Get(httpx.HeaderRange),
 		reg:            reg,
 	}
 }
@@ -88,14 +82,13 @@ func (ew *etagResponseWriter) release() {
 // Caller must hold ew.mu.
 func (ew *etagResponseWriter) writeHeaderLocked(status int) {
 	if rwutil.IsInformational(status) {
-		ew.ResponseWriter.WriteHeader(status)
+		ew.ResponseBuffer.WriteHeader(status)
 		return
 	}
 	if ew.HasWritten {
 		return
 	}
-	ew.HasWritten = true
-	ew.Status = status
+	ew.ResponseBuffer.WriteHeader(status)
 
 	if _, skip := ew.config.SkipStatusCodes[status]; skip {
 		ew.skipETag = true
@@ -128,8 +121,8 @@ func (ew *etagResponseWriter) writeHeaderLocked(status int) {
 	ew.contentEncoding = ew.ResponseWriter.Header().Get(httpx.HeaderContentEncoding)
 
 	if ew.skipETag && !ew.HeaderWritten {
-		ew.ResponseWriter.WriteHeader(status)
-		ew.HeaderWritten = true
+		ew.CommitHeader()
+		ew.Buffering = false
 	}
 }
 
@@ -143,28 +136,16 @@ func (ew *etagResponseWriter) WriteHeader(status int) {
 // writeLocked captures the response body for New generation.
 // Caller must hold ew.mu.
 func (ew *etagResponseWriter) writeLocked(p []byte) (int, error) {
-	n := len(p)
-	ew.written += int64(n)
-
 	if ew.skipETag {
-		return ew.ResponseWriter.Write(p)
+		ew.Buffering = false
 	}
-
-	if ew.written > ew.config.MaxBufferSize {
-		// Flush buffered content first if any
+	n, err := ew.ResponseBuffer.Write(p)
+	if !ew.Buffering {
+		// ResponseBuffer switches to pass-through once MaxBufferSize is
+		// exceeded; the partial representation cannot produce a validator.
 		ew.skipETag = true
-		if !ew.HeaderWritten {
-			ew.ResponseWriter.WriteHeader(ew.Status)
-			ew.HeaderWritten = true
-		}
-		if ew.Buf.Len() > 0 {
-			_, _ = ew.ResponseWriter.Write(ew.Buf.Bytes())
-			ew.Buf.Reset()
-		}
-		return ew.ResponseWriter.Write(p)
 	}
-
-	return ew.Buf.Write(p)
+	return n, err
 }
 
 // Write captures the response body for New generation
@@ -186,10 +167,13 @@ func (ew *etagResponseWriter) ReadFrom(r io.Reader) (int64, error) {
 	return io.Copy(struct{ io.Writer }{ew}, r)
 }
 
-// generateETag generates the New from the buffered content
-// Content-encoding aware: includes encoding in the hash to prevent cache poisoning
+// generateETag generates the New from the buffered content.
+// Content-encoding aware: includes encoding in the hash to prevent cache
+// poisoning. A bodyless HEAD response cannot provide a content validator, so
+// it gets a weak validator derived from the response metadata instead.
 func (ew *etagResponseWriter) generateETag() string {
-	if ew.Buf.Len() == 0 {
+	hasBody := ew.Buf.Len() > 0
+	if !hasBody && !ew.isHeadRequest {
 		return ""
 	}
 
@@ -200,13 +184,23 @@ func (ew *etagResponseWriter) generateETag() string {
 	}
 
 	ew.hash.Reset()
-	ew.hash.Write(ew.Buf.Bytes())
 
-	// Include content encoding in the hash for content-encoding aware ETags
-	// This prevents cache poisoning where the same ETag is returned for
-	// both compressed and uncompressed content
-	if ew.contentEncoding != "" {
-		ew.hash.Write([]byte(ew.contentEncoding))
+	weak := ew.config.Weak != nil && *ew.config.Weak
+	if hasBody {
+		_, _ = ew.hash.Write(ew.Buf.Bytes())
+
+		// Include content encoding in the hash for content-encoding aware ETags
+		// This prevents cache poisoning where the same ETag is returned for
+		// both compressed and uncompressed content
+		if ew.contentEncoding != "" {
+			_, _ = ew.hash.Write([]byte(ew.contentEncoding))
+		}
+	} else {
+		// HEAD handlers that do not write the GET body cannot produce a
+		// content validator. Metadata is only an approximation, so the result
+		// is always weak.
+		weak = true
+		ew.hashMetadata()
 	}
 
 	var hashStr string
@@ -216,10 +210,25 @@ func (ew *etagResponseWriter) generateETag() string {
 		hashStr = hex.EncodeToString(ew.hash.Sum(nil))
 	}
 
-	if ew.config.Weak != nil && *ew.config.Weak {
+	if weak {
 		return `W/"` + hashStr + `"`
 	}
 	return `"` + hashStr + `"`
+}
+
+// hashMetadata feeds the representation metadata into the current hash.
+func (ew *etagResponseWriter) hashMetadata() {
+	h := ew.Header()
+	for _, part := range []string{
+		strconv.Itoa(ew.Status),
+		h.Get(httpx.HeaderContentType),
+		h.Get(httpx.HeaderContentLength),
+		h.Get(httpx.HeaderLastModified),
+		h.Get(httpx.HeaderContentEncoding),
+	} {
+		_, _ = ew.hash.Write([]byte(part))
+		_, _ = ew.hash.Write([]byte{0})
+	}
 }
 
 // shouldReturn304 checks if we should return a 304 Not Modified response
@@ -228,7 +237,7 @@ func (ew *etagResponseWriter) shouldReturn304(etag string) bool {
 		return false
 	}
 	// 304 only applies to GET and HEAD
-	return Matches(ew.ifNoneMatch, etag)
+	return conditional.ETagMatches(ew.ifNoneMatch, etag)
 }
 
 // shouldReturn412 checks if we should return a 412 Precondition Failed response
@@ -240,49 +249,49 @@ func (ew *etagResponseWriter) shouldReturn412(etag string) bool {
 	if ew.ifMatch == "*" {
 		return false
 	}
-	return !Matches(ew.ifMatch, etag)
+	return !conditional.StrongMatch(ew.ifMatch, etag)
 }
 
-// shouldServeRange checks if we should serve a 206 Partial Content response
-// based on If-Range validation
-func (ew *etagResponseWriter) shouldServeRange(etag string) bool {
-	if ew.ifRange == "" || ew.rangeHeader == "" {
+// ifRangeSatisfied reports whether the If-Range validator allows serving the
+// requested range. An entity tag must match strongly. A date must be equal to
+// or later than the response's Last-Modified date.
+func (ew *etagResponseWriter) ifRangeSatisfied(etag string) bool {
+	if ew.ifRange == "" {
+		return true
+	}
+	if strings.HasPrefix(ew.ifRange, "W/") {
 		return false
 	}
-
-	// If-Range can be an ETag or a date
-	// If it's a date, it won't match an ETag format
-	if strings.HasPrefix(ew.ifRange, "W/") || strings.HasPrefix(ew.ifRange, `"`) {
-		// It's an ETag, validate it matches
-		return Matches(ew.ifRange, etag)
+	if strings.HasPrefix(ew.ifRange, `"`) {
+		return conditional.StrongMatch(ew.ifRange, etag)
 	}
 
-	// Assume it's a date - we don't validate dates here, just return false
-	// to fall back to full content
-	return false
+	ifRangeTime, err := http.ParseTime(ew.ifRange)
+	if err != nil {
+		return false
+	}
+	lastModified, err := http.ParseTime(ew.ResponseWriter.Header().Get(httpx.HeaderLastModified))
+	if err != nil {
+		return false
+	}
+	return !lastModified.After(ifRangeTime)
 }
 
-// Flush implements http.Flusher
+// Flush implements http.Flusher. Streaming cannot produce a content validator
+// for the complete representation, so a flush commits the response without an
+// ETag instead of hashing only the bytes seen so far.
 func (ew *etagResponseWriter) Flush() {
 	ew.mu.Lock()
-	// If we have buffered data and haven't written to the response yet,
-	// we need to flush the ETag processing first
-	if ew.Buf.Len() > 0 && !ew.skipETag && !ew.finalized {
-		ew.finalizeLocked()
-		ew.skipETag = true // switch to pass-through for any writes after flush
-	} else if !ew.HasWritten {
-		// No data written yet but flush called - commit headers without ETag
-		// to avoid implicit 200 on subsequent flush
-		ew.HasWritten = true
+	if !ew.HeaderWritten {
+		if !ew.HasWritten {
+			ew.ResponseBuffer.WriteHeader(http.StatusOK)
+		}
 		ew.skipETag = true
-		ew.ResponseWriter.WriteHeader(ew.Status)
-		ew.HeaderWritten = true
-	} else if ew.HasWritten && !ew.HeaderWritten {
-		// WriteHeader was called but no body written yet; Flush would implicitly
-		// commit headers in production net/http, so we need to do it explicitly
-		ew.skipETag = true
-		ew.ResponseWriter.WriteHeader(ew.Status)
-		ew.HeaderWritten = true
+		ew.finalized = true
+		if ew.isHeadRequest {
+			ew.Buf.Reset()
+		}
+		ew.Commit()
 	}
 	ew.mu.Unlock()
 
@@ -311,9 +320,13 @@ func (ew *etagResponseWriter) finalizeLocked() {
 
 		if ew.ifMatch != "" && ew.shouldReturn412(etag) {
 			ew.ResponseWriter.Header().Set(httpx.HeaderETag, etag)
+			// The 412 response has no body, so a Content-Length describing the
+			// handler's buffered body must not survive.
+			ew.ResponseWriter.Header().Del(httpx.HeaderContentLength)
+			ew.Buf.Reset()
 			if !ew.HeaderWritten {
-				ew.ResponseWriter.WriteHeader(http.StatusPreconditionFailed)
-				ew.HeaderWritten = true
+				ew.Status = http.StatusPreconditionFailed
+				ew.CommitHeader()
 			}
 			ew.recordMetrics(http.StatusPreconditionFailed)
 			return
@@ -321,9 +334,10 @@ func (ew *etagResponseWriter) finalizeLocked() {
 
 		if ew.shouldReturn304(etag) {
 			ew.ResponseWriter.Header().Set(httpx.HeaderETag, etag)
+			ew.Buf.Reset()
 			if !ew.HeaderWritten {
-				ew.ResponseWriter.WriteHeader(http.StatusNotModified)
-				ew.HeaderWritten = true
+				ew.Status = http.StatusNotModified
+				ew.CommitHeader()
 			}
 			ew.recordMetrics(http.StatusNotModified)
 			return
@@ -331,26 +345,20 @@ func (ew *etagResponseWriter) finalizeLocked() {
 
 		ew.ResponseWriter.Header().Set(httpx.HeaderETag, etag)
 
-		// Check If-Range for range request handling
-		// Note: Range requests with If-Range require special handling
-		// If the ETag matches, we serve 206 with the range
-		// If not, we fall through to serve 200 with full content
-		if ew.shouldServeRange(etag) {
-			// The range request is valid, but we need to serve partial content
-			// Since we're buffering the full response, we can serve ranges
-			ew.serveRange()
-			ew.recordMetrics(http.StatusPartialContent)
+		if ew.Status == http.StatusOK && ew.Buf.Len() > 0 &&
+			ew.ResponseWriter.Header().Get(httpx.HeaderAcceptRanges) == "" {
+			ew.ResponseWriter.Header().Set(httpx.HeaderAcceptRanges, "bytes")
+		}
+
+		if ew.applyRange(etag) {
 			return
 		}
 	}
 
-	if !ew.HeaderWritten {
-		ew.ResponseWriter.WriteHeader(ew.Status)
-		ew.HeaderWritten = true
+	if ew.isHeadRequest {
+		ew.Buf.Reset()
 	}
-	if ew.Buf.Len() > 0 {
-		_, _ = ew.ResponseWriter.Write(ew.Buf.Bytes())
-	}
+	ew.Commit()
 	ew.recordMetrics(ew.Status)
 }
 
@@ -378,44 +386,106 @@ func (ew *etagResponseWriter) recordMetrics(status int) {
 	ew.reg.Counter("etag_requests_total", "result").WithLabelValues(result).Inc()
 }
 
-// serveRange serves a partial content response based on the Range header
-// This is a basic implementation that supports single byte ranges
-func (ew *etagResponseWriter) serveRange() {
-	content := ew.Buf.Bytes()
-	contentLength := len(content)
-
-	// Parse Range header (e.g., "bytes=0-1023" or "bytes=1024-")
-	rangeValue := strings.TrimPrefix(ew.rangeHeader, "bytes=")
-	parts := strings.Split(rangeValue, "-")
-	if len(parts) != 2 {
-		// Invalid range, fall back to full content
-		ew.ResponseWriter.WriteHeader(ew.Status)
-		_, _ = ew.ResponseWriter.Write(content)
-		return
+// applyRange serves a single byte range when one was requested and If-Range
+// allows the range to be applied. It reports whether the response is complete.
+func (ew *etagResponseWriter) applyRange(etag string) bool {
+	if ew.rangeHeader == "" || ew.Buf.Len() == 0 || ew.Status != http.StatusOK {
+		return false
+	}
+	if !ew.ifRangeSatisfied(etag) {
+		return false
 	}
 
-	start, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
-	end := contentLength - 1
-	if parts[1] != "" {
-		var err2 error
-		end, err2 = strconv.Atoi(strings.TrimSpace(parts[1]))
-		if err2 != nil {
-			// Invalid range, fall back to full content
-			ew.ResponseWriter.WriteHeader(ew.Status)
-			_, _ = ew.ResponseWriter.Write(content)
-			return
+	unit, spec, ok := strings.Cut(strings.TrimSpace(ew.rangeHeader), "=")
+	if !ok || !strings.EqualFold(strings.TrimSpace(unit), "bytes") {
+		return false
+	}
+	spec = strings.TrimSpace(spec)
+	if spec == "" || strings.Contains(spec, ",") {
+		// Multiple ranges are not supported; a full 200 response is allowed.
+		return false
+	}
+
+	size := ew.Buf.Len()
+	start, end, valid, satisfiable := parseByteRange(spec, size)
+	if !valid {
+		// Malformed ranges are ignored and the full representation is sent.
+		return false
+	}
+	if !satisfiable {
+		ew.ResponseWriter.Header().Set(httpx.HeaderContentRange, fmt.Sprintf("bytes */%d", size))
+		ew.ResponseWriter.Header().Del(httpx.HeaderContentLength)
+		ew.Buf.Reset()
+		if !ew.HeaderWritten {
+			ew.Status = http.StatusRequestedRangeNotSatisfiable
+			ew.CommitHeader()
 		}
+		ew.recordMetrics(http.StatusRequestedRangeNotSatisfiable)
+		return true
 	}
 
-	if err1 != nil || start < 0 || start > end || end >= contentLength {
-		// Invalid range, fall back to full content
-		ew.ResponseWriter.WriteHeader(ew.Status)
-		_, _ = ew.ResponseWriter.Write(content)
-		return
-	}
-
-	ew.ResponseWriter.Header().Set(httpx.HeaderContentRange, fmt.Sprintf("bytes %d-%d/%d", start, end, contentLength))
+	ew.ResponseWriter.Header().Set(httpx.HeaderContentRange, fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 	ew.ResponseWriter.Header().Set(httpx.HeaderContentLength, strconv.Itoa(end-start+1))
-	ew.ResponseWriter.WriteHeader(http.StatusPartialContent)
-	_, _ = ew.ResponseWriter.Write(content[start : end+1])
+	if !ew.isHeadRequest {
+		slice := ew.Buf.Bytes()[start : end+1]
+		ew.Buf.Reset()
+		_, _ = ew.Buf.Write(slice)
+	} else {
+		ew.Buf.Reset()
+	}
+	if !ew.HeaderWritten {
+		ew.Status = http.StatusPartialContent
+	}
+	ew.Commit()
+	ew.recordMetrics(http.StatusPartialContent)
+	return true
+}
+
+// parseByteRange parses one byte-range-spec. valid is false when the syntax is
+// malformed and the range should be ignored. satisfiable is false when the
+// range is syntactically valid but cannot be served.
+func parseByteRange(spec string, size int) (start, end int, valid, satisfiable bool) {
+	first, last, ok := strings.Cut(spec, "-")
+	if !ok {
+		return 0, 0, false, false
+	}
+	first = strings.TrimSpace(first)
+	last = strings.TrimSpace(last)
+
+	if first == "" {
+		suffix, err := strconv.Atoi(last)
+		if err != nil || suffix < 0 {
+			return 0, 0, false, false
+		}
+		if suffix == 0 || size == 0 {
+			return 0, 0, true, false
+		}
+		if suffix >= size {
+			return 0, size - 1, true, true
+		}
+		return size - suffix, size - 1, true, true
+	}
+
+	firstPos, err := strconv.Atoi(first)
+	if err != nil || firstPos < 0 {
+		return 0, 0, false, false
+	}
+	if last == "" {
+		if size == 0 || firstPos >= size {
+			return 0, 0, true, false
+		}
+		return firstPos, size - 1, true, true
+	}
+
+	lastPos, err := strconv.Atoi(last)
+	if err != nil || lastPos < 0 {
+		return 0, 0, false, false
+	}
+	if size == 0 || firstPos >= size || lastPos < firstPos {
+		return 0, 0, true, false
+	}
+	if lastPos >= size {
+		lastPos = size - 1
+	}
+	return firstPos, lastPos, true, true
 }

@@ -3,11 +3,11 @@ package setheader
 import (
 	"testing"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestSetHeaderConfig_DefaultValues(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	zhtest.AssertNotNil(t, cfg.Headers)
 	zhtest.AssertEqual(t, 0, len(cfg.Headers))
 }
@@ -177,4 +177,12 @@ func TestSetHeaderConfig_SpecialValues(t *testing.T) {
 			zhtest.AssertEqual(t, expectedValue, cfg.Headers[key])
 		}
 	})
+}
+
+func TestSetHeaderConfig_PathDefaults(t *testing.T) {
+	cfg := DefaultConfig()
+	zhtest.AssertNotNil(t, cfg.ExcludedPaths)
+	zhtest.AssertNotNil(t, cfg.IncludedPaths)
+	zhtest.AssertEqual(t, 0, len(cfg.ExcludedPaths))
+	zhtest.AssertEqual(t, 0, len(cfg.IncludedPaths))
 }

@@ -3,11 +3,11 @@ package contentcharset
 import (
 	"testing"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestContentCharsetConfig_DefaultValues(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	zhtest.AssertEqual(t, 2, len(cfg.Charsets))
 	expectedCharsets := []string{"utf-8", ""}
 	zhtest.AssertDeepEqual(t, expectedCharsets, cfg.Charsets)

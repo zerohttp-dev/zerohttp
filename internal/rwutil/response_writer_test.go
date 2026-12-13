@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 // informationalRecorder records every status code, including 1xx responses.
@@ -53,6 +53,44 @@ func TestNewResponseWriter(t *testing.T) {
 
 	zhtest.AssertEqual(t, http.StatusOK, rw.StatusCode())
 	zhtest.AssertFalse(t, rw.HeaderWritten())
+}
+
+func TestResponseWriter_Committed(t *testing.T) {
+	t.Run("write header", func(t *testing.T) {
+		rw := NewResponseWriter(httptest.NewRecorder())
+		zhtest.AssertFalse(t, rw.Committed())
+
+		rw.WriteHeader(http.StatusNotFound)
+		zhtest.AssertTrue(t, rw.Committed())
+	})
+
+	t.Run("write", func(t *testing.T) {
+		rw := NewResponseWriter(httptest.NewRecorder())
+		_, _ = rw.Write([]byte("body"))
+		zhtest.AssertTrue(t, rw.Committed())
+	})
+
+	t.Run("flush", func(t *testing.T) {
+		rec := &flusherRecorder{ResponseRecorder: httptest.NewRecorder()}
+		rw := NewResponseWriter(rec)
+		rw.Flush()
+		zhtest.AssertTrue(t, rw.Committed())
+	})
+
+	t.Run("hijack", func(t *testing.T) {
+		rec := &hijackerRecorder{ResponseRecorder: httptest.NewRecorder()}
+		rw := NewResponseWriter(rec)
+		_, _, err := rw.Hijack()
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertTrue(t, rw.Committed())
+	})
+
+	t.Run("failed hijack does not commit", func(t *testing.T) {
+		rw := NewResponseWriter(httptest.NewRecorder())
+		_, _, err := rw.Hijack()
+		zhtest.AssertError(t, err)
+		zhtest.AssertFalse(t, rw.Committed())
+	})
 }
 
 func TestResponseWriter_WriteHeader(t *testing.T) {
@@ -112,28 +150,6 @@ func TestResponseWriter_Header(t *testing.T) {
 	zhtest.AssertEqual(t, "value", rec.Header().Get("X-Custom-Header"))
 }
 
-func TestNewFlusherResponseWriter(t *testing.T) {
-	rec := httptest.NewRecorder()
-	frw := NewFlusherResponseWriter(rec)
-
-	zhtest.AssertEqual(t, http.StatusOK, frw.StatusCode())
-
-	// Should not panic
-	frw.Flush()
-}
-
-func TestFlusherResponseWriter_Flush(t *testing.T) {
-	rec := httptest.NewRecorder()
-	frw := NewFlusherResponseWriter(rec)
-
-	// Write some data and flush
-	_, _ = frw.Write([]byte("data"))
-	frw.Flush()
-
-	// The recorder should have the data
-	zhtest.AssertEqual(t, "data", rec.Body.String())
-}
-
 func TestResponseWriter_Flush(t *testing.T) {
 	tests := []struct {
 		name              string
@@ -176,6 +192,35 @@ func TestResponseWriter_Flush(t *testing.T) {
 			zhtest.AssertEqual(t, tt.expectFlushCalled, *flushCalled)
 		})
 	}
+}
+
+// plainResponseWriter implements http.ResponseWriter but not http.Flusher.
+type plainResponseWriter struct {
+	header http.Header
+}
+
+func (w *plainResponseWriter) Header() http.Header         { return w.header }
+func (w *plainResponseWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (w *plainResponseWriter) WriteHeader(int)             {}
+
+func TestResponseWriter_FlushRecordsImplicitStatus(t *testing.T) {
+	rec := &flusherRecorder{ResponseRecorder: httptest.NewRecorder()}
+	rw := NewResponseWriter(rec)
+
+	rw.Flush()
+
+	zhtest.AssertTrue(t, rw.HeaderWritten())
+	zhtest.AssertEqual(t, http.StatusOK, rw.StatusCode())
+	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
+}
+
+func TestResponseWriter_FlushWithoutFlusherDoesNotCommit(t *testing.T) {
+	rw := NewResponseWriter(&plainResponseWriter{header: make(http.Header)})
+
+	rw.Flush()
+
+	zhtest.AssertFalse(t, rw.Committed())
+	zhtest.AssertFalse(t, rw.HeaderWritten())
 }
 
 func TestResponseWriter_Flush_SupportsSSE(t *testing.T) {
@@ -304,13 +349,6 @@ func TestResponseWriter_ResponseController(t *testing.T) {
 	_, _, err := rc.Hijack()
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertTrue(t, hrec.hijacked)
-}
-
-func TestFlusherResponseWriter_Unwrap(t *testing.T) {
-	rec := httptest.NewRecorder()
-	frw := NewFlusherResponseWriter(rec)
-
-	zhtest.AssertTrue(t, frw.Unwrap() == rec)
 }
 
 func TestIsInformational(t *testing.T) {

@@ -4,11 +4,11 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestCSRFConfig_DefaultValues(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 
 	zhtest.AssertEqual(t, "csrf_token", cfg.CookieName)
 	zhtest.AssertEqual(t, 86400, *cfg.CookieMaxAge)
@@ -24,6 +24,9 @@ func TestCSRFConfig_DefaultValues(t *testing.T) {
 	zhtest.AssertEqual(t, 4, len(cfg.ExcludedMethods))
 	zhtest.AssertNil(t, cfg.HMACKey)
 	zhtest.AssertNil(t, cfg.TokenGenerator)
+	zhtest.AssertNil(t, cfg.TokenValidator)
+	zhtest.AssertEqual(t, int64(1<<20), cfg.MaxFormSize)
+	zhtest.AssertEmpty(t, cfg.TokenResponseHeader)
 }
 
 func TestCSRFConfig_CustomValues(t *testing.T) {
@@ -71,7 +74,7 @@ func TestCSRFConfig_CustomValues(t *testing.T) {
 	})
 
 	t.Run("custom token lookup", func(t *testing.T) {
-		cfg := Config{
+		cfg := Config{ //nolint:gosec // lookup expression, not a credential
 			TokenLookup: "form:csrf_token",
 		}
 		zhtest.AssertEqual(t, "form:csrf_token", cfg.TokenLookup)
@@ -124,7 +127,7 @@ func TestCSRFConfig_IncludedPaths(t *testing.T) {
 }
 
 func TestCSRFConfig_ExcludedMethods(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 
 	expectedMethods := map[string]bool{
 		http.MethodGet:     true,
@@ -136,4 +139,27 @@ func TestCSRFConfig_ExcludedMethods(t *testing.T) {
 	for _, method := range cfg.ExcludedMethods {
 		zhtest.AssertTrue(t, expectedMethods[method])
 	}
+}
+
+func TestCSRFConfig_withDefaults_Collections(t *testing.T) {
+	// nil keeps the default methods.
+	cfg := Config{}.withDefaults()
+	zhtest.AssertEqual(t, DefaultConfig().ExcludedMethods, cfg.ExcludedMethods)
+
+	// An empty non-nil slice clears them.
+	cfg = Config{ExcludedMethods: []string{}}.withDefaults()
+	zhtest.AssertNotNil(t, cfg.ExcludedMethods)
+	zhtest.AssertEmpty(t, cfg.ExcludedMethods)
+}
+
+func TestCSRFConfig_withDefaults_ExplicitZeroMaxAge(t *testing.T) {
+	// nil keeps the default max age.
+	cfg := Config{}.withDefaults()
+	zhtest.AssertNotNil(t, cfg.CookieMaxAge)
+	zhtest.AssertEqual(t, 86400, *cfg.CookieMaxAge)
+
+	// A pointer to zero means an explicit session cookie.
+	cfg = Config{CookieMaxAge: new(0)}.withDefaults()
+	zhtest.AssertNotNil(t, cfg.CookieMaxAge)
+	zhtest.AssertEqual(t, 0, *cfg.CookieMaxAge)
 }

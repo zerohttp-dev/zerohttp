@@ -7,30 +7,35 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/metrics"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/conditional"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
 )
 
 // New creates an ETag middleware with the provided configuration
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("etag.New", cfg); ok {
+		c = user.withDefaults()
 	}
 
-	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "ETag")
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "etag")
+
+	if c.MaxBufferSize != nil && *c.MaxBufferSize < 0 {
+		panic("etag: MaxBufferSize must not be negative")
+	}
 
 	if c.Algorithm != FNV && c.Algorithm != MD5 {
-		c.Algorithm = DefaultConfig.Algorithm
+		c.Algorithm = DefaultConfig().Algorithm
 	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			reg := metrics.SafeRegistry(metrics.GetRegistry(r.Context()))
 
-			if !mwutil.ShouldProcessMiddleware(mwutil.OriginalPath(r), c.IncludedPaths, c.ExcludedPaths) {
+			if !mwutil.ShouldProcessRequest(r, c.IncludedPaths, c.ExcludedPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -40,28 +45,16 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			ifNoneMatch := r.Header.Get(httpx.HeaderIfNoneMatch)
-			ifMatch := r.Header.Get(httpx.HeaderIfMatch)
-			ifRange := r.Header.Get(httpx.HeaderIfRange)
-			rangeHeader := r.Header.Get(httpx.HeaderRange)
-
-			// Only generate ETags for GET and HEAD requests (for caching)
-			// But still check If-Match for state-changing methods
+			// Only GET and HEAD are buffered and validated here. A conditional
+			// write cannot be checked against the representation it is about to
+			// replace, so unsafe methods must enforce If-Match in the handler
+			// before mutating state.
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				// For PUT/PATCH/DELETE, check If-Match but don't generate/cache ETags
-				if ifMatch != "" {
-					// Pass through with a wrapper that checks If-Match
-					ew := newETagResponseWriter(w, c, "", ifMatch, "", "", reg)
-					defer ew.release()
-					next.ServeHTTP(ew, r)
-					ew.finalize()
-					return
-				}
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			ew := newETagResponseWriter(w, c, ifNoneMatch, ifMatch, ifRange, rangeHeader, reg)
+			ew := newETagResponseWriter(w, c, r, reg)
 			defer ew.release()
 
 			next.ServeHTTP(ew, r)
@@ -158,32 +151,5 @@ func ServeContentWithETag(w http.ResponseWriter, r *http.Request, modTime int64,
 
 // Matches checks if the provided etag matches any in the If-None-Match header
 func Matches(ifNoneMatch, etag string) bool {
-	if ifNoneMatch == "*" {
-		return true
-	}
-
-	for et := range strings.SplitSeq(ifNoneMatch, ",") {
-		et = strings.TrimSpace(et)
-		// Compare weak ETags ignoring the W/ prefix
-		if strings.HasPrefix(et, "W/") && strings.HasPrefix(etag, "W/") {
-			if et == etag {
-				return true
-			}
-		} else if strings.HasPrefix(et, "W/") {
-			// Client has weak, we have strong - compare values
-			if et[2:] == etag {
-				return true
-			}
-		} else if strings.HasPrefix(etag, "W/") {
-			// Client has strong, we have weak - compare values
-			if et == etag[2:] {
-				return true
-			}
-		} else {
-			if et == etag {
-				return true
-			}
-		}
-	}
-	return false
+	return conditional.ETagMatches(ifNoneMatch, etag)
 }

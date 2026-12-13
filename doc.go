@@ -12,10 +12,11 @@
 //	package main
 //
 //	import (
+//	    "context"
 //	    "log"
 //	    "net/http"
 //
-//	    zh "github.com/alexferl/zerohttp"
+//	    zh "go.zerohttp.dev/zerohttp/v2"
 //	)
 //
 //	func main() {
@@ -26,7 +27,7 @@
 //	        return zh.Render.JSON(w, http.StatusOK, zh.M{"message": "Hello, " + name})
 //	    }))
 //
-//	    log.Fatal(app.Start())
+//	    log.Fatal(app.Start(context.Background()))
 //	}
 //
 // # Routing
@@ -59,7 +60,7 @@
 //	    fmt.Println(route.Method, route.Pattern)
 //	}
 //
-//	pattern, ok := app.RoutePattern(r.Method, r.URL.Path)
+//	pattern, ok := app.RoutePattern(r)
 //
 // The registered handler and the middleware chain applied to a route are
 // also available:
@@ -130,7 +131,7 @@
 //	}
 //
 //	// maxMemory: bytes to store in memory before temp files
-//	if err := zh.Bind.MultipartForm(r, &form, 32<<20); err != nil {
+//	if err := zh.Bind.Multipart(r, &form, zh.WithMaxMemory(32<<20)); err != nil {
 //	    return err
 //	}
 //
@@ -202,7 +203,7 @@
 //	    ID     int    `path:"id"`
 //	    Action string `path:"action"`
 //	}
-//	if err := zh.BindPath(r, &params); err != nil {
+//	if err := zh.Bind.Path(r, &params); err != nil {
 //	    return err
 //	}
 //
@@ -221,18 +222,22 @@
 //
 // # Custom Binders
 //
-// Implement the [Binder] interface for custom binding logic:
+// Implement the [Binder] interface for custom binding logic. Embed the
+// default binder to delegate the methods you do not replace:
 //
-//	type MyBinder struct{}
+//	type MyBinder struct {
+//	    zh.Binder
+//	}
 //
-//	func (b *MyBinder) JSON(r io.Reader, dst any) error {
+//	func (b *MyBinder) JSON(r io.Reader, dst any, opts ...zh.BindOption) error {
 //	    decoder := json.NewDecoder(r)
 //	    decoder.UseNumber() // Use json.Number instead of float64
 //	    return decoder.Decode(dst)
 //	}
 //
-//	// Replace default binder
-//	zh.Bind = &MyBinder{}
+//	// Replace the default binder during program initialization,
+//	// before any server starts.
+//	zh.Bind = &MyBinder{Binder: zh.Bind}
 //
 // # Type Conversion
 //
@@ -263,19 +268,27 @@
 //	    return err
 //	}
 //
+// Validation descends at most validator.DefaultMaxDepth levels by default.
+// Create an isolated validator with a configured depth:
+//
+//	v := validator.New(validator.Config{MaxDepth: 100})
+//
 // # Available Validators
 //
 // Core validators: required, omitempty, eq, ne
 //
 // String validators: min, max, len, contains, startswith, endswith, excludes,
-// alpha, alphanum, lowercase, uppercase, ascii, printascii, numeric, oneof
+// alpha, alphanum, lowercase, uppercase, ascii, printascii, numeric, oneof.
+// String min, max, and len count runes; collection len counts items.
 //
 // Numeric validators: min, max, gt, lt, gte, lte
 //
 // Format validators: email, uuid, datetime, base64, hexadecimal, hexcolor,
 // e164, semver, jwt, boolean, json
 //
-// Network validators: ip, ipv4, ipv6, cidr, hostname, uri, url
+// Network validators: ip, ipv4, ipv6, cidr, hostname, uri, url.
+// hostname validates RFC 1123 hostnames up to 253 characters; uri requires an
+// absolute URI with a scheme; url requires an http or https prefix.
 //
 // Collection validators: unique, each
 //
@@ -320,7 +333,7 @@
 //
 // # Custom Validators
 //
-// Register custom validators with V.Register:
+// Register custom validators with Validate.Register:
 //
 //	zh.Validate.Register("even", func(value reflect.Value, param string) error {
 //	    if value.Kind() != reflect.Int {
@@ -331,6 +344,9 @@
 //	    }
 //	    return nil
 //	})
+//
+// Register panics when the name is already registered, including a built-in
+// rule. Pass zh.WithOverride() to replace an existing rule explicitly.
 //
 //	type Config struct {
 //	    Port int `validate:"required,even"`
@@ -356,7 +372,8 @@
 //	    }
 //	}
 //
-// Errors use JSON field names when available.
+// Errors use the JSON tag name when available, otherwise the snake_case form
+// of the Go field name. The same fallback is used by form and query binding.
 //
 // # Response Rendering
 //
@@ -377,6 +394,12 @@
 //	// Redirect
 //	zh.Render.Redirect(w, r, "/new-path", http.StatusFound)
 //
+// [Render] is the default [Renderer]. The renderer surface is split into
+// capability interfaces such as [JSONRenderer], [TextRenderer],
+// [FileRenderer], and [ProblemRenderer]. Custom renderers can implement only
+// the capabilities they use. To replace the package-level renderer, assign
+// zh.Render during program initialization, before any server starts.
+//
 // # Error Handling
 //
 // zerohttp converts errors to RFC 9457 Problem Details responses:
@@ -390,12 +413,15 @@
 //	// Return validation errors (422 Unprocessable Entity)
 //	return zh.Validate.Struct(&req)
 //
+// Set [Config.ErrorHandler] to render these errors yourself. Errors returned
+// after the handler has committed a response are logged, not rewritten.
+//
 // # Middleware
 //
 // Apply middleware at application, group, or route level:
 //
 //	// Application-level
-//	app.Use(cors.New(cors.DefaultConfig))
+//	app.Use(cors.New(cors.DefaultConfig()))
 //	app.Use(requestid.New())
 //
 //	// Route-level
@@ -454,7 +480,7 @@
 //	    return m.v.Struct(dst)
 //	}
 //
-//	func (m *myValidator) Register(name string, fn func(reflect.Value, string) error) {
+//	func (m *myValidator) Register(name string, fn func(reflect.Value, string) error, _ ...zh.RegisterOption) {
 //	    m.v.RegisterValidation(name, func(fl validator.FieldLevel) bool {
 //	        err := fn(fl.Field(), fl.Param())
 //	        return err == nil
@@ -491,19 +517,27 @@
 //	        AutocertManager: manager,
 //	    },
 //	})
-//	app.StartAutoTLS()
+//
+//	// Start detects the manager and enables AutoTLS automatically.
+//	app.Start(ctx)
 //
 // # HTTP/3
 //
 // HTTP/3 support over QUIC:
 //
-//	h3Server := &http3.Server{
-//	    Addr:    ":443",
-//	    Handler: app,
-//	}
+//	h3Server := &http3.Server{Addr: ":443"}
 //
-//	app.SetHTTP3Server(h3Server)
-//	app.StartTLS("cert.pem", "key.pem") // HTTP/3 starts automatically
+//	app := zh.New(zh.Config{
+//	    TLS: zh.TLSConfig{
+//	        Addr:     ":443",
+//	        CertFile: "cert.pem",
+//	        KeyFile:  "key.pem",
+//	    },
+//	    Extensions: zh.ExtensionsConfig{HTTP3Server: h3Server},
+//	})
+//	h3Server.Handler = app
+//
+//	app.Start(ctx) // HTTP/3 starts automatically
 //
 // HTTPS responses advertise the HTTP/3 server automatically with an Alt-Svc
 // header. The port is derived from TLS.Addr; set Extensions.HTTP3AltSvc.Port
@@ -551,57 +585,79 @@
 //	        return err
 //	    }
 //	    defer ws.Close()
-//	    // Handle connection...
-//	    return nil
+//
+//	    for {
+//	        mt, msg, err := ws.ReadMessage(r.Context())
+//	        if err != nil {
+//	            return err
+//	        }
+//	        if err := ws.WriteMessage(r.Context(), mt, msg); err != nil {
+//	            return err
+//	        }
+//	    }
 //	}))
+//
+// Connection implementations must honor the context passed to ReadMessage
+// and WriteMessage and map its deadline to the underlying library.
 //
 // # WebTransport
 //
 // Low-latency bidirectional communication over HTTP/3:
 //
-//	h3 := &http3.Server{Addr: ":8443", Handler: app}
+//	h3 := &http3.Server{Addr: ":8443"}
 //	wtServer := &webtransport.Server{H3: h3, CheckOrigin: func(r *http.Request) bool { return true }}
 //	webtransport.ConfigureHTTP3Server(h3)
 //
-//	app.SetWebTransportServer(wtServer)
-//	app.ListenAndServeTLS("cert.pem", "key.pem")
+//	app := zh.New(zh.Config{
+//	    TLS: zh.TLSConfig{
+//	        Addr:     ":8443",
+//	        CertFile: "cert.pem",
+//	        KeyFile:  "key.pem",
+//	    },
+//	    Extensions: zh.ExtensionsConfig{WebTransportServer: wtServer},
+//	})
+//	h3.Handler = app
+//
+//	app.Start(ctx)
 //
 // # Configuration
 //
 // Configure the server using [Config]:
 //
 //	app := zh.New(zh.Config{
-//	    Server: &http.Server{
-//	        ReadTimeout:    10 * time.Second,
-//	        WriteTimeout:   15 * time.Second,
-//	        MaxHeaderBytes: 1 << 20,
+//	    HTTP: zh.HTTPConfig{
+//	        Addr: ":8080",
+//	        Server: &http.Server{
+//	            ReadTimeout:    10 * time.Second,
+//	            WriteTimeout:   15 * time.Second,
+//	            MaxHeaderBytes: 1 << 20,
+//	        },
 //	    },
 //	})
 //
 // # Server Lifecycle
 //
-// Start the server with various methods:
+// Start is the high-level entry point. It runs the lifecycle hooks, serves all
+// configured servers, and shuts down gracefully when ctx is canceled:
 //
-//	// HTTP
-//	app.Start()              // Uses config.Addr or :8080
-//	app.ListenAndServe()     // Uses configured address
-//
-//	// HTTPS
-//	app.StartTLS("cert.pem", "key.pem")
-//	app.StartAutoTLS()       // Let's Encrypt
-//
-//	// With graceful shutdown
-//	go app.Start()
-//
-//	quit := make(chan os.Signal, 1)
-//	signal.Notify(quit, os.Interrupt)
-//	<-quit
-//
-//	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+//	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 //	defer cancel()
-//	if err := app.Shutdown(ctx); err != nil {
+//	if err := app.Start(ctx); err != nil {
 //	    log.Fatal(err)
 //	}
+//
+// HTTPS starts when TLS.CertFile and TLS.KeyFile are configured, or when
+// Extensions.AutocertManager is configured for automatic certificates. HTTP/3
+// and WebTransport start automatically with HTTPS when their extensions are
+// configured.
+//
+// The single-protocol helpers are low-level and skip hooks, metrics, HTTP/3,
+// and WebTransport:
+//
+//	app.ListenAndServe()                         // HTTP only
+//	app.ListenAndServeTLS("cert.pem", "key.pem") // HTTPS only
+//
+// Shutdown and Close remain available for manual lifecycle control.
 //
 // # Testing
 //
@@ -621,12 +677,17 @@
 //
 // See package zhtest for detailed testing documentation.
 //
-// # Short Aliases
+// # Package-Level Defaults
 //
-// For convenience, common types have short aliases:
+// Bind, Render, Validate, Query, and Params are process-wide default
+// instances. They are safe for concurrent use. Assign a custom implementation
+// during program initialization, before any server starts, and do not
+// reassign it while requests are in flight. Use [Config.Validator] for a
+// per-server validator.
 //
-//	zh.M      // map[string]any - for JSON responses
-//	zh.B      // Bind (alias for Bind)
-//	zh.R      // Render (alias for Render)
-//	zh.V      // Validate (alias for Validate)
+// # Convenience Types
+//
+// M is a shorthand for map[string]any, useful for quick JSON responses:
+//
+//	zh.M{"message": "Hello"}
 package zerohttp

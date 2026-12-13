@@ -1,9 +1,12 @@
 package digest
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 
-	"github.com/alexferl/zerohttp/httpx"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 )
 
 // Algorithm is a digest algorithm name from the HTTP Digest Algorithm registry.
@@ -43,10 +46,11 @@ type Config struct {
 
 	// MaxBufferSize is the maximum response body size to buffer so the digest
 	// can be computed before the response is written. Responses larger than
-	// this are sent without digest headers.
-	// A negative value buffers without limit.
+	// this are sent without digest headers. Nil uses the default; an explicit
+	// 0 buffers without limit; a negative value panics.
+	// Use a pointer to distinguish between "not set" and an explicit 0.
 	// Default: 1MB
-	MaxBufferSize int64
+	MaxBufferSize *int64
 
 	// SkipStatusCodes contains status codes that should not have digest
 	// headers generated.
@@ -54,7 +58,8 @@ type Config struct {
 	SkipStatusCodes map[int]struct{}
 
 	// SkipContentTypes contains content types that should not have digest
-	// headers generated. Content type parameters are ignored.
+	// headers generated. Content type parameters are ignored and matching is
+	// case-insensitive.
 	// Default: [text/event-stream]
 	SkipContentTypes map[string]struct{}
 
@@ -75,19 +80,53 @@ type Config struct {
 	ExcludedFunc func(r *http.Request) bool
 }
 
-// DefaultConfig contains the default values for digest configuration.
-var DefaultConfig = Config{
-	Algorithms:    []Algorithm{SHA256},
-	Fields:        []Field{ContentDigest, ReprDigest},
-	MaxBufferSize: 1024 * 1024, // 1MB
-	SkipStatusCodes: map[int]struct{}{
-		http.StatusNoContent:   {},
-		http.StatusNotModified: {},
-	},
-	SkipContentTypes: map[string]struct{}{
-		httpx.MIMETextEventStream: {}, // SSE streaming
-	},
-	ExcludedPaths: []string{},
-	IncludedPaths: []string{},
-	ExcludedFunc:  nil,
+// DefaultConfig returns the default values for digest configuration.
+func DefaultConfig() Config {
+	return Config{
+		Algorithms:    []Algorithm{SHA256},
+		Fields:        []Field{ContentDigest, ReprDigest},
+		MaxBufferSize: new(int64(1024 * 1024)), // 1MB
+		SkipStatusCodes: map[int]struct{}{
+			http.StatusNoContent:   {},
+			http.StatusNotModified: {},
+		},
+		SkipContentTypes: map[string]struct{}{
+			httpx.MIMETextEventStream: {}, // SSE streaming
+		},
+		ExcludedPaths: []string{},
+		IncludedPaths: []string{},
+		ExcludedFunc:  nil,
+	}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.Algorithms != nil {
+		d.Algorithms = slices.Clone(c.Algorithms)
+	}
+	if c.Fields != nil {
+		d.Fields = slices.Clone(c.Fields)
+	}
+	if c.MaxBufferSize != nil {
+		d.MaxBufferSize = zconfig.ClonePtr(c.MaxBufferSize)
+	}
+	if c.SkipStatusCodes != nil {
+		d.SkipStatusCodes = maps.Clone(c.SkipStatusCodes)
+	}
+	if c.SkipContentTypes != nil {
+		d.SkipContentTypes = maps.Clone(c.SkipContentTypes)
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	if c.ExcludedFunc != nil {
+		d.ExcludedFunc = c.ExcludedFunc
+	}
+	return d
 }

@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/basicauth"
-	"github.com/alexferl/zerohttp/middleware/ratelimit"
-	"github.com/alexferl/zerohttp/middleware/requestid"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/basicauth"
+	"go.zerohttp.dev/zerohttp/v2/middleware/ratelimit"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestid"
 )
 
 func main() {
@@ -15,12 +16,12 @@ func main() {
 
 	// Public routes
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.Text(w, http.StatusOK, "Welcome to the public API")
+		return zh.Render.Text(w, http.StatusOK, "Welcome to the public API")
 	}))
 
 	// API group with common middleware
 	app.Group(func(api zh.Router) {
-		api.Use(requestid.New(zh.DefaultConfig.RequestID))
+		api.Use(requestid.New(zh.DefaultConfig().RequestID))
 
 		// Users endpoints
 		api.GET("/users", zh.HandlerFunc(listUsers))
@@ -58,52 +59,52 @@ func main() {
 		})
 	})
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func listUsers(w http.ResponseWriter, r *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{"users": []string{"alice", "bob"}})
+	return zh.Render.JSON(w, http.StatusOK, zh.M{"users": []string{"alice", "bob"}})
 }
 
 func createUser(w http.ResponseWriter, r *http.Request) error {
-	return zh.R.JSON(w, http.StatusCreated, zh.M{"id": "123", "created": true})
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{"id": "123", "created": true})
 }
 
 func getUser(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
-	return zh.R.JSON(w, http.StatusOK, zh.M{"id": id, "name": "User " + id})
+	return zh.Render.JSON(w, http.StatusOK, zh.M{"id": id, "name": "User " + id})
 }
 
 func updateUser(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
-	return zh.R.JSON(w, http.StatusOK, zh.M{"id": id, "updated": true})
+	return zh.Render.JSON(w, http.StatusOK, zh.M{"id": id, "updated": true})
 }
 
 func deleteUser(w http.ResponseWriter, r *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{"deleted": true})
+	return zh.Render.JSON(w, http.StatusOK, zh.M{"deleted": true})
 }
 
 func dashboard(w http.ResponseWriter, r *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{"admin": true, "page": "dashboard"})
+	return zh.Render.JSON(w, http.StatusOK, zh.M{"admin": true, "page": "dashboard"})
 }
 
 func settings(w http.ResponseWriter, r *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{"admin": true, "page": "settings"})
+	return zh.Render.JSON(w, http.StatusOK, zh.M{"admin": true, "page": "settings"})
 }
 
 func banUser(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
-	return zh.R.JSON(w, http.StatusOK, zh.M{"banned": id})
+	return zh.Render.JSON(w, http.StatusOK, zh.M{"banned": id})
 }
 
 func status(w http.ResponseWriter, r *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{"version": "2.0", "status": "ok"})
+	return zh.Render.JSON(w, http.StatusOK, zh.M{"version": "2.0", "status": "ok"})
 }
 
 func getProfile(w http.ResponseWriter, r *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{"user": "current", "profile": "data"})
+	return zh.Render.JSON(w, http.StatusOK, zh.M{"user": "current", "profile": "data"})
 }
 
 func updateProfile(w http.ResponseWriter, r *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{"updated": true})
+	return zh.Render.JSON(w, http.StatusOK, zh.M{"updated": true})
 }

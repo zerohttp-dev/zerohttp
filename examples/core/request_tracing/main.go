@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/requestid"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestid"
 )
 
 func main() {
@@ -26,7 +26,7 @@ func main() {
 		doWork(r.Context())
 		duration := time.Since(start)
 
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"request_id":  requestID,
 			"duration_ms": duration.Milliseconds(),
 			"message":     "Request traced successfully",
@@ -41,14 +41,14 @@ func main() {
 		// propagated in the outgoing request headers
 		subRequestID := callDownstreamService(r.Context(), requestID)
 
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"request_id":    requestID,
 			"downstream_id": subRequestID,
 			"chain":         "complete",
 		})
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 // doWork simulates some async work that uses the request context

@@ -40,6 +40,31 @@
 //	    "endpoint")
 //	hist.WithLabelValues("/api/users").Observe(0.045)
 //
+// Counters accept positive fractional increments and ignore negative, NaN, and
+// infinite values. Gauges round to the nearest 0.001 and ignore NaN and
+// infinite values. Histograms ignore negative, NaN, and infinite observations.
+//
+// # Registration
+//
+// The first registration of a name fixes its type, label names, histogram
+// buckets, and HELP text. Later calls with the same schema return the existing
+// series. A name used by another type or registered with different labels or
+// buckets panics.
+//
+// Use [Registry.RegisterCounter], [Registry.RegisterGauge], or
+// [Registry.RegisterHistogram] to supply HELP text and report conflicts as
+// errors instead of panicking. They return [ErrDuplicateMetric],
+// [ErrMetricTypeConflict], [ErrLabelMismatch], or [ErrBucketMismatch].
+// [MetricFamily] values returned by [Registry.Gather] carry the registered HELP
+// text and label names.
+//
+// # Cardinality
+//
+// [RegistryConfig.MaxCardinality] bounds the unique label combinations per
+// metric. Once a metric reaches the limit, new combinations are dropped and
+// their handles are no-ops. Existing series are never evicted, so handles
+// returned earlier remain valid.
+//
 // # Configuration
 //
 // Customize metrics behavior:
@@ -60,7 +85,8 @@
 // # Sharing the Registry
 //
 // Server.Metrics returns the application registry after construction, so
-// background components can share it:
+// background components can share it. When metrics are disabled, it returns a
+// no-op registry, so callers do not need a nil check:
 //
 //	app := zh.New(zh.Config{Metrics: metrics.Config{Enabled: new(true)}})
 //	worker := NewWorker(app.Metrics())
@@ -79,8 +105,10 @@
 //
 // When the middleware runs on a zerohttp server, paths are labeled by their
 // registered route pattern (e.g. "/users/{id}" for "/users/42"), keeping label
-// cardinality low. Set [Config.RoutePattern] to override the resolver, or
-// [Config.PathLabelFunc] when no route matches.
+// cardinality low. Implicit HEAD requests use their GET route's pattern,
+// auto-generated OPTIONS and 405 responses use the path's route pattern, and
+// requests that match no route (404s) use [UnmatchedPathLabel] instead of the
+// raw path. Set [Config.RoutePattern] to override the resolver.
 //
 // # Built-in HTTP Metrics
 //

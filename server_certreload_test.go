@@ -9,22 +9,21 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/log"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
-func writeTestCertPair(t *testing.T, dir, name string, serial int64) (string, string) {
+func writeTestCertPair(t *testing.T, dir string) (string, string) {
 	t.Helper()
 
-	certFile := filepath.Join(dir, name+".pem")
-	keyFile := filepath.Join(dir, name+".key")
-	writeTestCertPairTo(t, certFile, keyFile, serial, time.Now())
+	certFile := filepath.Join(dir, "server.pem")
+	keyFile := filepath.Join(dir, "server.key")
+	writeTestCertPairTo(t, certFile, keyFile, 1, time.Now())
 	return certFile, keyFile
 }
 
@@ -78,7 +77,7 @@ func certificateSerial(t *testing.T, cert *tls.Certificate) string {
 
 func TestCertReloader_ReloadsOnChange(t *testing.T) {
 	dir := t.TempDir()
-	certFile, keyFile := writeTestCertPair(t, dir, "server", 1)
+	certFile, keyFile := writeTestCertPair(t, dir)
 
 	r, err := newCertReloader(certFile, keyFile, log.NewDefaultLogger())
 	zhtest.AssertNoError(t, err)
@@ -92,7 +91,7 @@ func TestCertReloader_ReloadsOnChange(t *testing.T) {
 
 func TestCertReloader_KeepsOldCertificateOnError(t *testing.T) {
 	dir := t.TempDir()
-	certFile, keyFile := writeTestCertPair(t, dir, "server", 1)
+	certFile, keyFile := writeTestCertPair(t, dir)
 
 	r, err := newCertReloader(certFile, keyFile, log.NewDefaultLogger())
 	zhtest.AssertNoError(t, err)
@@ -108,7 +107,7 @@ func TestCertReloader_KeepsOldCertificateOnError(t *testing.T) {
 
 func TestCertReloader_MissingFilesKeepOldCertificate(t *testing.T) {
 	dir := t.TempDir()
-	certFile, keyFile := writeTestCertPair(t, dir, "server", 1)
+	certFile, keyFile := writeTestCertPair(t, dir)
 
 	r, err := newCertReloader(certFile, keyFile, log.NewDefaultLogger())
 	zhtest.AssertNoError(t, err)
@@ -132,7 +131,7 @@ func TestCertReloader_InitialLoadError(t *testing.T) {
 
 func TestServer_LoadTLSCertificate_ReloadEnabled(t *testing.T) {
 	dir := t.TempDir()
-	certFile, keyFile := writeTestCertPair(t, dir, "server", 1)
+	certFile, keyFile := writeTestCertPair(t, dir)
 
 	s := New(Config{
 		TLS: TLSConfig{
@@ -149,7 +148,7 @@ func TestServer_LoadTLSCertificate_ReloadEnabled(t *testing.T) {
 
 func TestServer_LoadTLSCertificate_ReloadDisabled(t *testing.T) {
 	dir := t.TempDir()
-	certFile, keyFile := writeTestCertPair(t, dir, "server", 1)
+	certFile, keyFile := writeTestCertPair(t, dir)
 
 	s := New(Config{
 		TLS: TLSConfig{
@@ -165,7 +164,7 @@ func TestServer_LoadTLSCertificate_ReloadDisabled(t *testing.T) {
 
 func TestCertReloader_MissingCertKeepsOldCertificate(t *testing.T) {
 	dir := t.TempDir()
-	certFile, keyFile := writeTestCertPair(t, dir, "server", 1)
+	certFile, keyFile := writeTestCertPair(t, dir)
 
 	r, err := newCertReloader(certFile, keyFile, log.NewDefaultLogger())
 	zhtest.AssertNoError(t, err)
@@ -176,7 +175,7 @@ func TestCertReloader_MissingCertKeepsOldCertificate(t *testing.T) {
 
 func TestCertReloader_MissingKeyKeepsOldCertificate(t *testing.T) {
 	dir := t.TempDir()
-	certFile, keyFile := writeTestCertPair(t, dir, "server", 1)
+	certFile, keyFile := writeTestCertPair(t, dir)
 
 	r, err := newCertReloader(certFile, keyFile, log.NewDefaultLogger())
 	zhtest.AssertNoError(t, err)
@@ -222,10 +221,11 @@ func TestServer_LoadTLSCertificate_LoadError(t *testing.T) {
 
 func TestServer_CertificateReloadEndToEnd(t *testing.T) {
 	dir := t.TempDir()
-	certFile, keyFile := writeTestCertPair(t, dir, "server", 1)
+	certFile, keyFile := writeTestCertPair(t, dir)
 
 	s := New(Config{
 		TLS: TLSConfig{
+			Addr:               "127.0.0.1:0",
 			CertFile:           certFile,
 			KeyFile:            keyFile,
 			ReloadCertificates: new(true),
@@ -233,23 +233,19 @@ func TestServer_CertificateReloadEndToEnd(t *testing.T) {
 	})
 	zhtest.AssertNoError(t, s.loadTLSCertificate(certFile, keyFile))
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	zhtest.AssertNoError(t, err)
-
-	s.tlsListener = tls.NewListener(ln, s.tlsServer.TLSConfig)
-	t.Cleanup(func() {
-		_ = s.tlsListener.Close()
-		_ = s.tlsServer.Close()
-	})
-
 	go func() {
 		_ = s.ListenAndServeTLS("", "")
 	}()
+	t.Cleanup(func() {
+		_ = s.Close()
+	})
+
+	tlsAddr := waitForTLSAddr(t, s)
 
 	peerSerial := func() string {
 		t.Helper()
-		conn, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{
-			InsecureSkipVerify: true,
+		conn, err := tls.Dial("tcp", tlsAddr, &tls.Config{
+			InsecureSkipVerify: true, //nolint:gosec // test client
 		})
 		zhtest.AssertNoError(t, err)
 		defer func() { _ = conn.Close() }()

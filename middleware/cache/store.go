@@ -3,6 +3,7 @@ package cache
 import (
 	"container/list"
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -48,7 +49,7 @@ func (c *MemoryStore) Get(_ context.Context, key string) (Record, bool, error) {
 		return Record{}, false, nil
 	}
 
-	if time.Now().After(entry.expiry) {
+	if !entry.expiry.IsZero() && time.Now().After(entry.expiry) {
 		c.removeEntry(entry)
 		return Record{}, false, nil
 	}
@@ -62,6 +63,14 @@ func (c *MemoryStore) Get(_ context.Context, key string) (Record, bool, error) {
 // Returns nil error on success.
 // The context is accepted for interface compatibility but not used by the in-memory store.
 func (c *MemoryStore) Set(_ context.Context, key string, record Record, ttl time.Duration) error {
+	if ttl < 0 {
+		return fmt.Errorf("cache: negative TTL %v", ttl)
+	}
+	expiry := time.Time{}
+	if ttl > 0 {
+		expiry = time.Now().Add(ttl)
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -69,7 +78,7 @@ func (c *MemoryStore) Set(_ context.Context, key string, record Record, ttl time
 		c.lruList.MoveToFront(elem)
 		entry := elem.Value.(*cacheEntry)
 		entry.record = record
-		entry.expiry = time.Now().Add(ttl)
+		entry.expiry = expiry
 		return nil
 	}
 
@@ -80,7 +89,7 @@ func (c *MemoryStore) Set(_ context.Context, key string, record Record, ttl time
 	entry := &cacheEntry{
 		key:    key,
 		record: record,
-		expiry: time.Now().Add(ttl),
+		expiry: expiry,
 	}
 	elem := c.lruList.PushFront(entry)
 	entry.lruElement = elem
@@ -122,3 +131,5 @@ func (c *MemoryStore) Delete(_ context.Context, key string) error {
 func (c *MemoryStore) Close() error {
 	return nil
 }
+
+var _ Store = (*MemoryStore)(nil)

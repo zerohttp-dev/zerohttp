@@ -1,5 +1,9 @@
 package recover
 
+import (
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+)
+
 // Config allows customization of panic recovery
 type Config struct {
 	// StackSize is the maximum size of the stack trace in bytes.
@@ -11,15 +15,34 @@ type Config struct {
 	// Default: true
 	EnableStackTrace *bool
 
-	// RequestIDHeader is the header name for the request ID.
-	// This should match the header configured in RequestIDConfig.
+	// RequestIDHeader is the fallback header name for the request ID. The
+	// requestid middleware's context value takes precedence when present.
 	// Default: "X-Request-Id"
 	RequestIDHeader string
 }
 
-// DefaultConfig contains the default panic recovery configuration
-var DefaultConfig = Config{
-	StackSize:        4 << 10, // 4KB
-	EnableStackTrace: new(true),
-	RequestIDHeader:  "X-Request-Id",
+// DefaultConfig returns the default panic recovery configuration
+func DefaultConfig() Config {
+	return Config{
+		StackSize:        4 << 10, // 4KB
+		EnableStackTrace: new(true),
+		RequestIDHeader:  "X-Request-Id",
+	}
+}
+
+// WithDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) WithDefaults() Config {
+	d := DefaultConfig()
+	if c.StackSize != 0 {
+		d.StackSize = c.StackSize
+	}
+	if c.EnableStackTrace != nil {
+		d.EnableStackTrace = zconfig.ClonePtr(c.EnableStackTrace)
+	}
+	if c.RequestIDHeader != "" {
+		d.RequestIDHeader = c.RequestIDHeader
+	}
+	return d
 }

@@ -4,12 +4,12 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestRealIPConfig_DefaultValues(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	zhtest.AssertNil(t, cfg.IPExtractor)
 	zhtest.AssertEqual(t, 0, len(cfg.TrustedProxies))
 }
@@ -322,7 +322,7 @@ func TestRealIPConfig_CustomExtractors(t *testing.T) {
 	})
 
 	t.Run("default extractor through config", func(t *testing.T) {
-		cfg := DefaultConfig
+		cfg := DefaultConfig()
 		req, _ := http.NewRequest(http.MethodGet, "/test", nil)
 		req.RemoteAddr = "192.168.1.1:8080"
 		req.Header.Set(httpx.HeaderXForwardedFor, "203.0.113.200")
@@ -424,6 +424,18 @@ func TestNewTrustedProxiesExtractor(t *testing.T) {
 			remoteAddr: "192.168.1.1:1234",
 			headers:    map[string]string{httpx.HeaderForwarded: `for="[2001:db8::5]:8080";proto=https`},
 			expected:   "2001:db8::5",
+		},
+		{
+			name:       "Forwarded header rightmost untrusted entry wins",
+			remoteAddr: "192.168.1.1:1234",
+			headers:    map[string]string{httpx.HeaderForwarded: `for=1.2.3.4, for=198.51.100.1, for=192.168.1.2`},
+			expected:   "198.51.100.1",
+		},
+		{
+			name:       "Forwarded header all trusted hops fall back to leftmost",
+			remoteAddr: "192.168.1.1:1234",
+			headers:    map[string]string{httpx.HeaderForwarded: `for=10.0.0.5, for=192.168.1.2`},
+			expected:   "10.0.0.5",
 		},
 		{
 			name:       "trusted peer without headers",

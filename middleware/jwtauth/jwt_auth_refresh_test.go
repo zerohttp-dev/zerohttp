@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestGenerateAccessToken_NoStore(t *testing.T) {
@@ -147,7 +147,7 @@ func TestRefreshTokenHandler(t *testing.T) {
 }
 
 func TestRefreshTokenHandler_InvalidMethod(t *testing.T) {
-	cfg := Config{}
+	cfg := Config{Store: &mockTokenStore{}}
 	handler := RefreshTokenHandler(cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/refresh", nil)
@@ -642,7 +642,7 @@ func TestJTIEntropyFailure(t *testing.T) {
 
 func TestRefreshTokenHandler_GenerateJTIError(t *testing.T) {
 	consumeCalled := false
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -673,7 +673,7 @@ func TestRefreshTokenHandler_GenerateJTIError(t *testing.T) {
 
 func TestRefreshTokenHandler_GenerateErrorDoesNotConsume(t *testing.T) {
 	consumeCalled := false
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -704,29 +704,35 @@ func TestRefreshTokenHandler_GenerateErrorDoesNotConsume(t *testing.T) {
 
 func TestRefreshTokenFromRequest_DefaultRefreshName(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
-	req.AddCookie(&http.Cookie{Name: DefaultCookieConfig.RefreshName, Value: "cookie-token"})
+	req.AddCookie(&http.Cookie{Name: DefaultCookieConfig().RefreshName, Value: "cookie-token"})
 
-	got := refreshTokenFromRequest(req, Config{Cookie: CookieConfig{Enabled: true}})
+	rr := httptest.NewRecorder()
+	got, fromCookie, err := refreshTokenFromRequest(rr, req, Config{Cookie: CookieConfig{Enabled: true}})
 
+	zhtest.AssertNoError(t, err)
 	zhtest.AssertEqual(t, "cookie-token", got)
+	zhtest.AssertTrue(t, fromCookie)
 }
 
 func TestRefreshTokenHandler_NoStore(t *testing.T) {
-	handler := RefreshTokenHandler(Config{})
+	zhtest.AssertPanicContains(t, func() {
+		_ = RefreshTokenHandler(Config{})
+	}, "requires a Revoker")
+}
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", strings.NewReader(`{"refresh_token":"token"}`))
-	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
-	rr := httptest.NewRecorder()
-
-	handler.ServeHTTP(rr, req)
-
-	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+func TestRefreshTokenHandler_RequiresConsumer(t *testing.T) {
+	zhtest.AssertPanicContains(t, func() {
+		_ = RefreshTokenHandler(Config{
+			Validator: &mockTokenStore{},
+			Revoker:   nonConsumingRevoker{},
+		})
+	}, "implements Consumer")
 }
 
 func TestRefreshTokenHandler_PreCheckRevoked(t *testing.T) {
 	generated := false
 	consumeCalled := false
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -775,6 +781,9 @@ func TestRefreshTokenHandler_AdvisoryIsRevokedError(t *testing.T) {
 		isRevokedFunc: func(context.Context, map[string]any) (bool, error) {
 			return false, errors.New("read path unavailable")
 		},
+		consumeFunc: func(context.Context, map[string]any) (bool, error) {
+			return true, nil
+		},
 	}
 	handler := RefreshTokenHandler(Config{Store: store})
 
@@ -783,8 +792,9 @@ func TestRefreshTokenHandler_AdvisoryIsRevokedError(t *testing.T) {
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
-	zhtest.AssertEqual(t, http.StatusInternalServerError, rr.Code)
-	zhtest.AssertFalse(t, generated)
+	// The pre-check is advisory; Consume is authoritative.
+	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+	zhtest.AssertTrue(t, generated)
 }
 
 func TestRefreshTokenHandler_FallbackRevokedAfterMint(t *testing.T) {
@@ -827,7 +837,7 @@ func TestRefreshTokenHandler_FallbackRevokedAfterMint(t *testing.T) {
 
 func TestRefreshTokenHandler_IsRevokedErrorWithAtomicConsume(t *testing.T) {
 	generated := false
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -863,7 +873,7 @@ func TestRefreshTokenHandler_IsRevokedErrorWithAtomicConsume(t *testing.T) {
 func TestRefreshTokenHandler_UsesAtomicConsume(t *testing.T) {
 	var consumedJTI string
 	generated := false
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -904,7 +914,7 @@ func TestRefreshTokenHandler_UsesAtomicConsume(t *testing.T) {
 
 func TestRefreshTokenHandler_ConsumeRejectsReplay(t *testing.T) {
 	generated := false
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -937,7 +947,7 @@ func TestRefreshTokenHandler_ConsumeRejectsReplay(t *testing.T) {
 
 func TestRefreshTokenHandler_ConsumeError(t *testing.T) {
 	generated := false
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -971,8 +981,8 @@ func TestRefreshTokenHandler_ConsumeError(t *testing.T) {
 	zhtest.AssertEqual(t, "Token Consumption Failed", errResp.Title)
 }
 
-func TestRefreshTokenHandler_ConsumeInProgress(t *testing.T) {
-	store := &mockConsumingTokenStore{
+func TestRefreshTokenHandler_ConsumeAlreadyConsumed(t *testing.T) {
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -986,7 +996,7 @@ func TestRefreshTokenHandler_ConsumeInProgress(t *testing.T) {
 			},
 		},
 		consumeFunc: func(context.Context, map[string]any) (bool, error) {
-			return false, ErrConsumeInProgress
+			return false, nil
 		},
 	}
 	handler := RefreshTokenHandler(Config{Store: store})
@@ -996,15 +1006,15 @@ func TestRefreshTokenHandler_ConsumeInProgress(t *testing.T) {
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
-	zhtest.AssertEqual(t, http.StatusConflict, rr.Code)
+	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
 	zhtest.AssertFalse(t, strings.Contains(rr.Body.String(), "access_token"))
 	var errResp AuthError
 	zhtest.AssertNoError(t, json.Unmarshal(rr.Body.Bytes(), &errResp))
-	zhtest.AssertEqual(t, "Refresh In Progress", errResp.Title)
+	zhtest.AssertEqual(t, "Token Revoked", errResp.Title)
 }
 
 func TestRefreshTokenHandler_ConsumeRejectsUnconsumable(t *testing.T) {
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{

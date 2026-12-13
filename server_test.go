@@ -4,17 +4,22 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/log"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/internal/slogtest"
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 const testCertPEM = `-----BEGIN CERTIFICATE-----
@@ -75,7 +80,7 @@ func writeTestCertFiles(t *testing.T) (certFile, keyFile string) {
 	certFile = tmpDir + "/test.crt"
 	keyFile = tmpDir + "/test.key"
 
-	if err := os.WriteFile(certFile, []byte(testCertPEM), 0o644); err != nil {
+	if err := os.WriteFile(certFile, []byte(testCertPEM), 0o600); err != nil {
 		t.Fatalf("Failed to write cert file: %v", err)
 	}
 	if err := os.WriteFile(keyFile, []byte(testKeyPEM), 0o600); err != nil {
@@ -85,99 +90,58 @@ func writeTestCertFiles(t *testing.T) (certFile, keyFile string) {
 	return certFile, keyFile
 }
 
-// Mock logger for testing
-type mockServerLogger struct {
-	logs []logEntry
-}
-
-type logEntry struct {
-	level   string
-	message string
-	fields  []log.Field
-}
-
-func (m *mockServerLogger) Debug(msg string, fields ...log.Field) {
-	m.logs = append(m.logs, logEntry{level: "debug", message: msg, fields: fields})
-}
-
-func (m *mockServerLogger) Info(msg string, fields ...log.Field) {
-	m.logs = append(m.logs, logEntry{level: "info", message: msg, fields: fields})
-}
-
-func (m *mockServerLogger) Warn(msg string, fields ...log.Field) {
-	m.logs = append(m.logs, logEntry{level: "warn", message: msg, fields: fields})
-}
-
-func (m *mockServerLogger) Error(msg string, fields ...log.Field) {
-	m.logs = append(m.logs, logEntry{level: "error", message: msg, fields: fields})
-}
-
-func (m *mockServerLogger) Panic(msg string, fields ...log.Field) {}
-func (m *mockServerLogger) Fatal(msg string, fields ...log.Field) {}
-
-func (m *mockServerLogger) WithFields(fields ...log.Field) log.Logger  { return m }
-func (m *mockServerLogger) WithContext(ctx context.Context) log.Logger { return m }
-
 func TestNew_DefaultConfig(t *testing.T) {
 	server := New()
 
 	zhtest.AssertNotNil(t, server)
-	zhtest.AssertNotNil(t, server.Router)
+	zhtest.AssertNotNil(t, server.serverRouter)
 	zhtest.AssertNotNil(t, server.logger)
 }
 
 func TestNew_MiddlewareScenarios(t *testing.T) {
-	// Test with DisableDefaultMiddlewares set to true and custom middlewares
+	// Test with DisableBuiltinMiddlewares set to true and custom middlewares
 	customMiddleware := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, r)
 		})
 	}
 
-	server := New(Config{
-		DisableDefaultMiddlewares: true,
-		DefaultMiddlewares:        []MiddlewareFunc{customMiddleware},
-	})
+	server := New(Config{DisableBuiltinMiddlewares: true})
+	server.Pre(customMiddleware)
 
 	zhtest.AssertNotNil(t, server)
 
-	// Test with custom default middlewares combined with defaults
-	server2 := New(Config{
-		DefaultMiddlewares: []MiddlewareFunc{customMiddleware},
-	})
+	// Test with Pre middleware combined with the built-ins
+	server2 := New()
+	server2.Pre(customMiddleware)
 
 	zhtest.AssertNotNil(t, server2)
 }
 
 func TestServer_ListenerAddr(t *testing.T) {
 	server := New()
+	zhtest.AssertNil(t, server.ListenerAddr())
 
-	// Initially no server configured
-	addr := server.ListenerAddr()
-	if addr != "" {
-		t.Logf("Got address %s from default config, this may be expected", addr)
-	}
-
-	// Set server address explicitly
-	server.server = &http.Server{Addr: ":8080"}
-	addr = server.ListenerAddr()
-	zhtest.AssertEqual(t, ":8080", addr)
-
-	// Set actual listener (takes precedence)
-	listener, _ := net.Listen("tcp", "127.0.0.1:0")
-	server.listener = listener
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
 	defer func() {
 		zhtest.AssertNoError(t, listener.Close())
 	}()
 
-	addr = server.ListenerAddr()
-	zhtest.AssertNotEmpty(t, addr)
-	zhtest.AssertTrue(t, strings.Contains(addr, "127.0.0.1"))
+	server = New(Config{
+		HTTP: HTTPConfig{
+			Listener: listener,
+		},
+	})
+	addr := server.ListenerAddr()
+	zhtest.AssertNotNil(t, addr)
+	zhtest.AssertEqual(t, listener.Addr().String(), addr.String())
+	zhtest.AssertTrue(t, strings.Contains(addr.String(), "127.0.0.1"))
 }
 
 func TestServer_ListenAndServe_NoServer(t *testing.T) {
-	mockLogger := &mockServerLogger{}
-	server := New(Config{Logger: mockLogger})
+	handler := slogtest.New()
+	server := New(Config{Logger: handler.Logger()})
 	server.server = nil
 
 	err := server.ListenAndServe()
@@ -185,8 +149,8 @@ func TestServer_ListenAndServe_NoServer(t *testing.T) {
 
 	// Should log debug message about skipping
 	found := false
-	for _, entry := range mockLogger.logs {
-		if entry.level == "debug" && strings.Contains(entry.message, "HTTP server not configured") {
+	for _, message := range handler.Messages(slog.LevelDebug) {
+		if strings.Contains(message, "HTTP server not configured") {
 			found = true
 			break
 		}
@@ -199,8 +163,8 @@ func TestServer_Close_WithServers(t *testing.T) {
 	server := New()
 
 	// Create http.Servers directly (simulating Start() path where listener is nil)
-	server.server = &http.Server{Addr: "127.0.0.1:0"}
-	server.tlsServer = &http.Server{Addr: "127.0.0.1:0"}
+	server.server = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
+	server.tlsServer = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
 
 	// Close should work even with nil listeners (uses server.Close() internally)
 	err := server.Close()
@@ -220,7 +184,7 @@ func TestServer_Start_NoServersConfigured(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- server.Start()
+		done <- server.Start(context.Background())
 	}()
 
 	select {
@@ -247,12 +211,12 @@ func TestServer_Shutdown_AfterStart(t *testing.T) {
 	// Test that Shutdown works when server was started via Start()
 	// (where listener fields are nil)
 	server := New()
-	server.server = &http.Server{Addr: "127.0.0.1:0"}
+	server.server = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
 	// Note: server.listener is nil - Start() creates its own listener
 
 	done := make(chan error, 1)
 	go func() {
-		done <- server.Start()
+		done <- server.Start(context.Background())
 	}()
 
 	// Give server time to start
@@ -278,12 +242,12 @@ func TestServer_Close_AfterStart(t *testing.T) {
 	// Test that Close works when server was started via Start()
 	// (where listener fields are nil)
 	server := New()
-	server.server = &http.Server{Addr: "127.0.0.1:0"}
+	server.server = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
 	// Note: server.listener is nil - Start() creates its own listener
 
 	done := make(chan error, 1)
 	go func() {
-		done <- server.Start()
+		done <- server.Start(context.Background())
 	}()
 
 	// Give server time to start
@@ -305,12 +269,12 @@ func TestServer_Close_AfterStart(t *testing.T) {
 func TestServer_Start_MultipleServers_CleanShutdown(t *testing.T) {
 	// Test Start() with multiple servers and verify clean shutdown returns nil
 	server := New()
-	server.server = &http.Server{Addr: "127.0.0.1:0"}
-	server.metricsServer = &http.Server{Addr: "127.0.0.1:0"}
+	server.server = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
+	server.metricsServer = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
 
 	done := make(chan error, 1)
 	go func() {
-		done <- server.Start()
+		done <- server.Start(context.Background())
 	}()
 
 	// Give servers time to start
@@ -334,7 +298,7 @@ func TestServer_Start_MultipleServers_CleanShutdown(t *testing.T) {
 func TestServer_Shutdown_DrainsHookErrors(t *testing.T) {
 	// Test that Shutdown properly drains hookErrCh and logs errors
 	server := New()
-	server.server = &http.Server{Addr: "127.0.0.1:0"}
+	server.server = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
 
 	// Register shutdown hooks that return errors
 	hook1Called := false
@@ -350,7 +314,7 @@ func TestServer_Shutdown_DrainsHookErrors(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- server.Start()
+		done <- server.Start(context.Background())
 	}()
 
 	time.Sleep(50 * time.Millisecond)
@@ -395,10 +359,13 @@ func TestServer_ConcurrentAccess(t *testing.T) {
 }
 
 func TestServer_ListenAndServe_WithListener(t *testing.T) {
-	server := New()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	zhtest.AssertNoError(t, err)
-	server.listener = listener
+	server := New(Config{
+		HTTP: HTTPConfig{
+			Listener: listener,
+		},
+	})
 
 	// Start server in goroutine
 	done := make(chan error, 1)
@@ -429,9 +396,11 @@ func TestServer_ListenAndServe_WithListener(t *testing.T) {
 
 func TestServer_ListenAndServe_CreatesListener(t *testing.T) {
 	// Test the path where ListenAndServe creates its own listener
-	server := New()
-	server.server = &http.Server{Addr: "127.0.0.1:0"}
-	server.listener = nil // Force creation of new listener
+	server := New(Config{
+		HTTP: HTTPConfig{
+			Server: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second},
+		},
+	})
 
 	// Start server in goroutine
 	done := make(chan error, 1)
@@ -443,7 +412,7 @@ func TestServer_ListenAndServe_CreatesListener(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 
 	// Verify listener was created (use the public method to avoid race)
-	zhtest.AssertNotEmpty(t, server.ListenerAddr())
+	zhtest.AssertNotNil(t, server.ListenerAddr())
 
 	// Shutdown to stop the server
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -473,7 +442,7 @@ func TestServer_Start_WithCertLoading(t *testing.T) {
 	// Should attempt to load certs but fail on ListenAndServeTLS since we don't have valid certs
 	done := make(chan bool, 1)
 	go func() {
-		_ = server.Start()
+		_ = server.Start(context.Background())
 		done <- true
 	}()
 
@@ -487,19 +456,20 @@ func TestServer_Start_WithCertLoading(t *testing.T) {
 
 func TestServer_Start_PassesCertFilesToQUICServer(t *testing.T) {
 	certFile, keyFile := writeTestCertFiles(t)
-	server := New(Config{TLS: TLSConfig{
-		Addr:     "localhost:0",
-		CertFile: certFile,
-		KeyFile:  keyFile,
-	}})
-	server.server = nil // Disable HTTP server
-
 	h3Server := &mockHTTP3Server{}
-	server.SetHTTP3Server(h3Server)
+	server := New(Config{
+		TLS: TLSConfig{
+			Addr:     "localhost:0",
+			CertFile: certFile,
+			KeyFile:  keyFile,
+		},
+		Extensions: ExtensionsConfig{HTTP3Server: h3Server},
+	})
+	server.server = nil // Disable HTTP server
 
 	done := make(chan struct{})
 	go func() {
-		_ = server.Start()
+		_ = server.Start(context.Background())
 		close(done)
 	}()
 
@@ -532,7 +502,7 @@ func TestServer_Start(t *testing.T) {
 	// Just verify it doesn't panic immediately
 	done := make(chan bool, 1)
 	go func() {
-		_ = server.Start()
+		_ = server.Start(context.Background())
 		done <- true
 	}()
 
@@ -544,20 +514,92 @@ func TestServer_Start(t *testing.T) {
 	}
 }
 
-func TestServer_Logger(t *testing.T) {
-	mockLogger := &mockServerLogger{}
-	server := New(Config{Logger: mockLogger})
+func TestServer_RouterFieldIsUnexported(t *testing.T) {
+	serverType := reflect.TypeFor[Server]()
 
-	zhtest.AssertNotNil(t, server.Logger())
+	_, exported := serverType.FieldByName("Router")
+	zhtest.AssertFalse(t, exported)
+
+	field, found := serverType.FieldByName("serverRouter")
+	zhtest.AssertTrue(t, found)
+	zhtest.AssertNotEmpty(t, field.PkgPath)
+}
+
+func TestServer_Logger(t *testing.T) {
+	handler := slogtest.New()
+	server := New(Config{Logger: handler.Logger()})
+
+	zhtest.AssertEqual(t, handler.Logger(), server.Logger())
+}
+
+func TestServer_LoggerDefaultsToSlogDefault(t *testing.T) {
+	server := New()
+
+	zhtest.AssertEqual(t, slog.Default(), server.Logger())
+}
+
+func TestServer_LoggerIsolation(t *testing.T) {
+	first := slogtest.New()
+	second := slogtest.New()
+
+	firstServer := New(Config{Logger: first.Logger()})
+	firstServer.GET("/", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		log.FromContext(r.Context()).Info("from first server")
+		return Render.Text(w, http.StatusOK, "first")
+	}))
+
+	secondServer := New(Config{Logger: second.Logger()})
+	secondServer.GET("/", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		log.FromContext(r.Context()).Info("from second server")
+		return Render.Text(w, http.StatusOK, "second")
+	}))
+
+	firstServer.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	secondServer.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+
+	zhtest.AssertTrue(t, slices.Contains(first.Messages(slog.LevelInfo), "from first server"))
+	zhtest.AssertFalse(t, slices.Contains(first.Messages(slog.LevelInfo), "from second server"))
+	zhtest.AssertTrue(t, slices.Contains(second.Messages(slog.LevelInfo), "from second server"))
+	zhtest.AssertFalse(t, slices.Contains(second.Messages(slog.LevelInfo), "from first server"))
+}
+
+func TestServer_DefaultMiddlewaresUseConfiguredLogger(t *testing.T) {
+	handler := slogtest.New()
+	server := New(Config{Logger: handler.Logger()})
+	server.GET("/", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		return Render.Text(w, http.StatusOK, "ok")
+	}))
+	server.GET("/panic", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		panic("boom")
+	}))
+
+	server.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	server.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/panic", nil))
+
+	zhtest.AssertTrue(t, slices.Contains(handler.Messages(slog.LevelInfo), "Request completed"))
+	zhtest.AssertTrue(t, slices.Contains(handler.Messages(slog.LevelError), "Recovered from panic"))
+}
+
+func TestServer_RequestContextLogger(t *testing.T) {
+	handler := slogtest.New()
+	server := New(Config{Logger: handler.Logger()})
+	server.GET("/log", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		log.FromContext(r.Context()).Info("logged from handler")
+		return Render.Text(w, http.StatusOK, "ok")
+	}))
+
+	rec := httptest.NewRecorder()
+	server.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/log", nil))
+
+	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
+	zhtest.AssertTrue(t, slices.Contains(handler.Messages(slog.LevelInfo), "logged from handler"))
 }
 
 func TestServer_ListenerAddr_Empty(t *testing.T) {
 	server := New()
-	server.server = nil
-	server.listener = nil
 
 	addr := server.ListenerAddr()
-	zhtest.AssertEmpty(t, addr)
+	zhtest.AssertNil(t, addr)
 }
 
 // mockValidator is a mock implementation of Validator for testing.
@@ -575,7 +617,7 @@ func (m *mockValidator) Struct(dst any) error {
 	return m.structErr
 }
 
-func (m *mockValidator) Register(name string, fn func(reflect.Value, string) error) {
+func (m *mockValidator) Register(name string, fn func(reflect.Value, string) error, _ ...RegisterOption) {
 	m.registerCalled = true
 	m.lastName = name
 }
@@ -587,9 +629,9 @@ func TestServerValidator(t *testing.T) {
 	// Initially should be nil
 	zhtest.AssertNil(t, app.Validator())
 
-	// Set validator
+	// Configure a validator before construction.
 	mockVal := &mockValidator{}
-	app.SetValidator(mockVal)
+	app = New(Config{Validator: mockVal})
 
 	// Should be retrievable
 	zhtest.AssertEqual(t, mockVal, app.Validator())
@@ -630,7 +672,7 @@ func TestServer_RedirectHTTPConfig(t *testing.T) {
 	// Test that RedirectHTTP is stored correctly
 	server := New(Config{
 		TLS: TLSConfig{
-			RedirectHTTP: true,
+			RedirectHTTP: new(true),
 		},
 	})
 
@@ -644,11 +686,22 @@ func TestServer_RedirectHTTPByDefault(t *testing.T) {
 	zhtest.AssertTrue(t, server.redirectHTTP)
 }
 
+func TestServer_RedirectHTTPPartialConfig(t *testing.T) {
+	// A partial config must not reset the secure default.
+	server := New(Config{
+		HTTP: HTTPConfig{
+			Addr: ":8080",
+		},
+	})
+
+	zhtest.AssertTrue(t, server.redirectHTTP)
+}
+
 func TestServer_RedirectHTTPCanBeDisabled(t *testing.T) {
 	// Test that RedirectHTTP can be explicitly disabled
 	server := New(Config{
 		TLS: TLSConfig{
-			RedirectHTTP: false,
+			RedirectHTTP: new(false),
 		},
 	})
 
@@ -734,7 +787,7 @@ func TestCreateTLSServer_TLSVersionAndCiphers(t *testing.T) {
 
 	t.Run("applied to user supplied server", func(t *testing.T) {
 		logger := log.NewDefaultLogger()
-		userSrv := &http.Server{}
+		userSrv := &http.Server{ReadHeaderTimeout: time.Second}
 		srv := createTLSServer(Config{
 			TLS: TLSConfig{
 				Server:       userSrv,
@@ -751,7 +804,7 @@ func TestCreateTLSServer_TLSVersionAndCiphers(t *testing.T) {
 
 	t.Run("user supplied server without TLS fields untouched", func(t *testing.T) {
 		logger := log.NewDefaultLogger()
-		userSrv := &http.Server{}
+		userSrv := &http.Server{ReadHeaderTimeout: time.Second}
 		srv := createTLSServer(Config{
 			TLS: TLSConfig{Server: userSrv},
 		}, logger)
@@ -764,6 +817,9 @@ func TestServer_TLSVersionEnforced(t *testing.T) {
 	certFile, keyFile := writeTestCertFiles(t)
 
 	server := New(Config{
+		HTTP: HTTPConfig{
+			Addr: "127.0.0.1:0",
+		},
 		TLS: TLSConfig{
 			Addr:       "127.0.0.1:0",
 			CertFile:   certFile,
@@ -774,7 +830,7 @@ func TestServer_TLSVersionEnforced(t *testing.T) {
 	})
 
 	go func() {
-		_ = server.StartTLS(certFile, keyFile)
+		_ = server.Start(context.Background())
 	}()
 
 	// Wait for the TLS listener to be ready (the configured :0 port is
@@ -782,8 +838,8 @@ func TestServer_TLSVersionEnforced(t *testing.T) {
 	var tlsAddr string
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if addr := server.ListenerTLSAddr(); addr != "" && addr != "127.0.0.1:0" {
-			tlsAddr = addr
+		if addr := server.ListenerTLSAddr(); addr != nil {
+			tlsAddr = addr.String()
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -792,14 +848,14 @@ func TestServer_TLSVersionEnforced(t *testing.T) {
 
 	// A TLS 1.2 client must be rejected
 	_, err := tls.Dial("tcp", tlsAddr, &tls.Config{
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: true, //nolint:gosec // test client
 		MaxVersion:         tls.VersionTLS12,
 	})
 	zhtest.AssertError(t, err)
 
 	// A TLS 1.3 client must negotiate TLS 1.3
 	conn, err := tls.Dial("tcp", tlsAddr, &tls.Config{
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: true, //nolint:gosec // test client
 		MinVersion:         tls.VersionTLS13,
 	})
 	zhtest.AssertNoError(t, err)
@@ -846,7 +902,7 @@ func TestCreateTLSServer_ExtendedOptions(t *testing.T) {
 
 	t.Run("user supplied server without TLSConfig gets framework defaults", func(t *testing.T) {
 		logger := log.NewDefaultLogger()
-		userSrv := &http.Server{}
+		userSrv := &http.Server{ReadHeaderTimeout: time.Second}
 		srv := createTLSServer(Config{
 			TLS: TLSConfig{
 				Server:                 userSrv,
@@ -862,12 +918,13 @@ func TestCreateTLSServer_ExtendedOptions(t *testing.T) {
 // quicTLSConfigServer is an HTTP/3 server that exposes its TLS config through
 // the optional ServerWithTLSConfig interface, like the zerohttp-contrib
 // adapters do for quic-go's http3.Server. Access is guarded by a mutex because
-// StartAutoTLS writes the config from its own goroutine.
+// Start in AutoTLS mode writes the TLS config before serving.
 type quicTLSConfigServer struct {
 	mu        sync.Mutex
 	tlsConfig *tls.Config
 }
 
+func (s *quicTLSConfigServer) ListenAndServe() error                  { return nil }
 func (s *quicTLSConfigServer) ListenAndServeTLS(string, string) error { return nil }
 func (s *quicTLSConfigServer) Shutdown(ctx context.Context) error     { return nil }
 func (s *quicTLSConfigServer) Close() error                           { return nil }
@@ -982,20 +1039,24 @@ func TestApplyHTTP3TLSConfig(t *testing.T) {
 	})
 }
 
-func TestServer_StartAutoTLS_AppliesTLSOptionsToH3(t *testing.T) {
+func TestServer_Start_AutoTLS_AppliesTLSOptionsToH3(t *testing.T) {
 	h3 := &quicTLSConfigServer{}
 	server := New(Config{
-		Addr: "localhost:0",
+		HTTP: HTTPConfig{
+			Addr: "localhost:0",
+		},
 		TLS: TLSConfig{
 			Addr:                   "localhost:0",
 			SessionTicketsDisabled: true,
 		},
-		Extensions: ExtensionsConfig{AutocertManager: &mockAutocertManager{}},
+		Extensions: ExtensionsConfig{
+			AutocertManager: &mockAutocertManager{},
+			HTTP3Server:     h3,
+		},
 	})
-	server.SetHTTP3Server(h3)
 
 	go func() {
-		_ = server.StartAutoTLS()
+		_ = server.Start(context.Background())
 	}()
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -1013,4 +1074,208 @@ func TestServer_StartAutoTLS_AppliesTLSOptionsToH3(t *testing.T) {
 	zhtest.AssertEqual(t, []string{"h3"}, got.NextProtos)
 	zhtest.AssertNotNil(t, got.GetCertificate)
 	zhtest.AssertNoError(t, server.Shutdown(context.Background()))
+}
+
+// configWithListener adds an already bound HTTP listener and a matching server
+// address to cfg, so tests exercise configured listeners without mutating
+// unexported fields.
+func configWithListener(t *testing.T, cfg Config) Config {
+	t.Helper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	cfg.HTTP.Listener = ln
+	if cfg.HTTP.Server == nil {
+		cfg.HTTP.Server = &http.Server{Addr: ln.Addr().String(), ReadHeaderTimeout: time.Second}
+	}
+	return cfg
+}
+
+// testServerWithListener creates a server configured with a bound HTTP
+// listener and returns the listener alongside it.
+func testServerWithListener(t *testing.T) *Server {
+	t.Helper()
+
+	cfg := configWithListener(t, Config{})
+	return New(cfg)
+}
+
+func TestServer_Start_UsesConfiguredListener(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+
+	app := New(Config{
+		HTTP: HTTPConfig{
+			Listener: listener,
+		},
+	})
+	app.GET("/ping", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		return Render.Text(w, http.StatusOK, "pong")
+	}))
+
+	go func() { _ = app.Start(context.Background()) }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = app.Shutdown(ctx)
+	})
+
+	addr := app.ListenerAddr()
+	zhtest.AssertNotNil(t, addr)
+	zhtest.AssertEqual(t, listener.Addr().String(), addr.String())
+
+	resp := getEventually(t, "http://"+addr.String()+"/ping")
+	defer func() { _ = resp.Body.Close() }()
+	zhtest.AssertEqual(t, http.StatusOK, resp.StatusCode)
+}
+
+func TestServer_Start_EphemeralPort(t *testing.T) {
+	app := New(Config{
+		HTTP: HTTPConfig{
+			Addr: "127.0.0.1:0",
+		},
+	})
+	app.GET("/ping", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		return Render.Text(w, http.StatusOK, "pong")
+	}))
+
+	go func() { _ = app.Start(context.Background()) }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = app.Shutdown(ctx)
+	})
+
+	var addr net.Addr
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if addr = app.ListenerAddr(); addr != nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	zhtest.AssertNotNil(t, addr)
+	zhtest.AssertNotEqual(t, "127.0.0.1:0", addr.String())
+
+	_, port, err := net.SplitHostPort(addr.String())
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertNotEqual(t, "0", port)
+
+	resp := getEventually(t, "http://"+addr.String()+"/ping")
+	defer func() { _ = resp.Body.Close() }()
+	zhtest.AssertEqual(t, http.StatusOK, resp.StatusCode)
+}
+
+func TestServer_Start_HTTPBindError(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	defer func() { _ = occupied.Close() }()
+
+	app := New(Config{
+		HTTP: HTTPConfig{
+			Addr: occupied.Addr().String(),
+		},
+	})
+
+	err = app.Start(context.Background())
+	zhtest.AssertError(t, err)
+	zhtest.AssertErrorContains(t, err, "failed to create HTTP listener")
+}
+
+// getEventually GETs url until the server accepts connections or the timeout
+// expires, so tests do not race the serve loop.
+func getEventually(t *testing.T, url string) *http.Response {
+	t.Helper()
+
+	deadline := time.Now().Add(2 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		resp, err := http.Get(url) //nolint:gosec // test helper with a caller-provided URL
+		if err == nil {
+			return resp
+		}
+		lastErr = err
+		time.Sleep(time.Millisecond)
+	}
+	zhtest.AssertFailf(t, "GET %s failed: %v", url, lastErr)
+	return nil
+}
+
+// failAcceptListener is a listener whose Accept fails once fail is closed.
+type failAcceptListener struct {
+	net.Listener
+	fail chan struct{}
+}
+
+func (l *failAcceptListener) Accept() (net.Conn, error) {
+	<-l.fail
+	return nil, errors.New("accept failed")
+}
+
+func TestServer_Start_StopsAllServersOnFatalError(t *testing.T) {
+	realListener, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = realListener.Close() })
+
+	listener := &failAcceptListener{Listener: realListener, fail: make(chan struct{})}
+
+	app := New(Config{
+		HTTP: HTTPConfig{
+			Listener: listener,
+		},
+		Metrics: metrics.Config{
+			Enabled:    new(true),
+			ServerAddr: new("127.0.0.1:0"),
+		},
+	})
+	app.GET("/ping", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		return Render.Text(w, http.StatusOK, "pong")
+	}))
+
+	startDone := make(chan error, 1)
+	go func() {
+		startDone <- app.Start(context.Background())
+	}()
+
+	// Wait until the metrics listener is bound before failing the HTTP server.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && app.MetricsAddr() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	zhtest.AssertNotNil(t, app.MetricsAddr())
+
+	close(listener.fail)
+
+	select {
+	case err := <-startDone:
+		zhtest.AssertError(t, err)
+		zhtest.AssertErrorContains(t, err, "accept failed")
+	case <-time.After(2 * time.Second):
+		zhtest.AssertFail(t, "Start did not return after the fatal server error")
+	}
+
+	// The first fatal error stops the other servers, including metrics.
+	metricsAddr := app.MetricsAddr()
+	zhtest.AssertNotNil(t, metricsAddr)
+
+	resp, err := http.Get("http://" + metricsAddr.String() + "/metrics")
+	if err == nil {
+		_ = resp.Body.Close()
+		zhtest.AssertFail(t, "metrics server still accepting requests after fatal error")
+	}
+}
+
+// cleanupServer registers a test cleanup that shuts the server down, so
+// lifecycle servers do not leak between tests.
+func cleanupServer(t *testing.T, server *Server) {
+	t.Helper()
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = server.Shutdown(ctx)
+	})
 }

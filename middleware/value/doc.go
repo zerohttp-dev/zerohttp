@@ -5,14 +5,21 @@
 //
 // # Usage
 //
-//	import "github.com/alexferl/zerohttp/middleware/value"
+//	import "go.zerohttp.dev/zerohttp/v2/middleware/value"
+//
+//	// Create a named typed key instead of using a string.
+//	versionKey := value.NewKey[string]("version")
 //
 //	// Inject static values
-//	app.Use(value.With("version", "1.0.0"))
+//	app.Use(value.With(versionKey, "1.0.0"))
 //
 // # Accessing Values
 //
 // Retrieve values in handlers:
 //
-//	version, ok := value.Get[string](r, "version")
+//	version, ok := value.Get(r, versionKey)
+//
+// A named Key prevents collisions between unrelated packages. Key names must
+// be unique across the application; use a package-qualified name. A nil request
+// returns the zero value and false.
 package value

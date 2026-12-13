@@ -7,12 +7,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/rwutil"
-	"github.com/alexferl/zerohttp/log"
-	"github.com/alexferl/zerohttp/metrics"
-	etagpkg "github.com/alexferl/zerohttp/middleware/etag"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/conditional"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
 )
 
 // recordETag returns the validator stored with the record, falling back to the
@@ -59,21 +59,24 @@ func conditionalRequest(r *http.Request, record Record) *http.Request {
 // clientNotModified evaluates the client's conditional request against the
 // stored record. If-None-Match takes precedence over If-Modified-Since.
 func clientNotModified(r *http.Request, record Record) bool {
-	if ifNoneMatch := r.Header.Get(httpx.HeaderIfNoneMatch); ifNoneMatch != "" {
-		etag := recordETag(record)
-		return etag != "" && etagpkg.Matches(ifNoneMatch, etag)
-	}
+	return conditional.NotModified(
+		r.Header.Get(httpx.HeaderIfNoneMatch),
+		r.Header.Get(httpx.HeaderIfModifiedSince),
+		recordETag(record),
+		recordLastModified(record),
+	)
+}
 
-	ifModifiedSince := r.Header.Get(httpx.HeaderIfModifiedSince)
-	if ifModifiedSince == "" {
-		return false
-	}
-	parsed, err := http.ParseTime(ifModifiedSince)
-	if err != nil {
-		return false
-	}
-	lastModified := recordLastModified(record)
-	return !lastModified.IsZero() && !lastModified.After(parsed)
+// preconditionsSatisfied evaluates If-Match and If-Unmodified-Since for a
+// cache hit. If-Match takes precedence and uses the strong comparison required
+// by RFC 9110; If-Unmodified-Since is ignored when If-Match is present.
+func preconditionsSatisfied(r *http.Request, record Record) bool {
+	return conditional.PreconditionsSatisfied(
+		r.Header.Get(httpx.HeaderIfMatch),
+		r.Header.Get(httpx.HeaderIfUnmodifiedSince),
+		recordETag(record),
+		recordLastModified(record),
+	)
 }
 
 func hasContentEncoding(headers http.Header) bool {
@@ -167,6 +170,21 @@ type revalidateResult struct {
 	stored      bool
 }
 
+// revalidateOutcome is the result of a conditional origin request. The caller
+// writes it to the client after any singleflight slot is released.
+type revalidateOutcome struct {
+	result       revalidateResult
+	recorder     *cacheResponseRecorder
+	merged       *Record
+	stale        *Record
+	fwdStatus    int
+	reason       string
+	finalize     bool
+	stored       bool
+	etag         string
+	lastModified time.Time
+}
+
 // revalidate performs a conditional request using the stored validators and
 // either refreshes the entry (304), replaces it, or falls back to stale content
 // when the origin fails within the stale-if-error window.
@@ -179,25 +197,42 @@ func (m *cacheMiddleware) revalidate(w http.ResponseWriter, r *http.Request, bas
 	}
 
 	if !m.singleflight {
-		m.doRevalidate(w, r, base, key, record, reason, allowSIE, false)
+		m.writeRevalidateOutcome(w, r, m.doRevalidate(w, r, base, key, record, reason, allowSIE))
 		return
 	}
 
-	v, err, leader := m.group.Do(sfKey, func() (any, error) {
-		return m.doRevalidate(w, r, base, key, record, reason, allowSIE, false), nil
+	var outcome revalidateOutcome
+	v, err, leader := m.group.Do(r.Context(), sfKey, func() (singleflightResult, error) {
+		outcome = m.doRevalidate(w, r, base, key, record, reason, allowSIE)
+		return singleflightResult{
+			kind:       singleflightRevalidate,
+			revalidate: outcome.result,
+		}, nil
 	})
 	if err != nil {
+		if r.Context().Err() != nil {
+			// This waiter gave up while another request was in flight.
+			return
+		}
 		// The leader panicked. Try independently.
-		m.doRevalidate(w, r, base, key, record, reason, allowSIE, false)
+		m.writeRevalidateOutcome(w, r, m.doRevalidate(w, r, base, key, record, reason, allowSIE))
 		return
 	}
 	if leader {
+		// The revalidation is complete and the slot is released. Write the
+		// buffered response now, outside the slot.
+		m.writeRevalidateOutcome(w, r, outcome)
 		return
 	}
 
-	result := v.(revalidateResult)
+	if v.kind != singleflightRevalidate {
+		// The awaited call was a different operation. Try independently.
+		m.writeRevalidateOutcome(w, r, m.doRevalidate(w, r, base, key, record, reason, allowSIE))
+		return
+	}
+	result := v.revalidate
 	if !result.replayable {
-		m.doRevalidate(w, r, base, key, record, reason, allowSIE, false)
+		m.writeRevalidateOutcome(w, r, m.doRevalidate(w, r, base, key, record, reason, allowSIE))
 		return
 	}
 	switch {
@@ -217,13 +252,51 @@ func (m *cacheMiddleware) revalidate(w http.ResponseWriter, r *http.Request, bas
 	}
 }
 
-// doRevalidate runs the conditional request and updates storage. When
-// background is true the response is not written or counted; only storage is
-// refreshed.
-func (m *cacheMiddleware) doRevalidate(w http.ResponseWriter, r *http.Request, base, key string, record Record, reason string, allowSIE, background bool) revalidateResult {
+// writeRevalidateOutcome writes a conditional-request result to the client. It
+// runs after the singleflight slot is released so waiters are not blocked
+// behind the leader's client write.
+func (m *cacheMiddleware) writeRevalidateOutcome(w http.ResponseWriter, r *http.Request, outcome revalidateOutcome) {
+	if outcome.stale != nil {
+		m.serveStaleOnError(w, r, *outcome.stale, outcome.fwdStatus, outcome.reason)
+		return
+	}
+	if outcome.merged != nil {
+		m.serveRevalidated(w, r, *outcome.merged, outcome.reason)
+		return
+	}
+	if !outcome.finalize || outcome.recorder == nil {
+		return
+	}
+
+	metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
+		Counter("cache_requests_total", "result").WithLabelValues("miss").Inc()
+	m.setCacheStatus(outcome.recorder, CacheStatus{
+		Fwd:       outcome.reason,
+		FwdStatus: outcome.fwdStatus,
+		Stored:    outcome.stored,
+	})
+
+	finalCacheControl := m.cacheControl
+	if m.respectOrigin &&
+		(outcome.recorder.Header().Get(httpx.HeaderCacheControl) != "" || outcome.recorder.Header().Get(httpx.HeaderExpires) != "") {
+		finalCacheControl = ""
+	}
+	outcome.recorder.Finalize(
+		outcome.etag,
+		finalCacheControl,
+		zconfig.OrDefault(m.cfg.ETag, true),
+		zconfig.OrDefault(m.cfg.LastModified, true),
+		outcome.lastModified,
+	)
+}
+
+// doRevalidate runs the conditional request and updates storage. It does not
+// write a buffered response to the client; the caller does that after any
+// singleflight slot is released. Background refreshes discard the outcome.
+func (m *cacheMiddleware) doRevalidate(w http.ResponseWriter, r *http.Request, base, key string, record Record, reason string, allowSIE bool) revalidateOutcome {
 	req := conditionalRequest(r, record)
 	recorder := &cacheResponseRecorder{
-		ResponseBuffer:     rwutil.NewResponseBuffer(w, m.cfg.MaxBodySize),
+		ResponseBuffer:     rwutil.NewResponseBuffer(w, *m.cfg.MaxBodySize),
 		statusCodeMap:      m.statusCodeMap,
 		cacheStatusHeader:  m.cacheStatusHeader,
 		legacyStatusHeader: m.legacyStatusHeader,
@@ -237,12 +310,12 @@ func (m *cacheMiddleware) doRevalidate(w http.ResponseWriter, r *http.Request, b
 	if req.Context().Err() != nil {
 		// The request was canceled or the background refresh timed out; keep
 		// the stored entry and skip the incomplete response.
-		return revalidateResult{}
+		return revalidateOutcome{}
 	}
 
-	if recorder.hijacked || !recorder.Buffering {
+	if recorder.Hijacked || !recorder.Buffering {
 		// The response streamed or was committed before it could be inspected.
-		return revalidateResult{}
+		return revalidateOutcome{}
 	}
 
 	status := recorder.Status
@@ -256,36 +329,42 @@ func (m *cacheMiddleware) doRevalidate(w http.ResponseWriter, r *http.Request, b
 		// Drop the 304-specific response headers; writeRecord replays the
 		// merged stored headers instead.
 		recorder.restoreHeaders()
-		if !background {
-			m.serveRevalidated(w, r, result.record, reason)
+		merged := result.record
+		return revalidateOutcome{
+			result: result,
+			merged: &merged,
+			reason: reason,
 		}
-		return result
 
 	case status >= http.StatusInternalServerError:
 		if allowSIE {
 			recorder.restoreHeaders()
-			m.serveStaleOnError(w, r, record, status, reason)
-			return revalidateResult{
-				record:     record,
-				replayable: true,
-				stale:      true,
-				fwdStatus:  status,
+			stale := record
+			return revalidateOutcome{
+				result: revalidateResult{
+					record:     record,
+					replayable: true,
+					stale:      true,
+					fwdStatus:  status,
+				},
+				stale:     &stale,
+				fwdStatus: status,
+				reason:    reason,
 			}
 		}
-		if !background {
-			metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
-				Counter("cache_requests_total", "result").WithLabelValues("miss").Inc()
-			m.setCacheStatus(recorder, CacheStatus{Fwd: reason, FwdStatus: status})
-			recorder.Finalize("", "", false, false, time.Time{})
-		}
 		// Keep the stale entry; a later request may be allowed to use it.
-		return revalidateResult{}
+		return revalidateOutcome{
+			recorder:  recorder,
+			fwdStatus: status,
+			reason:    reason,
+			finalize:  true,
+		}
 
 	default:
 		cacheable := recorder.shouldCache && recorder.Buffering
 		var outcome storedResponse
 		if cacheable {
-			outcome = m.storeBuffered(r, base, recorder, time.Now())
+			outcome = m.storeBuffered(r, base, recorder, time.Now(), true)
 			if !outcome.stored || outcome.key != key {
 				m.deleteVariant(r, key)
 			}
@@ -295,38 +374,25 @@ func (m *cacheMiddleware) doRevalidate(w http.ResponseWriter, r *http.Request, b
 			m.deleteVariant(r, key)
 		}
 
-		if !background {
-			metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
-				Counter("cache_requests_total", "result").WithLabelValues("miss").Inc()
-			m.setCacheStatus(recorder, CacheStatus{
-				Fwd:       reason,
-				FwdStatus: status,
-				Stored:    outcome.stored,
-			})
-
-			finalCacheControl := m.cacheControl
-			if m.respectOrigin &&
-				(recorder.Header().Get(httpx.HeaderCacheControl) != "" || recorder.Header().Get(httpx.HeaderExpires) != "") {
-				finalCacheControl = ""
-			}
-			recorder.Finalize(
-				outcome.etag,
-				finalCacheControl,
-				zconfig.OrDefault(m.cfg.ETag, true),
-				zconfig.OrDefault(m.cfg.LastModified, true),
-				outcome.lastModified,
-			)
-		}
-
+		result := revalidateResult{}
 		if cacheable && outcome.record.StatusCode != 0 {
-			return revalidateResult{
+			result = revalidateResult{
 				record:     outcome.record,
 				replayable: true,
 				fwdStatus:  status,
 				stored:     outcome.stored,
 			}
 		}
-		return revalidateResult{}
+		return revalidateOutcome{
+			result:       result,
+			recorder:     recorder,
+			fwdStatus:    status,
+			reason:       reason,
+			finalize:     true,
+			stored:       outcome.stored,
+			etag:         outcome.etag,
+			lastModified: outcome.lastModified,
+		}
 	}
 }
 
@@ -354,25 +420,39 @@ func (m *cacheMiddleware) mergeRevalidated(r *http.Request, base, key string, re
 			vary = UnionFields(vary, []string{httpx.HeaderAcceptEncoding})
 		}
 	}
+	if m.cacheAuthenticated {
+		mergeVaryHeaders(merged, identityVaryFields)
+	}
 
 	freshness := m.freshnessLifetime(record, d)
 	remaining := max(freshness-CurrentAge(record, now), 0)
 	ttl := d.StorableTTL(remaining, hasValidators(record), m.cfg.DefaultTTL)
-	storable := m.directivesStorable(d, merged) && !varyStar
+	gen := requestGeneration(r)
+	storable := m.directivesStorable(d, merged) && !varyStar && m.generation(base) == gen
 
 	stored := false
 	if storable && ttl > 0 {
-		newKey := variantCacheKey(base, vary, r)
+		newKey := m.variantKey(base, vary, r)
 		ctx := context.WithoutCancel(r.Context())
-		metaErr := m.store.Set(ctx, metaCacheKey(base), newMetaRecord(vary), max(ttl, time.Hour))
+		metaErr := m.storeMeta(ctx, base, vary, newKey, max(ttl, time.Hour))
 		varErr := m.store.Set(ctx, newKey, record, ttl)
 		if metaErr != nil {
-			log.GetGlobalLogger().Error("Cache meta store set failed", log.E(metaErr), log.F("method", r.Method), log.F("path", r.URL.Path))
+			log.FromContext(r.Context()).Error("Cache meta store set failed", "error", metaErr, "method", r.Method, "path", r.URL.Path)
 		}
 		if varErr != nil {
-			log.GetGlobalLogger().Error("Cache store set failed", log.E(varErr), log.F("method", r.Method), log.F("path", r.URL.Path))
+			log.FromContext(r.Context()).Error("Cache store set failed", "error", varErr, "method", r.Method, "path", r.URL.Path)
 		}
 		stored = metaErr == nil && varErr == nil
+
+		// An invalidation may have raced with this write. Remove the entry so
+		// the stale refresh cannot be served.
+		if stored && m.generation(base) != gen {
+			if delErr := m.store.Delete(ctx, newKey); delErr != nil {
+				log.FromContext(r.Context()).Error("Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+			}
+			stored = false
+		}
+
 		if stored && newKey != key {
 			m.deleteVariant(r, key)
 		}
@@ -429,6 +509,6 @@ func (m *cacheMiddleware) deleteVariant(r *http.Request, key string) {
 	}
 	ctx := context.WithoutCancel(r.Context())
 	if err := m.store.Delete(ctx, key); err != nil {
-		log.GetGlobalLogger().Error("Cache store delete failed", log.E(err), log.F("method", r.Method), log.F("path", r.URL.Path))
+		log.FromContext(r.Context()).Error("Cache store delete failed", "error", err, "method", r.Method, "path", r.URL.Path)
 	}
 }

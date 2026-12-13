@@ -1,11 +1,12 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 //go:embed templates/*.html
@@ -18,7 +19,10 @@ type PageData struct {
 }
 
 func main() {
-	tm := zh.NewTemplateManager(templatesFS, "templates/*.html")
+	tm, err := zh.NewTemplateManager(templatesFS, "templates/*.html")
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	app := zh.New()
 
@@ -49,5 +53,5 @@ func main() {
 		return tm.Render(w, http.StatusNotFound, "404.html", data)
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

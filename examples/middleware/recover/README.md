@@ -1,6 +1,6 @@
 # Recover Example
 
-This example demonstrates zerohttp's panic recovery middleware. Recover is included in the default middlewares, so your server automatically recovers from panics without crashing.
+This example demonstrates zerohttp's panic recovery middleware. Recover is included in the built-in middlewares, so your server automatically recovers from panics without crashing.
 
 ## Features
 
@@ -65,7 +65,7 @@ curl http://localhost:8080/healthy
 
 ## Default Behavior
 
-The Recover middleware is automatically included via `DefaultMiddlewares()`:
+The Recover middleware is automatically included via `BuiltinMiddlewares()`:
 
 1. **Catches panics** - Any panic in a handler is caught
 2. **Logs the error** - Includes panic value and stack trace
@@ -78,20 +78,21 @@ The Recover middleware is automatically included via `DefaultMiddlewares()`:
 To customize recover behavior, add it manually:
 
 ```go
-app.Use(recover.New(logger, recover.Config{
+app.Use(recover.New(recover.Config{
+    Logger:           logger, // Defaults to slog.Default() when nil
     EnableStackTrace: true,   // Include stack traces in logs
     StackSize:        4096,   // Stack trace buffer size (bytes)
     RequestIDHeader:  "X-Request-Id",
 }))
 ```
 
-Or disable default middlewares and add your own:
+Or disable built-in middlewares and add your own:
 
 ```go
 app := zh.New(zh.Config{
-    DisableDefaultMiddlewares: true,
+    DisableBuiltinMiddlewares: true,
 })
-app.Use(recover.New(app.Logger(), recover.DefaultConfig))
+app.Use(recover.New())
 ```
 
 ## Security Note

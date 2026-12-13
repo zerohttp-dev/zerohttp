@@ -1,18 +1,20 @@
 package cache
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/metrics"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestCache_Basic(t *testing.T) {
@@ -331,14 +333,66 @@ func TestCache_Metrics(t *testing.T) {
 		}
 		zhtest.AssertNotNil(t, counter)
 
-		results := make(map[string]uint64)
+		results := make(map[string]float64)
 		for _, m := range counter.Metrics {
 			results[m.Labels["result"]] = m.Counter
 		}
 
-		zhtest.AssertEqual(t, uint64(1), results["miss"])
-		zhtest.AssertEqual(t, uint64(2), results["hit"])
+		zhtest.AssertEqual(t, float64(1), results["miss"])
+		zhtest.AssertEqual(t, float64(2), results["hit"])
 	})
+}
+
+func TestCache_CacheStatusPreservesOuterMembers(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(httpx.HeaderCacheStatus, "outer; hit")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+
+	mw := New(Config{DefaultTTL: time.Minute})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rr := httptest.NewRecorder()
+	mw(handler).ServeHTTP(rr, req)
+
+	got := rr.Header().Get(httpx.HeaderCacheStatus)
+	zhtest.AssertContains(t, got, "outer; hit")
+	zhtest.AssertContains(t, got, "zerohttp")
+}
+
+type optionalResponseWriter struct {
+	http.ResponseWriter
+	hijacked bool
+	pushed   bool
+	readFrom bool
+}
+
+func (w *optionalResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.hijacked = true
+	return nil, nil, nil
+}
+
+func (w *optionalResponseWriter) Push(string, *http.PushOptions) error {
+	w.pushed = true
+	return nil
+}
+
+func (w *optionalResponseWriter) ReadFrom(r io.Reader) (int64, error) {
+	w.readFrom = true
+	return io.Copy(io.Discard, r)
+}
+
+func TestCacheStatusWriterForwardsOptionalInterfaces(t *testing.T) {
+	base := &optionalResponseWriter{ResponseWriter: httptest.NewRecorder()}
+	w := &cacheStatusWriter{ResponseWriter: base}
+
+	_, _, _ = w.Hijack()
+	_ = w.Push("/asset", nil)
+	_, _ = w.ReadFrom(strings.NewReader("x"))
+
+	zhtest.AssertTrue(t, base.hijacked)
+	zhtest.AssertTrue(t, base.pushed)
+	zhtest.AssertTrue(t, base.readFrom)
 }
 
 func TestCache_CacheStatusHeader(t *testing.T) {
@@ -462,7 +516,7 @@ func TestCache_CacheStatusHeader(t *testing.T) {
 			Body:     []byte("stale"),
 			StoredAt: time.Now().Add(-90 * time.Second),
 		}
-		seedCache(t, store, req, DefaultConfig.Vary, stale, 2*time.Minute)
+		seedCache(t, store, req, DefaultConfig().Vary, stale, 2*time.Minute)
 
 		w := httptest.NewRecorder()
 		cacheMiddleware(handler).ServeHTTP(w, req)
@@ -518,13 +572,10 @@ func TestCache_CacheStatusHeader(t *testing.T) {
 		zhtest.AssertEmpty(t, w.Header().Get(httpx.HeaderCacheStatus))
 	})
 
-	t.Run("unknown style falls back to standard", func(t *testing.T) {
-		cacheMiddleware := New(Config{DefaultTTL: time.Minute, HeaderStyle: "bogus"})
-
-		w := httptest.NewRecorder()
-		cacheMiddleware(handler).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/test", nil))
-		assertCacheStatus(t, w.Header(), "fwd=miss")
-		zhtest.AssertEmpty(t, w.Header().Get(httpx.HeaderXCache))
+	t.Run("unknown style panics", func(t *testing.T) {
+		zhtest.AssertPanic(t, func() {
+			_ = New(Config{DefaultTTL: time.Minute, HeaderStyle: "bogus"})
+		})
 	})
 
 	t.Run("disabled header", func(t *testing.T) {
@@ -567,7 +618,7 @@ func TestCache_CacheStatusNotStored(t *testing.T) {
 			w := httptest.NewRecorder()
 			cacheMiddleware(handler).ServeHTTP(w, req)
 
-			record, found, err := store.Get(context.Background(), testCacheKey(req, DefaultConfig.Vary))
+			record, found, err := store.Get(context.Background(), testCacheKey(req, DefaultConfig().Vary))
 			zhtest.AssertNoError(t, err)
 			zhtest.AssertTrue(t, found)
 			for name := range record.Headers {
@@ -586,8 +637,8 @@ func testCacheKey(r *http.Request, vary []string) string {
 func seedCache(t *testing.T, store Store, r *http.Request, vary []string, record Record, ttl time.Duration) string {
 	t.Helper()
 	base := baseCacheKey(r)
-	zhtest.AssertNoError(t, store.Set(context.Background(), metaCacheKey(base), newMetaRecord(vary), max(ttl, time.Hour)))
 	key := variantCacheKey(base, vary, r)
+	zhtest.AssertNoError(t, store.Set(context.Background(), metaCacheKey(base), newMetaRecord(vary, key), max(ttl, time.Hour)))
 	zhtest.AssertNoError(t, store.Set(context.Background(), key, record, ttl))
 	return key
 }
@@ -892,7 +943,7 @@ func TestCache_BodyOverflow(t *testing.T) {
 
 		cacheMiddleware := New(Config{
 			DefaultTTL:   time.Minute,
-			MaxBodySize:  10, // Very small to force overflow
+			MaxBodySize:  new(int64(10)), // Very small to force overflow
 			StatusCodes:  []int{http.StatusOK, http.StatusPartialContent},
 			CacheControl: "public, max-age=60",
 		})
@@ -919,7 +970,7 @@ func TestCache_BodyOverflow(t *testing.T) {
 
 		cacheMiddleware := New(Config{
 			DefaultTTL:  time.Minute,
-			MaxBodySize: 10,
+			MaxBodySize: new(int64(10)),
 			StatusCodes: []int{http.StatusOK, http.StatusPartialContent},
 		})
 
@@ -1028,7 +1079,7 @@ func TestCache_OverflowDoesNotPoison(t *testing.T) {
 		callCount++
 		_, _ = w.Write([]byte("larger than the cache limit"))
 	})
-	middleware := New(Config{DefaultTTL: time.Minute, MaxBodySize: 4})(handler)
+	middleware := New(Config{DefaultTTL: time.Minute, MaxBodySize: new(int64(4))})(handler)
 
 	for range 2 {
 		rec := httptest.NewRecorder()

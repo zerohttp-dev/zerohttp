@@ -1,16 +1,18 @@
 package metrics
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/internal/rwutil"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 // flusherRecorder is a test ResponseWriter that implements http.Flusher
@@ -23,11 +25,20 @@ func (f *flusherRecorder) Flush() {
 	f.flushed = true
 }
 
+func newTestMiddleware(reg Registry, cfg ...Config) func(http.Handler) http.Handler {
+	c := DefaultConfig()
+	if len(cfg) > 0 {
+		c = cfg[0]
+	}
+	c.Registry = reg
+	return NewMiddleware(c)
+}
+
 func TestNewMiddleware_NoConfig(t *testing.T) {
 	// Test calling NewMiddleware with no config (uses defaults)
 	// When a registry is passed, metrics should be recorded
 	reg := NewRegistry()
-	middleware := NewMiddleware(reg)
+	middleware := newTestMiddleware(reg)
 
 	called := false
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +63,7 @@ func TestNewMiddleware_NoConfig(t *testing.T) {
 
 func TestNewMiddleware_NilRegistry(t *testing.T) {
 	// Nil registry means metrics disabled - middleware should pass through
-	middleware := NewMiddleware(nil)
+	middleware := NewMiddleware()
 
 	called := false
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +91,7 @@ func TestMiddleware_BasicRequest(t *testing.T) {
 		PathLabelFunc:   func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -123,7 +134,7 @@ func TestMiddleware_ExcludedPath(t *testing.T) {
 		PathLabelFunc: func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -160,7 +171,7 @@ func TestMiddleware_ExcludedPath(t *testing.T) {
 
 func TestMiddleware_IncludedAndWildcardExcludedPaths(t *testing.T) {
 	reg := NewRegistry()
-	middleware := NewMiddleware(reg, Config{
+	middleware := newTestMiddleware(reg, Config{
 		IncludedPaths: []string{"/api/"},
 		PathLabelFunc: func(p string) string { return p },
 	})
@@ -190,7 +201,7 @@ func TestMiddleware_IncludedAndWildcardExcludedPaths(t *testing.T) {
 
 	// ExcludedPaths must support wildcard/prefix patterns too.
 	reg = NewRegistry()
-	middleware = NewMiddleware(reg, Config{
+	middleware = newTestMiddleware(reg, Config{
 		ExcludedPaths: []string{"/health*", "/metrics/"},
 		PathLabelFunc: func(p string) string { return p },
 	})
@@ -218,7 +229,7 @@ func TestMiddleware_IncludedAndWildcardExcludedPaths(t *testing.T) {
 
 func TestNewMiddleware_BothPathListsPanics(t *testing.T) {
 	zhtest.AssertPanic(t, func() {
-		NewMiddleware(NewRegistry(), Config{
+		newTestMiddleware(NewRegistry(), Config{
 			IncludedPaths: []string{"/api/"},
 			ExcludedPaths: []string{"/health"},
 		})
@@ -226,7 +237,7 @@ func TestNewMiddleware_BothPathListsPanics(t *testing.T) {
 }
 
 func TestMiddleware_PreservesOptionalInterfaces(t *testing.T) {
-	middleware := NewMiddleware(NewRegistry())
+	middleware := newTestMiddleware(NewRegistry())
 	handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, ok := w.(http.Hijacker)
 		zhtest.AssertTrue(t, ok)
@@ -250,7 +261,7 @@ func TestMiddleware_DifferentStatusCodes(t *testing.T) {
 		PathLabelFunc:   func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	// Handler that returns different status codes
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -305,7 +316,7 @@ func TestMiddleware_RequestSize(t *testing.T) {
 		PathLabelFunc:   func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -343,7 +354,7 @@ func TestMiddleware_ResponseSize(t *testing.T) {
 		PathLabelFunc:   func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	responseBody := "this is a test response"
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -381,7 +392,7 @@ func TestMiddleware_InFlightGauge(t *testing.T) {
 		PathLabelFunc:   func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	done := make(chan bool)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -434,7 +445,7 @@ func TestMiddleware_CustomPathLabelFunc(t *testing.T) {
 		},
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -479,7 +490,7 @@ func TestMiddleware_DefaultStatusCode(t *testing.T) {
 		PathLabelFunc:   func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	// Handler that doesn't explicitly set status code
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -575,7 +586,7 @@ func TestMiddleware_MultipleMethods(t *testing.T) {
 		PathLabelFunc:   func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -625,7 +636,7 @@ func TestMiddleware_Router404And405(t *testing.T) {
 		PathLabelFunc:   func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	// Create a router-like handler that returns 405 for wrong method
 	// and 404 for unknown paths
@@ -675,16 +686,16 @@ func TestMiddleware_Router404And405(t *testing.T) {
 
 	zhtest.AssertNotNil(t, requestCounter)
 
-	statuses := make(map[string]uint64)
+	statuses := make(map[string]float64)
 	for _, m := range requestCounter.Metrics {
 		if status, ok := m.Labels["status"]; ok {
 			statuses[status] = m.Counter
 		}
 	}
 
-	zhtest.AssertEqual(t, uint64(1), statuses["200"])
-	zhtest.AssertEqual(t, uint64(1), statuses["404"])
-	zhtest.AssertEqual(t, uint64(1), statuses["405"])
+	zhtest.AssertEqual(t, float64(1), statuses["200"])
+	zhtest.AssertEqual(t, float64(1), statuses["404"])
+	zhtest.AssertEqual(t, float64(1), statuses["405"])
 }
 
 func TestMiddleware_NotFound(t *testing.T) {
@@ -695,7 +706,7 @@ func TestMiddleware_NotFound(t *testing.T) {
 		PathLabelFunc:   func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	// Handler that only handles GET
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -731,15 +742,15 @@ func TestMiddleware_NotFound(t *testing.T) {
 
 	zhtest.AssertNotNil(t, requestCounter)
 
-	statuses := make(map[string]uint64)
+	statuses := make(map[string]float64)
 	for _, m := range requestCounter.Metrics {
 		if status, ok := m.Labels["status"]; ok {
 			statuses[status] = m.Counter
 		}
 	}
 
-	zhtest.AssertEqual(t, uint64(1), statuses["200"])
-	zhtest.AssertEqual(t, uint64(1), statuses["405"])
+	zhtest.AssertEqual(t, float64(1), statuses["200"])
+	zhtest.AssertEqual(t, float64(1), statuses["405"])
 }
 
 func TestMiddleware_CustomLabels(t *testing.T) {
@@ -756,7 +767,7 @@ func TestMiddleware_CustomLabels(t *testing.T) {
 		},
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -795,6 +806,57 @@ func TestMiddleware_CustomLabels(t *testing.T) {
 	zhtest.AssertEqual(t, "us-east", m.Labels["region"])
 }
 
+func TestMiddleware_CustomLabels_ConcurrentFirstRequests(t *testing.T) {
+	reg := NewRegistry()
+	cfg := Config{
+		DurationBuckets: []float64{0.001},
+		SizeBuckets:     []float64{100},
+		PathLabelFunc:   func(p string) string { return p },
+		CustomLabels: func(r *http.Request) map[string]string {
+			return map[string]string{
+				"tenant": r.Header.Get("X-Tenant-ID"),
+				"region": "us-east",
+			}
+		},
+	}
+
+	middleware := newTestMiddleware(reg, cfg)
+	wrapped := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	// All requests race to perform the one-time metric initialization.
+	const requests = 64
+	var wg sync.WaitGroup
+	wg.Add(requests)
+	for i := range requests {
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodGet, "/test", nil)
+			req.Header.Set("X-Tenant-ID", fmt.Sprintf("tenant-%d", i%4))
+			rec := httptest.NewRecorder()
+			wrapped.ServeHTTP(rec, req)
+		}()
+	}
+	wg.Wait()
+
+	var found bool
+	for _, f := range reg.Gather() {
+		if f.Name != "http_requests_total" {
+			continue
+		}
+		found = true
+		zhtest.AssertEqual(t, 4, len(f.Metrics))
+		var total float64
+		for _, m := range f.Metrics {
+			zhtest.AssertEqual(t, "us-east", m.Labels["region"])
+			total += m.Counter
+		}
+		zhtest.AssertEqual(t, float64(requests), total)
+	}
+	zhtest.AssertTrue(t, found)
+}
+
 func TestMiddleware_PanicRecords500(t *testing.T) {
 	reg := NewRegistry()
 	cfg := Config{
@@ -803,7 +865,7 @@ func TestMiddleware_PanicRecords500(t *testing.T) {
 		PathLabelFunc:   func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	// Handler that panics
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -856,7 +918,7 @@ func TestMiddleware_RegistryInContext(t *testing.T) {
 		PathLabelFunc:   func(p string) string { return p },
 	}
 
-	middleware := NewMiddleware(reg, cfg)
+	middleware := newTestMiddleware(reg, cfg)
 
 	var ctxRegistry Registry
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -925,7 +987,7 @@ func TestMiddleware_responseWriter_Flush_SupportsSSE(t *testing.T) {
 	rec := &flusherRecorder{ResponseRecorder: httptest.NewRecorder()}
 
 	reg := NewRegistry()
-	middleware := NewMiddleware(reg, Config{
+	middleware := newTestMiddleware(reg, Config{
 		Enabled:       new(true),
 		PathLabelFunc: func(p string) string { return p },
 	})
@@ -947,4 +1009,47 @@ func TestMiddleware_responseWriter_Flush_SupportsSSE(t *testing.T) {
 
 	zhtest.AssertTrue(t, rec.flushed)
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
+}
+
+func TestNewRegistry_RejectsMultipleConfigs(t *testing.T) {
+	zhtest.AssertPanicContains(t, func() {
+		NewRegistry(RegistryConfig{}, RegistryConfig{})
+	}, "metrics.NewRegistry: accepts at most one config")
+}
+
+func TestMiddleware_PanicKeepsCommittedStatus(t *testing.T) {
+	reg := NewRegistry()
+	cfg := Config{
+		DurationBuckets: []float64{0.001},
+		SizeBuckets:     []float64{100},
+		PathLabelFunc:   func(p string) string { return p },
+	}
+	middleware := newTestMiddleware(reg, cfg)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+		panic("after write")
+	})
+	wrapped := middleware(handler)
+
+	req := httptest.NewRequest(http.MethodGet, "/panic-after-write", nil)
+	rec := httptest.NewRecorder()
+	func() {
+		defer func() { _ = recover() }()
+		wrapped.ServeHTTP(rec, req)
+	}()
+
+	for _, f := range reg.Gather() {
+		if f.Name != "http_requests_total" {
+			continue
+		}
+		for _, m := range f.Metrics {
+			if m.Labels["path"] == "/panic-after-write" {
+				zhtest.AssertEqual(t, "201", m.Labels["status"])
+				return
+			}
+		}
+	}
+	t.Fatal("request metric not found")
 }

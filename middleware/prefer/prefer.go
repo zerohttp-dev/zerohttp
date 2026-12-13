@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 )
 
 // Preference is a preference defined by RFC 7240.
@@ -62,6 +62,11 @@ type Preferences struct {
 
 	// Unknown contains unrecognized preferences, preserving their original form.
 	Unknown []string
+
+	// Invalid contains known preferences whose value could not be parsed or
+	// was not accepted, preserving their original form. Invalid preferences are
+	// not set and are never written to Preference-Applied.
+	Invalid []string
 }
 
 // Parse parses a Prefer header value.
@@ -77,22 +82,34 @@ func Parse(header string) Preferences {
 		name, value, _ := parseItem(item)
 		switch Preference(strings.ToLower(name)) {
 		case RespondAsync:
-			p.RespondAsync = true
+			// respond-async takes no value; a value makes the preference
+			// malformed rather than silently ignored.
+			if value == "" {
+				p.RespondAsync = true
+			} else {
+				p.Invalid = append(p.Invalid, item)
+			}
 		case Wait:
 			seconds, err := strconv.Atoi(value)
 			if err == nil && seconds >= 0 {
 				p.Wait = time.Duration(seconds) * time.Second
 				p.HasWait = true
+			} else {
+				p.Invalid = append(p.Invalid, item)
 			}
 		case Handling:
 			value = strings.ToLower(value)
 			if value == HandlingStrict || value == HandlingLenient {
 				p.Handling = value
+			} else {
+				p.Invalid = append(p.Invalid, item)
 			}
 		case Return:
 			value = strings.ToLower(value)
 			if value == ReturnMinimal || value == ReturnRepresentation {
 				p.Return = value
+			} else {
+				p.Invalid = append(p.Invalid, item)
 			}
 		default:
 			p.Unknown = append(p.Unknown, item)
@@ -111,13 +128,10 @@ func FromRequest(r *http.Request) Preferences {
 }
 
 // Applied returns the Preference-Applied header value for the named
-// preferences that are present. When no names are given, every present known
-// preference is included.
+// preferences that are present and valid. Callers must name the preferences
+// they actually applied. With no names it returns an empty string, so a
+// response never claims a preference the server did not honor.
 func (p Preferences) Applied(prefs ...Preference) string {
-	if len(prefs) == 0 {
-		prefs = []Preference{RespondAsync, Wait, Handling, Return}
-	}
-
 	var parts []string
 	for _, pref := range prefs {
 		switch pref {
@@ -145,7 +159,8 @@ func (p Preferences) Applied(prefs ...Preference) string {
 }
 
 // Apply sets the Preference-Applied header for the named preferences that are
-// present. It does nothing when none of the named preferences are present.
+// present and valid. It does nothing when no preferences are named or none of
+// the named preferences are present.
 func Apply(w http.ResponseWriter, p Preferences, prefs ...Preference) {
 	if w == nil {
 		return
@@ -164,16 +179,16 @@ var preferencesKey = contextKey{}
 // It parses the Prefer request header and stores the result in the request
 // context, where handlers can retrieve it with FromContext.
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("prefer.New", cfg); ok {
+		c = user.withDefaults()
 	}
 
-	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "Prefer")
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "prefer")
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !mwutil.ShouldProcessMiddleware(mwutil.OriginalPath(r), c.IncludedPaths, c.ExcludedPaths) {
+			if !mwutil.ShouldProcessRequest(r, c.IncludedPaths, c.ExcludedPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -216,7 +231,7 @@ func parseItem(item string) (name, value string, params []string) {
 }
 
 func splitNameValue(s string) (string, string) {
-	idx := indexOutsideQuotes(s, '=')
+	idx := indexOutsideQuotes(s)
 	if idx < 0 {
 		return strings.TrimSpace(s), ""
 	}
@@ -266,7 +281,7 @@ func splitOutsideQuotes(s string, sep byte) []string {
 	return append(parts, s[start:])
 }
 
-func indexOutsideQuotes(s string, target byte) int {
+func indexOutsideQuotes(s string) int {
 	inQuotes := false
 
 	for i := 0; i < len(s); i++ {
@@ -277,7 +292,7 @@ func indexOutsideQuotes(s string, target byte) int {
 			}
 		case '"':
 			inQuotes = !inQuotes
-		case target:
+		case '=':
 			if !inQuotes {
 				return i
 			}

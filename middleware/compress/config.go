@@ -2,8 +2,9 @@ package compress
 
 import (
 	"io"
+	"slices"
 
-	"github.com/alexferl/zerohttp/httpx"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 )
 
 // Algorithm defines supported compression algorithms
@@ -14,19 +15,21 @@ const (
 	Deflate = Algorithm(httpx.ContentEncodingDeflate)
 )
 
-// DefaultCompressTypes are the MIME types compressed by default.
-var DefaultCompressTypes = []string{
-	httpx.MIMETextHTML,
-	httpx.MIMETextCSS,
-	httpx.MIMETextPlain,
-	httpx.MIMETextJavaScript,
-	httpx.MIMEApplicationJavaScript,
-	httpx.MIMEApplicationJSON,
-	httpx.MIMEApplicationXML,
-	httpx.MIMETextXML,
-	httpx.MIMEApplicationRSSXML,
-	httpx.MIMEApplicationAtomXML,
-	httpx.MIMEImageSVGXML,
+// DefaultCompressTypes returns the MIME types compressed by default.
+func DefaultCompressTypes() []string {
+	return []string{
+		httpx.MIMETextHTML,
+		httpx.MIMETextCSS,
+		httpx.MIMETextPlain,
+		httpx.MIMETextJavaScript,
+		httpx.MIMEApplicationJavaScript,
+		httpx.MIMEApplicationJSON,
+		httpx.MIMEApplicationXML,
+		httpx.MIMETextXML,
+		httpx.MIMEApplicationRSSXML,
+		httpx.MIMEApplicationAtomXML,
+		httpx.MIMEImageSVGXML,
+	}
 }
 
 // Encoder is the interface for compression encoders.
@@ -77,18 +80,24 @@ type Provider interface {
 
 // Config allows customization of compression behavior
 type Config struct {
-	// Level is the compression level (1-9 for gzip/deflate).
+	// Level is the compression level passed to every encoder. Built-in gzip
+	// and deflate accept 1-9, -1 (default compression), and -2 (Huffman only).
+	// New panics if an encoder rejects the level.
+	// A zero value uses the default.
 	// Default: 6
 	Level int
 
-	// Types are MIME types to compress.
+	// Types are MIME types to compress. Matching is case-insensitive and
+	// Content-Type parameters are ignored. A type ending in "/*" matches every
+	// subtype of that type.
 	// Default: common text types (HTML, CSS, JS, JSON, XML, SVG)
 	Types []string
 
 	// Algorithms are compression algorithms to support.
 	// Default: [Gzip, Deflate]
-	// The order determines precedence when the client accepts multiple encodings -
-	// earlier algorithms are preferred over later ones.
+	// The client's Accept-Encoding quality values select among them. The order
+	// determines precedence when qualities are equal - earlier algorithms are
+	// preferred over later ones.
 	Algorithms []Algorithm
 
 	// ExcludedPaths contains paths to skip compression.
@@ -112,11 +121,39 @@ type Config struct {
 	Providers []Provider
 }
 
-// DefaultConfig contains the default values for compression configuration.
-var DefaultConfig = Config{
-	Level:         6,
-	Types:         DefaultCompressTypes,
-	Algorithms:    []Algorithm{Gzip, Deflate},
-	ExcludedPaths: []string{},
-	IncludedPaths: []string{},
+// DefaultConfig returns the default values for compression configuration.
+func DefaultConfig() Config {
+	return Config{
+		Level:         6,
+		Types:         DefaultCompressTypes(),
+		Algorithms:    []Algorithm{Gzip, Deflate},
+		ExcludedPaths: []string{},
+		IncludedPaths: []string{},
+	}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.Level != 0 {
+		d.Level = c.Level
+	}
+	if c.Types != nil {
+		d.Types = slices.Clone(c.Types)
+	}
+	if c.Algorithms != nil {
+		d.Algorithms = slices.Clone(c.Algorithms)
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	if c.Providers != nil {
+		d.Providers = slices.Clone(c.Providers)
+	}
+	return d
 }

@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/middleware/ratelimit"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/middleware/ratelimit"
 )
 
 func main() {
@@ -57,7 +58,7 @@ func main() {
 
 	// Example 5: Exclude health check from rate limiting
 	app.GET("/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{"status": "healthy"})
+		return zh.Render.JSON(w, http.StatusOK, zh.M{"status": "healthy"})
 	}), ratelimit.New(ratelimit.Config{
 		Rate:           10,
 		Window:         time.Second,
@@ -75,21 +76,19 @@ func main() {
 		HeaderStyle:    ratelimit.HeaderStyleLegacy,
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func responseJSON(w http.ResponseWriter, _ *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{
-		"status":    "ok",
-		"limit":     w.Header().Get(httpx.HeaderRateLimitLimit),
-		"remaining": w.Header().Get(httpx.HeaderRateLimitRemaining),
-		"reset":     w.Header().Get(httpx.HeaderRateLimitReset),
-		"policy":    w.Header().Get(httpx.HeaderRateLimitPolicy),
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
+		"status": "ok",
+		"quota":  w.Header().Get(httpx.HeaderRateLimit),
+		"policy": w.Header().Get(httpx.HeaderRateLimitPolicy),
 	})
 }
 
 func legacyResponseJSON(w http.ResponseWriter, _ *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"status":    "ok",
 		"limit":     w.Header().Get(httpx.HeaderXRateLimitLimit),
 		"remaining": w.Header().Get(httpx.HeaderXRateLimitRemaining),

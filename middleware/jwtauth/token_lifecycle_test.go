@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func newLifecycleStore() *HS256Store {
@@ -227,8 +227,8 @@ func TestDeleteRefreshCookieDefaults(t *testing.T) {
 	DeleteRefreshCookie(rr, Config{})
 
 	cookie := rr.Result().Cookies()[0]
-	zhtest.AssertEqual(t, DefaultCookieConfig.RefreshName, cookie.Name)
-	zhtest.AssertEqual(t, DefaultCookieConfig.RefreshPath, cookie.Path)
+	zhtest.AssertEqual(t, DefaultCookieConfig().RefreshName, cookie.Name)
+	zhtest.AssertEqual(t, DefaultCookieConfig().RefreshPath, cookie.Path)
 	zhtest.AssertEqual(t, -1, cookie.MaxAge)
 }
 
@@ -332,7 +332,7 @@ func TestLogoutTokenHandlerRevokesAccessToken(t *testing.T) {
 }
 
 func TestRefreshTokenHandlerConsumeFailureSetsNoCookies(t *testing.T) {
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -370,7 +370,7 @@ func TestRefreshTokenHandlerConsumeFailureSetsNoCookies(t *testing.T) {
 func TestRefreshTokenHandler_ConsumeIsAtomic(t *testing.T) {
 	var mu sync.Mutex
 	consumed := false
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(_ context.Context, _ string) (JWTClaims, error) {
 				return map[string]any{

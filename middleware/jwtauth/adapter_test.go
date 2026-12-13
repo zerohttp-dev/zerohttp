@@ -7,13 +7,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/storage"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/storage"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
-// mockStorage is a simple in-memory storage implementation for testing
+// mockStorage is a thread-safe in-memory storage implementation for testing.
 type mockStorage struct {
-	data map[string]mockEntry
+	mu       sync.Mutex
+	data     map[string]mockEntry
+	closed   bool
+	getErr   error
+	setErr   error
+	claimErr error
 }
 
 type mockEntry struct {
@@ -22,421 +27,352 @@ type mockEntry struct {
 }
 
 func newMockStorage() *mockStorage {
-	return &mockStorage{
-		data: make(map[string]mockEntry),
-	}
+	return &mockStorage{data: make(map[string]mockEntry)}
 }
 
-func (m *mockStorage) Get(ctx context.Context, key string) ([]byte, bool, error) {
+func (m *mockStorage) Get(_ context.Context, key string) ([]byte, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.getErr != nil {
+		return nil, false, m.getErr
+	}
 	entry, ok := m.data[key]
 	return entry.value, ok, nil
 }
 
-func (m *mockStorage) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
+func (m *mockStorage) Set(_ context.Context, key string, val []byte, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.setErr != nil {
+		return m.setErr
+	}
 	m.data[key] = mockEntry{value: val, ttl: ttl}
 	return nil
 }
 
-func (m *mockStorage) Delete(ctx context.Context, key string) error {
+func (m *mockStorage) Claim(_ context.Context, key string, val []byte, ttl time.Duration) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.claimErr != nil {
+		return false, m.claimErr
+	}
+	if _, ok := m.data[key]; ok {
+		return false, nil
+	}
+	m.data[key] = mockEntry{value: val, ttl: ttl}
+	return true, nil
+}
+
+func (m *mockStorage) Delete(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.data, key)
 	return nil
 }
 
 func (m *mockStorage) Close() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closed = true
 	return nil
 }
 
-// lockableMockStorage adds storage.Locker to the in-memory mock.
-type lockableMockStorage struct {
-	*mockStorage
-	mu           sync.Mutex
-	locks        map[string]bool
-	lockCtxErr   error
-	unlockCtxErr error
-}
-
-func newLockableMockStorage() *lockableMockStorage {
-	return &lockableMockStorage{
-		mockStorage: newMockStorage(),
-		locks:       make(map[string]bool),
-	}
-}
-
-func (m *lockableMockStorage) Lock(ctx context.Context, key string, _ time.Duration) (bool, error) {
+func (m *mockStorage) entry(key string) (mockEntry, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.lockCtxErr = ctx.Err()
-	if m.lockCtxErr != nil {
-		return false, m.lockCtxErr
-	}
-	if m.locks[key] {
-		return false, nil
-	}
-	m.locks[key] = true
-	return true, nil
+	entry, ok := m.data[key]
+	return entry, ok
 }
 
-func (m *lockableMockStorage) Unlock(ctx context.Context, key string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.unlockCtxErr = ctx.Err()
-	if m.unlockCtxErr != nil {
-		return m.unlockCtxErr
+var (
+	_ storage.Storage = (*mockStorage)(nil)
+	_ storage.Claimer = (*mockStorage)(nil)
+)
+
+func claimsWithExp(jti string, exp time.Time) map[string]any {
+	return map[string]any{
+		"jti": jti,
+		"exp": float64(exp.Unix()),
 	}
-	delete(m.locks, key)
-	return nil
-}
-
-// failingMockStorage injects errors into individual storage operations.
-type failingMockStorage struct {
-	*lockableMockStorage
-	lockErr error
-	getErr  error
-	setErr  error
-}
-
-func newFailingMockStorage() *failingMockStorage {
-	return &failingMockStorage{lockableMockStorage: newLockableMockStorage()}
-}
-
-func (m *failingMockStorage) Lock(ctx context.Context, key string, ttl time.Duration) (bool, error) {
-	if m.lockErr != nil {
-		return false, m.lockErr
-	}
-	return m.lockableMockStorage.Lock(ctx, key, ttl)
-}
-
-func (m *failingMockStorage) Get(ctx context.Context, key string) ([]byte, bool, error) {
-	if m.getErr != nil {
-		return nil, false, m.getErr
-	}
-	return m.lockableMockStorage.Get(ctx, key)
-}
-
-func (m *failingMockStorage) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
-	if m.setErr != nil {
-		return m.setErr
-	}
-	return m.lockableMockStorage.Set(ctx, key, val, ttl)
 }
 
 func TestNewStorageAdapter(t *testing.T) {
 	mock := newMockStorage()
 
 	t.Run("default config", func(t *testing.T) {
-		adapter := NewStorageAdapter(mock)
-		zhtest.AssertNotNil(t, adapter)
-
-		sa, ok := adapter.(*StorageAdapter)
-		zhtest.AssertTrue(t, ok)
-		zhtest.AssertEqual(t, "jwt:revoke:", sa.keyPrefix)
+		adapter, err := NewStorageAdapter(mock)
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertEqual(t, "jwt:revoke:", adapter.keyPrefix)
+		zhtest.AssertEqual(t, 7*24*time.Hour, adapter.revocationTTL)
 	})
 
 	t.Run("custom prefix", func(t *testing.T) {
-		adapter := NewStorageAdapter(mock, StorageAdapterConfig{KeyPrefix: "custom:"})
-		zhtest.AssertNotNil(t, adapter)
-
-		sa, ok := adapter.(*StorageAdapter)
-		zhtest.AssertTrue(t, ok)
-		zhtest.AssertEqual(t, "custom:", sa.keyPrefix)
+		adapter, err := NewStorageAdapter(mock, StorageAdapterConfig{KeyPrefix: "custom:"})
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertEqual(t, "custom:", adapter.keyPrefix)
 	})
 
 	t.Run("empty prefix uses default", func(t *testing.T) {
-		adapter := NewStorageAdapter(mock, StorageAdapterConfig{KeyPrefix: ""})
-		zhtest.AssertNotNil(t, adapter)
+		adapter, err := NewStorageAdapter(mock, StorageAdapterConfig{KeyPrefix: ""})
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertEqual(t, "jwt:revoke:", adapter.keyPrefix)
+	})
 
-		sa, ok := adapter.(*StorageAdapter)
+	t.Run("nil storage", func(t *testing.T) {
+		_, err := NewStorageAdapter(nil)
+		zhtest.AssertErrorIs(t, err, storage.ErrNilStorage)
+	})
+
+	t.Run("storage without claimer", func(t *testing.T) {
+		// Embedding the Storage interface promotes only Get, Set, Delete, and
+		// Close, so the dynamic value's Claim method is hidden.
+		plain := struct{ storage.Storage }{Storage: newMockStorage()}
+
+		_, err := NewStorageAdapter(plain)
+		zhtest.AssertErrorIs(t, err, ErrAtomicConsumeNotSupported)
+		zhtest.AssertErrorIs(t, err, storage.ErrClaimNotSupported)
+	})
+
+	t.Run("custom key func", func(t *testing.T) {
+		adapter, err := NewStorageAdapter(mock, StorageAdapterConfig{
+			KeyPrefix: "test:",
+			KeyFunc: func(claims map[string]any) string {
+				sub, _ := claims["sub"].(string)
+				return sub
+			},
+		})
+		zhtest.AssertNoError(t, err)
+
+		claims := map[string]any{
+			"sub": "user123",
+			"exp": float64(time.Now().Add(time.Hour).Unix()),
+		}
+		zhtest.AssertNoError(t, adapter.Revoke(context.Background(), claims))
+
+		entry, ok := mock.entry("test:user123")
 		zhtest.AssertTrue(t, ok)
-		zhtest.AssertEqual(t, "jwt:revoke:", sa.keyPrefix)
+		zhtest.AssertEqual(t, "1", string(entry.value))
 	})
 }
 
 func TestStorageAdapter_Revoke(t *testing.T) {
 	mock := newMockStorage()
-	adapter := NewStorageAdapter(mock, StorageAdapterConfig{KeyPrefix: "test:"})
+	adapter, err := NewStorageAdapter(mock, StorageAdapterConfig{KeyPrefix: "test:"})
+	zhtest.AssertNoError(t, err)
 	ctx := context.Background()
 
 	t.Run("revoke token", func(t *testing.T) {
-		err := adapter.Revoke(ctx, "token-123", time.Hour)
-		zhtest.AssertNoError(t, err)
+		exp := time.Now().Add(time.Hour)
+		zhtest.AssertNoError(t, adapter.Revoke(ctx, claimsWithExp("token-123", exp)))
 
-		// Verify stored with correct key and value
-		entry, ok := mock.data["test:token-123"]
+		entry, ok := mock.entry("test:token-123")
 		zhtest.AssertTrue(t, ok)
 		zhtest.AssertEqual(t, "1", string(entry.value))
-		zhtest.AssertEqual(t, time.Hour, entry.ttl)
+		zhtest.AssertTrue(t, entry.ttl > 59*time.Minute)
+		zhtest.AssertTrue(t, entry.ttl <= time.Hour)
 	})
 
-	t.Run("revoke with different TTL", func(t *testing.T) {
-		err := adapter.Revoke(ctx, "token-456", 30*time.Minute)
+	t.Run("missing exp uses revocation TTL", func(t *testing.T) {
+		adapter, err := NewStorageAdapter(mock, StorageAdapterConfig{
+			KeyPrefix:     "test:",
+			RevocationTTL: 30 * time.Minute,
+		})
 		zhtest.AssertNoError(t, err)
 
-		entry, ok := mock.data["test:token-456"]
+		zhtest.AssertNoError(t, adapter.Revoke(ctx, map[string]any{"jti": "no-exp"}))
+
+		entry, ok := mock.entry("test:no-exp")
 		zhtest.AssertTrue(t, ok)
 		zhtest.AssertEqual(t, 30*time.Minute, entry.ttl)
 	})
 
 	t.Run("empty jti is ignored", func(t *testing.T) {
-		err := adapter.Revoke(ctx, "", time.Hour)
+		zhtest.AssertNoError(t, adapter.Revoke(ctx, map[string]any{
+			"exp": float64(time.Now().Add(time.Hour).Unix()),
+		}))
+
+		_, ok := mock.entry("test:")
+		zhtest.AssertFalse(t, ok)
+	})
+
+	t.Run("expired token is not stored", func(t *testing.T) {
+		zhtest.AssertNoError(t, adapter.Revoke(ctx, claimsWithExp(
+			"expired",
+			time.Now().Add(-time.Minute),
+		)))
+
+		_, ok := mock.entry("test:expired")
+		zhtest.AssertFalse(t, ok)
+	})
+
+	t.Run("storage error", func(t *testing.T) {
+		failing := newMockStorage()
+		failing.setErr = errors.New("write unavailable")
+		adapter, err := NewStorageAdapter(failing, StorageAdapterConfig{KeyPrefix: "test:"})
 		zhtest.AssertNoError(t, err)
 
-		_, ok := mock.data["test:"]
-		zhtest.AssertFalse(t, ok)
+		err = adapter.Revoke(ctx, claimsWithExp("token-123", time.Now().Add(time.Hour)))
+		zhtest.AssertErrorContains(t, err, "failed to revoke token")
 	})
 }
 
 func TestStorageAdapter_IsRevoked(t *testing.T) {
 	mock := newMockStorage()
-	adapter := NewStorageAdapter(mock, StorageAdapterConfig{KeyPrefix: "test:"})
+	adapter, err := NewStorageAdapter(mock, StorageAdapterConfig{KeyPrefix: "test:"})
+	zhtest.AssertNoError(t, err)
 	ctx := context.Background()
 
 	t.Run("token is revoked", func(t *testing.T) {
-		// Pre-populate revoked token
-		mock.data["test:revoked-token"] = mockEntry{value: []byte("1")}
+		zhtest.AssertNoError(t, mock.Set(ctx, "test:revoked-token", []byte("1"), time.Hour))
 
-		revoked, err := adapter.IsRevoked(ctx, "revoked-token")
+		revoked, err := adapter.IsRevoked(ctx, map[string]any{"jti": "revoked-token"})
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertTrue(t, revoked)
 	})
 
 	t.Run("token is not revoked", func(t *testing.T) {
-		revoked, err := adapter.IsRevoked(ctx, "valid-token")
+		revoked, err := adapter.IsRevoked(ctx, map[string]any{"jti": "valid-token"})
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertFalse(t, revoked)
 	})
 
 	t.Run("empty jti is not revoked", func(t *testing.T) {
-		revoked, err := adapter.IsRevoked(ctx, "")
+		revoked, err := adapter.IsRevoked(ctx, map[string]any{})
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertFalse(t, revoked)
 	})
-}
 
-func TestStorageAdapter_IsRevokedError(t *testing.T) {
-	store := newFailingMockStorage()
-	store.getErr = errors.New("storage unavailable")
-	adapter := NewStorageAdapter(store, StorageAdapterConfig{KeyPrefix: "test:"})
-
-	revoked, err := adapter.IsRevoked(context.Background(), "token-123")
-	zhtest.AssertFalse(t, revoked)
-	zhtest.AssertErrorContains(t, err, "failed to check token revocation")
-}
-
-func TestStorageAdapter_Close(t *testing.T) {
-	mock := newMockStorage()
-	adapter := NewStorageAdapter(mock)
-
-	err := adapter.Close()
-	zhtest.AssertNoError(t, err)
-}
-
-func TestStorageAdapter_ConsumeUnsupported(t *testing.T) {
-	adapter := NewStorageAdapter(newMockStorage())
-	consumer := adapter.(*StorageAdapter)
-
-	consumed, err := consumer.Consume(context.Background(), "token-123", time.Minute)
-	zhtest.AssertFalse(t, consumed)
-	zhtest.AssertTrue(t, errors.Is(err, ErrAtomicConsumeNotSupported))
-	zhtest.AssertTrue(t, errors.Is(err, storage.ErrLockNotSupported))
-
-	_, err = NewConsumingStorageAdapter(newMockStorage())
-	zhtest.AssertTrue(t, errors.Is(err, ErrAtomicConsumeNotSupported))
-	zhtest.AssertTrue(t, errors.Is(err, storage.ErrLockNotSupported))
-
-	consumed, err = consumer.Consume(context.Background(), "", time.Minute)
-	zhtest.AssertFalse(t, consumed)
-	zhtest.AssertTrue(t, errors.Is(err, ErrTokenNotConsumable))
-}
-
-func TestStorageAdapter_ConsumeLockInProgress(t *testing.T) {
-	store := newLockableMockStorage()
-	consumer, err := NewConsumingStorageAdapter(store, StorageAdapterConfig{KeyPrefix: "test:"})
-	zhtest.AssertNoError(t, err)
-
-	store.locks["test:token-123:consume-lock"] = true
-	consumed, err := consumer.Consume(context.Background(), "token-123", time.Minute)
-	zhtest.AssertFalse(t, consumed)
-	zhtest.AssertTrue(t, errors.Is(err, ErrConsumeInProgress))
-}
-
-func TestStorageAdapter_ConsumeErrors(t *testing.T) {
-	ctx := context.Background()
-
-	assertLockReleased := func(t *testing.T, store *failingMockStorage) {
-		store.mu.Lock()
-		held := len(store.locks)
-		store.mu.Unlock()
-		zhtest.AssertEqual(t, 0, held)
-	}
-
-	t.Run("lock error", func(t *testing.T) {
-		store := newFailingMockStorage()
-		store.lockErr = errors.New("lock unavailable")
-		consumer, err := NewConsumingStorageAdapter(store, StorageAdapterConfig{KeyPrefix: "test:"})
+	t.Run("storage error", func(t *testing.T) {
+		failing := newMockStorage()
+		failing.getErr = errors.New("read unavailable")
+		adapter, err := NewStorageAdapter(failing, StorageAdapterConfig{KeyPrefix: "test:"})
 		zhtest.AssertNoError(t, err)
 
-		consumed, err := consumer.Consume(ctx, "token-123", time.Minute)
-		zhtest.AssertFalse(t, consumed)
-		zhtest.AssertErrorContains(t, err, "lock token for consumption")
-	})
-
-	t.Run("revocation check error", func(t *testing.T) {
-		store := newFailingMockStorage()
-		store.getErr = errors.New("read unavailable")
-		consumer, err := NewConsumingStorageAdapter(store, StorageAdapterConfig{KeyPrefix: "test:"})
-		zhtest.AssertNoError(t, err)
-
-		consumed, err := consumer.Consume(ctx, "token-123", time.Minute)
-		zhtest.AssertFalse(t, consumed)
+		revoked, err := adapter.IsRevoked(ctx, map[string]any{"jti": "token-123"})
+		zhtest.AssertFalse(t, revoked)
 		zhtest.AssertErrorContains(t, err, "failed to check token revocation")
-		assertLockReleased(t, store)
 	})
-
-	t.Run("revoke error", func(t *testing.T) {
-		store := newFailingMockStorage()
-		store.setErr = errors.New("write unavailable")
-		consumer, err := NewConsumingStorageAdapter(store, StorageAdapterConfig{KeyPrefix: "test:"})
-		zhtest.AssertNoError(t, err)
-
-		consumed, err := consumer.Consume(ctx, "token-123", time.Minute)
-		zhtest.AssertFalse(t, consumed)
-		zhtest.AssertErrorContains(t, err, "write unavailable")
-		assertLockReleased(t, store)
-	})
-}
-
-func TestStorageAdapter_ConsumeDetachesFromCanceledContext(t *testing.T) {
-	store := newLockableMockStorage()
-	consumer, err := NewConsumingStorageAdapter(store, StorageAdapterConfig{KeyPrefix: "test:"})
-	zhtest.AssertNoError(t, err)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	consumed, err := consumer.Consume(ctx, "token-canceled", time.Minute)
-	zhtest.AssertNoError(t, err)
-	zhtest.AssertTrue(t, consumed)
-
-	store.mu.Lock()
-	lockErr := store.lockCtxErr
-	unlockErr := store.unlockCtxErr
-	store.mu.Unlock()
-	zhtest.AssertNoError(t, lockErr)
-	zhtest.AssertNoError(t, unlockErr)
 }
 
 func TestStorageAdapter_Consume(t *testing.T) {
-	store := newLockableMockStorage()
-	consumer, err := NewConsumingStorageAdapter(store, StorageAdapterConfig{KeyPrefix: "test:"})
+	mock := newMockStorage()
+	adapter, err := NewStorageAdapter(mock, StorageAdapterConfig{KeyPrefix: "test:"})
 	zhtest.AssertNoError(t, err)
+	ctx := context.Background()
 
-	consumed, err := consumer.Consume(context.Background(), "token-123", time.Minute)
-	zhtest.AssertNoError(t, err)
-	zhtest.AssertTrue(t, consumed)
+	t.Run("first consume wins", func(t *testing.T) {
+		exp := time.Now().Add(time.Minute)
+		claims := claimsWithExp("token-123", exp)
 
-	consumed, err = consumer.Consume(context.Background(), "token-123", time.Minute)
-	zhtest.AssertNoError(t, err)
-	zhtest.AssertFalse(t, consumed)
+		consumed, err := adapter.Consume(ctx, claims)
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertTrue(t, consumed)
 
-	revoked, err := consumer.IsRevoked(context.Background(), "token-123")
-	zhtest.AssertNoError(t, err)
-	zhtest.AssertTrue(t, revoked)
+		entry, ok := mock.entry("test:token-123")
+		zhtest.AssertTrue(t, ok)
+		zhtest.AssertEqual(t, "1", string(entry.value))
+		zhtest.AssertTrue(t, entry.ttl > 50*time.Second)
+		zhtest.AssertTrue(t, entry.ttl <= time.Minute)
+
+		consumed, err = adapter.Consume(ctx, claims)
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertFalse(t, consumed)
+
+		revoked, err := adapter.IsRevoked(ctx, claims)
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertTrue(t, revoked)
+	})
+
+	t.Run("revoked token is not consumable", func(t *testing.T) {
+		claims := claimsWithExp("revoked-token", time.Now().Add(time.Minute))
+		zhtest.AssertNoError(t, adapter.Revoke(ctx, claims))
+
+		consumed, err := adapter.Consume(ctx, claims)
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertFalse(t, consumed)
+	})
+
+	t.Run("missing jti", func(t *testing.T) {
+		consumed, err := adapter.Consume(ctx, map[string]any{
+			"exp": float64(time.Now().Add(time.Minute).Unix()),
+		})
+		zhtest.AssertFalse(t, consumed)
+		zhtest.AssertErrorIs(t, err, ErrTokenNotConsumable)
+	})
+
+	t.Run("missing exp", func(t *testing.T) {
+		consumed, err := adapter.Consume(ctx, map[string]any{"jti": "token-456"})
+		zhtest.AssertFalse(t, consumed)
+		zhtest.AssertErrorIs(t, err, ErrTokenNotConsumable)
+	})
+
+	t.Run("expired token", func(t *testing.T) {
+		consumed, err := adapter.Consume(ctx, claimsWithExp(
+			"expired",
+			time.Now().Add(-time.Minute),
+		))
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertFalse(t, consumed)
+	})
+
+	t.Run("claim error", func(t *testing.T) {
+		failing := newMockStorage()
+		failing.claimErr = errors.New("claim unavailable")
+		adapter, err := NewStorageAdapter(failing, StorageAdapterConfig{KeyPrefix: "test:"})
+		zhtest.AssertNoError(t, err)
+
+		consumed, err := adapter.Consume(ctx, claimsWithExp("token-123", time.Now().Add(time.Minute)))
+		zhtest.AssertFalse(t, consumed)
+		zhtest.AssertErrorContains(t, err, "failed to consume token")
+	})
 }
 
-func TestConsumingStoreAdapter(t *testing.T) {
-	base := &mockTokenStore{}
-	storage := newLockableMockStorage()
-	revocations, err := NewConsumingStorageAdapter(storage, StorageAdapterConfig{KeyPrefix: "test:"})
+func TestStorageAdapter_ConsumeConcurrent(t *testing.T) {
+	adapter, err := NewStorageAdapter(newMockStorage(), StorageAdapterConfig{KeyPrefix: "test:"})
 	zhtest.AssertNoError(t, err)
+	claims := claimsWithExp("token-123", time.Now().Add(time.Minute))
 
-	store := NewConsumingStoreAdapter(base, revocations)
-	ctx := context.Background()
-	claims := map[string]any{
-		"jti": "token-123",
-		"exp": float64(time.Now().Add(time.Minute).Unix()),
+	const callers = 32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	results := make(chan bool, callers)
+	for range callers {
+		wg.Go(func() {
+			<-start
+			consumed, err := adapter.Consume(context.Background(), claims)
+			if err != nil {
+				t.Errorf("Consume: %v", err)
+			}
+			results <- consumed
+		})
 	}
+	close(start)
+	wg.Wait()
+	close(results)
 
-	consumed, err := store.Consume(ctx, claims)
-	zhtest.AssertNoError(t, err)
-	zhtest.AssertTrue(t, consumed)
-
-	entry, ok := storage.data["test:token-123"]
-	zhtest.AssertTrue(t, ok)
-	zhtest.AssertEqual(t, "1", string(entry.value))
-	zhtest.AssertTrue(t, entry.ttl > 50*time.Second)
-	zhtest.AssertTrue(t, entry.ttl <= time.Minute)
-
-	consumed, err = store.Consume(ctx, claims)
-	zhtest.AssertNoError(t, err)
-	zhtest.AssertFalse(t, consumed)
-
-	revoked, err := store.IsRevoked(ctx, claims)
-	zhtest.AssertNoError(t, err)
-	zhtest.AssertTrue(t, revoked)
-
-	revokeClaims := map[string]any{
-		"jti": "token-789",
-		"exp": float64(time.Now().Add(30 * time.Second).Unix()),
+	winners := 0
+	for consumed := range results {
+		if consumed {
+			winners++
+		}
 	}
-	zhtest.AssertNoError(t, store.Revoke(ctx, revokeClaims))
-
-	entry, ok = storage.data["test:token-789"]
-	zhtest.AssertTrue(t, ok)
-	zhtest.AssertTrue(t, entry.ttl > 20*time.Second)
-	zhtest.AssertTrue(t, entry.ttl <= 30*time.Second)
-
-	revoked, err = store.IsRevoked(ctx, revokeClaims)
-	zhtest.AssertNoError(t, err)
-	zhtest.AssertTrue(t, revoked)
-
-	_, err = store.Consume(ctx, map[string]any{"exp": float64(time.Now().Add(time.Minute).Unix())})
-	zhtest.AssertTrue(t, errors.Is(err, ErrTokenNotConsumable))
-
-	_, err = store.Consume(ctx, map[string]any{"jti": "token-456"})
-	zhtest.AssertTrue(t, errors.Is(err, ErrTokenNotConsumable))
-
-	consumed, err = store.Consume(ctx, map[string]any{
-		"jti": "token-456",
-		"exp": float64(time.Now().Add(-time.Minute).Unix()),
-	})
-	zhtest.AssertNoError(t, err)
-	zhtest.AssertFalse(t, consumed)
-
-	// Revoke and IsRevoked ignore claims that cannot produce a jti and TTL.
-	for _, incomplete := range []map[string]any{
-		{"jti": "missing-exp"},
-		{"exp": float64(time.Now().Add(time.Minute).Unix())},
-		{"jti": "expired", "exp": float64(time.Now().Add(-time.Minute).Unix())},
-	} {
-		zhtest.AssertNoError(t, store.Revoke(ctx, incomplete))
-
-		revoked, err := store.IsRevoked(ctx, incomplete)
-		zhtest.AssertNoError(t, err)
-		zhtest.AssertFalse(t, revoked)
-	}
+	zhtest.AssertEqual(t, 1, winners)
 }
 
 func TestStorageAdapter_Integration(t *testing.T) {
 	mock := newMockStorage()
-	adapter := NewStorageAdapter(mock)
+	adapter, err := NewStorageAdapter(mock)
+	zhtest.AssertNoError(t, err)
 	ctx := context.Background()
 
-	// Full flow: revoke and check
-	err := adapter.Revoke(ctx, "refresh-token-1", time.Hour)
-	zhtest.AssertNoError(t, err)
+	claims := claimsWithExp("refresh-token-1", time.Now().Add(time.Hour))
+	zhtest.AssertNoError(t, adapter.Revoke(ctx, claims))
 
-	revoked, err := adapter.IsRevoked(ctx, "refresh-token-1")
+	revoked, err := adapter.IsRevoked(ctx, claims)
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertTrue(t, revoked)
 
-	// Check different token is not revoked
-	revoked, err = adapter.IsRevoked(ctx, "refresh-token-2")
+	revoked, err = adapter.IsRevoked(ctx, claimsWithExp("refresh-token-2", time.Now().Add(time.Hour)))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertFalse(t, revoked)
 }
-
-// Verify StorageAdapter implements RevocationStore interface
-var _ RevocationStore = (*StorageAdapter)(nil)
-
-// Verify storage.Storage interface compatibility
-var _ storage.Storage = (*mockStorage)(nil)

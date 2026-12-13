@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"reflect"
 
-	zh "github.com/alexferl/zerohttp"
 	"github.com/go-playground/validator/v10"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 // goPlaygroundValidator wraps go-playground/validator to implement zh.Validator
@@ -21,7 +22,7 @@ func (g *goPlaygroundValidator) Struct(dst any) error {
 }
 
 // Register adds a custom validation function
-func (g *goPlaygroundValidator) Register(name string, fn func(reflect.Value, string) error) {
+func (g *goPlaygroundValidator) Register(name string, fn func(reflect.Value, string) error, _ ...zh.RegisterOption) {
 	// Wrap the zerohttp validation func for go-playground
 	g.v.RegisterValidation(name, func(fl validator.FieldLevel) bool {
 		err := fn(fl.Field(), fl.Param())
@@ -53,12 +54,12 @@ func main() {
 
 	app.POST("/users", zh.HandlerFunc(createUserHandler))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func createUserHandler(w http.ResponseWriter, r *http.Request) error {
 	var req UserRequest
-	if err := zh.B.JSON(r.Body, &req); err != nil {
+	if err := zh.Bind.JSON(r.Body, &req); err != nil {
 		return err
 	}
 
@@ -75,7 +76,7 @@ func createUserHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message":  "User created",
 		"name":     req.Name,
 		"email":    req.Email,

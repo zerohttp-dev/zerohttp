@@ -1,17 +1,19 @@
 package digest
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
 )
 
 // New creates a digest middleware with the provided configuration.
@@ -25,19 +27,24 @@ import (
 // the encoded body. Repr-Digest is omitted when the response has a
 // Content-Encoding, because the decoded representation is not available.
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("digest.New", cfg); ok {
+		c = user.withDefaults()
 	}
 
-	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "Digest")
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "digest")
+
+	if c.MaxBufferSize != nil && *c.MaxBufferSize < 0 {
+		panic("digest: MaxBufferSize must not be negative")
+	}
 
 	c.Algorithms = normalizeAlgorithms(c.Algorithms)
 	c.Fields = normalizeFields(c.Fields)
+	c.SkipContentTypes = normalizeMediaTypes(c.SkipContentTypes)
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !mwutil.ShouldProcessMiddleware(mwutil.OriginalPath(r), c.IncludedPaths, c.ExcludedPaths) {
+			if !mwutil.ShouldProcessRequest(r, c.IncludedPaths, c.ExcludedPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -54,7 +61,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			dw := &digestWriter{
-				ResponseBuffer: rwutil.NewResponseBuffer(w, c.MaxBufferSize),
+				ResponseBuffer: rwutil.NewResponseBuffer(w, *c.MaxBufferSize),
 				cfg:            c,
 			}
 
@@ -141,6 +148,19 @@ func (dw *digestWriter) Unwrap() http.ResponseWriter {
 	return dw.ResponseWriter
 }
 
+// Hijack records that the connection was taken over, so the middleware does
+// not finalize or commit the buffered response after the handler returns.
+func (dw *digestWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	dw.mu.Lock()
+	defer dw.mu.Unlock()
+
+	conn, rw, err := dw.ResponseBuffer.Hijack()
+	if err == nil {
+		dw.aborted = true
+	}
+	return conn, rw, err
+}
+
 func normalizeAlgorithms(in []Algorithm) []Algorithm {
 	out := make([]Algorithm, 0, len(in))
 	seen := make(map[Algorithm]struct{}, len(in))
@@ -218,5 +238,15 @@ func formatDigests(digests [][]byte, algorithms []Algorithm) string {
 
 func mediaType(contentType string) string {
 	value, _, _ := strings.Cut(contentType, ";")
-	return strings.TrimSpace(value)
+	return strings.ToLower(strings.TrimSpace(value))
+}
+
+// normalizeMediaTypes lowercases configured media types and trims whitespace,
+// because media type names are case-insensitive.
+func normalizeMediaTypes(in map[string]struct{}) map[string]struct{} {
+	out := make(map[string]struct{}, len(in))
+	for mt := range in {
+		out[strings.ToLower(strings.TrimSpace(mt))] = struct{}{}
+	}
+	return out
 }

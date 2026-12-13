@@ -5,8 +5,8 @@ import (
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
 	"github.com/danielgtaylor/huma/v2"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 // GreetingInput represents the greeting operation input.
@@ -25,7 +25,7 @@ func main() {
 	app := zh.New()
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, 200, zh.M{"message": "Hello, World!"})
+		return zh.Render.JSON(w, 200, zh.M{"message": "Hello, World!"})
 	}))
 
 	config := huma.DefaultConfig("My API", "1.0.0")
@@ -42,5 +42,5 @@ func main() {
 		return resp, nil
 	})
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

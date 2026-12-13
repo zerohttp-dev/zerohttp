@@ -4,11 +4,14 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/alexferl/zerohttp/trace"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/trace"
 )
 
 // Config holds configuration for the tracing middleware.
 type Config struct {
+	// TracerField is the tracer implementation. When nil, a no-op tracer is
+	// used.
 	TracerField trace.Tracer
 
 	// ExcludedPaths is a list of paths that should not be traced.
@@ -27,16 +30,60 @@ type Config struct {
 	IncludedPaths []string
 
 	// SpanNameFormatter is a custom function to generate span names.
-	// If nil, the default formatter is used (returns "{method} {path}").
+	// If nil, the middleware starts with "{method} {path}" and, after routing,
+	// renames the span to "{method} {route pattern}" (or "{method} unmatched")
+	// when the tracer supports renaming.
 	// Default: nil
 	SpanNameFormatter func(r *http.Request) string
+
+	// TrustIncomingTraceContext accepts a valid W3C traceparent header as the
+	// parent trace context. Disable it when clients can reach the server
+	// directly and should not control trace sampling.
+	// Default: true
+	TrustIncomingTraceContext *bool
+
+	// TrustForwardedProto trusts X-Forwarded-Proto when setting the
+	// http.scheme attribute. Enable it only when a trusted proxy sets the
+	// header.
+	// Default: false
+	TrustForwardedProto *bool
 }
 
-// DefaultConfig contains the default values for Config.
-var DefaultConfig = Config{
-	ExcludedPaths:     []string{},
-	IncludedPaths:     []string{},
-	SpanNameFormatter: nil,
+// DefaultConfig returns the default values for Config.
+func DefaultConfig() Config {
+	return Config{
+		ExcludedPaths:             []string{},
+		IncludedPaths:             []string{},
+		SpanNameFormatter:         nil,
+		TrustIncomingTraceContext: new(true),
+		TrustForwardedProto:       new(false),
+	}
+}
+
+// WithDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) WithDefaults() Config {
+	d := DefaultConfig()
+	if c.TracerField != nil {
+		d.TracerField = c.TracerField
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	if c.SpanNameFormatter != nil {
+		d.SpanNameFormatter = c.SpanNameFormatter
+	}
+	if c.TrustIncomingTraceContext != nil {
+		d.TrustIncomingTraceContext = zconfig.ClonePtr(c.TrustIncomingTraceContext)
+	}
+	if c.TrustForwardedProto != nil {
+		d.TrustForwardedProto = zconfig.ClonePtr(c.TrustForwardedProto)
+	}
+	return d
 }
 
 // DefaultSpanNameFormatter returns the default span name for a request.
@@ -53,11 +100,6 @@ type ConfigWrapper struct {
 // Wrap creates a new ConfigWrapper.
 func (c Config) Wrap() *ConfigWrapper {
 	return &ConfigWrapper{Config: c}
-}
-
-// IsExcluded checks if a path is excluded from tracing.
-func (w *ConfigWrapper) IsExcluded(path string) bool {
-	return slices.Contains(w.Config.ExcludedPaths, path)
 }
 
 // GetSpanName returns the span name for a request.

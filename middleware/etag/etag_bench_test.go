@@ -2,7 +2,7 @@ package etag
 
 import (
 	"bytes"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // benchmarks cover the explicit MD5 ETag option
 	"fmt"
 	"hash"
 	"hash/fnv"
@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
 )
 
 // BenchmarkETag_HashAlgorithms compares FNV vs MD5 hashing performance
@@ -37,19 +37,19 @@ func BenchmarkETag_HashAlgorithms(b *testing.B) {
 
 			for b.Loop() {
 				h.Reset()
-				h.Write(data)
+				_, _ = h.Write(data)
 				_ = h.Sum64()
 			}
 		})
 
 		b.Run("MD5/"+s.name, func(b *testing.B) {
-			h := md5.New()
+			h := md5.New() //nolint:gosec // benchmarks cover the explicit MD5 ETag option
 			b.ReportAllocs()
 			b.ResetTimer()
 
 			for b.Loop() {
 				h.Reset()
-				h.Write(data)
+				_, _ = h.Write(data)
 				_ = h.Sum(nil)
 			}
 		})
@@ -265,7 +265,7 @@ func BenchmarkETag_PooledVsNew(b *testing.B) {
 		for b.Loop() {
 			h := md5HashPool.Get().(hash.Hash)
 			h.Reset()
-			h.Write(data)
+			_, _ = h.Write(data)
 			_ = h.Sum(nil)
 			md5HashPool.Put(h)
 		}
@@ -276,8 +276,8 @@ func BenchmarkETag_PooledVsNew(b *testing.B) {
 		b.ResetTimer()
 
 		for b.Loop() {
-			h := md5.New()
-			h.Write(data)
+			h := md5.New() //nolint:gosec // benchmarks cover the explicit MD5 ETag option
+			_, _ = h.Write(data)
 			_ = h.Sum(nil)
 		}
 	})
@@ -322,39 +322,6 @@ func BenchmarkETag_ParseETag(b *testing.B) {
 
 			for b.Loop() {
 				_, _ = Parse(tc.etag)
-			}
-		})
-	}
-}
-
-// BenchmarkETag_BufferPool measures buffer pooling efficiency
-func BenchmarkETag_BufferPool(b *testing.B) {
-	sizes := []int{100, 1024, 10240}
-
-	for _, size := range sizes {
-		data := make([]byte, size)
-
-		b.Run(fmt.Sprintf("Pooled_%dB", size), func(b *testing.B) {
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for b.Loop() {
-				buf := etagBufferPool.Get().(*bytes.Buffer)
-				buf.Write(data)
-				_ = buf.Len()
-				buf.Reset()
-				etagBufferPool.Put(buf)
-			}
-		})
-
-		b.Run(fmt.Sprintf("New_%dB", size), func(b *testing.B) {
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for b.Loop() {
-				buf := &bytes.Buffer{}
-				buf.Write(data)
-				_ = buf.Len()
 			}
 		})
 	}

@@ -1,10 +1,17 @@
 package contenttype
 
-import "github.com/alexferl/zerohttp/httpx"
+import (
+	"slices"
+
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+)
 
 // Config allows customization of allowed content types
 type Config struct {
-	// ContentTypes is a list of allowed content types.
+	// ContentTypes is a list of allowed content types. Each entry may be a
+	// concrete media type or a wildcard pattern such as "application/*",
+	// "application/*+json", or "*/*". Parameters are ignored when matching.
+	// An explicit empty list rejects every request that carries a body.
 	// Default: [application/json, application/x-www-form-urlencoded, multipart/form-data]
 	ContentTypes []string
 
@@ -23,13 +30,32 @@ type Config struct {
 	IncludedPaths []string
 }
 
-// DefaultConfig contains the default values for content type configuration.
-var DefaultConfig = Config{
-	ContentTypes: []string{
-		httpx.MIMEApplicationJSON,
-		httpx.MIMEApplicationFormURLEncoded,
-		httpx.MIMEMultipartFormData,
-	},
-	ExcludedPaths: []string{},
-	IncludedPaths: []string{},
+// DefaultConfig returns the default values for content type configuration.
+func DefaultConfig() Config {
+	return Config{
+		ContentTypes: []string{
+			httpx.MIMEApplicationJSON,
+			httpx.MIMEApplicationFormURLEncoded,
+			httpx.MIMEMultipartFormData,
+		},
+		ExcludedPaths: []string{},
+		IncludedPaths: []string{},
+	}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.ContentTypes != nil {
+		d.ContentTypes = slices.Clone(c.ContentTypes)
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	return d
 }

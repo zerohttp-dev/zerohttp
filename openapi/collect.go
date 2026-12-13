@@ -4,10 +4,14 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
-	zh "github.com/alexferl/zerohttp"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/naming"
+	"go.zerohttp.dev/zerohttp/v2/internal/status"
 )
 
 // Config configures [Collect].
@@ -43,25 +47,43 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 
 	b := &builder{set: NewSchemaSet()}
 	security := newSecurityIndex(cfg.Security)
+	declared := make(map[string]bool, len(cfg.Security))
 
 	if len(cfg.Security) > 0 {
 		doc.Components.SecuritySchemes = make(map[string]*SecurityScheme, len(cfg.Security))
 		for _, s := range cfg.Security {
+			if s.Name == "" {
+				return nil, fmt.Errorf("openapi: security scheme name must not be empty")
+			}
+			if declared[s.Name] {
+				return nil, fmt.Errorf("openapi: security scheme %q is declared more than once", s.Name)
+			}
+			declared[s.Name] = true
 			scheme := s.Scheme
 			doc.Components.SecuritySchemes[s.Name] = &scheme
 		}
 	}
 
 	for _, route := range r.Routes() {
+		// An implicit HEAD route reuses the GET handler. Documenting it would
+		// duplicate the GET operation, including its operationId and response
+		// body schema, so only explicit registrations become operations.
+		if route.Implicit {
+			continue
+		}
+
 		handler, ok := r.RouteHandler(route.Method, route.Pattern)
 		if !ok {
 			continue
 		}
-		provider, ok := handler.(operationProvider)
+		info, ok := operationInfoOf(handler)
 		if !ok {
 			continue
 		}
-		info := provider.openAPIOperation()
+
+		if err := validateSecurityNames(info.Endpoint.Security, declared); err != nil {
+			return nil, fmt.Errorf("%s %s: %w", route.Method, route.Pattern, err)
+		}
 
 		path := pathTemplate(route.Pattern)
 		item := doc.Paths[path]
@@ -74,9 +96,13 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", route.Method, route.Pattern, err)
 		}
+		chain := r.RouteMiddleware(route.Method, route.Pattern)
+		if len(info.middleware) > 0 {
+			chain = append(slices.Clone(chain), info.middleware...)
+		}
 		op.Security = security.requirements(
 			info.Endpoint.Security,
-			r.RouteMiddleware(route.Method, route.Pattern),
+			chain,
 			route.Pattern,
 		)
 		setPathOperation(item, route.Method, op)
@@ -86,6 +112,20 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 		doc.Components.Schemas = schemas
 	}
 	return doc, nil
+}
+
+// validateSecurityNames reports an error when a requirement references a
+// scheme that Config.Security does not declare.
+func validateSecurityNames(names []string, declared map[string]bool) error {
+	for _, name := range names {
+		if name == "" {
+			return fmt.Errorf("security scheme name must not be empty")
+		}
+		if !declared[name] {
+			return fmt.Errorf("security scheme %q is not declared in Config.Security", name)
+		}
+	}
+	return nil
 }
 
 type builder struct {
@@ -114,46 +154,49 @@ func (b *builder) operation(info operationInfo, method, pattern string) (*Operat
 			return nil, err
 		}
 		op.RequestBody = &RequestBody{
-			Required: true,
+			Required: requestBodyRequired(info.Req),
 			Content: map[string]*MediaType{
-				"application/json": {Schema: schema},
+				httpx.MIMEApplicationJSON: {Schema: schema},
 			},
 		}
 	}
 
-	status := info.Endpoint.Status
+	statusCode := info.Endpoint.Status
 	if info.Resp == noContentType {
-		status = http.StatusNoContent
+		statusCode = http.StatusNoContent
 	}
-	if status == 0 {
-		status = http.StatusOK
+	if statusCode == 0 {
+		statusCode = http.StatusOK
+	}
+	if err := validateEndpointStatus(statusCode, info.Resp); err != nil {
+		return nil, err
 	}
 
 	responses := Responses{}
-	success := &Response{Description: statusText(status)}
-	if status != http.StatusNoContent {
+	success := &Response{Description: statusText(statusCode)}
+	if status.BodyAllowed(statusCode) {
 		schema, err := b.set.Schema(info.Resp)
 		if err != nil {
 			return nil, err
 		}
 		success.Content = map[string]*MediaType{
-			"application/json": {Schema: schema},
+			httpx.MIMEApplicationJSON: {Schema: schema},
 		}
 	}
-	responses[strconv.Itoa(status)] = success
+	responses[strconv.Itoa(statusCode)] = success
 
 	for _, code := range []int{
 		http.StatusBadRequest,
 		http.StatusUnprocessableEntity,
 		http.StatusInternalServerError,
 	} {
-		if code == status {
+		if code == statusCode {
 			continue
 		}
 		responses[strconv.Itoa(code)] = &Response{
 			Description: statusText(code),
 			Content: map[string]*MediaType{
-				"application/problem+json": {Schema: b.problemRef()},
+				httpx.MIMEApplicationProblemJSON: {Schema: b.problemRef()},
 			},
 		}
 	}
@@ -181,7 +224,20 @@ func problemDetailSchema() *Schema {
 			"status":   {Type: Type{TypeInteger}, Format: "int32"},
 			"detail":   {Type: Type{TypeString}},
 			"instance": {Type: Type{TypeString}, Format: "uri"},
+			"errors": {
+				Type: Type{TypeArray},
+				Items: &Schema{
+					Type: Type{TypeObject},
+					Properties: map[string]*Schema{
+						"detail":  {Type: Type{TypeString}},
+						"pointer": {Type: Type{TypeString}},
+						"field":   {Type: Type{TypeString}},
+					},
+				},
+			},
 		},
+		// RFC 9457 allows problem types to add extension members.
+		AdditionalProperties: &Schema{},
 	}
 }
 
@@ -210,7 +266,7 @@ func (b *builder) parameters(reqType reflect.Type, pattern string) ([]*Parameter
 		if field.pathTag != "" {
 			byPath[field.pathTag] = field
 		}
-		bySnake[snakeCase(field.name)] = field
+		bySnake[naming.SnakeCase(field.name)] = field
 		if field.queryTag != "" {
 			queryFields = append(queryFields, field)
 		}
@@ -374,16 +430,4 @@ func setPathOperation(item *PathItem, method string, op *Operation) {
 	case http.MethodTrace:
 		item.Trace = op
 	}
-}
-
-// snakeCase mirrors the binder's default field name conversion.
-func snakeCase(s string) string {
-	var b strings.Builder
-	for i, r := range s {
-		if i > 0 && r >= 'A' && r <= 'Z' {
-			b.WriteByte('_')
-		}
-		b.WriteRune(r)
-	}
-	return strings.ToLower(b.String())
 }

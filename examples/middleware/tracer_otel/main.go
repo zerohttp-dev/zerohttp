@@ -5,9 +5,9 @@ import (
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/tracer"
-	"github.com/alexferl/zerohttp/trace"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/tracer"
+	"go.zerohttp.dev/zerohttp/v2/trace"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -96,12 +96,12 @@ func main() {
 	app := zh.New(zh.Config{Tracer: tracer.Config{TracerField: oTelTracer}})
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{"message": "Hello!"})
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{"message": "Hello!"})
 	}))
 
 	app.GET("/error", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusInternalServerError, map[string]string{"error": "Oops"})
+		return zh.Render.JSON(w, http.StatusInternalServerError, map[string]string{"error": "Oops"})
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

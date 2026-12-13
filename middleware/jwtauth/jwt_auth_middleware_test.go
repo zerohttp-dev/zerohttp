@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/metrics"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestJWTAuth_MissingToken(t *testing.T) {
@@ -139,6 +139,9 @@ func TestJWTAuth_Success(t *testing.T) {
 func TestJWTAuth_ExcludedPath(t *testing.T) {
 	middleware := New(Config{
 		ExcludedPaths: []string{"/health"},
+		Validator: validatorFunc(func(context.Context, string) (JWTClaims, error) {
+			return nil, errors.New("invalid token")
+		}),
 	})
 
 	handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +169,9 @@ func TestJWTAuth_ExcludedPath(t *testing.T) {
 func TestJWTAuth_ExcludedMethod(t *testing.T) {
 	middleware := New(Config{
 		ExcludedMethods: []string{http.MethodHead},
+		Validator: validatorFunc(func(context.Context, string) (JWTClaims, error) {
+			return nil, errors.New("invalid token")
+		}),
 	})
 
 	handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -216,7 +222,8 @@ func TestJWTAuth_RequiredClaims(t *testing.T) {
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
-	zhtest.AssertEqual(t, http.StatusForbidden, rr.Code)
+	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+	zhtest.AssertEqual(t, `Bearer error="invalid_token"`, rr.Header().Get(httpx.HeaderWWWAuthenticate))
 
 	var errResp AuthError
 	zhtest.AssertNoError(t, json.Unmarshal(rr.Body.Bytes(), &errResp))
@@ -238,6 +245,9 @@ func TestJWTAuth_CustomErrorHandler(t *testing.T) {
 
 	middleware := New(Config{
 		ErrorHandler: customHandler,
+		Validator: validatorFunc(func(context.Context, string) (JWTClaims, error) {
+			return nil, errors.New("invalid token")
+		}),
 	})
 
 	handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +265,8 @@ func TestJWTAuth_CustomErrorHandler(t *testing.T) {
 func TestJWTAuth_OnSuccess(t *testing.T) {
 	successCalled := false
 	var receivedClaims JWTClaims
+	var callbackClaims JWTClaims
+	var callbackToken string
 
 	store := &mockTokenStore{
 		validateFunc: func(ctx context.Context, token string) (JWTClaims, error) {
@@ -267,6 +279,8 @@ func TestJWTAuth_OnSuccess(t *testing.T) {
 		OnSuccess: func(r *http.Request, claims JWTClaims) {
 			successCalled = true
 			receivedClaims = claims
+			callbackClaims = GetClaims(r).Raw()
+			callbackToken = GetToken(r)
 		},
 	})
 
@@ -282,6 +296,48 @@ func TestJWTAuth_OnSuccess(t *testing.T) {
 
 	zhtest.AssertTrue(t, successCalled)
 	zhtest.AssertNotNil(t, receivedClaims)
+	zhtest.AssertNotNil(t, callbackClaims)
+	zhtest.AssertEqual(t, "valid-token", callbackToken)
+}
+
+func TestJWTAuth_NewRequiresValidator(t *testing.T) {
+	zhtest.AssertPanicContains(t, func() {
+		_ = New(Config{})
+	}, "Validator or Store is required")
+}
+
+func TestJWTAuth_ErrorValueIsCopied(t *testing.T) {
+	var details []string
+	store := &mockTokenStore{
+		validateFunc: func(context.Context, string) (JWTClaims, error) {
+			return nil, errors.New("invalid token")
+		},
+	}
+
+	middleware := New(Config{
+		Store: store,
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request) {
+			if err := GetError(r); err != nil {
+				details = append(details, err.Detail)
+				err.Detail = "mutated by handler"
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		},
+	})
+
+	handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	for range 2 {
+		req := httptest.NewRequest(http.MethodGet, "/api/protected", nil)
+		req.Header.Set(httpx.HeaderAuthorization, "Bearer invalid-token")
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+	}
+
+	zhtest.AssertEqual(t, 2, len(details))
+	zhtest.AssertEqual(t, errInvalidToken.Detail, details[0])
+	zhtest.AssertEqual(t, errInvalidToken.Detail, details[1])
 }
 
 func TestJWTAuth_RevokedToken(t *testing.T) {
@@ -373,7 +429,8 @@ func TestJWTAuth_Metrics(t *testing.T) {
 	})
 
 	// Wrap with metrics middleware to provide registry in context
-	metricsMw := metrics.NewMiddleware(reg, metrics.Config{
+	metricsMw := metrics.NewMiddleware(metrics.Config{
+		Registry:      reg,
 		Enabled:       new(true),
 		PathLabelFunc: func(p string) string { return p },
 	})
@@ -586,9 +643,8 @@ func TestJWTAuth_WithHeaderOrCookieExtractor(t *testing.T) {
 }
 
 func TestNew_SetsDefaultExtractor(t *testing.T) {
-	old := DefaultConfig.Extractor
-	DefaultConfig.Extractor = nil
-	t.Cleanup(func() { DefaultConfig.Extractor = old })
-
-	zhtest.AssertNotNil(t, New())
+	cfg := Config{}.withDefaults()
+	if cfg.Extractor == nil {
+		t.Fatal("default extractor is nil")
+	}
 }

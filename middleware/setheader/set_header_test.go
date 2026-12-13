@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestSetHeader_DefaultConfig(t *testing.T) {
@@ -159,19 +159,13 @@ func TestSetHeader_SpecialCharactersInHeaderValue(t *testing.T) {
 		Header("X-Numbers", "12345")
 }
 
-func TestSetHeader_MultipleOptions(t *testing.T) {
-	req := zhtest.NewRequest(http.MethodGet, "/").Build()
-	w := zhtest.TestMiddleware(
+func TestSetHeader_MultipleOptionsPanics(t *testing.T) {
+	zhtest.AssertPanicContains(t, func() {
 		New(
 			Config{Headers: map[string]string{"X-First-Header": "first-value"}},
 			Config{Headers: map[string]string{"X-Second-Header": "second-value"}},
-		),
-		req,
-	)
-
-	zhtest.AssertWith(t, w).Status(http.StatusOK)
-	zhtest.AssertWith(t, w).Header("X-Second-Header", "second-value")
-	zhtest.AssertWith(t, w).HeaderNotExists("X-First-Header")
+		)
+	}, "setheader.New: accepts at most one config")
 }
 
 func TestSetHeader_WithDifferentHTTPMethods(t *testing.T) {
@@ -190,7 +184,7 @@ func TestSetHeader_WithDifferentHTTPMethods(t *testing.T) {
 }
 
 func TestDefaultSetHeaderConfig(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	zhtest.AssertNotNil(t, cfg.Headers)
 	zhtest.AssertEqual(t, 0, len(cfg.Headers))
 }
@@ -225,4 +219,50 @@ func TestSetHeader_LargeNumberOfHeaders(t *testing.T) {
 		expectedValue := fmt.Sprintf("value-%d", i)
 		zhtest.AssertEqual(t, expectedValue, w.Header().Get(expectedKey))
 	}
+}
+
+func TestSetHeader_PathFilters(t *testing.T) {
+	headers := map[string]string{"X-Custom": "value"}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	t.Run("excluded paths skip headers", func(t *testing.T) {
+		mw := New(Config{
+			Headers:       headers,
+			ExcludedPaths: []string{"/health"},
+		})
+		req := zhtest.NewRequest(http.MethodGet, "/health").Build()
+		w := zhtest.Serve(mw(handler), req)
+		zhtest.AssertWith(t, w).HeaderNotExists("X-Custom")
+	})
+
+	t.Run("included paths only", func(t *testing.T) {
+		mw := New(Config{
+			Headers:       headers,
+			IncludedPaths: []string{"/api/*"},
+		})
+		req := zhtest.NewRequest(http.MethodGet, "/api/users").Build()
+		w := zhtest.Serve(mw(handler), req)
+		zhtest.AssertWith(t, w).Header("X-Custom", "value")
+
+		req = zhtest.NewRequest(http.MethodGet, "/health").Build()
+		w = zhtest.Serve(mw(handler), req)
+		zhtest.AssertWith(t, w).HeaderNotExists("X-Custom")
+	})
+
+	t.Run("both path lists panic", func(t *testing.T) {
+		zhtest.AssertPanic(t, func() {
+			New(Config{
+				ExcludedPaths: []string{"/health"},
+				IncludedPaths: []string{"/api"},
+			})
+		})
+	})
+}
+
+func TestSetHeader_MultipleConfigsPanic(t *testing.T) {
+	zhtest.AssertPanic(t, func() {
+		New(Config{Headers: map[string]string{"X-First": "1"}}, Config{Headers: map[string]string{"X-Second": "2"}})
+	})
 }

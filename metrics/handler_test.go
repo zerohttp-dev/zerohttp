@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestHandler_NilRegistry(t *testing.T) {
@@ -32,7 +32,7 @@ func TestHandler_EmptyRegistry(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
-	zhtest.AssertEqual(t, httpx.MIMETextPlainCharset, rec.Header().Get(httpx.HeaderContentType))
+	zhtest.AssertEqual(t, httpx.MIMETextPlain+"; version=0.0.4; charset=utf-8", rec.Header().Get(httpx.HeaderContentType))
 }
 
 func TestHandler_Counter(t *testing.T) {
@@ -53,6 +53,21 @@ func TestHandler_Counter(t *testing.T) {
 	zhtest.AssertTrue(t, strings.Contains(body, "# TYPE test_counter counter"))
 	zhtest.AssertTrue(t, strings.Contains(body, `test_counter{label="value1"} 1`))
 	zhtest.AssertTrue(t, strings.Contains(body, `test_counter{label="value2"} 5`))
+}
+
+func TestHandler_RegisteredHelp(t *testing.T) {
+	reg := NewRegistry()
+	_, err := reg.RegisterCounter("custom_total", "Orders processed.", "status")
+	zhtest.AssertNoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+
+	Handler(reg).ServeHTTP(rec, req)
+
+	body := rec.Body.String()
+	zhtest.AssertTrue(t, strings.Contains(body, "# HELP custom_total Orders processed."))
+	zhtest.AssertTrue(t, strings.Contains(body, "# TYPE custom_total counter"))
 }
 
 func TestHandler_Gauge(t *testing.T) {

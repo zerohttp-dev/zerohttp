@@ -8,13 +8,13 @@ import (
 	"sync"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/jwtauth"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 )
 
 var refreshJWTSecret = []byte("your-secret-key-change-in-production")
 
-// JWTTokenStore implements config.TokenStore with HS256 and in-memory revocation.
+// JWTTokenStore implements jwtauth.Store with HS256 and in-memory revocation.
 // In production, use Redis or database for revocation storage.
 type JWTTokenStore struct {
 	mu      sync.RWMutex
@@ -117,7 +117,7 @@ func main() {
 	app.POST("/login", refreshLoginHandler(jwtCfg))
 	app.POST("/logout", jwtauth.LogoutTokenHandler(jwtCfg)) // Revokes refresh token
 	app.POST("/register", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"message": "registration endpoint - implement your logic here",
 		})
 	}))
@@ -132,7 +132,7 @@ func main() {
 	app.GET("/api/admin", zh.HandlerFunc(refreshAdminHandler))
 
 	fmt.Println("Server starting on http://localhost:8080")
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 // refreshLoginHandler authenticates users and returns JWT tokens
@@ -143,13 +143,13 @@ func refreshLoginHandler(cfg jwtauth.Config) zh.HandlerFunc {
 			Password string `json:"password"`
 		}
 
-		if err := zh.B.JSON(r.Body, &req); err != nil {
-			return zh.R.JSON(w, http.StatusBadRequest, zh.M{"error": "invalid request"})
+		if err := zh.Bind.JSON(r.Body, &req); err != nil {
+			return zh.Render.JSON(w, http.StatusBadRequest, zh.M{"error": "invalid request"})
 		}
 
 		// In production, verify against database
 		if req.Username != "alice" || req.Password != "secret" {
-			return zh.R.JSON(w, http.StatusUnauthorized, zh.M{"error": "invalid credentials"})
+			return zh.Render.JSON(w, http.StatusUnauthorized, zh.M{"error": "invalid credentials"})
 		}
 
 		// Create claims with jti for revocation tracking
@@ -161,15 +161,15 @@ func refreshLoginHandler(cfg jwtauth.Config) zh.HandlerFunc {
 		// Generate tokens
 		accessToken, err := jwtauth.GenerateAccessToken(r, claims, cfg)
 		if err != nil {
-			return zh.R.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate token"})
+			return zh.Render.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate token"})
 		}
 
 		refreshToken, err := jwtauth.GenerateRefreshToken(r, claims, cfg)
 		if err != nil {
-			return zh.R.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate token"})
+			return zh.Render.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate token"})
 		}
 
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"access_token":  accessToken,
 			"refresh_token": refreshToken,
 			"token_type":    "Bearer",
@@ -181,7 +181,7 @@ func refreshLoginHandler(cfg jwtauth.Config) zh.HandlerFunc {
 func refreshProfileHandler(w http.ResponseWriter, r *http.Request) error {
 	jwt := jwtauth.GetClaims(r)
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"subject": jwt.Subject(),
 		"scopes":  jwt.Scopes(),
 		"message": "This is your profile",
@@ -191,10 +191,10 @@ func refreshProfileHandler(w http.ResponseWriter, r *http.Request) error {
 func refreshAdminHandler(w http.ResponseWriter, r *http.Request) error {
 	// Check for admin scope
 	if !jwtauth.GetClaims(r).HasScope("admin") {
-		return zh.R.JSON(w, http.StatusForbidden, zh.M{"error": "admin scope required"})
+		return zh.Render.JSON(w, http.StatusForbidden, zh.M{"error": "admin scope required"})
 	}
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"message": "Admin access granted",
 	})
 }

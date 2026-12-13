@@ -1,14 +1,16 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	zws "github.com/alexferl/zerohttp/extensions/websocket"
 	"github.com/gorilla/websocket"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	zws "go.zerohttp.dev/zerohttp/v2/extensions/websocket"
 )
 
 // myUpgrader wraps gorilla/websocket to implement zws.Upgrader
@@ -24,17 +26,53 @@ func (m *myUpgrader) Upgrade(w http.ResponseWriter, r *http.Request) (zws.Connec
 	return &myConn{conn: conn}, nil
 }
 
-// myConn wraps gorilla/websocket.Conn to implement zws.Connection
+// myConn wraps gorilla/websocket.Conn to implement zws.Connection.
+// gorilla has no context-aware reads or writes, so the context deadline is
+// mapped to the connection deadline and cancellation sets a deadline in the
+// past to unblock the call.
 type myConn struct {
 	conn *websocket.Conn
 }
 
-func (c *myConn) ReadMessage() (int, []byte, error) {
-	return c.conn.ReadMessage()
+func (c *myConn) ReadMessage(ctx context.Context) (zws.MessageType, []byte, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, nil, err
+	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = c.conn.SetReadDeadline(time.Now())
+	})
+	defer stop()
+
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = c.conn.SetReadDeadline(deadline)
+	} else {
+		_ = c.conn.SetReadDeadline(time.Time{})
+	}
+
+	mt, data, err := c.conn.ReadMessage()
+	return zws.MessageType(mt), data, err
 }
 
-func (c *myConn) WriteMessage(messageType int, data []byte) error {
-	return c.conn.WriteMessage(messageType, data)
+func (c *myConn) WriteMessage(ctx context.Context, messageType zws.MessageType, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = c.conn.SetWriteDeadline(time.Now())
+	})
+	defer stop()
+
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = c.conn.SetWriteDeadline(deadline)
+	} else {
+		_ = c.conn.SetWriteDeadline(time.Time{})
+	}
+
+	return c.conn.WriteMessage(int(messageType), data)
+}
+
+func (c *myConn) SetReadLimit(limit int64) {
+	c.conn.SetReadLimit(limit)
 }
 
 func (c *myConn) Close() error {
@@ -46,17 +84,16 @@ func (c *myConn) RemoteAddr() net.Addr {
 }
 
 func main() {
-	gupgrader := &websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool {
-			return true // Allow all origins for demo
-		},
-	}
+	// CheckOrigin is left nil. gorilla/websocket then accepts same-origin
+	// requests only; do not override it to allow every origin unless the
+	// handler authenticates the connection independently.
+	gupgrader := &websocket.Upgrader{}
 
 	// Create zerohttp server with WebSocket support
-	// Disable default middlewares to avoid CSP blocking inline styles/scripts in the demo
+	// Disable built-in middlewares to avoid CSP blocking inline styles/scripts in the demo
 	app := zh.New(
 		zh.Config{
-			DisableDefaultMiddlewares: true,
+			DisableBuiltinMiddlewares: true,
 			Extensions: zh.ExtensionsConfig{
 				WebSocketUpgrader: &myUpgrader{upgrader: gupgrader},
 			},
@@ -64,7 +101,7 @@ func main() {
 	)
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.File(w, r, "static/index.html")
+		return zh.Render.File(w, r, "static/index.html")
 	}))
 
 	app.GET("/ws", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
@@ -79,11 +116,15 @@ func main() {
 		}
 		defer ws.Close()
 
+		// Bound the size of a single message. This example uses 1 MiB; adjust
+		// it to the largest payload the handler accepts.
+		ws.SetReadLimit(1 << 20)
+
 		clientAddr := ws.RemoteAddr().String()
 		log.Printf("WebSocket client connected: %s", clientAddr)
 
 		for {
-			mt, msg, err := ws.ReadMessage()
+			mt, msg, err := ws.ReadMessage(r.Context())
 			if err != nil {
 				log.Printf("WebSocket client disconnected: %s (%v)", clientAddr, err)
 				break
@@ -92,7 +133,7 @@ func main() {
 			log.Printf("Received from %s: %s", clientAddr, string(msg))
 
 			response := fmt.Appendf(nil, "Echo: %s", msg)
-			if err := ws.WriteMessage(mt, response); err != nil {
+			if err := ws.WriteMessage(r.Context(), mt, response); err != nil {
 				log.Printf("Write error: %v", err)
 				break
 			}

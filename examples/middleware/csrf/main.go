@@ -1,17 +1,18 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/csrf"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/csrf"
 )
 
 func main() {
 	app := zh.New(
 		zh.Config{
-			DisableDefaultMiddlewares: true,
+			DisableBuiltinMiddlewares: true,
 		},
 	)
 
@@ -29,7 +30,7 @@ func main() {
 	app.GET("/api", zh.HandlerFunc(apiDemoHandler))
 	app.POST("/api/update", zh.HandlerFunc(apiUpdateHandler))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func indexHandler(w http.ResponseWriter, r *http.Request) error {
@@ -117,7 +118,7 @@ curl -X POST http://localhost:8080/submit \
     </ul>
 </body>
 </html>`
-	return zh.R.HTML(w, http.StatusOK, html)
+	return zh.Render.HTML(w, http.StatusOK, html)
 }
 
 func formHandler(w http.ResponseWriter, r *http.Request) error {
@@ -170,7 +171,7 @@ func formHandler(w http.ResponseWriter, r *http.Request) error {
     </ol>
 </body>
 </html>`
-	return zh.R.HTML(w, http.StatusOK, html)
+	return zh.Render.HTML(w, http.StatusOK, html)
 }
 
 func submitHandler(w http.ResponseWriter, r *http.Request) error {
@@ -179,7 +180,7 @@ func submitHandler(w http.ResponseWriter, r *http.Request) error {
 	email := r.FormValue("email")
 	message := r.FormValue("message")
 
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"success": true,
 		"message": "Form submitted successfully (CSRF token validated)",
 		"data": zh.M{
@@ -309,13 +310,13 @@ fetch('/api/update', {
     </script>
 </body>
 </html>`
-	return zh.R.HTML(w, http.StatusOK, html)
+	return zh.Render.HTML(w, http.StatusOK, html)
 }
 
 func apiUpdateHandler(w http.ResponseWriter, r *http.Request) error {
 	// If we get here, CSRF validation passed
 	message := r.FormValue("message")
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"success": true,
 		"message": "API update successful (CSRF token validated)",
 		"data": zh.M{

@@ -6,11 +6,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/metrics"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 // TestServer_MetricsDisabledByDefault verifies that metrics server does NOT start
@@ -20,12 +21,14 @@ func TestServer_MetricsDisabledByDefault(t *testing.T) {
 		// Enabled is nil by default - metrics should be disabled
 	})
 
-	// Verify metrics addr is empty when disabled
+	// Verify metrics addr is nil when disabled
 	addr := srv.MetricsAddr()
-	zhtest.AssertEmpty(t, addr)
+	zhtest.AssertNil(t, addr)
 
-	// Verify metrics registry is nil
-	zhtest.AssertNil(t, srv.Metrics())
+	// Verify metrics registry is a no-op when disabled
+	reg := srv.Metrics()
+	zhtest.AssertNotNil(t, reg)
+	reg.Counter("disabled_counter").Inc()
 }
 
 func TestServer_MetricsUsesProvidedRegistry(t *testing.T) {
@@ -47,29 +50,24 @@ func TestServer_MetricsProvidedRegistryIgnoredWhenDisabled(t *testing.T) {
 			Registry: metrics.NewRegistry(),
 		},
 	})
-	zhtest.AssertNil(t, srv.Metrics())
+	reg := srv.Metrics()
+	zhtest.AssertNotNil(t, reg)
+	reg.Counter("disabled_counter").Inc()
 }
 
 // TestServer_MetricsServerAddrDefault verifies that ServerAddr defaults to localhost:9090
 // when metrics are explicitly enabled but ServerAddr is not explicitly set (nil).
 func TestServer_MetricsServerAddrDefault(t *testing.T) {
-	// Get available port for main server
-	mainListener, err := net.Listen("tcp", "localhost:0")
-	zhtest.AssertNoError(t, err)
-	mainAddr := mainListener.Addr().String()
-	zhtest.AssertNoError(t, mainListener.Close())
-
 	srv := New(Config{
-		Addr: mainAddr,
 		Metrics: metrics.Config{
 			Enabled: new(true), // Explicitly enable metrics
-			// ServerAddr not set (nil) - should default to localhost:9090
+			// ServerAddr not set (nil) - defaults to localhost:9090
 		},
 	})
 
-	// Verify metrics addr is the default
+	// Nothing is bound until the server starts, so the address is nil.
 	addr := srv.MetricsAddr()
-	zhtest.AssertEqual(t, "localhost:9090", addr)
+	zhtest.AssertNil(t, addr)
 }
 
 // TestServer_MetricsExplicitEmptyServerAddr verifies that explicitly setting ServerAddr to empty
@@ -84,7 +82,7 @@ func TestServer_MetricsExplicitEmptyServerAddr(t *testing.T) {
 
 	// Register a test route
 	srv.GET("/test", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.JSON(w, http.StatusOK, M{"ok": true})
+		return Render.JSON(w, http.StatusOK, M{"ok": true})
 	}))
 
 	// Create test server
@@ -122,7 +120,9 @@ func TestServer_MetricsDedicatedServer(t *testing.T) {
 	zhtest.AssertNoError(t, metricsListener.Close())
 
 	srv := New(Config{
-		Addr: mainAddr,
+		HTTP: HTTPConfig{
+			Addr: mainAddr,
+		},
 		Metrics: metrics.Config{
 			Enabled:    new(true), // Explicitly enable metrics
 			ServerAddr: new(metricsAddr),
@@ -139,11 +139,16 @@ func TestServer_MetricsDedicatedServer(t *testing.T) {
 
 	// Start server in background
 	go func() {
-		_ = srv.Start()
+		_ = srv.Start(context.Background())
 	}()
 
 	// Wait for server to start
 	time.Sleep(50 * time.Millisecond)
+
+	// The metrics listener reports its actual bound address.
+	metricsNetAddr := srv.MetricsAddr()
+	zhtest.AssertNotNil(t, metricsNetAddr)
+	zhtest.AssertEqual(t, metricsAddr, metricsNetAddr.String())
 
 	// Make a request to the main server
 	resp, err := http.Get("http://" + mainAddr + "/test")
@@ -177,7 +182,7 @@ func TestServer_MetricsAddr_NoServer(t *testing.T) {
 	})
 
 	addr := srv.MetricsAddr()
-	zhtest.AssertEmpty(t, addr)
+	zhtest.AssertNil(t, addr)
 }
 
 // TestServer_MetricsDedicatedServerNotExposedOnMainServer verifies that when using
@@ -195,7 +200,9 @@ func TestServer_MetricsDedicatedServerNotExposedOnMainServer(t *testing.T) {
 	zhtest.AssertNoError(t, metricsListener.Close())
 
 	srv := New(Config{
-		Addr: mainAddr,
+		HTTP: HTTPConfig{
+			Addr: mainAddr,
+		},
 		Metrics: metrics.Config{
 			Enabled:    new(true), // Explicitly enable metrics
 			ServerAddr: new(metricsAddr),
@@ -205,7 +212,7 @@ func TestServer_MetricsDedicatedServerNotExposedOnMainServer(t *testing.T) {
 
 	// Start server in background
 	go func() {
-		_ = srv.Start()
+		_ = srv.Start(context.Background())
 	}()
 
 	// Wait for server to start
@@ -231,76 +238,102 @@ func TestServer_MetricsDedicatedServerNotExposedOnMainServer(t *testing.T) {
 	_ = srv.Shutdown(ctx)
 }
 
-func TestServer_RequestContextCancellation(t *testing.T) {
-	// This test verifies that when Shutdown is called, the base context
-	// is cancelled and requests can detect it via r.Context().Done()
+func TestServer_Shutdown_DrainsRequestsBeforeCancel(t *testing.T) {
+	requestStarted := make(chan struct{})
+	release := make(chan struct{})
+	ctxAlive := make(chan bool, 1)
+	requestDone := make(chan struct{})
 
-	ctxCancelled := make(chan bool, 1)
-	requestStarted := make(chan bool, 1)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
 
-	server := New()
+	server := New(Config{
+		HTTP: HTTPConfig{
+			Listener: listener,
+		},
+	})
 
-	// Add a handler that waits for context cancellation
 	server.GET("/wait", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		close(requestStarted)
 
 		select {
-		case <-r.Context().Done():
-			ctxCancelled <- true
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return nil
-		case <-time.After(5 * time.Second):
-			ctxCancelled <- false
+		case <-release:
+			ctxAlive <- r.Context().Err() == nil
 			w.WriteHeader(http.StatusOK)
-			return nil
+		case <-r.Context().Done():
+			ctxAlive <- false
+			w.WriteHeader(http.StatusServiceUnavailable)
 		}
+		close(requestDone)
+		return nil
 	}))
 
-	// Start server
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	zhtest.AssertNoError(t, err)
-	defer func() { _ = listener.Close() }()
-
-	server.listener = listener
-	server.server.Addr = listener.Addr().String()
-
-	// Start server in goroutine using ListenAndServe (not Start)
 	go func() {
 		_ = server.ListenAndServe()
 	}()
 
-	// Wait for server to start
-	time.Sleep(50 * time.Millisecond)
-
-	// Make a request in the background
+	// Wait for the listener to accept connections, then start a request.
+	getResp := make(chan *http.Response, 1)
 	go func() {
-		_, _ = http.Get("http://" + listener.Addr().String() + "/wait")
+		resp, _ := http.Get("http://" + listener.Addr().String() + "/wait") //nolint:bodyclose // closed by the test after Shutdown
+		getResp <- resp
 	}()
 
-	// Wait for request to start
 	select {
 	case <-requestStarted:
-		// Good, request started
 	case <-time.After(2 * time.Second):
 		zhtest.AssertFail(t, "request did not start in time")
 	}
 
-	// Small delay to ensure handler is waiting
-	time.Sleep(100 * time.Millisecond)
-
-	// Shutdown the server - this should cancel the base context
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	zhtest.AssertNoError(t, server.Shutdown(shutdownCtx))
+	shutdownDone := make(chan error, 1)
+	go func() {
+		shutdownDone <- server.Shutdown(shutdownCtx)
+	}()
 
-	// Wait to see if the handler detected context cancellation
+	// The in-flight request must be allowed to finish; shutdown must still be
+	// waiting for it while its context stays alive.
 	select {
-	case wasCancelled := <-ctxCancelled:
-		zhtest.AssertTrue(t, wasCancelled)
-	case <-time.After(2 * time.Second):
-		zhtest.AssertFail(t, "timeout waiting for handler to detect cancellation")
+	case err := <-shutdownDone:
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertFail(t, "Shutdown returned before the in-flight request finished")
+	case <-time.After(100 * time.Millisecond):
 	}
+
+	close(release)
+
+	select {
+	case <-requestDone:
+	case <-time.After(2 * time.Second):
+		zhtest.AssertFail(t, "request did not finish")
+	}
+
+	select {
+	case err := <-shutdownDone:
+		zhtest.AssertNoError(t, err)
+	case <-time.After(2 * time.Second):
+		zhtest.AssertFail(t, "Shutdown did not complete")
+	}
+
+	// The handler's context stayed alive for the whole drain.
+	select {
+	case alive := <-ctxAlive:
+		zhtest.AssertTrue(t, alive)
+	default:
+		zhtest.AssertFail(t, "handler did not report its context state")
+	}
+
+	resp := <-getResp
+	if resp != nil {
+		_ = resp.Body.Close()
+		zhtest.AssertEqual(t, http.StatusOK, resp.StatusCode)
+	}
+
+	// Request contexts are cancelled only after the servers finish draining.
+	zhtest.AssertErrorIs(t, server.baseCtx.Err(), context.Canceled)
 }
 
 // TestServer_MetricsRecordsErrors verifies that 404 and 405 responses are recorded in metrics
@@ -314,7 +347,7 @@ func TestServer_MetricsRecordsErrors(t *testing.T) {
 
 	// Register a simple GET endpoint
 	app.GET("/api/users", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return R.JSON(w, http.StatusOK, M{"users": []string{"alice", "bob"}})
+		return Render.JSON(w, http.StatusOK, M{"users": []string{"alice", "bob"}})
 	}))
 
 	// Create test server
@@ -366,6 +399,89 @@ func TestServer_MetricsRecordsErrors(t *testing.T) {
 
 	// Verify duration histogram is also present
 	zhtest.AssertContains(t, m, "http_request_duration_seconds")
+}
+
+// TestServer_MetricsUsesRoutePatterns verifies that route labels come from the
+// matched pattern, implicit HEAD uses the GET pattern, subtree routes are
+// labeled by their pattern, and unmatched requests share one bounded label.
+func TestServer_MetricsUsesRoutePatterns(t *testing.T) {
+	app := New(Config{
+		Metrics: metrics.Config{
+			Enabled:    new(true),
+			ServerAddr: new(""),
+		},
+	})
+
+	ok := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		return Render.JSON(w, http.StatusOK, M{"ok": true})
+	})
+	app.GET("/api/users", ok)
+	app.GET("/users/{id}", ok)
+	app.GET("/files/{path...}", ok)
+
+	server := httptest.NewServer(app)
+	defer server.Close()
+
+	do := func(method, path string) {
+		req, err := http.NewRequest(method, server.URL+path, nil)
+		zhtest.AssertNoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		zhtest.AssertNoError(t, err)
+		_ = resp.Body.Close()
+	}
+
+	do(http.MethodGet, "/api/users")
+	do(http.MethodGet, "/users/42")
+	do(http.MethodGet, "/files/a/b/c")
+	do(http.MethodHead, "/api/users")
+	do(http.MethodOptions, "/api/users")
+	do(http.MethodPut, "/users/42")
+	do(http.MethodPut, "/api/users")
+	do(http.MethodGet, "/missing-one")
+	do(http.MethodGet, "/missing-two")
+
+	resp, err := http.Get(server.URL + "/metrics")
+	zhtest.AssertNoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	zhtest.AssertNoError(t, err)
+	m := string(body)
+
+	// Matched routes use their registered pattern, not the concrete path.
+	zhtest.AssertContains(t, m, `path="/users/{id}"`)
+	zhtest.AssertContains(t, m, `path="/files/{path...}"`)
+	zhtest.AssertContains(t, m, `path="/api/users"`)
+	zhtest.AssertNotContains(t, m, `path="/users/42"`)
+
+	// Random 404 paths collapse into the unmatched label.
+	zhtest.AssertNotContains(t, m, "/missing-one")
+	zhtest.AssertNotContains(t, m, "/missing-two")
+	zhtest.AssertContains(t, m, `path="unmatched"`)
+
+	// Implicit HEAD and auto-OPTIONS do not fall back to the raw path.
+	zhtest.AssertContains(t, m, `method="HEAD"`)
+	zhtest.AssertContains(t, m, `method="OPTIONS"`)
+
+	hasLabels := func(parts ...string) bool {
+		for line := range strings.SplitSeq(m, "\n") {
+			all := true
+			for _, part := range parts {
+				if !strings.Contains(line, part) {
+					all = false
+					break
+				}
+			}
+			if all {
+				return true
+			}
+		}
+		return false
+	}
+	zhtest.AssertTrue(t, hasLabels(`method="HEAD"`, `path="/api/users"`))
+	zhtest.AssertTrue(t, hasLabels(`method="OPTIONS"`, `path="/api/users"`))
+	zhtest.AssertTrue(t, hasLabels(`status="405"`, `path="/users/{id}"`))
+	zhtest.AssertTrue(t, hasLabels(`status="405"`, `path="/api/users"`))
+	zhtest.AssertFalse(t, hasLabels(`status="405"`, `path="unmatched"`))
 }
 
 // TestServer_MetricsRecordsPanic verifies that panic responses are recorded as 500 in metrics

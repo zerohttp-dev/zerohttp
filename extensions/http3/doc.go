@@ -8,21 +8,33 @@
 // Use with zerohttp's HTTP3Server config option:
 //
 //	import (
-//	    zh "github.com/alexferl/zerohttp"
-//	    "github.com/alexferl/zerohttp/extensions/http3"
+//	    zh "go.zerohttp.dev/zerohttp/v2"
+//	    "go.zerohttp.dev/zerohttp/v2/extensions/http3"
 //	    quichttp3 "github.com/quic-go/quic-go/http3"
 //	)
 //
-//	app := zh.New()
-//	h3Server := &quichttp3.Server{
-//	    Addr:    ":443",
-//	    Handler: app,
-//	}
-//	app.SetHTTP3Server(h3Server)
+//	h3Server := &quichttp3.Server{Addr: ":443"}
+//	app := zh.New(zh.Config{
+//	    TLS: zh.TLSConfig{
+//	        Addr:     ":443",
+//	        CertFile: "cert.pem",
+//	        KeyFile:  "key.pem",
+//	    },
+//	    Extensions: zh.ExtensionsConfig{HTTP3Server: h3Server},
+//	})
+//	h3Server.Handler = app
 //
 //	// Start with TLS - HTTP/3 starts automatically alongside HTTPS
-//	log.Fatal(app.StartTLS("cert.pem", "key.pem"))
+//	log.Fatal(app.Start(ctx))
 //
-// HTTP/3 servers that support autocert can implement ServerWithAutocert
-// for automatic certificate management.
+// quic-go's http3.Server satisfies the base Server interface. When no
+// certificate files are configured, Start calls ListenAndServe, which uses the
+// server's own TLS config; this supports certificates loaded in memory, for
+// example from a secret manager.
+//
+// AutoTLS and zerohttp-managed TLS options require an adapter that implements
+// ServerWithAutocert or ServerWithTLSConfig. quic-go's server does not
+// implement those optional interfaces directly. ServerWithAutocert composes
+// the shared autocert.ServerWithAutocert capability, and ServerWithTLSConfig
+// composes autocert.TLSConfigServer.
 package http3

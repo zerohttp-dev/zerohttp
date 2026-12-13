@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/loadshed"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/loadshed"
 )
 
 func main() {
@@ -31,7 +32,7 @@ func main() {
 		WarmupFactor:     2,
 		Jitter:           0.1,
 		ReservedSlots:    1,
-		MaxKeys:          100,
+		MaxKeys:          new(100),
 		KeyExtractor: func(r *http.Request) string {
 			return r.Header.Get("X-Tenant")
 		},
@@ -41,14 +42,14 @@ func main() {
 	}))
 
 	app.GET("/fast", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "fast response",
 		})
 	}))
 
 	app.GET("/slow", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		time.Sleep(100 * time.Millisecond)
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "slow response",
 		})
 	}))
@@ -57,5 +58,5 @@ func main() {
 		return errors.New("upstream failure")
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

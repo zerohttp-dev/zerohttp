@@ -9,42 +9,28 @@ import (
 	"net/http"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	zautocert "github.com/alexferl/zerohttp/extensions/autocert"
-	zwebtransport "github.com/alexferl/zerohttp/extensions/webtransport"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/quic-go/webtransport-go"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	zautocert "go.zerohttp.dev/zerohttp/v2/extensions/autocert"
+	zwebtransport "go.zerohttp.dev/zerohttp/v2/extensions/webtransport"
 	"golang.org/x/crypto/acme/autocert"
 )
 
 var (
 	_ zwebtransport.Server             = (*webtransportAutocertServer)(nil)
 	_ zwebtransport.ServerWithAutocert = (*webtransportAutocertServer)(nil)
-	_ zautocert.Manager                = (*autocertManagerWrapper)(nil)
+	_ zautocert.Manager                = (*autocert.Manager)(nil)
 )
-
-// autocertManagerWrapper wraps golangacme.Manager to implement zautocert.Manager
-type autocertManagerWrapper struct {
-	mgr       *autocert.Manager
-	hostnames []string
-}
-
-func (a *autocertManagerWrapper) Hostnames() []string {
-	return a.hostnames
-}
-
-func (a *autocertManagerWrapper) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-	return a.mgr.GetCertificate(hello)
-}
-
-func (a *autocertManagerWrapper) HTTPHandler(fallback http.Handler) http.Handler {
-	return a.mgr.HTTPHandler(fallback)
-}
 
 // webtransportAutocertServer wraps quic-go's webtransport.Server to implement
 // zwebtransport.ServerWithAutocert interface
 type webtransportAutocertServer struct {
 	server *webtransport.Server
+}
+
+func (w *webtransportAutocertServer) ListenAndServe() error {
+	return w.server.ListenAndServe()
 }
 
 func (w *webtransportAutocertServer) ListenAndServeTLS(certFile, keyFile string) error {
@@ -85,31 +71,8 @@ func main() {
 		HostPolicy: autocert.HostWhitelist(*domain),
 	}
 
-	// Wrap the manager to implement zautocert.Manager
-	wrappedMgr := &autocertManagerWrapper{
-		mgr:       mgr,
-		hostnames: []string{*domain},
-	}
-
-	// Create zerohttp app with autocert manager
-	app := zh.New(
-		zh.Config{
-			DisableDefaultMiddlewares: true,
-			Addr:                      ":80", // HTTP port for ACME challenges
-			TLS: zh.TLSConfig{
-				Addr: ":443", // HTTPS port
-			},
-			Extensions: zh.ExtensionsConfig{
-				AutocertManager: wrappedMgr,
-			},
-		},
-	)
-
 	// Create HTTP/3 server
-	h3 := &http3.Server{
-		Addr:    ":443",
-		Handler: app,
-	}
+	h3 := &http3.Server{Addr: ":443"}
 
 	// Create WebTransport server
 	wt := &webtransport.Server{
@@ -123,13 +86,26 @@ func main() {
 	// Wrap the server to implement WebTransportServerWithAutocert
 	wtServer := &webtransportAutocertServer{server: wt}
 
-	// Set WebTransport server - zerohttp will start it automatically
-	app.SetWebTransportServer(wtServer)
+	// Create zerohttp app with the x/crypto autocert manager directly.
+	app := zh.New(
+		zh.Config{
+			DisableBuiltinMiddlewares: true,
+			HTTP:                      zh.HTTPConfig{Addr: ":80"}, // HTTP port for ACME challenges
+			TLS: zh.TLSConfig{
+				Addr: ":443", // HTTPS port
+			},
+			Extensions: zh.ExtensionsConfig{
+				AutocertManager:    mgr,
+				WebTransportServer: wtServer,
+			},
+		},
+	)
+	h3.Handler = app
 
 	// Serve the HTML client
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Add("Alt-Svc", `h3=":443"; ma=86400`)
-		return zh.R.File(w, r, "static/index.html")
+		return zh.Render.File(w, r, "static/index.html")
 	}))
 
 	// WebTransport endpoint - register CONNECT handler
@@ -143,7 +119,7 @@ func main() {
 	}))
 
 	// Start with AutoTLS - WebTransport starts automatically with Let's Encrypt!
-	log.Fatal(app.StartAutoTLS())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func handleSession(sess *webtransport.Session) {

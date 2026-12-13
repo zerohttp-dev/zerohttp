@@ -13,7 +13,7 @@
 //
 //	min        - Minimum length (runes)
 //	max        - Maximum length (runes)
-//	len        - Exact length
+//	len        - Exact length (runes for strings, items for collections)
 //	contains   - Contains substring
 //	startswith - Starts with prefix
 //	endswith   - Ends with suffix
@@ -56,8 +56,8 @@
 //	ipv4     - IPv4 address
 //	ipv6     - IPv6 address
 //	cidr     - CIDR notation
-//	hostname - RFC 952 hostname
-//	uri      - Absolute URI
+//	hostname - RFC 1123 hostname (max 253 characters)
+//	uri      - Absolute URI (scheme required)
 //	url      - HTTP/HTTPS URL
 //
 // Collection validators:
@@ -65,6 +65,18 @@
 //	unique - Unique elements in slice
 //	each   - Validate each element
 //	anyof  - At least one element matches (space-separated, for slices/arrays)
+//
+// # Field Names
+//
+// Error keys use the json tag name when present, otherwise the snake_case form
+// of the Go field name. Nested fields are joined with dots and collection
+// elements use brackets (address.city, items[0].name).
+//
+// # Depth
+//
+// Recursive validation stops at [DefaultMaxDepth] levels by default. Use
+// New(Config{MaxDepth: n}) to change the limit. Cycles through pointers are
+// always stopped by a visited set.
 //
 // # Usage
 //

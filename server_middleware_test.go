@@ -1,13 +1,15 @@
 package zerohttp
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestApplyServerMiddlewareOrder(t *testing.T) {
@@ -31,21 +33,18 @@ func TestApplyServerMiddlewareOrder(t *testing.T) {
 	zhtest.AssertTrue(t, slices.Equal([]string{"first", "second", "handler"}, order))
 }
 
-func TestNew_ServerMiddlewareRunsBeforeRouting(t *testing.T) {
+func TestServerPre_RunsBeforeRouting(t *testing.T) {
 	called := false
 
-	app := New(Config{
-		ServerMiddleware: []MiddlewareFunc{
-			func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					called = true
-					if r.URL.Path == "/old" {
-						r.URL.Path = "/new"
-					}
-					next.ServeHTTP(w, r)
-				})
-			},
-		},
+	app := New()
+	app.Pre(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			called = true
+			if r.URL.Path == "/old" {
+				r.URL.Path = "/new"
+			}
+			next.ServeHTTP(w, r)
+		})
 	})
 
 	app.GET("/new", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -62,18 +61,15 @@ func TestNew_ServerMiddlewareRunsBeforeRouting(t *testing.T) {
 	zhtest.AssertEqual(t, "ok", rec.Body.String())
 }
 
-func TestServerServeHTTP_AppliesServerMiddleware(t *testing.T) {
-	app := New(Config{
-		ServerMiddleware: []MiddlewareFunc{
-			func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path == "/old" {
-						r.URL.Path = "/new"
-					}
-					next.ServeHTTP(w, r)
-				})
-			},
-		},
+func TestServerServeHTTP_AppliesPreMiddleware(t *testing.T) {
+	app := New()
+	app.Pre(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/old" {
+				r.URL.Path = "/new"
+			}
+			next.ServeHTTP(w, r)
+		})
 	})
 
 	app.GET("/new", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,16 +83,13 @@ func TestServerServeHTTP_AppliesServerMiddleware(t *testing.T) {
 	zhtest.AssertEqual(t, "ok", rec.Body.String())
 }
 
-func TestServerHandler_AppliesServerMiddleware(t *testing.T) {
-	app := New(Config{
-		ServerMiddleware: []MiddlewareFunc{
-			func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.Header().Set("X-Server-Middleware", "true")
-					next.ServeHTTP(w, r)
-				})
-			},
-		},
+func TestServerHandler_AppliesPreMiddleware(t *testing.T) {
+	app := New()
+	app.Pre(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Server-Middleware", "true")
+			next.ServeHTTP(w, r)
+		})
 	})
 
 	app.GET("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -109,16 +102,13 @@ func TestServerHandler_AppliesServerMiddleware(t *testing.T) {
 	zhtest.AssertEqual(t, "true", rec.Header().Get("X-Server-Middleware"))
 }
 
-func TestServerMiddleware_DefaultsRunForRejections(t *testing.T) {
-	app := New(Config{
-		ServerMiddleware: []MiddlewareFunc{
-			func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.WriteHeader(http.StatusBadRequest)
-					_, _ = w.Write([]byte("rejected"))
-				})
-			},
-		},
+func TestPreMiddleware_DefaultsRunForRejections(t *testing.T) {
+	app := New()
+	app.Pre(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte("rejected"))
+		})
 	})
 
 	rec := httptest.NewRecorder()
@@ -141,22 +131,79 @@ func TestServerDefaultsRunForNotFound(t *testing.T) {
 }
 
 func TestServerStart_AppliesServerDefaults(t *testing.T) {
-	app := New()
-	// Force Start to return quickly after it installs the handler.
-	app.server = &http.Server{Addr: "127.0.0.1:-1"}
-	app.tlsServer = nil
-	app.metricsServer = nil
+	app := testServerWithListener(t)
 
-	_ = app.Start()
+	go func() {
+		_ = app.Start(context.Background())
+	}()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = app.Shutdown(ctx)
+	})
 
-	zhtest.AssertNotNil(t, app.server.Handler)
+	// Start assigns the handler before it blocks serving; wait for it.
+	deadline := time.Now().Add(2 * time.Second)
+	var handler http.Handler
+	for time.Now().Before(deadline) {
+		app.mu.RLock()
+		handler = app.server.Handler
+		app.mu.RUnlock()
+		if handler != nil {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	zhtest.AssertNotNil(t, handler)
 
 	rec := httptest.NewRecorder()
-	app.server.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/missing", nil))
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/missing", nil))
 
 	zhtest.AssertEqual(t, http.StatusNotFound, rec.Code)
 	zhtest.AssertNotEmpty(t, rec.Header().Get(httpx.HeaderXRequestId))
 	zhtest.AssertEqual(t, "nosniff", rec.Header().Get(httpx.HeaderXContentTypeOptions))
+}
+
+func TestServerPre_AppliesToRegisteredRoutes(t *testing.T) {
+	app := New()
+	app.GET("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	app.Pre(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Pre", "true")
+			next.ServeHTTP(w, r)
+		})
+	})
+
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	zhtest.AssertEqual(t, "true", rec.Header().Get("X-Pre"))
+}
+
+func TestServerPre_UpdatesRouteMiddlewareIntrospection(t *testing.T) {
+	app := New()
+	app.GET("/hello", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	before := len(app.RouteMiddleware(http.MethodGet, "/hello"))
+	app.Pre(func(next http.Handler) http.Handler { return next })
+
+	zhtest.AssertEqual(t, before+1, len(app.RouteMiddleware(http.MethodGet, "/hello")))
+}
+
+func TestServerPre_AfterStartPanics(t *testing.T) {
+	app := New()
+	app.mu.Lock()
+	app.state = stateStarting
+	app.mu.Unlock()
+
+	zhtest.AssertPanicContains(t, func() {
+		app.Pre(func(next http.Handler) http.Handler { return next })
+	}, "zerohttp: Pre must be called before the server starts")
 }
 
 func TestRoutes_MiddlewareCountIncludesServerDefaults(t *testing.T) {
@@ -171,7 +218,7 @@ func TestRoutes_MiddlewareCountIncludesServerDefaults(t *testing.T) {
 	for _, route := range app.Routes() {
 		if route.Method == http.MethodGet && route.Pattern == "/hello" {
 			found = true
-			zhtest.AssertEqual(t, want, route.Middleware)
+			zhtest.AssertEqual(t, want, route.MiddlewareCount)
 		}
 	}
 	zhtest.AssertTrue(t, found)

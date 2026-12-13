@@ -4,17 +4,19 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/internal/rwutil"
-	"github.com/alexferl/zerohttp/log"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/slogtest"
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 type failingReader struct{}
@@ -23,45 +25,21 @@ func (failingReader) Read([]byte) (int, error) {
 	return 0, errors.New("read failed")
 }
 
-type logEntry struct {
-	message string
-	fields  []log.Field
+const requestCompletedMessage = "Request completed"
+
+func newCaptureLogger() *slogtest.Handler {
+	handler := slogtest.New()
+	logger := handler.Logger()
+	// The middleware reads the request-scoped logger, falling back to
+	// slog.Default when the request carries none. Tests set the default so
+	// they can assert log output without wrapping every request.
+	slog.SetDefault(logger)
+	return handler
 }
 
-type requestLoggerMockLogger struct {
-	debugLogs []logEntry
-	infoLogs  []logEntry
-	warnLogs  []logEntry
-	errorLogs []logEntry
-}
-
-func (m *requestLoggerMockLogger) Debug(msg string, fields ...log.Field) {
-	m.debugLogs = append(m.debugLogs, logEntry{msg, fields})
-}
-
-func (m *requestLoggerMockLogger) Info(msg string, fields ...log.Field) {
-	m.infoLogs = append(m.infoLogs, logEntry{msg, fields})
-}
-
-func (m *requestLoggerMockLogger) Warn(msg string, fields ...log.Field) {
-	m.warnLogs = append(m.warnLogs, logEntry{msg, fields})
-}
-
-func (m *requestLoggerMockLogger) Error(msg string, fields ...log.Field) {
-	m.errorLogs = append(m.errorLogs, logEntry{msg, fields})
-}
-func (m *requestLoggerMockLogger) Panic(msg string, fields ...log.Field)      {}
-func (m *requestLoggerMockLogger) Fatal(msg string, fields ...log.Field)      {}
-func (m *requestLoggerMockLogger) WithFields(fields ...log.Field) log.Logger  { return m }
-func (m *requestLoggerMockLogger) WithContext(ctx context.Context) log.Logger { return m }
-
-func findFieldValue(fields []log.Field, key string) (any, bool) {
-	for _, field := range fields {
-		if field.Key == key {
-			return field.Value, true
-		}
-	}
-	return nil, false
+func findFieldValue(fields map[string]any, key string) (any, bool) {
+	value, found := fields[key]
+	return value, found
 }
 
 type statusTestHandler struct {
@@ -79,17 +57,26 @@ func (h *statusTestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("test response"))
 }
 
+// bodyReadingHandler consumes the request body before writing the status.
+// Request body logging only captures bytes the handler actually reads.
+func bodyReadingHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
 func TestRequestLogger_LogLevels(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
-	middleware := New(logger)
+	capture := newCaptureLogger()
+	middleware := New()
 
 	t.Run("client error", func(t *testing.T) {
 		handler := &statusTestHandler{statusCode: http.StatusNotFound}
 		req := zhtest.NewRequest(http.MethodGet, "/notfound").Build()
 		zhtest.TestMiddlewareWithHandler(middleware, handler, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.warnLogs))
-		value, found := findFieldValue(logger.warnLogs[0].fields, "status")
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelWarn)))
+		value, found := findFieldValue(capture.Attrs(slog.LevelWarn, requestCompletedMessage), "status")
 		zhtest.AssertTrue(t, found)
 		zhtest.AssertEqual(t, http.StatusNotFound, value)
 	})
@@ -99,47 +86,59 @@ func TestRequestLogger_LogLevels(t *testing.T) {
 		req := zhtest.NewRequest(http.MethodGet, "/error").Build()
 		zhtest.TestMiddlewareWithHandler(middleware, handler, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.errorLogs))
-		value, found := findFieldValue(logger.errorLogs[0].fields, "status")
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelError)))
+		value, found := findFieldValue(capture.Attrs(slog.LevelError, requestCompletedMessage), "status")
 		zhtest.AssertTrue(t, found)
 		zhtest.AssertEqual(t, http.StatusInternalServerError, value)
 	})
 
 	t.Run("logErrors disabled", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusInternalServerError}
-		middleware := New(logger, Config{LogErrors: false})
+		middleware := New(Config{LogErrors: new(false)})
 
 		req := zhtest.NewRequest(http.MethodGet, "/error").Build()
 		zhtest.TestMiddlewareWithHandler(middleware, handler, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
-		zhtest.AssertEqual(t, 0, len(logger.errorLogs))
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
+		zhtest.AssertEqual(t, 0, len(capture.Messages(slog.LevelError)))
 	})
 }
 
+func TestRequestLogger_LogErrorsDefaultWithPartialConfig(t *testing.T) {
+	capture := newCaptureLogger()
+	handler := &statusTestHandler{statusCode: http.StatusInternalServerError}
+	middleware := New(Config{Fields: []LogField{FieldMethod}})
+
+	req := zhtest.NewRequest(http.MethodGet, "/error").Build()
+	zhtest.TestMiddlewareWithHandler(middleware, handler, req)
+
+	zhtest.AssertEqual(t, 0, len(capture.Messages(slog.LevelInfo)))
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelError)))
+}
+
 func TestRequestLogger_FieldsAndDurations(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
+	capture := newCaptureLogger()
 	delay := 10 * time.Millisecond
 	handler := &statusTestHandler{statusCode: http.StatusOK, delay: delay}
-	middleware := New(logger)(handler)
+	middleware := New()(handler)
 
 	req := zhtest.NewRequest(http.MethodGet, "/slow").Build()
 	start := time.Now()
 	zhtest.Serve(middleware, req)
 	elapsed := time.Since(start)
 
-	zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-	entry := logger.infoLogs[0]
-	value, found := findFieldValue(entry.fields, "duration_ns")
+	fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+	value, found := findFieldValue(fields, "duration_ns")
 	zhtest.AssertTrue(t, found)
 	durationNS, ok := value.(int64)
 	zhtest.AssertTrue(t, ok)
 	zhtest.AssertTrue(t, time.Duration(durationNS) >= delay)
 	zhtest.AssertTrue(t, time.Duration(durationNS) <= elapsed+time.Millisecond)
 
-	value, found = findFieldValue(entry.fields, "duration_human")
+	value, found = findFieldValue(fields, "duration_human")
 	zhtest.AssertTrue(t, found)
 	durationStr, ok := value.(string)
 	zhtest.AssertTrue(t, ok)
@@ -148,56 +147,57 @@ func TestRequestLogger_FieldsAndDurations(t *testing.T) {
 }
 
 func TestRequestLogger_EmptyPath(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
-	middleware := New(logger)(handler)
+	middleware := New()(handler)
 
 	req := zhtest.NewRequest(http.MethodGet, "/").Build()
 	req.URL.Path = ""
 	zhtest.Serve(middleware, req)
 
-	zhtest.AssertEqual(t, 1, len(logger.infoLogs))
-	entry := logger.infoLogs[0]
-	value, found := findFieldValue(entry.fields, "path")
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
+	fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+	value, found := findFieldValue(fields, "path")
 	zhtest.AssertTrue(t, found)
 	zhtest.AssertEqual(t, "/", value)
 }
 
 func TestRequestLogger_RequestIDField(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
-	middleware := New(logger)(handler)
+	middleware := New()(handler)
 
 	req := zhtest.NewRequest(http.MethodGet, "/test").WithHeader("X-Request-Id", "test-123").Build()
 	zhtest.Serve(middleware, req)
 
-	zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-	entry := logger.infoLogs[0]
-	value, found := findFieldValue(entry.fields, "request_id")
+	fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+	value, found := findFieldValue(fields, "request_id")
 	zhtest.AssertTrue(t, found)
 	zhtest.AssertEqual(t, "test-123", value)
 }
 
-func TestRequestLogger_NoRequestIDField(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
+func TestRequestLogger_RequestIDFieldAlwaysPresent(t *testing.T) {
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
-	middleware := New(logger)(handler)
+	middleware := New()(handler)
 
 	req := zhtest.NewRequest(http.MethodGet, "/test").Build()
 	zhtest.Serve(middleware, req)
 
-	zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-	entry := logger.infoLogs[0]
-	_, found := findFieldValue(entry.fields, "request_id")
-	zhtest.AssertFalse(t, found)
+	fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+	value, found := findFieldValue(fields, "request_id")
+	zhtest.AssertTrue(t, found)
+	zhtest.AssertEqual(t, "", value)
 }
 
 func TestRequestLogger_CustomFields(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
-	middleware := New(logger, Config{
+	middleware := New(Config{
 		Fields: []LogField{
 			FieldMethod, FieldPath, FieldStatus,
 		},
@@ -206,73 +206,73 @@ func TestRequestLogger_CustomFields(t *testing.T) {
 	req := zhtest.NewRequest(http.MethodPost, "/api/users").Build()
 	zhtest.Serve(middleware, req)
 
-	zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-	entry := logger.infoLogs[0]
+	fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
 	expectedFields := []string{"method", "path", "status"}
 	unexpectedFields := []string{"uri", "host", "protocol", "user_agent"}
 
 	for _, field := range expectedFields {
-		_, found := findFieldValue(entry.fields, field)
+		_, found := findFieldValue(fields, field)
 		zhtest.AssertTrue(t, found)
 	}
 	for _, field := range unexpectedFields {
-		_, found := findFieldValue(entry.fields, field)
+		_, found := findFieldValue(fields, field)
 		zhtest.AssertFalse(t, found)
 	}
 }
 
 func TestRequestLogger_ExcludedPaths(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
-	middleware := New(logger, Config{ExcludedPaths: []string{"/health", "/metrics"}})(handler)
+	middleware := New(Config{ExcludedPaths: []string{"/health", "/metrics"}})(handler)
 
 	req1 := zhtest.NewRequest(http.MethodGet, "/health").Build()
 	zhtest.Serve(middleware, req1)
 
-	zhtest.AssertEqual(t, 0, len(logger.infoLogs))
+	zhtest.AssertEqual(t, 0, len(capture.Messages(slog.LevelInfo)))
 
 	req2 := zhtest.NewRequest(http.MethodGet, "/api").Build()
 	zhtest.Serve(middleware, req2)
 
-	zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 }
 
 func TestRequestLogger_NilFields(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
-	middleware := New(logger, Config{Fields: nil})(handler)
+	middleware := New(Config{Fields: nil})(handler)
 
 	req := zhtest.NewRequest(http.MethodGet, "/test").Build()
 	zhtest.Serve(middleware, req)
 
-	zhtest.AssertEqual(t, 1, len(logger.infoLogs))
-	entry := logger.infoLogs[0]
-	_, found := findFieldValue(entry.fields, "method")
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
+	fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+	_, found := findFieldValue(fields, "method")
 	zhtest.AssertTrue(t, found)
 }
 
 func TestRequestLogger_MultipleOptions(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
-	middleware := New(logger, Config{
+	middleware := New(Config{
 		Fields: []LogField{FieldPath},
 	})(handler)
 
 	req := zhtest.NewRequest(http.MethodGet, "/test").Build()
 	zhtest.Serve(middleware, req)
 
-	zhtest.AssertEqual(t, 1, len(logger.infoLogs))
-	entry := logger.infoLogs[0]
-	_, found := findFieldValue(entry.fields, "method")
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
+	fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+	_, found := findFieldValue(fields, "method")
 	zhtest.AssertFalse(t, found)
-	_, found = findFieldValue(entry.fields, "path")
+	_, found = findFieldValue(fields, "path")
 	zhtest.AssertTrue(t, found)
 }
 
 func TestDefaultRequestLoggerConfig(t *testing.T) {
-	cfg := DefaultConfig
-	zhtest.AssertTrue(t, cfg.LogErrors)
+	cfg := DefaultConfig()
+	zhtest.AssertTrue(t, *cfg.LogErrors)
 	zhtest.AssertEqual(t, 13, len(cfg.Fields))
 	zhtest.AssertEqual(t, 0, len(cfg.ExcludedPaths))
 
@@ -288,9 +288,9 @@ func TestDefaultRequestLoggerConfig(t *testing.T) {
 
 func TestRequestLogger_RequestBodyLogging(t *testing.T) {
 	t.Run("enabled", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
-		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
+		middleware := New(Config{
 			Fields:         []LogField{FieldMethod, FieldRequestBody},
 			LogRequestBody: true,
 		})(handler)
@@ -301,31 +301,31 @@ func TestRequestLogger_RequestBodyLogging(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertTrue(t, found)
 		zhtest.AssertEqual(t, `{"name":"test","value":123}`, value)
 	})
 
 	t.Run("disabled by default", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger)(handler)
+		middleware := New()(handler)
 
 		req := zhtest.NewRequest(http.MethodPost, "/test").
 			WithBytes([]byte(`{"name":"test"}`)).
 			Build()
 		zhtest.Serve(middleware, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-		_, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		_, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertFalse(t, found)
 	})
 
 	t.Run("body available to handler", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		newCaptureLogger()
 
 		// Handler that reads the body
 		bodyReadingHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -333,7 +333,7 @@ func TestRequestLogger_RequestBodyLogging(t *testing.T) {
 			_, _ = w.Write([]byte("read: " + string(body)))
 		})
 
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields:         []LogField{FieldMethod, FieldRequestBody},
 			LogRequestBody: true,
 		})(bodyReadingHandler)
@@ -350,11 +350,11 @@ func TestRequestLogger_RequestBodyLogging(t *testing.T) {
 
 func TestRequestLogger_ResponseBodyLogging(t *testing.T) {
 	t.Run("enabled", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"status":"ok","id":123}`))
 		})
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields:          []LogField{FieldMethod, FieldResponseBody},
 			LogResponseBody: true,
 		})(handler)
@@ -362,9 +362,9 @@ func TestRequestLogger_ResponseBodyLogging(t *testing.T) {
 		req := zhtest.NewRequest(http.MethodGet, "/test").Build()
 		zhtest.Serve(middleware, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "response_body")
+		value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "response_body")
 		zhtest.AssertTrue(t, found)
 		body, ok := value.(string)
 		zhtest.AssertTrue(t, ok)
@@ -373,27 +373,27 @@ func TestRequestLogger_ResponseBodyLogging(t *testing.T) {
 	})
 
 	t.Run("disabled by default", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		})
-		middleware := New(logger)(handler)
+		middleware := New()(handler)
 
 		req := zhtest.NewRequest(http.MethodGet, "/test").Build()
 		zhtest.Serve(middleware, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-		_, found := findFieldValue(logger.infoLogs[0].fields, "response_body")
+		_, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "response_body")
 		zhtest.AssertFalse(t, found)
 	})
 
 	t.Run("response still returned", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`response data`))
 		})
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields:          []LogField{FieldStatus},
 			LogResponseBody: true,
 		})(handler)
@@ -407,9 +407,9 @@ func TestRequestLogger_ResponseBodyLogging(t *testing.T) {
 
 func TestRequestLogger_MaxBodySize(t *testing.T) {
 	t.Run("request body truncated", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
-		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
+		middleware := New(Config{
 			Fields:         []LogField{FieldRequestBody},
 			LogRequestBody: true,
 			MaxBodySize:    new(10),
@@ -420,7 +420,7 @@ func TestRequestLogger_MaxBodySize(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req)
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertTrue(t, found)
 		// 10 chars + "..." = 13
 		zhtest.AssertEqual(t, 13, len(value.(string)))
@@ -428,11 +428,11 @@ func TestRequestLogger_MaxBodySize(t *testing.T) {
 	})
 
 	t.Run("response body truncated", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`this is a long response body`))
 		})
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields:          []LogField{FieldResponseBody},
 			LogResponseBody: true,
 			MaxBodySize:     new(10),
@@ -441,38 +441,50 @@ func TestRequestLogger_MaxBodySize(t *testing.T) {
 		req := zhtest.NewRequest(http.MethodGet, "/test").Build()
 		zhtest.Serve(middleware, req)
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "response_body")
+		value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "response_body")
 		zhtest.AssertTrue(t, found)
 		// 10 chars + "..." = 13
 		zhtest.AssertEqual(t, 13, len(value.(string)))
 		zhtest.AssertTrue(t, strings.HasSuffix(value.(string), "..."))
 	})
 
-	t.Run("unlimited body size", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+	t.Run("zero body size disables capture", func(t *testing.T) {
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(`short`))
+			_, _ = w.Write([]byte(`{"secret":"value"}`))
+			_, _ = io.ReadAll(r.Body)
 		})
-		middleware := New(logger, Config{
-			Fields:          []LogField{FieldResponseBody},
+		middleware := New(Config{
+			Fields:          []LogField{FieldRequestBody, FieldResponseBody},
+			LogRequestBody:  true,
 			LogResponseBody: true,
-			MaxBodySize:     new(-1), // Unlimited
+			MaxBodySize:     new(0),
 		})(handler)
 
-		req := zhtest.NewRequest(http.MethodGet, "/test").Build()
+		req := zhtest.NewRequest(http.MethodPost, "/test").
+			WithBytes([]byte(`{"secret":"value"}`)).
+			Build()
 		zhtest.Serve(middleware, req)
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "response_body")
-		zhtest.AssertTrue(t, found)
-		zhtest.AssertEqual(t, "short", value)
+		for _, field := range []string{"request_body", "response_body"} {
+			if _, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), field); found {
+				t.Fatalf("%s should not be logged when MaxBodySize is zero", field)
+			}
+		}
+	})
+
+	t.Run("negative body size panics", func(t *testing.T) {
+		zhtest.AssertPanic(t, func() {
+			_ = New(Config{MaxBodySize: new(-1)})
+		})
 	})
 }
 
 func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	t.Run("masks password field", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
-		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
+		middleware := New(Config{
 			Fields:         []LogField{FieldRequestBody},
 			LogRequestBody: true,
 			MaxBodySize:    new(1024),
@@ -483,7 +495,7 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req)
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertTrue(t, found)
 		body := value.(string)
 		zhtest.AssertNotContains(t, body, "secret123")
@@ -491,11 +503,11 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	})
 
 	t.Run("masks token field", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"access_token":"abc123","refresh_token":"xyz789"}`))
 		})
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields:          []LogField{FieldResponseBody},
 			LogResponseBody: true,
 		})(handler)
@@ -503,7 +515,7 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 		req := zhtest.NewRequest(http.MethodPost, "/token").Build()
 		zhtest.Serve(middleware, req)
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "response_body")
+		value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "response_body")
 		zhtest.AssertTrue(t, found)
 		body := value.(string)
 		zhtest.AssertNotContains(t, body, "abc123")
@@ -512,9 +524,9 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	})
 
 	t.Run("custom sensitive fields", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
-		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
+		middleware := New(Config{
 			Fields:          []LogField{FieldRequestBody},
 			LogRequestBody:  true,
 			SensitiveFields: []string{"ssn", "credit_card"},
@@ -525,7 +537,7 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req)
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertTrue(t, found)
 		body := value.(string)
 		zhtest.AssertNotContains(t, body, "123-45-6789")
@@ -535,9 +547,9 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	})
 
 	t.Run("nested object masking", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
-		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
+		middleware := New(Config{
 			Fields:         []LogField{FieldRequestBody},
 			LogRequestBody: true,
 		})(handler)
@@ -547,7 +559,7 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req)
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertTrue(t, found)
 		body := value.(string)
 		zhtest.AssertNotContains(t, body, "nested_secret")
@@ -556,9 +568,9 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	})
 
 	t.Run("array of objects masking", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
-		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
+		middleware := New(Config{
 			Fields:         []LogField{FieldRequestBody},
 			LogRequestBody: true,
 		})(handler)
@@ -568,7 +580,7 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req)
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertTrue(t, found)
 		body := value.(string)
 		zhtest.AssertNotContains(t, body, "pass1")
@@ -579,9 +591,9 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	})
 
 	t.Run("non-json body passthrough", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
-		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
+		middleware := New(Config{
 			Fields:         []LogField{FieldRequestBody},
 			LogRequestBody: true,
 		})(handler)
@@ -591,15 +603,15 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req)
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertTrue(t, found)
 		zhtest.AssertEqual(t, "plain text body", value)
 	})
 
 	t.Run("empty sensitive fields list", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
-		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
+		middleware := New(Config{
 			Fields:          []LogField{FieldRequestBody},
 			LogRequestBody:  true,
 			SensitiveFields: []string{}, // Empty but not nil
@@ -610,7 +622,7 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req)
 
-		value, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertTrue(t, found)
 		body := value.(string)
 		// With empty sensitive fields list, password should NOT be masked
@@ -628,28 +640,236 @@ func TestMaskSensitiveData_NestedArray(t *testing.T) {
 	zhtest.AssertContains(t, out, `"name":"a"`)
 }
 
-func TestMaskObject_Nil(t *testing.T) {
-	zhtest.AssertNil(t, maskObject(nil, []string{"password"}))
-	zhtest.AssertNil(t, maskArray(nil, []string{"password"}))
+func TestMaskSensitiveData_InvalidJSON(t *testing.T) {
+	zhtest.AssertEqual(t, redactedValue, maskSensitiveData(`{"password":"sec`, []string{"password"}))
+	zhtest.AssertEqual(t, redactedValue, maskSensitiveData(`[{"token":"sec`, []string{"token"}))
 }
 
-func TestCaptureRequestBody_EdgeCases(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
-	zhtest.AssertEqual(t, "", captureRequestBody(req, 10))
+func TestMaskSensitiveData_PreservesFormattingAndNumbers(t *testing.T) {
+	in := "{\n  \"id\": 9007199254740993,\n  \"password\" : \"secret\",\n  \"amount\": 1.50\n}"
+	out := maskSensitiveData(in, []string{"password"})
+	want := "{\n  \"id\": 9007199254740993,\n  \"password\" : \"[REDACTED]\",\n  \"amount\": 1.50\n}"
 
-	req.Body = nil
-	zhtest.AssertEqual(t, "", captureRequestBody(req, 10))
+	zhtest.AssertEqual(t, want, out)
+}
 
-	req = httptest.NewRequest(http.MethodPost, "/", strings.NewReader("hello"))
-	zhtest.AssertEqual(t, "", captureRequestBody(req, 0))
-	zhtest.AssertEqual(t, "hello", captureRequestBody(req, 10))
+func TestMaskSensitiveData_FormBodies(t *testing.T) {
+	out := maskSensitiveData("username=alice&Password=secret&token=abc&page=2", []string{"password", "token"})
 
-	req = httptest.NewRequest(http.MethodPost, "/", strings.NewReader("hello world"))
-	zhtest.AssertEqual(t, "hello...", captureRequestBody(req, 5))
+	zhtest.AssertEqual(t, "username=alice&Password=REDACTED&token=REDACTED&page=2", out)
+	zhtest.AssertNotContains(t, out, "secret")
+	zhtest.AssertNotContains(t, out, "abc")
+}
 
-	req = httptest.NewRequest(http.MethodPost, "/", nil)
-	req.Body = io.NopCloser(failingReader{})
-	zhtest.AssertEqual(t, "", captureRequestBody(req, 10))
+func TestMaskSensitiveData_NoSensitiveFields(t *testing.T) {
+	in := `{"password":"secret"}`
+	zhtest.AssertEqual(t, in, maskSensitiveData(in, nil))
+	zhtest.AssertEqual(t, in, maskSensitiveData(in, []string{}))
+}
+
+func TestRequestLogger_ClientIP(t *testing.T) {
+	tests := map[string]string{
+		"192.0.2.1:1234":     "192.0.2.1",
+		"[2001:db8::1]:8080": "2001:db8::1",
+		"2001:db8::1":        "2001:db8::1",
+		"[2001:db8::1]":      "2001:db8::1",
+	}
+
+	for remoteAddr, want := range tests {
+		t.Run(remoteAddr, func(t *testing.T) {
+			capture := newCaptureLogger()
+			middleware := New(Config{
+				Fields: []LogField{FieldClientIP},
+			})(&statusTestHandler{statusCode: http.StatusOK})
+
+			req := zhtest.NewRequest(http.MethodGet, "/test").Build()
+			req.RemoteAddr = remoteAddr
+			zhtest.Serve(middleware, req)
+
+			value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "client_ip")
+			zhtest.AssertTrue(t, found)
+			zhtest.AssertEqual(t, want, value)
+		})
+	}
+}
+
+func TestLog_RedactsSensitiveQuery(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/users?username=alice&access_token=abc123&page=2", nil)
+	req.Header.Set("Referer", "https://example.com/page?token=xyz789&q=1")
+
+	capture := newCaptureLogger()
+	Log(log.FromContext(req.Context()), Config{
+		Fields:          []LogField{FieldURI, FieldReferer},
+		SensitiveFields: []string{"access_token", "token"},
+	}, nil, req, http.StatusOK, time.Millisecond, "", "")
+
+	attrs := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+
+	uri, found := findFieldValue(attrs, "uri")
+	zhtest.AssertTrue(t, found)
+	zhtest.AssertNotContains(t, uri.(string), "abc123")
+	zhtest.AssertContains(t, uri.(string), "access_token=REDACTED")
+	zhtest.AssertContains(t, uri.(string), "username=alice")
+
+	referer, found := findFieldValue(attrs, "referer")
+	zhtest.AssertTrue(t, found)
+	zhtest.AssertNotContains(t, referer.(string), "xyz789")
+	zhtest.AssertContains(t, referer.(string), "token=REDACTED")
+	zhtest.AssertContains(t, referer.(string), "q=1")
+}
+
+func TestRequestLogger_LogsPanics(t *testing.T) {
+	capture := newCaptureLogger()
+	middleware := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic("boom")
+	}))
+
+	req := zhtest.NewRequest(http.MethodGet, "/panic").Build()
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected the handler panic to propagate")
+			}
+		}()
+		middleware.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelError)))
+	attrs := capture.Attrs(slog.LevelError, requestCompletedMessage)
+	status, found := findFieldValue(attrs, "status")
+	zhtest.AssertTrue(t, found)
+	zhtest.AssertEqual(t, http.StatusInternalServerError, status)
+	path, found := findFieldValue(attrs, "path")
+	zhtest.AssertTrue(t, found)
+	zhtest.AssertEqual(t, "/panic", path)
+}
+
+type requestContextKey struct{}
+
+type requestContextHandler struct {
+	ok bool
+}
+
+func (h *requestContextHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *requestContextHandler) Handle(ctx context.Context, _ slog.Record) error {
+	h.ok = ctx.Value(requestContextKey{}) == "present"
+	return nil
+}
+
+func (h *requestContextHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h *requestContextHandler) WithGroup(string) slog.Handler { return h }
+
+func TestRequestLogger_PanicLogUsesRequestContext(t *testing.T) {
+	handler := &requestContextHandler{}
+	middleware := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic("boom")
+	}))
+
+	req := zhtest.NewRequest(http.MethodGet, "/panic").Build()
+	ctx := log.WithLogger(req.Context(), slog.New(handler))
+	ctx = context.WithValue(ctx, requestContextKey{}, "present")
+	req = req.WithContext(ctx)
+	func() {
+		defer func() { _ = recover() }()
+		middleware.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+
+	zhtest.AssertTrue(t, handler.ok)
+}
+
+func TestRequestLogger_ConfiguredFieldsAlwaysPresent(t *testing.T) {
+	capture := newCaptureLogger()
+	fields := []LogField{
+		FieldMethod, FieldURI, FieldPath, FieldHost, FieldProtocol, FieldReferer,
+		FieldUserAgent, FieldStatus, FieldDurationNS, FieldDurationHuman,
+		FieldRemoteAddr, FieldClientIP, FieldRequestID,
+	}
+	middleware := New(Config{Fields: fields})(&statusTestHandler{statusCode: http.StatusOK})
+
+	zhtest.Serve(middleware, zhtest.NewRequest(http.MethodGet, "/test").Build())
+
+	attrs := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+	for _, name := range []string{
+		"method", "uri", "path", "host", "protocol", "referer", "user_agent",
+		"status", "duration_ns", "duration_human", "remote_addr", "client_ip",
+		"request_id",
+	} {
+		if _, found := findFieldValue(attrs, name); !found {
+			t.Errorf("field %q is missing: %v", name, attrs)
+		}
+	}
+}
+
+func TestRequestLogger_EmptyBodyFieldsPresent(t *testing.T) {
+	capture := newCaptureLogger()
+	middleware := New(Config{
+		Fields:          []LogField{FieldRequestBody, FieldResponseBody},
+		LogRequestBody:  true,
+		LogResponseBody: true,
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	zhtest.Serve(middleware, zhtest.NewRequest(http.MethodGet, "/test").Build())
+
+	attrs := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+	for _, name := range []string{"request_body", "response_body"} {
+		value, found := findFieldValue(attrs, name)
+		if !found {
+			t.Errorf("field %q is missing: %v", name, attrs)
+		}
+		zhtest.AssertEqual(t, "", value)
+	}
+}
+
+func TestRequestBodyRecorder(t *testing.T) {
+	t.Run("nil and empty bodies", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		zhtest.AssertNil(t, newRequestBodyRecorder(req, 10))
+
+		req.Body = nil
+		zhtest.AssertNil(t, newRequestBodyRecorder(req, 10))
+	})
+
+	t.Run("non-positive max size disables capture", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("hello"))
+		zhtest.AssertNil(t, newRequestBodyRecorder(req, 0))
+	})
+
+	t.Run("captures body without changing handler input", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("hello"))
+		rec := newRequestBodyRecorder(req, 10)
+		zhtest.AssertNotNil(t, rec)
+
+		body, err := io.ReadAll(req.Body)
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertEqual(t, "hello", string(body))
+		zhtest.AssertEqual(t, "hello", rec.bodyString())
+	})
+
+	t.Run("truncates only the captured copy", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("hello world"))
+		rec := newRequestBodyRecorder(req, 5)
+		zhtest.AssertNotNil(t, rec)
+
+		body, err := io.ReadAll(req.Body)
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertEqual(t, "hello world", string(body))
+		zhtest.AssertEqual(t, "hello...", rec.bodyString())
+	})
+
+	t.Run("read errors pass through", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req.Body = io.NopCloser(failingReader{})
+		rec := newRequestBodyRecorder(req, 10)
+		zhtest.AssertNotNil(t, rec)
+
+		_, err := io.ReadAll(req.Body)
+		zhtest.AssertError(t, err)
+		zhtest.AssertEqual(t, "", rec.bodyString())
+	})
 }
 
 func TestBodyCapturingResponseWriter_Truncation(t *testing.T) {
@@ -665,12 +885,12 @@ func TestBodyCapturingResponseWriter_Truncation(t *testing.T) {
 }
 
 func TestRequestLogger_BothBodies(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
+	capture := newCaptureLogger()
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		_, _ = w.Write([]byte(`{"echo":` + string(body) + `}`))
 	})
-	middleware := New(logger, Config{
+	middleware := New(Config{
 		Fields:          []LogField{FieldRequestBody, FieldResponseBody},
 		LogRequestBody:  true,
 		LogResponseBody: true,
@@ -685,31 +905,17 @@ func TestRequestLogger_BothBodies(t *testing.T) {
 	zhtest.AssertContains(t, recorder.Body.String(), `"msg":"hello"`)
 
 	// Verify both bodies logged
-	zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-	_, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+	_, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 	zhtest.AssertTrue(t, found)
-	_, found = findFieldValue(logger.infoLogs[0].fields, "response_body")
+	_, found = findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "response_body")
 	zhtest.AssertTrue(t, found)
 }
-
-type panicLogger struct{}
-
-func (p *panicLogger) Debug(msg string, fields ...log.Field) {}
-func (p *panicLogger) Info(msg string, fields ...log.Field)  {}
-func (p *panicLogger) Warn(msg string, fields ...log.Field)  {}
-func (p *panicLogger) Error(msg string, fields ...log.Field) {}
-func (p *panicLogger) Panic(msg string, fields ...log.Field) {
-	panic(msg)
-}
-func (p *panicLogger) Fatal(msg string, fields ...log.Field)      {}
-func (p *panicLogger) WithFields(fields ...log.Field) log.Logger  { return p }
-func (p *panicLogger) WithContext(ctx context.Context) log.Logger { return p }
 
 func TestRequestLogger_ExcludedPathsAndIncludedPathsPanic(t *testing.T) {
 	zhtest.AssertPanicContains(t, func() {
-		logger := &panicLogger{}
-		_ = New(logger, Config{
+		_ = New(Config{
 			ExcludedPaths: []string{"/health"},
 			IncludedPaths: []string{"/api/debug"},
 		})
@@ -718,11 +924,12 @@ func TestRequestLogger_ExcludedPathsAndIncludedPathsPanic(t *testing.T) {
 
 func TestRequestLogger_IncludedPaths(t *testing.T) {
 	t.Run("body logging only for included paths", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.ReadAll(r.Body)
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		})
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields:          []LogField{FieldPath, FieldRequestBody, FieldResponseBody},
 			LogRequestBody:  true,
 			LogResponseBody: true,
@@ -735,15 +942,15 @@ func TestRequestLogger_IncludedPaths(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req1)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
-		_, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
+		_, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertTrue(t, found)
-		_, found = findFieldValue(logger.infoLogs[0].fields, "response_body")
+		_, found = findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "response_body")
 		zhtest.AssertTrue(t, found)
 
 		// Request to non-allowed path - bodies should NOT be logged
-		logger2 := &requestLoggerMockLogger{}
-		middleware2 := New(logger2, Config{
+		capture2 := newCaptureLogger()
+		middleware2 := New(Config{
 			Fields:          []LogField{FieldPath, FieldRequestBody, FieldResponseBody},
 			LogRequestBody:  true,
 			LogResponseBody: true,
@@ -755,19 +962,20 @@ func TestRequestLogger_IncludedPaths(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware2, req2)
 
-		zhtest.AssertEqual(t, 1, len(logger2.infoLogs))
-		_, found = findFieldValue(logger2.infoLogs[0].fields, "request_body")
+		zhtest.AssertEqual(t, 1, len(capture2.Messages(slog.LevelInfo)))
+		_, found = findFieldValue(capture2.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertFalse(t, found)
-		_, found = findFieldValue(logger2.infoLogs[0].fields, "response_body")
+		_, found = findFieldValue(capture2.Attrs(slog.LevelInfo, requestCompletedMessage), "response_body")
 		zhtest.AssertFalse(t, found)
 	})
 
 	t.Run("prefix matching for included paths", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.ReadAll(r.Body)
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		})
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields:          []LogField{FieldPath, FieldRequestBody, FieldResponseBody},
 			LogRequestBody:  true,
 			LogResponseBody: true,
@@ -780,17 +988,18 @@ func TestRequestLogger_IncludedPaths(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
-		_, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
+		_, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertTrue(t, found)
 	})
 
 	t.Run("empty included paths allows all", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.ReadAll(r.Body)
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		})
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields:          []LogField{FieldPath, FieldRequestBody, FieldResponseBody},
 			LogRequestBody:  true,
 			LogResponseBody: true,
@@ -802,8 +1011,8 @@ func TestRequestLogger_IncludedPaths(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
-		_, found := findFieldValue(logger.infoLogs[0].fields, "request_body")
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
+		_, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
 		zhtest.AssertTrue(t, found)
 	})
 }
@@ -837,8 +1046,6 @@ func TestRequestLogger_Flush(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			logger := &requestLoggerMockLogger{}
-
 			var base http.ResponseWriter
 			var flushCalled *bool
 
@@ -861,17 +1068,14 @@ func TestRequestLogger_Flush(t *testing.T) {
 			bcrw.Flush()
 
 			zhtest.AssertEqual(t, tt.expectFlushCalled, *flushCalled)
-
-			_ = logger // suppress unused warning
 		})
 	}
 }
 
 func TestRequestLogger_Flush_SupportsSSE(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
 	rec := &flusherRecorder{ResponseRecorder: httptest.NewRecorder()}
 
-	middleware := New(logger, Config{
+	middleware := New(Config{
 		Fields: []LogField{FieldPath, FieldStatus},
 	})
 	handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -895,13 +1099,13 @@ func TestRequestLogger_Flush_SupportsSSE(t *testing.T) {
 
 func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 	t.Run("custom fields from header", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields: []LogField{FieldMethod, FieldPath},
-			CustomFields: func(r *http.Request) []log.Field {
-				return []log.Field{
-					log.F("api_key", r.Header.Get("X-API-Key")),
+			CustomFields: func(r *http.Request) []any {
+				return []any{
+					"api_key", r.Header.Get("X-API-Key"),
 				}
 			},
 		})(handler)
@@ -911,10 +1115,10 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-		entry := logger.infoLogs[0]
-		value, found := findFieldValue(entry.fields, "api_key")
+		fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+		value, found := findFieldValue(fields, "api_key")
 		zhtest.AssertTrue(t, found)
 		zhtest.AssertEqual(t, "secret-key-123", value)
 	})
@@ -923,13 +1127,13 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 
 	const userIDKey contextKey = "user_id"
 	t.Run("custom fields from context", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields: []LogField{FieldMethod, FieldPath},
-			CustomFields: func(r *http.Request) []log.Field {
+			CustomFields: func(r *http.Request) []any {
 				if userID := r.Context().Value(userIDKey); userID != nil {
-					return []log.Field{log.F("user_id", userID)}
+					return []any{"user_id", userID}
 				}
 				return nil
 			},
@@ -939,18 +1143,18 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 		req = req.WithContext(context.WithValue(req.Context(), userIDKey, "user-456"))
 		zhtest.Serve(middleware, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-		entry := logger.infoLogs[0]
-		value, found := findFieldValue(entry.fields, "user_id")
+		fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+		value, found := findFieldValue(fields, "user_id")
 		zhtest.AssertTrue(t, found)
 		zhtest.AssertEqual(t, "user-456", value)
 	})
 
 	t.Run("nil custom fields callback", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields:       []LogField{FieldMethod, FieldPath},
 			CustomFields: nil,
 		})(handler)
@@ -958,47 +1162,47 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 		req := zhtest.NewRequest(http.MethodGet, "/api/users").Build()
 		zhtest.Serve(middleware, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
 		// Should only have the built-in fields
-		entry := logger.infoLogs[0]
-		_, found := findFieldValue(entry.fields, "method")
+		fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+		_, found := findFieldValue(fields, "method")
 		zhtest.AssertTrue(t, found)
-		_, found = findFieldValue(entry.fields, "path")
+		_, found = findFieldValue(fields, "path")
 		zhtest.AssertTrue(t, found)
 	})
 
 	t.Run("empty custom fields returned", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields: []LogField{FieldMethod, FieldPath},
-			CustomFields: func(r *http.Request) []log.Field {
-				return []log.Field{} // Empty slice
+			CustomFields: func(r *http.Request) []any {
+				return []any{} // Empty slice
 			},
 		})(handler)
 
 		req := zhtest.NewRequest(http.MethodGet, "/api/users").Build()
 		zhtest.Serve(middleware, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
 		// Should only have the built-in fields
-		entry := logger.infoLogs[0]
-		_, found := findFieldValue(entry.fields, "method")
+		fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+		_, found := findFieldValue(fields, "method")
 		zhtest.AssertTrue(t, found)
 	})
 
 	t.Run("multiple custom fields", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields: []LogField{FieldMethod},
-			CustomFields: func(r *http.Request) []log.Field {
-				return []log.Field{
-					log.F("tenant_id", "tenant-123"),
-					log.F("request_source", "internal"),
-					log.F("api_version", "v2"),
+			CustomFields: func(r *http.Request) []any {
+				return []any{
+					"tenant_id", "tenant-123",
+					"request_source", "internal",
+					"api_version", "v2",
 				}
 			},
 		})(handler)
@@ -1006,9 +1210,9 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 		req := zhtest.NewRequest(http.MethodGet, "/api/users").Build()
 		zhtest.Serve(middleware, req)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-		entry := logger.infoLogs[0]
+		fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
 		expectedFields := map[string]any{
 			"tenant_id":      "tenant-123",
 			"request_source": "internal",
@@ -1016,24 +1220,24 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 		}
 
 		for key, expectedValue := range expectedFields {
-			value, found := findFieldValue(entry.fields, key)
+			value, found := findFieldValue(fields, key)
 			zhtest.AssertTrue(t, found)
 			zhtest.AssertEqual(t, expectedValue, value)
 		}
 	})
 
 	t.Run("conditional custom fields", func(t *testing.T) {
-		logger := &requestLoggerMockLogger{}
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
-		middleware := New(logger, Config{
+		middleware := New(Config{
 			Fields: []LogField{FieldPath},
-			CustomFields: func(r *http.Request) []log.Field {
-				var fields []log.Field
+			CustomFields: func(r *http.Request) []any {
+				var fields []any
 				if strings.HasPrefix(r.URL.Path, "/admin/") {
-					fields = append(fields, log.F("access_level", "admin"))
+					fields = append(fields, "access_level", "admin")
 				}
 				if r.Header.Get("X-Internal") == "true" {
-					fields = append(fields, log.F("request_source", "internal"))
+					fields = append(fields, "request_source", "internal")
 				}
 				return fields
 			},
@@ -1045,25 +1249,25 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 			Build()
 		zhtest.Serve(middleware, req1)
 
-		zhtest.AssertEqual(t, 1, len(logger.infoLogs))
+		zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
 
-		entry := logger.infoLogs[0]
-		_, found := findFieldValue(entry.fields, "access_level")
+		fields := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+		_, found := findFieldValue(fields, "access_level")
 		zhtest.AssertTrue(t, found)
-		_, found = findFieldValue(entry.fields, "request_source")
+		_, found = findFieldValue(fields, "request_source")
 		zhtest.AssertTrue(t, found)
 
 		// Request to non-admin path without internal header
-		logger2 := &requestLoggerMockLogger{}
-		middleware2 := New(logger2, Config{
+		capture2 := newCaptureLogger()
+		middleware2 := New(Config{
 			Fields: []LogField{FieldPath},
-			CustomFields: func(r *http.Request) []log.Field {
-				var fields []log.Field
+			CustomFields: func(r *http.Request) []any {
+				var fields []any
 				if strings.HasPrefix(r.URL.Path, "/admin/") {
-					fields = append(fields, log.F("access_level", "admin"))
+					fields = append(fields, "access_level", "admin")
 				}
 				if r.Header.Get("X-Internal") == "true" {
-					fields = append(fields, log.F("request_source", "internal"))
+					fields = append(fields, "request_source", "internal")
 				}
 				return fields
 			},
@@ -1072,12 +1276,12 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 		req2 := zhtest.NewRequest(http.MethodGet, "/api/users").Build()
 		zhtest.Serve(middleware2, req2)
 
-		zhtest.AssertEqual(t, 1, len(logger2.infoLogs))
+		zhtest.AssertEqual(t, 1, len(capture2.Messages(slog.LevelInfo)))
 
-		entry2 := logger2.infoLogs[0]
-		_, found = findFieldValue(entry2.fields, "access_level")
+		fields2 := capture2.Attrs(slog.LevelInfo, requestCompletedMessage)
+		_, found = findFieldValue(fields2, "access_level")
 		zhtest.AssertFalse(t, found)
-		_, found = findFieldValue(entry2.fields, "request_source")
+		_, found = findFieldValue(fields2, "request_source")
 		zhtest.AssertFalse(t, found)
 	})
 }
@@ -1086,24 +1290,24 @@ func TestLog_UsesOriginalPath(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v2/users", nil)
 	req = req.WithContext(mwutil.WithOriginalPath(req.Context(), "/users"))
 
-	logger := &requestLoggerMockLogger{}
-	Log(logger, Config{Fields: []LogField{FieldPath, FieldURI}}, nil, req, http.StatusOK, time.Millisecond, "", "")
+	capture := newCaptureLogger()
+	Log(log.FromContext(req.Context()), Config{Fields: []LogField{FieldPath, FieldURI}}, nil, req, http.StatusOK, time.Millisecond, "", "")
 
-	zhtest.AssertEqual(t, 1, len(logger.infoLogs))
-	path, ok := findFieldValue(logger.infoLogs[0].fields, "path")
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
+	path, ok := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "path")
 	zhtest.AssertTrue(t, ok)
 	zhtest.AssertEqual(t, "/users", path)
 
-	uri, ok := findFieldValue(logger.infoLogs[0].fields, "uri")
+	uri, ok := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "uri")
 	zhtest.AssertTrue(t, ok)
 	zhtest.AssertEqual(t, "/v2/users", uri)
 }
 
 func TestRequestLogger_Disabled(t *testing.T) {
-	logger := &requestLoggerMockLogger{}
+	capture := newCaptureLogger()
 	called := false
 
-	handler := New(logger, Config{Enabled: new(false)})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := New(Config{Enabled: new(false)})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -1111,7 +1315,7 @@ func TestRequestLogger_Disabled(t *testing.T) {
 	zhtest.Serve(handler, zhtest.NewRequest(http.MethodGet, "/users").Build())
 
 	zhtest.AssertTrue(t, called)
-	zhtest.AssertEqual(t, 0, len(logger.infoLogs))
+	zhtest.AssertEqual(t, 0, len(capture.Messages(slog.LevelInfo)))
 }
 
 func TestLog_UsesOriginalPathAfterDownstreamRewrite(t *testing.T) {
@@ -1121,15 +1325,28 @@ func TestLog_UsesOriginalPathAfterDownstreamRewrite(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/users?limit=10", nil)
 	req.URL.Path = "/v2/users"
 
-	logger := &requestLoggerMockLogger{}
-	Log(logger, Config{Fields: []LogField{FieldPath, FieldURI}}, nil, req, http.StatusOK, time.Millisecond, "", "")
+	capture := newCaptureLogger()
+	Log(log.FromContext(req.Context()), Config{Fields: []LogField{FieldPath, FieldURI}}, nil, req, http.StatusOK, time.Millisecond, "", "")
 
-	zhtest.AssertEqual(t, 1, len(logger.infoLogs))
-	path, ok := findFieldValue(logger.infoLogs[0].fields, "path")
+	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
+	path, ok := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "path")
 	zhtest.AssertTrue(t, ok)
 	zhtest.AssertEqual(t, "/users", path)
 
-	uri, ok := findFieldValue(logger.infoLogs[0].fields, "uri")
+	uri, ok := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "uri")
 	zhtest.AssertTrue(t, ok)
 	zhtest.AssertEqual(t, "/users?limit=10", uri)
+}
+
+func TestRequestLogger_SkipsBackgroundRefresh(t *testing.T) {
+	capture := newCaptureLogger()
+	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	ctx := mwutil.WithBackgroundRefresh(context.Background())
+	req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	zhtest.AssertEqual(t, 0, len(capture.Messages(slog.LevelInfo)))
 }

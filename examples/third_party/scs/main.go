@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/gob"
 	"fmt"
 	"html/template"
@@ -9,8 +10,8 @@ import (
 	"time"
 
 	"github.com/alexedwards/scs/v2"
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/httpx"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 )
 
 var (
@@ -62,7 +63,7 @@ func main() {
 	app.GET("/profile", zh.HandlerFunc(profileHandler), authMiddleware)
 	app.GET("/logout", zh.HandlerFunc(logoutHandler))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func sessionMiddleware(next http.Handler) http.Handler {
@@ -103,7 +104,7 @@ func homeHandler(w http.ResponseWriter, r *http.Request) error {
 
 func loginPageHandler(w http.ResponseWriter, r *http.Request) error {
 	if sessionManager.Exists(r.Context(), "username") {
-		return zh.R.Redirect(w, r, "/profile", 302)
+		return zh.Render.Redirect(w, r, "/profile", 302)
 	}
 
 	content := template.HTML(`
@@ -135,7 +136,7 @@ func loginHandler(w http.ResponseWriter, r *http.Request) error {
 	sessionManager.Put(r.Context(), "username", username)
 	sessionManager.Put(r.Context(), "login_time", time.Now())
 
-	return zh.R.Redirect(w, r, "/profile", 302)
+	return zh.Render.Redirect(w, r, "/profile", 302)
 }
 
 func profileHandler(w http.ResponseWriter, r *http.Request) error {
@@ -153,13 +154,13 @@ func profileHandler(w http.ResponseWriter, r *http.Request) error {
 
 func logoutHandler(w http.ResponseWriter, r *http.Request) error {
 	sessionManager.Destroy(r.Context())
-	return zh.R.Redirect(w, r, "/?message=Logged+out", 302)
+	return zh.Render.Redirect(w, r, "/?message=Logged+out", 302)
 }
 
 func authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !sessionManager.Exists(r.Context(), "username") {
-			zh.R.Redirect(w, r, "/login", 302)
+			zh.Render.Redirect(w, r, "/login", 302)
 			return
 		}
 		next.ServeHTTP(w, r)

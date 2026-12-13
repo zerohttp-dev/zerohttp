@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestHMACAuthConfig_DefaultValues(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 
 	zhtest.AssertEqual(t, SHA256, cfg.Algorithm)
 	zhtest.AssertEqual(t, 5*time.Minute, cfg.MaxSkew)
@@ -118,4 +118,15 @@ func TestHMACAuthConfig_ZeroDuration(t *testing.T) {
 	// Zero durations should be overwritten by defaults in middleware
 	zhtest.AssertEqual(t, time.Duration(0), cfg.MaxSkew)
 	zhtest.AssertEqual(t, time.Duration(0), cfg.ClockSkewGrace)
+}
+
+func TestHMACAuthConfig_withDefaults_RequiredHeaders(t *testing.T) {
+	// nil keeps the default list.
+	cfg := Config{}.withDefaults()
+	zhtest.AssertEqual(t, DefaultConfig().RequiredHeaders, cfg.RequiredHeaders)
+
+	// An empty non-nil slice clears it.
+	cfg = Config{RequiredHeaders: []string{}}.withDefaults()
+	zhtest.AssertNotNil(t, cfg.RequiredHeaders)
+	zhtest.AssertEmpty(t, cfg.RequiredHeaders)
 }

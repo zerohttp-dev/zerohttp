@@ -7,7 +7,7 @@
 //
 // # Usage
 //
-//	import "github.com/alexferl/zerohttp/middleware/digest"
+//	import "go.zerohttp.dev/zerohttp/v2/middleware/digest"
 //
 //	app.Use(digest.New())
 //
@@ -39,6 +39,6 @@
 //
 // Digests can only be computed after the body is complete, but the headers
 // must be written before the body. The middleware therefore buffers responses
-// up to Config.MaxBufferSize. Larger responses and responses that call Flush
-// are sent without digest headers.
+// up to Config.MaxBufferSize. Larger responses, responses that call Flush, and
+// hijacked connections are sent without digest headers.
 package digest

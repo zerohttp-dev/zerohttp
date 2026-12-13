@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/internal/rwutil"
-	"github.com/alexferl/zerohttp/metrics"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 type requestBodySizeTestHandler struct {
@@ -47,6 +47,9 @@ func TestRequestBodySize_Limits(t *testing.T) {
 			middleware := New(Config{MaxBytes: tt.maxBytes})(handler)
 			body := bytes.NewReader([]byte(tt.bodyContent))
 			req := zhtest.NewRequest(http.MethodPost, "/").WithBody(body).Build()
+			// Use an unknown length so the limit is enforced while reading
+			// rather than by the early Content-Length check.
+			req.ContentLength = -1
 			zhtest.Serve(middleware, req)
 
 			zhtest.AssertTrue(t, handler.called)
@@ -80,6 +83,7 @@ func TestRequestBodySize_ExcludedPaths(t *testing.T) {
 			})(handler)
 			largeBody := bytes.NewReader([]byte("this is a long body"))
 			req := zhtest.NewRequest(http.MethodPost, tt.path).WithBody(largeBody).Build()
+			req.ContentLength = -1
 			zhtest.Serve(middleware, req)
 
 			zhtest.AssertTrue(t, handler.called)
@@ -102,6 +106,7 @@ func TestRequestBodySize_EmptyExcludedPaths(t *testing.T) {
 	})(handler)
 	largeBody := bytes.NewReader([]byte("this body is longer than 10 bytes"))
 	req := zhtest.NewRequest(http.MethodPost, "/any-path").WithBody(largeBody).Build()
+	req.ContentLength = -1
 	zhtest.Serve(middleware, req)
 
 	zhtest.AssertTrue(t, handler.called)
@@ -109,26 +114,22 @@ func TestRequestBodySize_EmptyExcludedPaths(t *testing.T) {
 }
 
 func TestRequestBodySize_ConfigFallbacks(t *testing.T) {
-	tests := []struct {
-		name     string
-		maxBytes int64
-	}{
-		{"invalid negative", -1},
-		{"zero max bytes", 0},
-	}
+	t.Run("zero max bytes uses the default", func(t *testing.T) {
+		handler := &requestBodySizeTestHandler{}
+		middleware := New(Config{MaxBytes: 0})(handler)
+		smallBody := bytes.NewReader([]byte("small body"))
+		req := zhtest.NewRequest(http.MethodPost, "/").WithBody(smallBody).Build()
+		zhtest.Serve(middleware, req)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			handler := &requestBodySizeTestHandler{}
-			middleware := New(Config{MaxBytes: tt.maxBytes})(handler)
-			smallBody := bytes.NewReader([]byte("small body"))
-			req := zhtest.NewRequest(http.MethodPost, "/").WithBody(smallBody).Build()
-			zhtest.Serve(middleware, req)
+		zhtest.AssertTrue(t, handler.called)
+		zhtest.AssertNoError(t, handler.bodyError)
+	})
 
-			zhtest.AssertTrue(t, handler.called)
-			zhtest.AssertNoError(t, handler.bodyError)
+	t.Run("negative max bytes panics", func(t *testing.T) {
+		zhtest.AssertPanic(t, func() {
+			_ = New(Config{MaxBytes: -1})
 		})
-	}
+	})
 }
 
 func TestRequestBodySize_NilExcludedPaths(t *testing.T) {
@@ -153,6 +154,7 @@ func TestRequestBodySize_MultipleOptions(t *testing.T) {
 	})(handler)
 	largeBody := bytes.NewReader([]byte("this body is longer than 10 bytes but less than 100"))
 	req := zhtest.NewRequest(http.MethodPost, "/").WithBody(largeBody).Build()
+	req.ContentLength = -1
 	zhtest.Serve(middleware, req)
 
 	zhtest.AssertTrue(t, handler.called)
@@ -160,7 +162,7 @@ func TestRequestBodySize_MultipleOptions(t *testing.T) {
 }
 
 func TestDefaultRequestBodySizeConfig(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	expectedMaxBytes := int64(1 << 20)
 	zhtest.AssertEqual(t, expectedMaxBytes, cfg.MaxBytes)
 	zhtest.AssertNotNil(t, cfg.ExcludedPaths)
@@ -181,7 +183,8 @@ func TestRequestBodySize_Metrics(t *testing.T) {
 	reg := metrics.NewRegistry()
 	mw := New(Config{MaxBytes: 10})
 
-	metricsMw := metrics.NewMiddleware(reg, metrics.Config{
+	metricsMw := metrics.NewMiddleware(metrics.Config{
+		Registry:      reg,
 		Enabled:       new(true),
 		PathLabelFunc: func(p string) string { return p },
 	})
@@ -200,8 +203,10 @@ func TestRequestBodySize_Metrics(t *testing.T) {
 	req1 := zhtest.NewRequest(http.MethodPost, "/").WithBody(strings.NewReader("short")).Build()
 	zhtest.Serve(wrapped, req1)
 
-	// Test request exceeding limit
+	// Test request exceeding limit with an unknown Content-Length, so the
+	// limit is enforced while reading.
 	req2 := zhtest.NewRequest(http.MethodPost, "/").WithBody(strings.NewReader("this is definitely longer than 10 bytes")).Build()
+	req2.ContentLength = -1
 	zhtest.Serve(wrapped, req2)
 
 	// Check metrics
@@ -325,6 +330,7 @@ func TestRequestBodySize_IncludedPaths(t *testing.T) {
 			})(handler)
 			largeBody := bytes.NewReader([]byte("this is a long body"))
 			req := zhtest.NewRequest(http.MethodPost, tt.path).WithBody(largeBody).Build()
+			req.ContentLength = -1
 			zhtest.Serve(middleware, req)
 
 			zhtest.AssertTrue(t, handler.called)
@@ -384,4 +390,96 @@ func TestLimitResponseWriter_ReadFrom(t *testing.T) {
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertEqual(t, int64(5), n)
 	zhtest.AssertEqual(t, "hello", base.Body.String())
+}
+
+func TestRequestBodySize_RejectsOversizedContentLength(t *testing.T) {
+	called := false
+	handler := New(Config{MaxBytes: 10})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("this body is definitely longer than 10 bytes"))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	zhtest.AssertFalse(t, called)
+	zhtest.AssertEqual(t, http.StatusRequestEntityTooLarge, rr.Code)
+	zhtest.AssertEqual(t, "close", rr.Header().Get(httpx.HeaderConnection))
+}
+
+func TestRequestBodySize_EarlyRejectionMetric(t *testing.T) {
+	reg := metrics.NewRegistry()
+	mw := New(Config{MaxBytes: 10})
+	metricsMw := metrics.NewMiddleware(metrics.Config{
+		Registry:      reg,
+		Enabled:       new(true),
+		PathLabelFunc: func(p string) string { return p },
+	})
+
+	called := false
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+	}))
+	wrapped := metricsMw(handler)
+
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("this is definitely longer than 10 bytes"))
+	zhtest.Serve(wrapped, req)
+
+	zhtest.AssertFalse(t, called)
+	zhtest.AssertEqual(t, float64(1), counterValue(t, reg, "request_body_size_rejected_total"))
+}
+
+func TestRequestBodySize_MetricOnReadLimitWithout413(t *testing.T) {
+	reg := metrics.NewRegistry()
+	mw := New(Config{MaxBytes: 10})
+	metricsMw := metrics.NewMiddleware(metrics.Config{
+		Registry:      reg,
+		Enabled:       new(true),
+		PathLabelFunc: func(p string) string { return p },
+	})
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Ignore the read error and write a success response.
+		_, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	wrapped := metricsMw(handler)
+
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("this is definitely longer than 10 bytes"))
+	req.ContentLength = -1
+	rr := zhtest.Serve(wrapped, req)
+
+	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+	zhtest.AssertEqual(t, float64(1), counterValue(t, reg, "request_body_size_rejected_total"))
+}
+
+func TestLimitReadCloser_MarksLimitOnce(t *testing.T) {
+	calls := 0
+	body := &limitReadCloser{
+		ReadCloser: http.MaxBytesReader(httptest.NewRecorder(), io.NopCloser(strings.NewReader("this body is too long")), 4),
+		onLimit:    func() { calls++ },
+	}
+
+	_, err := io.ReadAll(body)
+	zhtest.AssertError(t, err)
+	_, err = io.ReadAll(body)
+	zhtest.AssertError(t, err)
+	zhtest.AssertEqual(t, 1, calls)
+}
+
+func counterValue(t *testing.T, reg metrics.Registry, name string) float64 {
+	t.Helper()
+	for _, family := range reg.Gather() {
+		if family.Name != name {
+			continue
+		}
+		var total float64
+		for _, metric := range family.Metrics {
+			total += metric.Counter
+		}
+		return total
+	}
+	t.Fatalf("counter %q not found", name)
+	return 0
 }

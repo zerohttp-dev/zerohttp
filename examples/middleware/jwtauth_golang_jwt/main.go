@@ -8,14 +8,14 @@ import (
 	"sync"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/jwtauth"
 	jwt "github.com/golang-jwt/jwt/v5"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 )
 
 var jwtSecret = []byte("your-secret-key-change-in-production")
 
-// GolangJWTTokenStore implements config.TokenStore using github.com/golang-jwt/jwt
+// GolangJWTTokenStore implements jwtauth.Store using github.com/golang-jwt/jwt
 type GolangJWTTokenStore struct {
 	secret   []byte
 	mu       sync.RWMutex
@@ -177,7 +177,7 @@ func main() {
 
 	app.GET("/api/profile", zh.HandlerFunc(profileHandlerGolangJWT))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func loginHandlerGolangJWT(cfg jwtauth.Config) zh.HandlerFunc {
@@ -187,13 +187,13 @@ func loginHandlerGolangJWT(cfg jwtauth.Config) zh.HandlerFunc {
 			Password string `json:"password"`
 		}
 
-		if err := zh.B.JSON(r.Body, &req); err != nil {
-			return zh.R.JSON(w, http.StatusBadRequest, zh.M{"error": "invalid request"})
+		if err := zh.Bind.JSON(r.Body, &req); err != nil {
+			return zh.Render.JSON(w, http.StatusBadRequest, zh.M{"error": "invalid request"})
 		}
 
 		// Demo credentials
 		if req.Username != "alice" || req.Password != "secret" {
-			return zh.R.JSON(w, http.StatusUnauthorized, zh.M{"error": "invalid credentials"})
+			return zh.Render.JSON(w, http.StatusUnauthorized, zh.M{"error": "invalid credentials"})
 		}
 
 		// Generate a session ID that links access and refresh tokens
@@ -207,15 +207,15 @@ func loginHandlerGolangJWT(cfg jwtauth.Config) zh.HandlerFunc {
 
 		accessToken, err := jwtauth.GenerateAccessToken(r, claims, cfg)
 		if err != nil {
-			return zh.R.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate token"})
+			return zh.Render.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate token"})
 		}
 
 		refreshToken, err := jwtauth.GenerateRefreshToken(r, claims, cfg)
 		if err != nil {
-			return zh.R.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate token"})
+			return zh.Render.JSON(w, http.StatusInternalServerError, zh.M{"error": "failed to generate token"})
 		}
 
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"access_token":  accessToken,
 			"refresh_token": refreshToken,
 			"token_type":    "Bearer",
@@ -230,16 +230,16 @@ func profileHandlerGolangJWT(w http.ResponseWriter, r *http.Request) error {
 	// Type assert to map[string]any (claims are normalized by middleware)
 	claims := jwtWrapper.Raw()
 	if claims == nil {
-		return zh.R.JSON(w, http.StatusUnauthorized, zh.M{"error": "no claims found"})
+		return zh.Render.JSON(w, http.StatusUnauthorized, zh.M{"error": "no claims found"})
 	}
 
 	m, ok := claims.(map[string]any)
 	if !ok {
-		return zh.R.JSON(w, http.StatusInternalServerError, zh.M{"error": "invalid claims type"})
+		return zh.Render.JSON(w, http.StatusInternalServerError, zh.M{"error": "invalid claims type"})
 	}
 
 	subject, _ := m["sub"].(string)
-	return zh.R.JSON(w, http.StatusOK, zh.M{
+	return zh.Render.JSON(w, http.StatusOK, zh.M{
 		"subject": subject,
 		"message": "Hello from golang-jwt/jwt example",
 		"scopes":  jwtWrapper.Scopes(),

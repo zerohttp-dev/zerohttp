@@ -5,17 +5,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 )
 
 // Connection represents an active Server-Sent Events connection.
 // Users can implement this interface with their own SSE library, or use
-// the built-in EventStream implementation.
+// the built-in SSE implementation.
 type Connection interface {
 	// Send writes an event to the client.
 	// Returns error if the connection is closed or write fails.
@@ -32,6 +31,12 @@ type Connection interface {
 	// SetRetry sets the default reconnection time for this connection.
 	// Affects subsequent events without explicit Retry value.
 	SetRetry(d time.Duration) error
+
+	// Done returns a channel that is closed when the connection is closed,
+	// including a close initiated by the server, a hub, or the client
+	// disconnecting. Handlers should select on it instead of only
+	// r.Context().Done(), which is not cancelled by a hub-initiated close.
+	Done() <-chan struct{}
 }
 
 // Event represents a single SSE event
@@ -65,15 +70,16 @@ func normalizeLineEndings(s string) string {
 	return lineEndingReplacer.Replace(s)
 }
 
-// setupResponse sets up the SSE headers and returns the flusher.
+// setupResponse prepares the response for SSE streaming.
 // This is a helper shared between New and NewWriter.
 //
-// Note: The Content-Type check is a heuristic. It may false-positive if
-// middleware sets Content-Type before the SSE handler runs. Consider avoiding
-// Content-Type middleware on SSE routes.
+// The response is not committed here: headers are sent by the first event.
+// Writers that expose HeaderWritten, such as zerohttp's response writer, are
+// checked so a response that was already committed is rejected. A plain
+// http.ResponseWriter does not expose that state.
 func setupResponse(w http.ResponseWriter) (http.Flusher, error) {
-	if w.Header().Get(httpx.HeaderContentType) != "" {
-		return nil, fmt.Errorf("sse: response headers already sent (Content-Type: %s)", w.Header().Get(httpx.HeaderContentType))
+	if hw, ok := w.(interface{ HeaderWritten() bool }); ok && hw.HeaderWritten() {
+		return nil, fmt.Errorf("sse: response headers already sent")
 	}
 
 	flusher, ok := w.(http.Flusher)
@@ -83,10 +89,6 @@ func setupResponse(w http.ResponseWriter) (http.Flusher, error) {
 
 	w.Header().Set(httpx.HeaderContentType, httpx.MIMETextEventStream)
 	w.Header().Set(httpx.HeaderCacheControl, httpx.CacheControlNoCache)
-	w.Header().Set(httpx.HeaderConnection, httpx.ConnectionKeepAlive)
-
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
 
 	return flusher, nil
 }
@@ -155,52 +157,12 @@ func (s *SSE) sendLocked(event Event) error {
 	default:
 	}
 
-	// Validate ID and Name per SSE spec: must not contain CR, LF, or NULL
-	if strings.ContainsAny(event.ID, "\r\n\x00") {
-		return fmt.Errorf("sse: event ID must not contain CR, LF, or NULL")
-	}
-	if strings.ContainsAny(event.Name, "\r\n") {
-		return fmt.Errorf("sse: event name must not contain CR or LF")
+	payload, err := formatEvent(event, s.retry)
+	if err != nil {
+		return err
 	}
 
-	var buf strings.Builder
-
-	if event.ID != "" {
-		buf.WriteString("id: ")
-		buf.WriteString(event.ID)
-		buf.WriteByte('\n')
-	}
-
-	if event.Name != "" {
-		buf.WriteString("event: ")
-		buf.WriteString(event.Name)
-		buf.WriteByte('\n')
-	}
-
-	retry := event.Retry
-	if retry == 0 {
-		retry = s.retry
-	}
-	if retry > 0 {
-		buf.WriteString("retry: ")
-		buf.WriteString(strconv.FormatInt(retry.Milliseconds(), 10))
-		buf.WriteByte('\n')
-	}
-
-	if len(event.Data) > 0 {
-		for line := range strings.SplitSeq(normalizeLineEndings(string(event.Data)), "\n") {
-			buf.WriteString("data: ")
-			buf.WriteString(line)
-			buf.WriteByte('\n')
-		}
-	} else {
-		buf.WriteString("data: \n")
-	}
-
-	// Empty line terminates the event
-	buf.WriteByte('\n')
-
-	_, err := io.WriteString(s.w, buf.String())
+	_, err = io.WriteString(s.w, payload)
 	if err != nil {
 		return fmt.Errorf("sse: write error: %w", err)
 	}
@@ -223,20 +185,20 @@ func (s *SSE) SendComment(comment string) error {
 	}
 
 	// Comments start with colon
-	var buf strings.Builder
-	for line := range strings.SplitSeq(normalizeLineEndings(comment), "\n") {
-		buf.WriteString(": ")
-		buf.WriteString(line)
-		buf.WriteByte('\n')
-	}
-
-	_, err := io.WriteString(s.w, buf.String())
+	_, err := io.WriteString(s.w, formatComment(comment))
 	if err != nil {
 		return fmt.Errorf("sse: write error: %w", err)
 	}
 
 	s.flusher.Flush()
 	return nil
+}
+
+// Done returns a channel that is closed when the connection is closed.
+// It is closed by Close, including a close initiated by a hub after a failed
+// broadcast, and when the request context is cancelled.
+func (s *SSE) Done() <-chan struct{} {
+	return s.closed
 }
 
 // Close signals the SSE connection is done.

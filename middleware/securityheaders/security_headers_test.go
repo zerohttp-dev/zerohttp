@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestSecurityHeaders_CustomConfig(t *testing.T) {
@@ -103,8 +103,9 @@ func TestSecurityHeaders_HSTSWithNestedOptions(t *testing.T) {
 	w := zhtest.TestMiddlewareWithHandler(
 		New(Config{
 			StrictTransportSecurity: StrictTransportSecurity{
-				MaxAge:         31536000,
-				PreloadEnabled: true,
+				MaxAge:            31536000,
+				IncludeSubdomains: true,
+				PreloadEnabled:    true,
 			},
 		}),
 		handler,
@@ -186,7 +187,7 @@ func TestSecurityHeaders_ContentSecurityPolicyNotSet(t *testing.T) {
 	)
 
 	zhtest.AssertWith(t, w).Status(http.StatusOK)
-	zhtest.AssertWith(t, w).Header(httpx.HeaderContentSecurityPolicy, DefaultConfig.ContentSecurityPolicy)
+	zhtest.AssertWith(t, w).Header(httpx.HeaderContentSecurityPolicy, DefaultConfig().ContentSecurityPolicy)
 }
 
 func TestSecurityHeaders_DefaultValueFill_All(t *testing.T) {
@@ -202,7 +203,7 @@ func TestSecurityHeaders_DefaultValueFill_All(t *testing.T) {
 				return New(Config{ContentSecurityPolicy: ""})(h)
 			},
 			"Content-Security-Policy",
-			DefaultConfig.ContentSecurityPolicy,
+			DefaultConfig().ContentSecurityPolicy,
 		},
 		{
 			"DefaultValueFill_CrossOriginEmbedderPolicy",
@@ -210,7 +211,7 @@ func TestSecurityHeaders_DefaultValueFill_All(t *testing.T) {
 				return New(Config{CrossOriginEmbedderPolicy: ""})(h)
 			},
 			"Cross-Origin-Embedder-Policy",
-			DefaultConfig.CrossOriginEmbedderPolicy,
+			DefaultConfig().CrossOriginEmbedderPolicy,
 		},
 		{
 			"DefaultValueFill_CrossOriginOpenerPolicy",
@@ -218,7 +219,7 @@ func TestSecurityHeaders_DefaultValueFill_All(t *testing.T) {
 				return New(Config{CrossOriginOpenerPolicy: ""})(h)
 			},
 			"Cross-Origin-Opener-Policy",
-			DefaultConfig.CrossOriginOpenerPolicy,
+			DefaultConfig().CrossOriginOpenerPolicy,
 		},
 		{
 			"DefaultValueFill_CrossOriginResourcePolicy",
@@ -226,7 +227,7 @@ func TestSecurityHeaders_DefaultValueFill_All(t *testing.T) {
 				return New(Config{CrossOriginResourcePolicy: ""})(h)
 			},
 			"Cross-Origin-Resource-Policy",
-			DefaultConfig.CrossOriginResourcePolicy,
+			DefaultConfig().CrossOriginResourcePolicy,
 		},
 		{
 			"DefaultValueFill_PermissionsPolicy",
@@ -234,7 +235,7 @@ func TestSecurityHeaders_DefaultValueFill_All(t *testing.T) {
 				return New(Config{PermissionsPolicy: ""})(h)
 			},
 			"Permissions-Policy",
-			DefaultConfig.PermissionsPolicy,
+			DefaultConfig().PermissionsPolicy,
 		},
 		{
 			"DefaultValueFill_ReferrerPolicy",
@@ -242,7 +243,7 @@ func TestSecurityHeaders_DefaultValueFill_All(t *testing.T) {
 				return New(Config{ReferrerPolicy: ""})(h)
 			},
 			"Referrer-Policy",
-			DefaultConfig.ReferrerPolicy,
+			DefaultConfig().ReferrerPolicy,
 		},
 		{
 			"DefaultValueFill_XContentTypeOptions",
@@ -250,7 +251,7 @@ func TestSecurityHeaders_DefaultValueFill_All(t *testing.T) {
 				return New(Config{XContentTypeOptions: ""})(h)
 			},
 			"X-Content-Type-Options",
-			DefaultConfig.XContentTypeOptions,
+			DefaultConfig().XContentTypeOptions,
 		},
 		{
 			"DefaultValueFill_XFrameOptions",
@@ -258,7 +259,7 @@ func TestSecurityHeaders_DefaultValueFill_All(t *testing.T) {
 				return New(Config{XFrameOptions: ""})(h)
 			},
 			"X-Frame-Options",
-			DefaultConfig.XFrameOptions,
+			DefaultConfig().XFrameOptions,
 		},
 	}
 
@@ -363,8 +364,7 @@ func TestSecurityHeaders_CSPNonceReportOnly(t *testing.T) {
 }
 
 func TestSecurityHeaders_CSPNonceCustomContextKey(t *testing.T) {
-	type myNonceKey struct{}
-	customKey := myNonceKey{}
+	customKey := Key{Name: "custom-nonce-key"}
 	var capturedNonce string
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -462,14 +462,35 @@ func TestSecurityHeaders_HSTSOptIn(t *testing.T) {
 			StrictTransportSecurity: StrictTransportSecurity{MaxAge: 31536000},
 		}), handler, req)
 
-		zhtest.AssertWith(t, w).Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		zhtest.AssertWith(t, w).Header("Strict-Transport-Security", "max-age=31536000")
 	})
 
-	t.Run("ExcludeSubdomains omits includeSubDomains", func(t *testing.T) {
+	t.Run("IncludeSubdomains adds includeSubDomains", func(t *testing.T) {
 		req := zhtest.NewRequest(http.MethodGet, "/").Build()
 		req.TLS = &tls.ConnectionState{}
 		w := zhtest.TestMiddlewareWithHandler(New(Config{
-			StrictTransportSecurity: StrictTransportSecurity{MaxAge: 31536000, ExcludeSubdomains: true},
+			StrictTransportSecurity: StrictTransportSecurity{MaxAge: 31536000, IncludeSubdomains: true},
+		}), handler, req)
+
+		zhtest.AssertWith(t, w).Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+	})
+
+	t.Run("forwarded proto is ignored by default", func(t *testing.T) {
+		req := zhtest.NewRequest(http.MethodGet, "/").Build()
+		req.Header.Set(httpx.HeaderXForwardedProto, "https")
+		w := zhtest.TestMiddlewareWithHandler(New(Config{
+			StrictTransportSecurity: StrictTransportSecurity{MaxAge: 31536000},
+		}), handler, req)
+
+		zhtest.AssertEmpty(t, w.Header().Get("Strict-Transport-Security"))
+	})
+
+	t.Run("trusted forwarded proto enables HSTS", func(t *testing.T) {
+		req := zhtest.NewRequest(http.MethodGet, "/").Build()
+		req.Header.Set(httpx.HeaderXForwardedProto, "https")
+		w := zhtest.TestMiddlewareWithHandler(New(Config{
+			StrictTransportSecurity: StrictTransportSecurity{MaxAge: 31536000},
+			TrustForwardedProto:     new(true),
 		}), handler, req)
 
 		zhtest.AssertWith(t, w).Header("Strict-Transport-Security", "max-age=31536000")

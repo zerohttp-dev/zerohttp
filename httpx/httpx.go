@@ -104,20 +104,31 @@ const (
 	HeaderLocation           = "Location"
 	HeaderPreferenceApplied  = "Preference-Applied"
 	HeaderProxyAuthenticate  = "Proxy-Authenticate"
-	HeaderRateLimitLimit     = "RateLimit-Limit"
-	HeaderRateLimitPolicy    = "RateLimit-Policy"
+	// HeaderRateLimit is the RateLimit field from the current IETF rate limit
+	// draft. It reports the available quota for the policy in RateLimit-Policy.
+	HeaderRateLimit       = "RateLimit"
+	HeaderRateLimitPolicy = "RateLimit-Policy"
+	// HeaderRateLimitLimit is the RateLimit-Limit field defined by drafts
+	// before -07. Deprecated: the ratelimit middleware emits RateLimit and
+	// RateLimit-Policy instead.
+	HeaderRateLimitLimit = "RateLimit-Limit"
+	// HeaderRateLimitRemaining is the RateLimit-Remaining field defined by
+	// drafts before -07. Deprecated: use HeaderRateLimit.
 	HeaderRateLimitRemaining = "RateLimit-Remaining"
-	HeaderRateLimitReset     = "RateLimit-Reset"
-	HeaderReprDigest         = "Repr-Digest"
-	HeaderRetryAfter         = "Retry-After"
-	HeaderServer             = "Server"
-	HeaderServerTiming       = "Server-Timing"
-	HeaderSetCookie          = "Set-Cookie"
-	HeaderSunset             = "Sunset"
-	HeaderTrailer            = "Trailer"
-	HeaderTransferEncoding   = "Transfer-Encoding"
-	HeaderVary               = "Vary"
-	HeaderWWWAuthenticate    = "WWW-Authenticate"
+	// HeaderRateLimitReset is the RateLimit-Reset field defined by drafts
+	// before -07. Deprecated: the reset window is reported by the w parameter
+	// of HeaderRateLimit.
+	HeaderRateLimitReset   = "RateLimit-Reset"
+	HeaderReprDigest       = "Repr-Digest"
+	HeaderRetryAfter       = "Retry-After"
+	HeaderServer           = "Server"
+	HeaderServerTiming     = "Server-Timing"
+	HeaderSetCookie        = "Set-Cookie"
+	HeaderSunset           = "Sunset"
+	HeaderTrailer          = "Trailer"
+	HeaderTransferEncoding = "Transfer-Encoding"
+	HeaderVary             = "Vary"
+	HeaderWWWAuthenticate  = "WWW-Authenticate"
 )
 
 // CORS Headers
@@ -152,9 +163,9 @@ const (
 // Custom/Extension Headers
 const (
 	HeaderXAccelExpires       = "X-Accel-Expires"
-	HeaderXAPIKey             = "X-API-Key"
+	HeaderXAPIKey             = "X-API-Key" //nolint:gosec // header name, not a credential
 	HeaderXCache              = "X-Cache"
-	HeaderXCSRFToken          = "X-CSRF-Token"
+	HeaderXCSRFToken          = "X-CSRF-Token" //nolint:gosec // header name, not a credential
 	HeaderXForwarded          = "X-Forwarded"
 	HeaderXForwardedFor       = "X-Forwarded-For"
 	HeaderXForwardedHost      = "X-Forwarded-Host"
@@ -221,21 +232,15 @@ const (
 	CacheControlStaleWhileRevalidate = "stale-while-revalidate"
 	CacheControlStaleIfError         = "stale-if-error"
 
-	ContentEncodingGzip    = "gzip"
-	ContentEncodingDeflate = "deflate"
-	ContentEncodingBrotli  = "br"
-	ContentEncodingZstd    = "zstd"
+	ContentEncodingGzip     = "gzip"
+	ContentEncodingDeflate  = "deflate"
+	ContentEncodingBrotli   = "br"
+	ContentEncodingZstd     = "zstd"
+	ContentEncodingIdentity = "identity"
 
 	TransferEncodingChunked = "chunked"
 
 	XCacheHit   = "HIT"
 	XCacheMiss  = "MISS"
 	XCacheStale = "STALE"
-)
-
-const (
-	QueryXHMACAlgorithm     = "X-HMAC-Algorithm"
-	QueryXHMACCredential    = "X-HMAC-Credential"
-	QueryXHMACSignedHeaders = "X-HMAC-SignedHeaders"
-	QueryXHMACSignature     = "X-HMAC-Signature"
 )

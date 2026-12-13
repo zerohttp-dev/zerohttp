@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 )
 
 // Directives is the subset of Cache-Control directives understood by the
@@ -23,6 +23,7 @@ type Directives struct {
 	Immutable            bool
 	OnlyIfCached         bool
 	MaxAge               *time.Duration
+	InvalidMaxAge        bool
 	MaxStale             *time.Duration
 	MaxStaleAny          bool
 	MinFresh             *time.Duration
@@ -63,6 +64,8 @@ func ParseCacheControl(values []string) Directives {
 			case httpx.CacheControlMaxAge:
 				if seconds, ok := parseSeconds(arg); ok {
 					d.MaxAge = &seconds
+				} else {
+					d.InvalidMaxAge = true
 				}
 			case httpx.CacheControlMaxStale:
 				if arg == "" {
@@ -89,6 +92,11 @@ func ParseCacheControl(values []string) Directives {
 			}
 		}
 	}
+
+	// RFC 9111 §5.2.2.10: s-maxage also implies proxy-revalidate.
+	if d.SMaxAge != nil {
+		d.ProxyRevalidate = true
+	}
 	return d
 }
 
@@ -100,7 +108,7 @@ func parseSeconds(value string) (time.Duration, bool) {
 	if seconds < 0 {
 		seconds = 0
 	}
-	if maxSeconds := int64(math.MaxInt64 / int64(time.Second)); seconds > maxSeconds {
+	if maxSeconds := math.MaxInt64 / int64(time.Second); seconds > maxSeconds {
 		seconds = maxSeconds
 	}
 	return time.Duration(seconds) * time.Second, true
@@ -117,6 +125,12 @@ func (d Directives) FreshnessLifetime(headers http.Header, defaultTTL time.Durat
 	}
 	if d.SMaxAge != nil {
 		return *d.SMaxAge
+	}
+	// An invalid max-age means the freshness lifetime cannot be determined, so
+	// the response must be treated as stale instead of falling back to Expires
+	// or the heuristic default.
+	if d.InvalidMaxAge {
+		return 0
 	}
 	if d.MaxAge != nil {
 		return *d.MaxAge

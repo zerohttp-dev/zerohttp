@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestCircuitBreakerConfig_DefaultValues(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	zhtest.AssertEqual(t, 5, cfg.FailureThreshold)
 	zhtest.AssertEqual(t, 30*time.Second, cfg.RecoveryTimeout)
 	zhtest.AssertEqual(t, 3, cfg.SuccessThreshold)
@@ -20,7 +20,7 @@ func TestCircuitBreakerConfig_DefaultValues(t *testing.T) {
 }
 
 func TestCircuitBreakerConfig_DefaultFunctions(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	req, _ := http.NewRequest(http.MethodGet, "/test", nil)
 
 	t.Run("default IsFailure function", func(t *testing.T) {

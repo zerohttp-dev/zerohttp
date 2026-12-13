@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 )
 
 // BenchmarkBinder_JSON_Baseline compares JSON binding vs stdlib json.Decoder
@@ -43,7 +43,7 @@ func BenchmarkBinder_JSON_Baseline(b *testing.B) {
 
 		for b.Loop() {
 			var result User
-			_ = B.JSON(strings.NewReader(jsonData), &result)
+			_ = Bind.JSON(strings.NewReader(jsonData), &result)
 		}
 	})
 
@@ -121,7 +121,7 @@ func BenchmarkBinder_JSON_PayloadSizes(b *testing.B) {
 
 			for b.Loop() {
 				var result Response
-				_ = B.JSON(strings.NewReader(s.data), &result)
+				_ = Bind.JSON(strings.NewReader(s.data), &result)
 			}
 		})
 	}
@@ -141,7 +141,7 @@ func BenchmarkBinder_JSON_DataTypes(b *testing.B) {
 
 		for b.Loop() {
 			var result Simple
-			_ = B.JSON(strings.NewReader(data), &result)
+			_ = Bind.JSON(strings.NewReader(data), &result)
 		}
 	})
 
@@ -161,7 +161,7 @@ func BenchmarkBinder_JSON_DataTypes(b *testing.B) {
 
 		for b.Loop() {
 			var result Person
-			_ = B.JSON(strings.NewReader(data), &result)
+			_ = Bind.JSON(strings.NewReader(data), &result)
 		}
 	})
 
@@ -176,7 +176,7 @@ func BenchmarkBinder_JSON_DataTypes(b *testing.B) {
 
 		for b.Loop() {
 			var result List
-			_ = B.JSON(strings.NewReader(data), &result)
+			_ = Bind.JSON(strings.NewReader(data), &result)
 		}
 	})
 
@@ -193,7 +193,7 @@ func BenchmarkBinder_JSON_DataTypes(b *testing.B) {
 
 		for b.Loop() {
 			var result WithPointers
-			_ = B.JSON(strings.NewReader(data), &result)
+			_ = Bind.JSON(strings.NewReader(data), &result)
 		}
 	})
 
@@ -212,7 +212,7 @@ func BenchmarkBinder_JSON_DataTypes(b *testing.B) {
 
 		for b.Loop() {
 			var result Mixed
-			_ = B.JSON(strings.NewReader(data), &result)
+			_ = Bind.JSON(strings.NewReader(data), &result)
 		}
 	})
 }
@@ -246,7 +246,7 @@ func BenchmarkBinder_Form(b *testing.B) {
 			// Need fresh request body for each iteration
 			req.Body = io.NopCloser(strings.NewReader(formData.Encode()))
 			var result FormData
-			_ = B.Form(req, &result)
+			_ = Bind.Form(req, &result)
 		}
 	})
 
@@ -274,7 +274,7 @@ func BenchmarkBinder_Form(b *testing.B) {
 		for b.Loop() {
 			req.Body = io.NopCloser(strings.NewReader(data.Encode()))
 			var result SmallForm
-			_ = B.Form(req, &result)
+			_ = Bind.Form(req, &result)
 		}
 	})
 
@@ -319,7 +319,7 @@ func BenchmarkBinder_Form(b *testing.B) {
 		for b.Loop() {
 			req.Body = io.NopCloser(strings.NewReader(data.Encode()))
 			var result LargeForm
-			_ = B.Form(req, &result)
+			_ = Bind.Form(req, &result)
 		}
 	})
 }
@@ -341,7 +341,7 @@ func BenchmarkBinder_Form_DataTypes(b *testing.B) {
 		for b.Loop() {
 			req.Body = io.NopCloser(strings.NewReader(data.Encode()))
 			var result StringForm
-			_ = B.Form(req, &result)
+			_ = Bind.Form(req, &result)
 		}
 	})
 
@@ -361,7 +361,7 @@ func BenchmarkBinder_Form_DataTypes(b *testing.B) {
 		for b.Loop() {
 			req.Body = io.NopCloser(strings.NewReader(data.Encode()))
 			var result IntForm
-			_ = B.Form(req, &result)
+			_ = Bind.Form(req, &result)
 		}
 	})
 
@@ -380,7 +380,7 @@ func BenchmarkBinder_Form_DataTypes(b *testing.B) {
 		for b.Loop() {
 			req.Body = io.NopCloser(strings.NewReader(data.Encode()))
 			var result FloatForm
-			_ = B.Form(req, &result)
+			_ = Bind.Form(req, &result)
 		}
 	})
 
@@ -400,7 +400,7 @@ func BenchmarkBinder_Form_DataTypes(b *testing.B) {
 		for b.Loop() {
 			req.Body = io.NopCloser(strings.NewReader(data.Encode()))
 			var result BoolForm
-			_ = B.Form(req, &result)
+			_ = Bind.Form(req, &result)
 		}
 	})
 
@@ -419,7 +419,7 @@ func BenchmarkBinder_Form_DataTypes(b *testing.B) {
 		for b.Loop() {
 			req.Body = io.NopCloser(strings.NewReader(data.Encode()))
 			var result SliceForm
-			_ = B.Form(req, &result)
+			_ = Bind.Form(req, &result)
 		}
 	})
 }
@@ -442,7 +442,7 @@ func BenchmarkBinder_Query(b *testing.B) {
 
 		for b.Loop() {
 			var result QueryParams
-			_ = B.Query(req, &result)
+			_ = Bind.Query(req, &result)
 		}
 	})
 
@@ -454,7 +454,7 @@ func BenchmarkBinder_Query(b *testing.B) {
 
 		for b.Loop() {
 			var result QueryParams
-			_ = B.Query(req, &result)
+			_ = Bind.Query(req, &result)
 		}
 	})
 
@@ -466,7 +466,7 @@ func BenchmarkBinder_Query(b *testing.B) {
 
 		for b.Loop() {
 			var result QueryParams
-			_ = B.Query(req, &result)
+			_ = Bind.Query(req, &result)
 		}
 	})
 
@@ -490,7 +490,7 @@ func BenchmarkBinder_Query(b *testing.B) {
 
 		for b.Loop() {
 			var result ManyParams
-			_ = B.Query(req, &result)
+			_ = Bind.Query(req, &result)
 		}
 	})
 }
@@ -509,7 +509,7 @@ func BenchmarkBinder_Query_DataTypes(b *testing.B) {
 
 		for b.Loop() {
 			var result StringQuery
-			_ = B.Query(req, &result)
+			_ = Bind.Query(req, &result)
 		}
 	})
 
@@ -525,7 +525,7 @@ func BenchmarkBinder_Query_DataTypes(b *testing.B) {
 
 		for b.Loop() {
 			var result IntQuery
-			_ = B.Query(req, &result)
+			_ = Bind.Query(req, &result)
 		}
 	})
 
@@ -540,7 +540,7 @@ func BenchmarkBinder_Query_DataTypes(b *testing.B) {
 
 		for b.Loop() {
 			var result BoolQuery
-			_ = B.Query(req, &result)
+			_ = Bind.Query(req, &result)
 		}
 	})
 
@@ -555,7 +555,7 @@ func BenchmarkBinder_Query_DataTypes(b *testing.B) {
 
 		for b.Loop() {
 			var result SliceQuery
-			_ = B.Query(req, &result)
+			_ = Bind.Query(req, &result)
 		}
 	})
 
@@ -570,13 +570,13 @@ func BenchmarkBinder_Query_DataTypes(b *testing.B) {
 
 		for b.Loop() {
 			var result IntSliceQuery
-			_ = B.Query(req, &result)
+			_ = Bind.Query(req, &result)
 		}
 	})
 }
 
-// BenchmarkBinder_MultipartForm measures multipart form binding performance
-func BenchmarkBinder_MultipartForm(b *testing.B) {
+// BenchmarkBinder_Multipart measures multipart form binding performance
+func BenchmarkBinder_Multipart(b *testing.B) {
 	type MultipartData struct {
 		Name  string `form:"name"`
 		Email string `form:"email"`
@@ -601,7 +601,7 @@ func BenchmarkBinder_MultipartForm(b *testing.B) {
 			req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body.Bytes()))
 			req.Header.Set(httpx.HeaderContentType, contentType)
 			var result MultipartData
-			_ = B.MultipartForm(req, &result, 32<<20)
+			_ = Bind.Multipart(req, &result)
 		}
 	})
 
@@ -628,7 +628,7 @@ func BenchmarkBinder_MultipartForm(b *testing.B) {
 			req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body.Bytes()))
 			req.Header.Set(httpx.HeaderContentType, contentType)
 			var result WithFile
-			_ = B.MultipartForm(req, &result, 32<<20)
+			_ = Bind.Multipart(req, &result)
 		}
 	})
 
@@ -657,13 +657,13 @@ func BenchmarkBinder_MultipartForm(b *testing.B) {
 			req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body.Bytes()))
 			req.Header.Set(httpx.HeaderContentType, contentType)
 			var result WithFiles
-			_ = B.MultipartForm(req, &result, 32<<20)
+			_ = Bind.Multipart(req, &result)
 		}
 	})
 }
 
-// BenchmarkBinder_MultipartForm_FileSizes measures multipart with different file sizes
-func BenchmarkBinder_MultipartForm_FileSizes(b *testing.B) {
+// BenchmarkBinder_Multipart_FileSizes measures multipart with different file sizes
+func BenchmarkBinder_Multipart_FileSizes(b *testing.B) {
 	type WithFile struct {
 		Name     string      `form:"name"`
 		Document *FileHeader `form:"document"`
@@ -700,7 +700,7 @@ func BenchmarkBinder_MultipartForm_FileSizes(b *testing.B) {
 				req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bodyBytes))
 				req.Header.Set(httpx.HeaderContentType, contentType)
 				var result WithFile
-				_ = B.MultipartForm(req, &result, 32<<20)
+				_ = Bind.Multipart(req, &result)
 			}
 		})
 	}
@@ -727,7 +727,7 @@ func BenchmarkBinder_NestedStruct(b *testing.B) {
 		for b.Loop() {
 			req.Body = io.NopCloser(strings.NewReader(data.Encode()))
 			var result Container
-			_ = B.Form(req, &result)
+			_ = Bind.Form(req, &result)
 		}
 	})
 
@@ -748,7 +748,7 @@ func BenchmarkBinder_NestedStruct(b *testing.B) {
 
 		for b.Loop() {
 			var result Container
-			_ = B.Query(req, &result)
+			_ = Bind.Query(req, &result)
 		}
 	})
 
@@ -775,7 +775,7 @@ func BenchmarkBinder_NestedStruct(b *testing.B) {
 		for b.Loop() {
 			req.Body = io.NopCloser(strings.NewReader(data.Encode()))
 			var result Container
-			_ = B.Form(req, &result)
+			_ = Bind.Form(req, &result)
 		}
 	})
 }
@@ -797,7 +797,7 @@ func BenchmarkBinder_Concurrent(b *testing.B) {
 		b.RunParallel(func(pb *testing.PB) {
 			for pb.Next() {
 				var result User
-				_ = B.JSON(strings.NewReader(jsonData), &result)
+				_ = Bind.JSON(strings.NewReader(jsonData), &result)
 			}
 		})
 	})
@@ -816,7 +816,7 @@ func BenchmarkBinder_Concurrent(b *testing.B) {
 			req := httptest.NewRequest(http.MethodGet, "/?page=1&limit=20&sort=name", nil)
 			for pb.Next() {
 				var result Query
-				_ = B.Query(req, &result)
+				_ = Bind.Query(req, &result)
 			}
 		})
 	})

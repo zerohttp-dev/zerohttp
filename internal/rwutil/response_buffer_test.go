@@ -9,8 +9,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestResponseBuffer_BasicWrite(t *testing.T) {
@@ -406,4 +406,87 @@ func TestResponseBuffer_Informational(t *testing.T) {
 	buf.Commit()
 	zhtest.AssertEqual(t, []int{http.StatusEarlyHints, http.StatusOK}, rec.codes)
 	zhtest.AssertEqual(t, "hello", rec.body.String())
+}
+
+func TestNewResponseBuffer_NegativeMaxBodySizePanics(t *testing.T) {
+	zhtest.AssertPanic(t, func() {
+		_ = NewResponseBuffer(httptest.NewRecorder(), -1)
+	})
+}
+
+type hijackableRecorder struct {
+	*httptest.ResponseRecorder
+	hijacked bool
+}
+
+func (h *hijackableRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h.hijacked = true
+	return nil, nil, nil
+}
+
+func TestResponseBuffer_HijackRecordsState(t *testing.T) {
+	base := &hijackableRecorder{ResponseRecorder: httptest.NewRecorder()}
+	buf := NewResponseBuffer(base, 1024)
+
+	_, _, err := buf.Hijack()
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertTrue(t, buf.Hijacked)
+	zhtest.AssertFalse(t, buf.Buffering)
+	zhtest.AssertTrue(t, base.hijacked)
+
+	// A hijacked buffer must not write a buffered response later.
+	_, _ = buf.Buf.WriteString("ignored")
+	buf.Commit()
+	zhtest.AssertEmpty(t, base.Body.String())
+}
+
+func TestResponseBuffer_FailedHijackDoesNotRecordState(t *testing.T) {
+	buf := NewResponseBuffer(httptest.NewRecorder(), 1024)
+
+	_, _, err := buf.Hijack()
+	zhtest.AssertError(t, err)
+	zhtest.AssertFalse(t, buf.Hijacked)
+	zhtest.AssertTrue(t, buf.Buffering)
+}
+
+func TestResponseBuffer_BeforeCommit(t *testing.T) {
+	rec := httptest.NewRecorder()
+	buf := NewResponseBuffer(rec, 1024)
+	buf.BeforeCommit = func() {
+		rec.Header().Set("X-Committed", "before")
+	}
+
+	_, _ = buf.Write([]byte("hello"))
+	buf.Commit()
+
+	zhtest.AssertEqual(t, "before", rec.Header().Get("X-Committed"))
+	zhtest.AssertEqual(t, "hello", rec.Body.String())
+}
+
+func TestResponseBuffer_BeforeCommitInformational(t *testing.T) {
+	rec := httptest.NewRecorder()
+	buf := NewResponseBuffer(rec, 1024)
+	buf.BeforeCommit = func() {
+		rec.Header().Set("X-Committed", "before")
+	}
+
+	buf.WriteHeader(http.StatusEarlyHints)
+
+	zhtest.AssertEqual(t, http.StatusEarlyHints, rec.Code)
+	zhtest.AssertEqual(t, "before", rec.Header().Get("X-Committed"))
+}
+
+func TestResponseBuffer_ResetClearsBeforeCommit(t *testing.T) {
+	rec := httptest.NewRecorder()
+	buf := NewResponseBuffer(rec, 1024)
+	buf.BeforeCommit = func() {
+		rec.Header().Set("X-Committed", "before")
+	}
+
+	buf.Reset(rec)
+	_, _ = buf.Write([]byte("hello"))
+	buf.Commit()
+
+	zhtest.AssertEmpty(t, rec.Header().Get("X-Committed"))
+	zhtest.AssertEqual(t, "hello", rec.Body.String())
 }

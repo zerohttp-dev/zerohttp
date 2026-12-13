@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"sort"
 	"sync"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/openapi"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/openapi"
 )
 
 // User is the API representation of a user.
@@ -153,5 +154,5 @@ func main() {
 	}
 	app.GET("/openapi.json", doc.Handler())
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

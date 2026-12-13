@@ -1,12 +1,13 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/requestbodysize"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestbodysize"
 )
 
 func main() {
@@ -25,7 +26,7 @@ func main() {
 			return err
 		}
 
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"message": "Data received successfully",
 			"size":    len(body),
 		})
@@ -37,10 +38,10 @@ func main() {
 		if err != nil {
 			return err
 		}
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Webhook received",
 		})
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

@@ -2,232 +2,202 @@ package jwtauth
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
-	"github.com/alexferl/zerohttp/storage"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/storage"
 )
 
 // ErrAtomicConsumeNotSupported is returned when a storage backend cannot
-// provide an atomic check-and-revoke operation. It wraps
-// storage.ErrLockNotSupported.
-var ErrAtomicConsumeNotSupported = fmt.Errorf("jwtauth: %w", storage.ErrLockNotSupported)
+// atomically claim a token identifier. It wraps storage.ErrClaimNotSupported.
+var ErrAtomicConsumeNotSupported = fmt.Errorf("jwtauth: %w", storage.ErrClaimNotSupported)
 
-// ErrConsumeInProgress is returned when another caller currently holds the
-// consume lock for a token.
-var ErrConsumeInProgress = errors.New("jwtauth: token consume already in progress")
-
-// consumeLockTTL bounds how long a consume lock can be held. It is intentionally
-// much shorter than a token lifetime so a crashed caller cannot block a jti
-// until the token expires.
-const (
-	consumeLockTTL       = 10 * time.Second
-	consumeTimeout       = 5 * time.Second
-	consumeUnlockTimeout = 2 * time.Second
-)
-
-// StorageAdapter wraps a storage.Storage to implement RevocationStore.
-// This allows jwtauth to use any storage.Storage backend for token revocation.
+// StorageAdapter implements Revoker and Consumer on top of a
+// storage.Storage backend. Revocation markers are keyed by claims, so the
+// adapter can be embedded directly in a Store implementation.
+//
+// The backend must implement storage.Claimer. Consume uses Claim, which makes
+// single-use consumption atomic across concurrent callers and processes
+// without a lock. Revoke and IsRevoked use the ordinary Set and Get
+// operations.
+//
+// The adapter does not close the backend. The caller that created the backend
+// owns it and can share it with cache and idempotency.
+//
+// Example:
+//
+//	redisStorage := redisstorage.New(redisClient)
+//	revocations, err := jwtauth.NewStorageAdapter(redisStorage)
+//	if err != nil {
+//	    log.Fatal(err)
+//	}
+//
+//	type myStore struct {
+//	    *jwtauth.StorageAdapter
+//	    // validation and generation fields
+//	}
 type StorageAdapter struct {
-	storage   storage.Storage
-	keyPrefix string
+	storage       storage.Storage
+	claimer       storage.Claimer
+	keyPrefix     string
+	keyFunc       func(claims map[string]any) string
+	revocationTTL time.Duration
 }
 
 // StorageAdapterConfig configures the StorageAdapter.
 type StorageAdapterConfig struct {
-	// KeyPrefix is the prefix for revocation keys.
+	// KeyPrefix is prepended to revocation keys.
 	// Default: "jwt:revoke:"
 	KeyPrefix string
+
+	// KeyFunc derives the revocation key from the token claims. It must
+	// return a non-empty key that uniquely identifies the token. When it
+	// returns an empty key, Revoke and IsRevoked are no-ops and Consume
+	// returns ErrTokenNotConsumable.
+	// Default: the jti claim.
+	KeyFunc func(claims map[string]any) string
+
+	// RevocationTTL bounds a marker when the token has no usable exp claim.
+	// Tokens with an exp claim are revoked for their remaining lifetime, and
+	// already-expired tokens are not stored.
+	// Default: 7 days.
+	RevocationTTL time.Duration
 }
 
-// DefaultStorageAdapterConfig is the default configuration for StorageAdapter.
-var DefaultStorageAdapterConfig = StorageAdapterConfig{
-	KeyPrefix: "jwt:revoke:",
+// DefaultStorageAdapterConfig returns the default configuration for StorageAdapter.
+func DefaultStorageAdapterConfig() StorageAdapterConfig {
+	return StorageAdapterConfig{
+		KeyPrefix:     "jwt:revoke:",
+		KeyFunc:       defaultRevocationKey,
+		RevocationTTL: 7 * 24 * time.Hour,
+	}
 }
 
-// NewStorageAdapter creates a RevocationStore from a storage.Storage.
-// This allows sharing the same storage backend between idempotency, cache, and jwtauth.
-//
-// Use NewConsumingStorageAdapter when the backend implements storage.Locker
-// and a Store needs atomic Consume for single-use refresh rotation.
-//
-// Example:
-//
-//	redisStorage := storage.NewRedisStorage(redisClient, storage.RedisStorageConfig{
-//	    KeyPrefix: "app:",
-//	})
-//	revocationStore := jwtauth.NewStorageAdapter(redisStorage)
-//
-//	// Use the adapter from a Store implementation that calls Revoke and
-//	// IsRevoked with the token's JTI and its remaining lifetime.
-//	type myStore struct {
-//	    jwtauth.RevocationStore
-//	    // ... validation and generation fields
-//	}
-func NewStorageAdapter(s storage.Storage, cfg ...StorageAdapterConfig) RevocationStore {
-	return newStorageAdapter(s, cfg...)
+// withDefaults returns c with unset fields filled from the package defaults.
+func (c StorageAdapterConfig) withDefaults() StorageAdapterConfig {
+	d := DefaultStorageAdapterConfig()
+	if c.KeyPrefix != "" {
+		d.KeyPrefix = c.KeyPrefix
+	}
+	if c.KeyFunc != nil {
+		d.KeyFunc = c.KeyFunc
+	}
+	if c.RevocationTTL > 0 {
+		d.RevocationTTL = c.RevocationTTL
+	}
+	return d
 }
 
-func newStorageAdapter(s storage.Storage, cfg ...StorageAdapterConfig) *StorageAdapter {
-	c := DefaultStorageAdapterConfig
-	if len(cfg) > 0 {
-		if cfg[0].KeyPrefix != "" {
-			c.KeyPrefix = cfg[0].KeyPrefix
-		}
+// defaultRevocationKey uses the jti claim, which is unique per token.
+func defaultRevocationKey(claims map[string]any) string {
+	return GetJTI(claims)
+}
+
+// NewStorageAdapter creates a StorageAdapter from a storage.Storage.
+//
+// The backend must implement storage.Claimer. It returns
+// ErrAtomicConsumeNotSupported when it does not, so a store that cannot
+// enforce single-use consumption is rejected before the first request.
+//
+// The adapter does not close the backend. The caller that created the backend
+// owns it and can share it with cache and idempotency.
+func NewStorageAdapter(s storage.Storage, cfg ...StorageAdapterConfig) (*StorageAdapter, error) {
+	if s == nil {
+		return nil, storage.ErrNilStorage
+	}
+	claimer, ok := s.(storage.Claimer)
+	if !ok {
+		return nil, ErrAtomicConsumeNotSupported
+	}
+
+	c := DefaultStorageAdapterConfig()
+	if user, ok := zconfig.SingleConfig("jwtauth.NewStorageAdapter", cfg); ok {
+		c = user.withDefaults()
 	}
 
 	return &StorageAdapter{
-		storage:   s,
-		keyPrefix: c.KeyPrefix,
+		storage:       s,
+		claimer:       claimer,
+		keyPrefix:     c.KeyPrefix,
+		keyFunc:       c.KeyFunc,
+		revocationTTL: c.RevocationTTL,
+	}, nil
+}
+
+// revocationKey returns the storage key for the token, or an empty string when
+// the claims do not identify a token.
+func (a *StorageAdapter) revocationKey(claims map[string]any) string {
+	key := a.keyFunc(claims)
+	if key == "" {
+		return ""
 	}
+	return a.keyPrefix + key
 }
 
-// NewConsumingStorageAdapter creates a ConsumingRevocationStore from a
-// storage.Storage that implements storage.Locker. It returns
-// ErrAtomicConsumeNotSupported when the backend cannot lock atomically.
-func NewConsumingStorageAdapter(s storage.Storage, cfg ...StorageAdapterConfig) (ConsumingRevocationStore, error) {
-	if _, ok := s.(storage.Locker); !ok {
-		return nil, ErrAtomicConsumeNotSupported
+// revocationTTLFor returns the marker lifetime for the claims. The second
+// result is false for already-expired tokens, which do not need a marker.
+func (a *StorageAdapter) revocationTTLFor(claims map[string]any) (time.Duration, bool) {
+	if exp := expirationFromClaims(claims); !exp.IsZero() {
+		ttl := time.Until(exp)
+		return ttl, ttl > 0
 	}
-	return newStorageAdapter(s, cfg...), nil
+	return a.revocationTTL, a.revocationTTL > 0
 }
 
-func (a *StorageAdapter) revokeKey(jti string) string {
-	return a.keyPrefix + jti
-}
-
-// Revoke stores a revocation marker for the given JTI with the specified TTL.
-// The marker value is a simple "1" to minimize storage.
-func (a *StorageAdapter) Revoke(ctx context.Context, jti string, ttl time.Duration) error {
-	if jti == "" {
+// Revoke stores a revocation marker for the token identified by claims.
+// Claims without a usable key are ignored. The marker lives for the token's
+// remaining lifetime, or RevocationTTL when the token has no exp.
+func (a *StorageAdapter) Revoke(ctx context.Context, claims map[string]any) error {
+	key := a.revocationKey(claims)
+	if key == "" {
 		return nil
 	}
-	return a.storage.Set(ctx, a.revokeKey(jti), []byte("1"), ttl)
+	ttl, ok := a.revocationTTLFor(claims)
+	if !ok {
+		return nil
+	}
+	if err := a.storage.Set(ctx, key, []byte("1"), ttl); err != nil {
+		return fmt.Errorf("failed to revoke token: %w", err)
+	}
+	return nil
 }
 
-// IsRevoked checks if a revocation marker exists for the given JTI.
-func (a *StorageAdapter) IsRevoked(ctx context.Context, jti string) (bool, error) {
-	if jti == "" {
+// IsRevoked reports whether a revocation marker exists for the token.
+func (a *StorageAdapter) IsRevoked(ctx context.Context, claims map[string]any) (bool, error) {
+	key := a.revocationKey(claims)
+	if key == "" {
 		return false, nil
 	}
-	_, found, err := a.storage.Get(ctx, a.revokeKey(jti))
+	_, found, err := a.storage.Get(ctx, key)
 	if err != nil {
 		return false, fmt.Errorf("failed to check token revocation: %w", err)
 	}
 	return found, nil
 }
 
-// Consume atomically checks and revokes jti when the backing storage
-// implements storage.Locker. It returns false when jti is already revoked,
-// ErrTokenNotConsumable for an empty jti, and ErrConsumeInProgress when
-// another caller holds the consume lock.
-func (a *StorageAdapter) Consume(ctx context.Context, jti string, ttl time.Duration) (bool, error) {
-	if jti == "" {
-		return false, ErrTokenNotConsumable
-	}
-
-	locker, ok := a.storage.(storage.Locker)
-	if !ok {
-		return false, ErrAtomicConsumeNotSupported
-	}
-
-	// Detach from request cancellation so a disconnected client cannot leave
-	// the consume lock held without completing the revocation.
-	opCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), consumeTimeout)
-	defer cancel()
-
-	lockKey := a.revokeKey(jti) + ":consume-lock"
-	acquired, err := locker.Lock(opCtx, lockKey, consumeLockTTL)
-	if err != nil {
-		return false, fmt.Errorf("lock token for consumption: %w", err)
-	}
-	if !acquired {
-		return false, ErrConsumeInProgress
-	}
-	defer func() {
-		unlockCtx, unlockCancel := context.WithTimeout(context.WithoutCancel(ctx), consumeUnlockTimeout)
-		defer unlockCancel()
-		_ = locker.Unlock(unlockCtx, lockKey)
-	}()
-
-	revoked, err := a.IsRevoked(opCtx, jti)
-	if err != nil {
-		return false, err
-	}
-	if revoked {
-		return false, nil
-	}
-	if err := a.Revoke(opCtx, jti, ttl); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-// Close releases resources associated with the underlying storage.
-func (a *StorageAdapter) Close() error {
-	return a.storage.Close()
-}
-
-// ConsumingStoreAdapter adds claims-based atomic consumption to a Store using
-// a ConsumingRevocationStore. Validate, Generate, and Close come from the
-// embedded Store; Revoke, IsRevoked, and Consume are delegated to the
-// revocation store.
-type ConsumingStoreAdapter struct {
-	Store
-	revocations ConsumingRevocationStore
-}
-
-// NewConsumingStoreAdapter combines a Store with an atomic revocation store.
-func NewConsumingStoreAdapter(store Store, revocations ConsumingRevocationStore) *ConsumingStoreAdapter {
-	return &ConsumingStoreAdapter{Store: store, revocations: revocations}
-}
-
-func (a *ConsumingStoreAdapter) jtiAndTTL(claims map[string]any) (string, time.Duration, bool) {
-	jti := GetJTI(claims)
+// Consume atomically claims the token identified by claims. It returns true
+// only for the caller that created the marker, so concurrent refreshes cannot
+// both rotate the same token. Claims without a usable key or exp return
+// ErrTokenNotConsumable.
+func (a *StorageAdapter) Consume(ctx context.Context, claims map[string]any) (bool, error) {
+	key := a.revocationKey(claims)
 	exp := expirationFromClaims(claims)
-	if jti == "" || exp.IsZero() {
-		return "", 0, false
-	}
-	ttl := time.Until(exp)
-	return jti, ttl, ttl > 0
-}
-
-// Revoke delegates to the revocation store.
-func (a *ConsumingStoreAdapter) Revoke(ctx context.Context, claims map[string]any) error {
-	jti, ttl, ok := a.jtiAndTTL(claims)
-	if !ok {
-		return nil
-	}
-	return a.revocations.Revoke(ctx, jti, ttl)
-}
-
-// IsRevoked delegates to the revocation store.
-func (a *ConsumingStoreAdapter) IsRevoked(ctx context.Context, claims map[string]any) (bool, error) {
-	jti, _, ok := a.jtiAndTTL(claims)
-	if !ok {
-		return false, nil
-	}
-	return a.revocations.IsRevoked(ctx, jti)
-}
-
-// Consume delegates to the revocation store. Claims without a jti or exp
-// cannot enforce single-use and return ErrTokenNotConsumable.
-func (a *ConsumingStoreAdapter) Consume(ctx context.Context, claims map[string]any) (bool, error) {
-	jti := GetJTI(claims)
-	exp := expirationFromClaims(claims)
-	if jti == "" || exp.IsZero() {
+	if key == "" || exp.IsZero() {
 		return false, ErrTokenNotConsumable
 	}
 	ttl := time.Until(exp)
 	if ttl <= 0 {
 		return false, nil
 	}
-	return a.revocations.Consume(ctx, jti, ttl)
+	claimed, err := a.claimer.Claim(ctx, key, []byte("1"), ttl)
+	if err != nil {
+		return false, fmt.Errorf("failed to consume token: %w", err)
+	}
+	return claimed, nil
 }
 
 var (
-	_ RevocationStore          = (*StorageAdapter)(nil)
-	_ ConsumingRevocationStore = (*StorageAdapter)(nil)
-	_ ConsumingStore           = (*ConsumingStoreAdapter)(nil)
+	_ Revoker  = (*StorageAdapter)(nil)
+	_ Consumer = (*StorageAdapter)(nil)
 )

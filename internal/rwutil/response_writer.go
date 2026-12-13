@@ -15,6 +15,8 @@ type ResponseWriter struct {
 	http.ResponseWriter
 	statusCode    int
 	headerWritten bool
+	flushed       bool
+	hijacked      bool
 }
 
 // NewResponseWriter creates a new ResponseWriter with default status code 200.
@@ -70,12 +72,29 @@ func (rw *ResponseWriter) HeaderWritten() bool {
 	return rw.headerWritten
 }
 
+// Committed reports whether the response has started. It is true after a
+// final status or body write, a flush, or a successful hijack.
+func (rw *ResponseWriter) Committed() bool {
+	return rw.headerWritten || rw.flushed || rw.hijacked
+}
+
 // Flush implements http.Flusher to support streaming responses like SSE.
 // If the underlying ResponseWriter does not support flushing, this is a no-op.
+//
+// A flush commits the response even when the handler has not written a status
+// or body yet, so it records the implicit 200 and marks the header as written
+// before forwarding. Without that, StatusCode and HeaderWritten would disagree
+// with the bytes already sent.
 func (rw *ResponseWriter) Flush() {
-	if f, ok := rw.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
+	f, ok := rw.ResponseWriter.(http.Flusher)
+	if !ok {
+		return
 	}
+	if !rw.headerWritten {
+		rw.WriteHeader(http.StatusOK)
+	}
+	rw.flushed = true
+	f.Flush()
 }
 
 // Unwrap returns the underlying ResponseWriter. It allows
@@ -89,7 +108,11 @@ func (rw *ResponseWriter) Unwrap() http.ResponseWriter {
 // ResponseWriter does not support hijacking.
 func (rw *ResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if hj, ok := rw.ResponseWriter.(http.Hijacker); ok {
-		return hj.Hijack()
+		conn, rw2, err := hj.Hijack()
+		if err == nil {
+			rw.hijacked = true
+		}
+		return conn, rw2, err
 	}
 	return nil, nil, errors.New("rwutil: underlying ResponseWriter does not support hijacking")
 }
@@ -115,35 +138,6 @@ func (rw *ResponseWriter) ReadFrom(r io.Reader) (int64, error) {
 	return io.Copy(struct{ io.Writer }{rw}, r)
 }
 
-// FlusherResponseWriter wraps ResponseWriter and implements http.Flusher.
-// Use this when the underlying ResponseWriter may support flushing.
-type FlusherResponseWriter struct {
-	*ResponseWriter
-	flusher http.Flusher
-}
-
-// NewFlusherResponseWriter creates a new FlusherResponseWriter.
-// It checks if the underlying writer implements http.Flusher.
-func NewFlusherResponseWriter(w http.ResponseWriter) *FlusherResponseWriter {
-	rw := NewResponseWriter(w)
-	var flusher http.Flusher
-	if f, ok := w.(http.Flusher); ok {
-		flusher = f
-	}
-	return &FlusherResponseWriter{
-		ResponseWriter: rw,
-		flusher:        flusher,
-	}
-}
-
-// Flush implements http.Flusher. If the underlying ResponseWriter does not
-// support flushing, this is a no-op.
-func (frw *FlusherResponseWriter) Flush() {
-	if frw.flusher != nil {
-		frw.flusher.Flush()
-	}
-}
-
 // Ensure interface compliance at compile time.
 var (
 	_ http.ResponseWriter                       = (*ResponseWriter)(nil)
@@ -152,8 +146,4 @@ var (
 	_ http.Pusher                               = (*ResponseWriter)(nil)
 	_ io.ReaderFrom                             = (*ResponseWriter)(nil)
 	_ interface{ Unwrap() http.ResponseWriter } = (*ResponseWriter)(nil)
-	_ http.Flusher                              = (*FlusherResponseWriter)(nil)
-	_ http.Hijacker                             = (*FlusherResponseWriter)(nil)
-	_ http.Pusher                               = (*FlusherResponseWriter)(nil)
-	_ io.ReaderFrom                             = (*FlusherResponseWriter)(nil)
 )

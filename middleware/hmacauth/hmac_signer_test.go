@@ -2,15 +2,17 @@ package hmacauth
 
 import (
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestNewHMACSigner(t *testing.T) {
@@ -149,7 +151,8 @@ func TestHMACSigner_SetAllowUnsignedPayload(t *testing.T) {
 	body := `{"test":"data"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/test", strings.NewReader(body))
 
-	hash := signer.computeBodyHash(req)
+	hash, err := signer.computeBodyHash(req)
+	zhtest.AssertNoError(t, err)
 	zhtest.AssertEqual(t, "UNSIGNED-PAYLOAD", hash)
 }
 
@@ -287,6 +290,25 @@ func TestHMACSigner_PresignURLWithTime(t *testing.T) {
 	zhtest.AssertTrue(t, strings.Contains(presignedURL, "2026-03-07T13%3A00%3A00Z"))
 }
 
+func TestHMACSigner_PresignURL_UsesHeadersToSign(t *testing.T) {
+	signer := NewSigner("test-key", "test-secret-key-that-is-32-bytes-long!")
+	signer.SetHeadersToSign([]string{"host", "x-timestamp", "x-request-id", "content-type"})
+
+	req := httptest.NewRequest(http.MethodPut, "https://api.example.com/data", nil)
+	req.Header.Set(httpx.HeaderXRequestId, "request-123")
+	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+
+	expiresAt := time.Date(2026, 3, 7, 13, 0, 0, 0, time.UTC)
+	presignedURL, err := signer.PresignURLWithTime(req, expiresAt)
+	zhtest.AssertNoError(t, err)
+
+	parsedURL, err := url.Parse(presignedURL)
+	zhtest.AssertNoError(t, err)
+
+	signedHeaders := parsedURL.Query().Get(QuerySignedHeaders)
+	zhtest.AssertEqual(t, "host;x-timestamp;x-request-id;content-type", signedHeaders)
+}
+
 func TestHMACSigner_computeBodyHash(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -337,7 +359,8 @@ func TestHMACSigner_computeBodyHash(t *testing.T) {
 
 			req := httptest.NewRequest(http.MethodPost, "/api/test", strings.NewReader(tt.body))
 
-			hash := signer.computeBodyHash(req)
+			hash, err := signer.computeBodyHash(req)
+			zhtest.AssertNoError(t, err)
 
 			if tt.unsigned {
 				zhtest.AssertEqual(t, tt.expected, hash)
@@ -389,4 +412,37 @@ func TestHMACSigner_buildCanonicalQueryString(t *testing.T) {
 			zhtest.AssertEqual(t, tt.expected, result)
 		})
 	}
+}
+
+func TestHMACSigner_RejectsUnsupportedAlgorithm(t *testing.T) {
+	zhtest.AssertPanic(t, func() {
+		_ = NewSignerWithAlgorithm("key", "test-secret-that-is-32-bytes-long!!", HashAlgorithm("MD5"))
+	})
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) {
+	return 0, errors.New("read failed")
+}
+
+func TestHMACSigner_BodyHashReadError(t *testing.T) {
+	signer := NewSigner("key", "test-secret-that-is-32-bytes-long!!")
+	req := httptest.NewRequest(http.MethodPost, "/", failingReader{})
+
+	err := signer.SignRequest(req)
+
+	zhtest.AssertError(t, err)
+	zhtest.AssertContains(t, err.Error(), "read request body")
+}
+
+func TestHMACSigner_BodyHashSizeLimit(t *testing.T) {
+	signer := NewSigner("key", "test-secret-that-is-32-bytes-long!!")
+	signer.SetMaxBodySize(4)
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("12345"))
+
+	err := signer.SignRequest(req)
+
+	zhtest.AssertError(t, err)
+	zhtest.AssertContains(t, err.Error(), "exceeds 4 bytes")
 }

@@ -1,10 +1,11 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 func main() {
@@ -15,5 +16,5 @@ func main() {
 		return zh.Render.JSON(w, http.StatusOK, zh.M{"message": "Hello, " + name + "!"})
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

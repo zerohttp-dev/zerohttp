@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestNoCacheEpochValue(t *testing.T) {
@@ -58,6 +58,22 @@ func TestNoCacheRequestHeaderRemoval(t *testing.T) {
 	})
 	req := zhtest.NewRequest(http.MethodGet, "/test").WithHeaders(headers).Build()
 	zhtest.Serve(middleware(next), req)
+}
+
+func TestNoCacheRemovesResponseValidators(t *testing.T) {
+	middleware := New()
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(httpx.HeaderETag, `"handler-etag"`)
+		w.Header().Set(httpx.HeaderLastModified, "Wed, 21 Oct 2015 07:28:00 GMT")
+		_, _ = w.Write([]byte("body"))
+	})
+
+	req := zhtest.NewRequest(http.MethodGet, "/test").Build()
+	w := zhtest.Serve(middleware(next), req)
+
+	zhtest.AssertEmpty(t, w.Header().Get(httpx.HeaderETag))
+	zhtest.AssertEqual(t, "Wed, 21 Oct 2015 07:28:00 GMT", w.Header().Get(httpx.HeaderLastModified))
+	zhtest.AssertWith(t, w).Status(http.StatusOK).Body("body")
 }
 
 func TestNoCacheCustomConfig(t *testing.T) {
@@ -206,7 +222,7 @@ func TestNoCacheIncludedPaths(t *testing.T) {
 
 	included := zhtest.Serve(middleware(next),
 		zhtest.NewRequest(http.MethodGet, "/api/notes").Build())
-	zhtest.AssertEqual(t, DefaultHeaders[httpx.HeaderCacheControl],
+	zhtest.AssertEqual(t, DefaultHeaders()[httpx.HeaderCacheControl],
 		included.Header().Get(httpx.HeaderCacheControl))
 
 	excluded := zhtest.Serve(middleware(next),

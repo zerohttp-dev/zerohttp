@@ -25,10 +25,11 @@ help:
 	@echo "make update-deps"
 	@echo "	update dependencies"
 
-GOTESTSUM := go run gotest.tools/gotestsum@latest -f testname -- ./... -race -count=1
+GOTESTSUM := go run gotest.tools/gotestsum@v1.13.0 -f testname -- ./... -race -count=1
 TESTFLAGS := -shuffle=on
 COVERFLAGS := -covermode=atomic
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
 check-pre-commit:
 ifeq (, $(shell which pre-commit))
@@ -40,7 +41,9 @@ dev: check-pre-commit
 
 audit:
 	go mod verify
-	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	$(GOVULNCHECK) ./...
+	cd examples && $(GOVULNCHECK) ./...
+	cd benchmarks && $(GOVULNCHECK) ./...
 
 cover:
 	$(GOTESTSUM) $(TESTFLAGS) $(COVERFLAGS)
@@ -60,12 +63,17 @@ pre-commit: check-pre-commit
 
 test:
 	$(GOTESTSUM) $(TESTFLAGS)
+	cd examples && $(GOTESTSUM) $(TESTFLAGS)
 
 bench:
 	go test -bench=. -benchmem -run=^$$ ./...
 
 tidy:
 	go mod tidy -v
+	cd examples && go mod tidy -v
+	cd benchmarks && go mod tidy -v
 
 update-deps: tidy
 	go get -u ./...
+	cd examples && go get -u ./...
+	cd benchmarks && go get -u ./...

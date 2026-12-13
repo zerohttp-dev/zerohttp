@@ -1,15 +1,16 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/middleware/etag"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/middleware/etag"
 )
 
 func main() {
@@ -27,7 +28,7 @@ func main() {
 			"timestamp": time.Now().Unix(),
 			"message":   "This response has an ETag header",
 		}
-		return zh.R.JSON(w, http.StatusOK, data)
+		return zh.Render.JSON(w, http.StatusOK, data)
 	}))
 
 	// Endpoint that returns consistent content (good for 304 testing)
@@ -36,12 +37,12 @@ func main() {
 			"version": "1.0.0",
 			"name":    "ETag Demo",
 		}
-		return zh.R.JSON(w, http.StatusOK, data)
+		return zh.Render.JSON(w, http.StatusOK, data)
 	}))
 
 	// Serve static files with file-based ETags
 	// The middleware will handle ETag generation for these too
-	app.StaticDir("./static", false)
+	app.StaticDir("./static", zh.StaticConfig{})
 
 	// Custom file handler with file-based ETag
 	app.GET("/file/{name}", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
@@ -52,13 +53,13 @@ func main() {
 
 		file, err := os.Open(filePath)
 		if err != nil {
-			return zh.R.Text(w, http.StatusNotFound, "File not found")
+			return zh.Render.Text(w, http.StatusNotFound, "File not found")
 		}
 		defer func() { _ = file.Close() }()
 
 		stat, err := file.Stat()
 		if err != nil {
-			return zh.R.Text(w, http.StatusInternalServerError, "Error reading file")
+			return zh.Render.Text(w, http.StatusInternalServerError, "Error reading file")
 		}
 
 		// Generate file-based ETag using modTime and size
@@ -76,7 +77,7 @@ func main() {
 		return nil
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func createSampleFiles() error {

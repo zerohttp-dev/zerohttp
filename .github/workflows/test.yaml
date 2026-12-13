@@ -7,6 +7,9 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   unit:
     strategy:
@@ -24,18 +27,24 @@ jobs:
           go-version: ${{ matrix.go-version }}
 
       - name: Test
-        run: go run gotest.tools/gotestsum@latest -f testname -- ./... -race -count=1 -coverprofile=coverage.txt -covermode=atomic -shuffle=on
+        run: go run gotest.tools/gotestsum@v1.13.0 -f testname -- ./... -race -count=1 -coverprofile=coverage.txt -covermode=atomic -shuffle=on
 
-      - name: Remove examples from coverage
-        run: grep -v '/examples/' coverage.txt > coverage.filtered.txt && mv coverage.filtered.txt coverage.txt
+  tidy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch Repository
+        uses: actions/checkout@v7
 
-      - name: Upload to Coveralls
-        if: ${{ matrix.os == 'ubuntu-latest' && matrix.go-version == '1.27.x' }}
-        uses: coverallsapp/github-action@v2
+      - name: Install Go
+        uses: actions/setup-go@v7
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          file: coverage.txt
-          format: golang
+          go-version: '1.27.x'
+
+      - name: Check module tidy drift
+        run: |
+          for dir in . examples benchmarks; do
+            (cd "$dir" && go mod tidy -diff)
+          done
 
   fuzz:
     runs-on: ubuntu-latest
@@ -45,6 +54,10 @@ jobs:
         include:
           - pkg: .
             target: FuzzBindJSON
+          - pkg: .
+            target: FuzzBindMediaType
+          - pkg: .
+            target: FuzzBindFormValues
           - pkg: .
             target: FuzzRouter
           - pkg: .
@@ -60,7 +73,7 @@ jobs:
           - pkg: ./middleware/jwtauth
             target: FuzzCookieExtractor
           - pkg: ./middleware/mediatype
-            target: FuzzFindMatchingType
+            target: FuzzSelectRepresentation
           - pkg: ./middleware/prefer
             target: FuzzParse
           - pkg: ./middleware/realip
@@ -71,7 +84,7 @@ jobs:
             target: FuzzDocumentJSON
           - pkg: ./openapi
             target: FuzzTypeJSON
-          - pkg: ./versioning
+          - pkg: ./internal/negotiate
             target: FuzzParseAccept
           - pkg: ./zhtest
             target: FuzzFixtureJSON
@@ -97,15 +110,28 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: '1.27.x'
-          cache-dependency-path: |
-            go.sum
-            examples/**/go.sum
+          cache-dependency-path: examples/go.sum
 
-      - name: Build example modules
+      - name: Build and test examples
+        working-directory: examples
         run: |
-          set -euo pipefail
-          for dir in $(find examples -name go.mod -exec dirname {} \; | sort); do
-            echo "::group::${dir}"
-            (cd "$dir" && go build ./...)
-            echo "::endgroup::"
-          done
+          go build ./...
+          go test ./...
+
+  benchmarks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch Repository
+        uses: actions/checkout@v7
+
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache-dependency-path: benchmarks/go.sum
+
+      - name: Build and test benchmarks
+        working-directory: benchmarks
+        run: |
+          go build ./...
+          go test ./...

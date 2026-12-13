@@ -1,6 +1,11 @@
 package servertiming
 
-import "net/http"
+import (
+	"net/http"
+	"slices"
+
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+)
 
 // Config allows customization of Server-Timing middleware behavior.
 type Config struct {
@@ -10,12 +15,15 @@ type Config struct {
 	// Default: true
 	IncludeTotal *bool
 
-	// MaxBufferSize is the maximum response body size to buffer so the
-	// Server-Timing header can be written after the handler returns.
-	// Responses larger than this are sent without a Server-Timing header.
-	// A negative value buffers without limit.
+	// MaxBufferSize is the maximum number of response body bytes buffered so
+	// the Server-Timing header can include metrics recorded during the
+	// handler. When a response exceeds this size, the header is finalized with
+	// the metrics collected so far and the remaining body passes through.
+	// Nil uses the default; an explicit 0 buffers without limit; a negative
+	// value panics.
+	// Use a pointer to distinguish between "not set" and an explicit 0.
 	// Default: 1MB
-	MaxBufferSize int64
+	MaxBufferSize *int64
 
 	// ExcludedPaths contains paths to skip timing.
 	// Supports exact matches, prefixes (ending with /), and wildcards (ending with *).
@@ -34,11 +42,36 @@ type Config struct {
 	ExcludedFunc func(r *http.Request) bool
 }
 
-// DefaultConfig contains the default values for Server-Timing configuration.
-var DefaultConfig = Config{
-	IncludeTotal:  new(true),
-	MaxBufferSize: 1024 * 1024, // 1MB
-	ExcludedPaths: []string{},
-	IncludedPaths: []string{},
-	ExcludedFunc:  nil,
+// DefaultConfig returns the default values for Server-Timing configuration.
+func DefaultConfig() Config {
+	return Config{
+		IncludeTotal:  new(true),
+		MaxBufferSize: new(int64(1024 * 1024)), // 1MB
+		ExcludedPaths: []string{},
+		IncludedPaths: []string{},
+		ExcludedFunc:  nil,
+	}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.IncludeTotal != nil {
+		d.IncludeTotal = zconfig.ClonePtr(c.IncludeTotal)
+	}
+	if c.MaxBufferSize != nil {
+		d.MaxBufferSize = zconfig.ClonePtr(c.MaxBufferSize)
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	if c.ExcludedFunc != nil {
+		d.ExcludedFunc = c.ExcludedFunc
+	}
+	return d
 }

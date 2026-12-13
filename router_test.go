@@ -1,33 +1,23 @@
 package zerohttp
 
 import (
-	"embed"
 	"fmt"
 	"io"
-	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/log"
-	"github.com/alexferl/zerohttp/middleware/requestid"
-	"github.com/alexferl/zerohttp/middleware/requestlogger"
-	"github.com/alexferl/zerohttp/validator"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/slogtest"
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestid"
+	"go.zerohttp.dev/zerohttp/v2/validator"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
-
-// flusherRecorder is a test ResponseWriter that implements http.Flusher
-type flusherRecorder struct {
-	*httptest.ResponseRecorder
-	flushed bool
-}
-
-func (f *flusherRecorder) Flush() {
-	f.flushed = true
-}
 
 func testMiddleware(name string, calls *[]string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -81,7 +71,7 @@ func TestHandlerFunc(t *testing.T) {
 	t.Run("success case", func(t *testing.T) {
 		router := NewRouter()
 		handler := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-			return R.JSON(w, http.StatusOK, M{"message": "success"})
+			return Render.JSON(w, http.StatusOK, M{"message": "success"})
 		})
 		router.GET("/test", handler)
 
@@ -130,7 +120,7 @@ func TestHandlerFunc(t *testing.T) {
 		router := NewRouter(mw)
 		handler := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 			calls = append(calls, "handler")
-			return R.Text(w, http.StatusOK, "middleware test")
+			return Render.Text(w, http.StatusOK, "middleware test")
 		})
 		router.GET("/middleware", handler)
 
@@ -144,73 +134,26 @@ func TestHandlerFunc(t *testing.T) {
 
 	t.Run("HEAD request discards body writes", func(t *testing.T) {
 		handler := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-			// Try to write body - should be discarded for HEAD requests
-			// but headers should still be set
-			return R.Text(w, http.StatusOK, "this should not appear in HEAD response")
+			// Headers are still sent for HEAD; net/http discards the body.
+			return Render.Text(w, http.StatusOK, "this should not appear in HEAD response")
 		})
 
 		router := NewRouter()
 		router.GET("/", handler)
 
-		// Make a HEAD request
-		req := httptest.NewRequest(http.MethodHead, "/", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
+		srv := httptest.NewServer(router)
+		defer srv.Close()
 
-		zhtest.AssertWith(t, w).
-			Status(http.StatusOK).
-			Header(httpx.HeaderContentType, httpx.MIMETextPlainCharset).
-			BodyEmpty()
-	})
+		resp, err := http.Head(srv.URL + "/")
+		zhtest.AssertNoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
 
-	t.Run("headResponseWriter Unwrap", func(t *testing.T) {
-		recorder := httptest.NewRecorder()
-		hrw := &headResponseWriter{ResponseWriter: recorder}
+		body, err := io.ReadAll(resp.Body)
+		zhtest.AssertNoError(t, err)
 
-		// Test that Unwrap returns the underlying ResponseWriter
-		unwrapped, ok := hrw.Unwrap().(*httptest.ResponseRecorder)
-		zhtest.AssertTrue(t, ok)
-		zhtest.AssertEqual(t, unwrapped, recorder)
-	})
-
-	// Test that headResponseWriter calls WriteHeader on underlying ResponseWriter
-	// This ensures middleware like compress can set headers even for HEAD requests
-	t.Run("headResponseWriter calls WriteHeader", func(t *testing.T) {
-		recorder := httptest.NewRecorder()
-		hrw := &headResponseWriter{ResponseWriter: recorder}
-
-		// Write without calling WriteHeader first
-		_, _ = hrw.Write([]byte("test"))
-
-		// Verify WriteHeader was called (status should be 200)
-		zhtest.AssertEqual(t, recorder.Code, http.StatusOK)
-	})
-
-	t.Run("headResponseWriter Content-Length matches GET", func(t *testing.T) {
-		handler := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-			w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
-			return R.JSON(w, http.StatusOK, map[string]string{"message": "hello"})
-		})
-
-		router := NewRouter()
-		router.GET("/test", handler)
-
-		// GET request
-		getReq := httptest.NewRequest(http.MethodGet, "/test", nil)
-		getRec := httptest.NewRecorder()
-		router.ServeHTTP(getRec, getReq)
-		// Use actual body size since httptest doesn't auto-set Content-Length
-		getSize := len(getRec.Body.Bytes())
-
-		// HEAD request
-		headReq := httptest.NewRequest(http.MethodHead, "/test", nil)
-		headRec := httptest.NewRecorder()
-		router.ServeHTTP(headRec, headReq)
-		headCL := headRec.Header().Get(httpx.HeaderContentLength)
-
-		// HEAD Content-Length should match GET body size
-		zhtest.AssertTrue(t, headCL != "")
-		zhtest.AssertEqual(t, headCL, fmt.Sprintf("%d", getSize))
+		zhtest.AssertEqual(t, http.StatusOK, resp.StatusCode)
+		zhtest.AssertEqual(t, httpx.MIMETextPlainCharset, resp.Header.Get(httpx.HeaderContentType))
+		zhtest.AssertEqual(t, "", string(body))
 	})
 
 	t.Run("interface compatibility", func(t *testing.T) {
@@ -219,7 +162,7 @@ func TestHandlerFunc(t *testing.T) {
 		})
 
 		handler := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-			return R.Text(w, http.StatusOK, "interface test")
+			return Render.Text(w, http.StatusOK, "interface test")
 		})
 		mux := http.NewServeMux()
 		mux.Handle("/interface", handler)
@@ -279,13 +222,9 @@ func TestJSONEncodingErrorLogged(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Create a test logger that captures log output
-			testLogger := log.NewDefaultLogger()
-
-			// Save original logger and restore after test
-			originalLogger := log.GetGlobalLogger()
-			log.SetGlobalLogger(testLogger)
-			defer log.SetGlobalLogger(originalLogger)
+			capture := slogtest.New()
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req = req.WithContext(log.WithLogger(req.Context(), capture.Logger()))
 
 			// Create a response recorder that fails on write
 			recorder := &failWriteRecorder{
@@ -294,15 +233,13 @@ func TestJSONEncodingErrorLogged(t *testing.T) {
 			}
 
 			// Call handleHandlerError directly
-			handleHandlerError(recorder, tc.handlerError)
+			handleHandlerError(recorder, req, tc.handlerError)
 
 			// Verify the status was written before the write failure
 			zhtest.AssertEqual(t, recorder.Code, tc.expectedStatus)
 
-			// Note: We can't easily capture the log output from DefaultLogger
-			// since it writes to stdout, but we verify the code path doesn't panic
-			// and the status header was written. In a real scenario, the error
-			// would be logged to stdout.
+			// The response encoding failure is logged.
+			zhtest.AssertNotEmpty(t, capture.Messages(slog.LevelError))
 		})
 	}
 }
@@ -324,9 +261,8 @@ func TestNewRouter(t *testing.T) {
 	t.Run("without middleware", func(t *testing.T) {
 		router := NewRouter()
 		zhtest.AssertNotNil(t, router)
-		zhtest.AssertNotNil(t, router.Logger())
 
-		cfg := router.Config()
+		cfg := router.(*defaultRouter).config.get()
 		zhtest.AssertEqual(t, cfg.RequestID.Header, "X-Request-Id")
 		zhtest.AssertNotNil(t, cfg.RequestID.Generator)
 	})
@@ -345,6 +281,14 @@ func TestNewRouter(t *testing.T) {
 		zhtest.AssertWith(t, w).Status(http.StatusOK)
 		zhtest.AssertEqual(t, calls, []string{"mw1", "mw2"})
 	})
+}
+
+func TestRouterInterfaceHasNoOwnershipMethods(t *testing.T) {
+	routerType := reflect.TypeFor[Router]()
+	for _, name := range []string{"Logger", "SetLogger", "Config", "SetConfig"} {
+		_, found := routerType.MethodByName(name)
+		zhtest.AssertFalse(t, found)
+	}
 }
 
 func TestRouter_HTTPMethods(t *testing.T) {
@@ -532,7 +476,7 @@ func TestRouter_GroupMiddlewareOnAutoResponses(t *testing.T) {
 	})
 }
 
-func TestRouter_FindMatchingRouteDeterministic(t *testing.T) {
+func TestRouter_MethodAllowDeterministic(t *testing.T) {
 	router := NewRouter()
 	router.Group(func(g Router) {
 		g.GET("/files/{name}", testHandler("wildcard"))
@@ -547,8 +491,22 @@ func TestRouter_FindMatchingRouteDeterministic(t *testing.T) {
 		router.ServeHTTP(w, req)
 
 		zhtest.AssertWith(t, w).Status(http.StatusMethodNotAllowed)
-		zhtest.AssertEqual(t, "OPTIONS, POST", w.Header().Get(httpx.HeaderAllow))
+		// Both patterns match the path, so the Allow header must include
+		// every method registered for either of them. The literal pattern
+		// must not hide the wildcard registered for another method.
+		zhtest.AssertEqual(t, "GET, HEAD, OPTIONS, POST", w.Header().Get(httpx.HeaderAllow))
 	}
+
+	getPattern, ok := router.RoutePatternPath(http.MethodGet, "/files/report.txt")
+	zhtest.AssertTrue(t, ok)
+	zhtest.AssertEqual(t, "/files/{name}", getPattern)
+
+	postPattern, ok := router.RoutePatternPath(http.MethodPost, "/files/report.txt")
+	zhtest.AssertTrue(t, ok)
+	zhtest.AssertEqual(t, "/files/report.txt", postPattern)
+
+	_, ok = router.RoutePatternPath(http.MethodDelete, "/files/report.txt")
+	zhtest.AssertFalse(t, ok)
 }
 
 func TestRouter_Groups(t *testing.T) {
@@ -852,10 +810,10 @@ func TestRouter_ErrorHandlers(t *testing.T) {
 		zhtest.AssertEqual(t, w.Header().Get(httpx.HeaderContentType), httpx.MIMEApplicationProblemJSON)
 	})
 
-	// Test wildcard patterns like /files/...
+	// Test wildcard patterns like /files/{rest...}
 	t.Run("405 for wildcard routes", func(t *testing.T) {
 		router := NewRouter()
-		router.GET("/files/...", testHandler("get"))
+		router.GET("/files/{rest...}", testHandler("get"))
 
 		// POST to a path that matches the wildcard pattern
 		req := httptest.NewRequest(http.MethodPost, "/files/docs/readme.txt", nil)
@@ -870,7 +828,7 @@ func TestRouter_ErrorHandlers(t *testing.T) {
 
 	t.Run("OPTIONS for wildcard routes", func(t *testing.T) {
 		router := NewRouter()
-		router.GET("/static/...", testHandler("get"))
+		router.GET("/static/{rest...}", testHandler("get"))
 
 		// OPTIONS should return allowed methods
 		req := httptest.NewRequest(http.MethodOptions, "/static/css/main.css", nil)
@@ -883,10 +841,10 @@ func TestRouter_ErrorHandlers(t *testing.T) {
 		zhtest.AssertTrue(t, strings.Contains(allowHeader, http.MethodGet))
 	})
 
-	// Test wildcard with parameter like /api/{version}/...
+	// Test wildcard with parameter like /api/{version}/{rest...}
 	t.Run("405 for parameter with wildcard", func(t *testing.T) {
 		router := NewRouter()
-		router.GET("/api/{version}/...", testHandler("get"))
+		router.GET("/api/{version}/{rest...}", testHandler("get"))
 
 		// POST to a path that matches the pattern
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/users", nil)
@@ -898,7 +856,7 @@ func TestRouter_ErrorHandlers(t *testing.T) {
 
 	t.Run("OPTIONS for parameter with wildcard", func(t *testing.T) {
 		router := NewRouter()
-		router.GET("/api/{version}/...", testHandler("get"))
+		router.GET("/api/{version}/{rest...}", testHandler("get"))
 
 		// OPTIONS should work
 		req := httptest.NewRequest(http.MethodOptions, "/api/v2/items", nil)
@@ -909,54 +867,7 @@ func TestRouter_ErrorHandlers(t *testing.T) {
 	})
 }
 
-func TestMatchPattern(t *testing.T) {
-	tests := []struct {
-		name    string
-		pattern string
-		path    string
-		want    bool
-	}{
-		{"exact match", "/hello", "/hello", true},
-		{"exact mismatch", "/hello", "/world", false},
-		{"param match", "/hello/{name}", "/hello/as", true},
-		{"param different value", "/hello/{name}", "/hello/world", true},
-		{"param no match - extra segments", "/hello/{name}", "/hello/foo/bar", false},
-		{"param no match - missing segments", "/hello/{name}", "/hello", false},
-		{"wildcard match single", "/files/...", "/files/readme.txt", true},
-		{"wildcard match deep", "/files/...", "/files/a/b/c/d.txt", true},
-		{"wildcard no match - less segments", "/files/...", "/other", false},
-		{"param with wildcard", "/api/{version}/...", "/api/v1/users", true},
-		{"param with wildcard deep", "/api/{version}/...", "/api/v2/a/b/c", true},
-		{"static prefix mismatch", "/hello/{name}", "/world/test", false},
-		{"multiple params", "/users/{id}/posts/{slug}", "/users/123/posts/hello", true},
-		{"multiple params mismatch", "/users/{id}/posts/{slug}", "/users/123/comments/hello", false},
-		{"wildcard not enough segments", "/files/...", "/", false},
-		{"param with wildcard - root only", "/api/{version}/...", "/api/v1", true},
-		{"empty path", "/hello", "", false},
-		{"root only", "/", "/", true},
-		{"root mismatch", "/", "/hello", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			zhtest.AssertEqual(t, matchPattern(tt.pattern, tt.path), tt.want)
-		})
-	}
-}
-
 func TestRouter_Configuration(t *testing.T) {
-	t.Run("logger management", func(t *testing.T) {
-		router := NewRouter()
-		zhtest.AssertNotNil(t, router.Logger())
-
-		customLogger := log.NewDefaultLogger()
-		router.SetLogger(customLogger)
-		zhtest.AssertEqual(t, router.Logger(), customLogger)
-
-		router.SetLogger(nil)
-		zhtest.AssertNil(t, router.Logger())
-	})
-
 	t.Run("config management", func(t *testing.T) {
 		app := New(Config{
 			RequestID: requestid.Config{
@@ -1090,426 +1001,6 @@ func TestUtilityFunctions(t *testing.T) {
 	})
 }
 
-//go:embed testdata/files
-var testFilesFS embed.FS
-
-func TestRouter_StaticFiles(t *testing.T) {
-	t.Run("Files - embedded FS", func(t *testing.T) {
-		router := NewRouter()
-		router.Files("/static/", testFilesFS, "testdata/files")
-
-		// Test serving a file
-		req := httptest.NewRequest(http.MethodGet, "/static/test.txt", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).
-			Status(http.StatusOK).
-			BodyContains("test file content")
-
-		// Test 404 for non-existent file
-		req = httptest.NewRequest(http.MethodGet, "/static/nonexistent.txt", nil)
-		w = httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).Status(http.StatusNotFound)
-	})
-
-	t.Run("Files - with trailing slash", func(t *testing.T) {
-		router := NewRouter()
-		router.Files("/assets", testFilesFS, "testdata/files") // No trailing slash
-
-		req := httptest.NewRequest(http.MethodGet, "/assets/test.txt", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).Status(http.StatusOK)
-	})
-
-	t.Run("FilesDir - directory serving", func(t *testing.T) {
-		router := NewRouter()
-		router.FilesDir("/files/", "testdata/files")
-
-		// Test serving a file
-		req := httptest.NewRequest(http.MethodGet, "/files/test.txt", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).
-			Status(http.StatusOK).
-			BodyContains("test file content")
-
-		// Test 404 for non-existent file
-		req = httptest.NewRequest(http.MethodGet, "/files/nonexistent.txt", nil)
-		w = httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).Status(http.StatusNotFound)
-	})
-
-	t.Run("FilesDir - without trailing slash", func(t *testing.T) {
-		router := NewRouter()
-		router.FilesDir("/downloads", "testdata/files") // No trailing slash
-
-		req := httptest.NewRequest(http.MethodGet, "/downloads/test.txt", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).Status(http.StatusOK)
-	})
-}
-
-//go:embed testdata/static
-var testStaticFS embed.FS
-
-func TestRouter_Static(t *testing.T) {
-	t.Run("Static - with fallback and custom API prefix", func(t *testing.T) {
-		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", true, "/v1/", "/v2/")
-
-		// Test custom API prefix exclusion
-		req := httptest.NewRequest(http.MethodGet, "/v1/users", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).Status(http.StatusNotFound)
-
-		// Test second custom API prefix exclusion
-		req = httptest.NewRequest(http.MethodGet, "/v2/users", nil)
-		w = httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).Status(http.StatusNotFound)
-
-		// Test that old API prefix doesn't work (should fallback to index.html)
-		req = httptest.NewRequest(http.MethodGet, "/api/users", nil)
-		w = httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).Status(http.StatusOK)
-	})
-
-	t.Run("Static - without fallback", func(t *testing.T) {
-		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", false)
-
-		// Set custom 404 handler
-		router.NotFound(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte("Custom 404 for missing file"))
-		}))
-
-		// Test serving existing file (should work)
-		req := httptest.NewRequest(http.MethodGet, "/app.js", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).Status(http.StatusOK)
-
-		// Test missing file (should use custom 404, not fallback to index.html)
-		req = httptest.NewRequest(http.MethodGet, "/nonexistent", nil)
-		w = httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).
-			Status(http.StatusNotFound).
-			Body("Custom 404 for missing file")
-	})
-
-	t.Run("StaticDir - with fallback", func(t *testing.T) {
-		router := NewRouter()
-		router.StaticDir("testdata/static", true)
-
-		// Test serving index.html for root
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).
-			Status(http.StatusOK).
-			BodyContains("<!DOCTYPE html>")
-
-		// Test serving static asset
-		req = httptest.NewRequest(http.MethodGet, "/app.js", nil)
-		w = httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).Status(http.StatusOK)
-
-		// Test Static fallback (should serve index.html)
-		req = httptest.NewRequest(http.MethodGet, "/dashboard", nil)
-		w = httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).
-			Status(http.StatusOK).
-			BodyContains("<!DOCTYPE html>")
-	})
-
-	t.Run("StaticDir - without fallback", func(t *testing.T) {
-		router := NewRouter()
-		router.StaticDir("testdata/static", false)
-
-		// Set custom 404 handler
-		router.NotFound(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte("Static site 404"))
-		}))
-
-		// Test missing file (should use custom 404)
-		req := httptest.NewRequest(http.MethodGet, "/missing-page", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).
-			Status(http.StatusNotFound).
-			Body("Static site 404")
-	})
-
-	t.Run("StaticDir - with custom API prefixes and fallback", func(t *testing.T) {
-		router := NewRouter()
-		router.StaticDir("testdata/static", true, "/custom-api/", "/other-api/")
-
-		// Test custom API prefix exclusion
-		req := httptest.NewRequest(http.MethodGet, "/custom-api/data", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).Status(http.StatusNotFound)
-
-		// Test second custom API prefix exclusion
-		req = httptest.NewRequest(http.MethodGet, "/other-api/data", nil)
-		w = httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertWith(t, w).Status(http.StatusNotFound)
-	})
-
-	t.Run("Static - path traversal blocked", func(t *testing.T) {
-		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", false)
-
-		// URL-encoded traversal - should be blocked (decoded to .. before check)
-		req := httptest.NewRequest(http.MethodGet, "/..%2f..%2f..%2fetc/passwd", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		// Should return 404, not serve any file
-		zhtest.AssertWith(t, w).Status(http.StatusNotFound)
-	})
-
-	t.Run("Static - panics on GET / conflict", func(t *testing.T) {
-		router := NewRouter()
-		router.GET("/", testHandler("root"))
-
-		zhtest.AssertPanic(t, func() {
-			router.Static(testStaticFS, "testdata/static", false)
-		})
-	})
-
-	t.Run("StaticDir - panics on GET / conflict", func(t *testing.T) {
-		router := NewRouter()
-		router.GET("/", testHandler("root"))
-
-		zhtest.AssertPanic(t, func() {
-			router.StaticDir("testdata/static", false)
-		})
-	})
-
-	t.Run("Static - panics on double Static() call", func(t *testing.T) {
-		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", false)
-
-		zhtest.AssertPanic(t, func() {
-			router.Static(testStaticFS, "testdata/static", false)
-		})
-	})
-
-	t.Run("StaticDir - panics on double StaticDir() call", func(t *testing.T) {
-		router := NewRouter()
-		router.StaticDir("testdata/static", false)
-
-		zhtest.AssertPanic(t, func() {
-			router.StaticDir("testdata/static", false)
-		})
-	})
-
-	t.Run("Duplicate route registration panics with clear message", func(t *testing.T) {
-		router := NewRouter()
-		router.GET("/test", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte("first"))
-		}))
-
-		zhtest.AssertPanic(t, func() {
-			router.GET("/test", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_, _ = w.Write([]byte("second"))
-			}))
-		})
-	})
-
-	t.Run("Static file handler logs actual status codes", func(t *testing.T) {
-		// This test verifies statusCapture captures actual response codes
-		// rather than hardcoding 200
-		router := NewRouter()
-		router.StaticDir("testdata/static", false)
-
-		// Request non-existent file - should log 404, not 200
-		req := httptest.NewRequest(http.MethodGet, "/nonexistent.txt", nil)
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertEqual(t, w.Code, http.StatusNotFound)
-	})
-}
-
-func TestRouter_StaticETag(t *testing.T) {
-	getETag := func(t *testing.T, router Router, target string) string {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, target, nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		etag := w.Header().Get(httpx.HeaderETag)
-		zhtest.AssertNotEqual(t, "", etag)
-		zhtest.AssertFalse(t, strings.HasPrefix(etag, "W/"))
-		return etag
-	}
-
-	requestWithETag := func(t *testing.T, router Router, target, etag string) *httptest.ResponseRecorder {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, target, nil)
-		req.Header.Set(httpx.HeaderIfNoneMatch, etag)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-		return w
-	}
-
-	t.Run("Files - embedded FS", func(t *testing.T) {
-		router := NewRouter()
-		router.Files("/static/", testFilesFS, "testdata/files")
-
-		etag := getETag(t, router, "/static/test.txt")
-		w := requestWithETag(t, router, "/static/test.txt", etag)
-		zhtest.AssertEqual(t, http.StatusNotModified, w.Code)
-		zhtest.AssertEqual(t, "", w.Body.String())
-	})
-
-	t.Run("FilesDir - directory", func(t *testing.T) {
-		router := NewRouter()
-		router.FilesDir("/files/", "testdata/files")
-
-		etag := getETag(t, router, "/files/test.txt")
-		w := requestWithETag(t, router, "/files/test.txt", etag)
-		zhtest.AssertEqual(t, http.StatusNotModified, w.Code)
-	})
-
-	t.Run("Static - embedded FS", func(t *testing.T) {
-		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", false)
-
-		etag := getETag(t, router, "/app.js")
-		w := requestWithETag(t, router, "/app.js", etag)
-		zhtest.AssertEqual(t, http.StatusNotModified, w.Code)
-	})
-
-	t.Run("Static - SPA fallback", func(t *testing.T) {
-		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", true)
-
-		etag := getETag(t, router, "/dashboard")
-		w := requestWithETag(t, router, "/dashboard", etag)
-		zhtest.AssertEqual(t, http.StatusNotModified, w.Code)
-	})
-
-	t.Run("StaticDir - directory", func(t *testing.T) {
-		router := NewRouter()
-		router.StaticDir("testdata/static", false)
-
-		etag := getETag(t, router, "/app.js")
-		w := requestWithETag(t, router, "/app.js", etag)
-		zhtest.AssertEqual(t, http.StatusNotModified, w.Code)
-	})
-
-	t.Run("Range requests", func(t *testing.T) {
-		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", false)
-		etag := getETag(t, router, "/app.js")
-
-		req := httptest.NewRequest(http.MethodGet, "/app.js", nil)
-		req.Header.Set(httpx.HeaderRange, "bytes=0-6")
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertEqual(t, http.StatusPartialContent, w.Code)
-		zhtest.AssertEqual(t, "console", w.Body.String())
-		zhtest.AssertEqual(t, "bytes 0-6/20", w.Header().Get(httpx.HeaderContentRange))
-
-		// A strong ETag satisfies If-Range.
-		req = httptest.NewRequest(http.MethodGet, "/app.js", nil)
-		req.Header.Set(httpx.HeaderRange, "bytes=0-6")
-		req.Header.Set(httpx.HeaderIfRange, etag)
-		w = httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-
-		zhtest.AssertEqual(t, http.StatusPartialContent, w.Code)
-		zhtest.AssertEqual(t, "console", w.Body.String())
-	})
-}
-
-func TestStatusCapture(t *testing.T) {
-	t.Run("captures status code", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		statusCap := &statusCapture{ResponseWriter: rec, status: http.StatusOK}
-
-		statusCap.WriteHeader(http.StatusNotFound)
-
-		zhtest.AssertEqual(t, statusCap.status, http.StatusNotFound)
-		zhtest.AssertEqual(t, rec.Code, http.StatusNotFound)
-	})
-
-	t.Run("implements http.Flusher", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		statusCap := &statusCapture{ResponseWriter: rec, status: http.StatusOK}
-
-		// Verify it implements http.Flusher
-		flusher, ok := any(statusCap).(http.Flusher)
-		zhtest.AssertTrue(t, ok)
-
-		// Verify Flush doesn't panic
-		flusher.Flush()
-	})
-
-	t.Run("Flush forwards to underlying Flusher", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		statusCap := &statusCapture{ResponseWriter: rec, status: http.StatusOK}
-
-		// Recorder implements Flusher, Flush should work
-		statusCap.Flush()
-
-		// Should not panic and should complete without error
-	})
-}
-
-func TestRouter_ServeMux(t *testing.T) {
-	router := NewRouter()
-
-	mux := router.ServeMux()
-	zhtest.AssertNotNil(t, mux)
-
-	mux.HandleFunc("GET /direct", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("direct handler"))
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/direct", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	zhtest.AssertWith(t, w).
-		Status(http.StatusOK).
-		Body("direct handler")
-}
-
 func TestRouter_CONNECT_WebTransport(t *testing.T) {
 	t.Run("CONNECT handler registration", func(t *testing.T) {
 		router := NewRouter()
@@ -1589,531 +1080,6 @@ func TestRouter_CONNECT_WebTransport(t *testing.T) {
 
 		zhtest.AssertTrue(t, upgradeCalled)
 	})
-}
-
-func TestShouldLogRequest(t *testing.T) {
-	t.Run("returns true when Enabled is nil (default)", func(t *testing.T) {
-		r := NewRouter().(*defaultRouter)
-		r.SetConfig(Config{
-			RequestLogger: requestlogger.Config{
-				Enabled: nil, // use default
-			},
-		})
-
-		zhtest.AssertTrue(t, r.shouldLogRequest())
-	})
-
-	t.Run("returns true when Enabled is explicitly true", func(t *testing.T) {
-		r := NewRouter().(*defaultRouter)
-		r.SetConfig(Config{
-			RequestLogger: requestlogger.Config{
-				Enabled: new(true),
-			},
-		})
-
-		zhtest.AssertTrue(t, r.shouldLogRequest())
-	})
-
-	t.Run("returns false when Enabled is explicitly false", func(t *testing.T) {
-		r := NewRouter().(*defaultRouter)
-		r.SetConfig(Config{
-			RequestLogger: requestlogger.Config{
-				Enabled: new(false),
-			},
-		})
-
-		zhtest.AssertFalse(t, r.shouldLogRequest())
-	})
-
-	t.Run("returns false when DisableDefaultMiddlewares is true", func(t *testing.T) {
-		r := NewRouter().(*defaultRouter)
-		r.SetConfig(Config{
-			DisableDefaultMiddlewares: true,
-			RequestLogger: requestlogger.Config{
-				Enabled: new(true), // even if Enabled is true
-			},
-		})
-
-		zhtest.AssertFalse(t, r.shouldLogRequest())
-	})
-
-	t.Run("returns true when DisableDefaultMiddlewares is false and Enabled is nil", func(t *testing.T) {
-		r := NewRouter().(*defaultRouter)
-		r.SetConfig(Config{
-			DisableDefaultMiddlewares: false,
-			RequestLogger: requestlogger.Config{
-				Enabled: nil,
-			},
-		})
-
-		zhtest.AssertTrue(t, r.shouldLogRequest())
-	})
-}
-
-func TestJSONNotFoundHandler(t *testing.T) {
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/not-found", nil)
-
-	jsonNotFoundHandler(w, req)
-
-	zhtest.AssertWith(t, w).
-		Status(http.StatusNotFound).
-		Header(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON).
-		BodyContains(`"title":"Not Found"`).
-		BodyContains(`"status":404`)
-}
-
-func TestJSONMethodNotAllowedHandler(t *testing.T) {
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/test", nil)
-
-	// The Allow header should be set by the caller
-	w.Header().Set(httpx.HeaderAllow, "GET, HEAD")
-
-	jsonMethodNotAllowedHandler(w, req)
-
-	zhtest.AssertWith(t, w).
-		Status(http.StatusMethodNotAllowed).
-		Header(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON).
-		Header(httpx.HeaderAllow, "GET, HEAD").
-		BodyContains(`"title":"Method Not Allowed"`).
-		BodyContains(`"status":405`)
-}
-
-// Concurrent access tests for race condition verification
-// These tests verify the fixes for issues identified in ISSUES.md
-
-func TestRouter_ConcurrentRouteRegistration(t *testing.T) {
-	t.Run("concurrent route registration and request handling", func(t *testing.T) {
-		router := NewRouter()
-
-		// Pre-register some routes
-		router.GET("/existing", testHandler("existing"))
-		router.POST("/existing", testHandler("existing-post"))
-
-		const numGoroutines = 50
-		const iterations = 20
-
-		done := make(chan struct{})
-
-		// Goroutine 1: Register new routes continuously
-		go func() {
-			defer close(done)
-			for i := range iterations {
-				path := fmt.Sprintf("/new-route-%d", i)
-				router.GET(path, testHandler(fmt.Sprintf("handler-%d", i)))
-			}
-		}()
-
-		// Goroutines 2-N: Make requests to various paths
-		var wg sync.WaitGroup
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for range iterations {
-					// Request existing route
-					req := httptest.NewRequest(http.MethodGet, "/existing", nil)
-					w := httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-
-					// Request non-existent route (triggers 404 handling with registeredRoutes access)
-					req = httptest.NewRequest(http.MethodGet, "/nonexistent", nil)
-					w = httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-
-					// Request with wrong method (triggers 405 handling with registeredRoutes access)
-					req = httptest.NewRequest(http.MethodPut, "/existing", nil)
-					w = httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-				}
-			}(i)
-		}
-
-		<-done
-		wg.Wait()
-	})
-
-	t.Run("concurrent route registration to unique paths", func(t *testing.T) {
-		router := NewRouter()
-
-		const numGoroutines = 20
-		const iterations = 10
-
-		var wg sync.WaitGroup
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for j := range iterations {
-					// Each goroutine registers unique paths to avoid ServeMux panic
-					switch id % 4 {
-					case 0:
-						router.GET(fmt.Sprintf("/shared-%d-%d", id, j), testHandler("get"))
-					case 1:
-						router.POST(fmt.Sprintf("/shared-%d-%d", id, j), testHandler("post"))
-					case 2:
-						router.PUT(fmt.Sprintf("/shared-%d-%d", id, j), testHandler("put"))
-					case 3:
-						router.DELETE(fmt.Sprintf("/shared-%d-%d", id, j), testHandler("delete"))
-					}
-				}
-			}(i)
-		}
-
-		// Concurrently make requests to registered and non-existent paths
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for range iterations {
-					// Request to non-existent path (triggers 404 handling)
-					req := httptest.NewRequest(http.MethodGet, "/nonexistent", nil)
-					w := httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-				}
-			}(i)
-		}
-
-		wg.Wait()
-	})
-}
-
-func TestRouter_ConcurrentNotFoundChange(t *testing.T) {
-	t.Run("concurrent NotFound handler changes", func(t *testing.T) {
-		router := NewRouter()
-		router.GET("/exists", testHandler("exists"))
-
-		const numGoroutines = 30
-		const iterations = 20
-
-		var wg sync.WaitGroup
-
-		// Goroutines that change the NotFound handler
-		for i := range numGoroutines / 3 {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for range iterations {
-					router.NotFound(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						w.WriteHeader(http.StatusNotFound)
-						_, _ = fmt.Fprintf(w, "custom-404-%d", id)
-					}))
-				}
-			}(i)
-		}
-
-		// Goroutines that request non-existent paths
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for range iterations {
-					req := httptest.NewRequest(http.MethodGet, "/nonexistent", nil)
-					w := httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-				}
-			}(i)
-		}
-
-		wg.Wait()
-	})
-
-	t.Run("concurrent MethodNotAllowed handler changes", func(t *testing.T) {
-		router := NewRouter()
-		router.GET("/test", testHandler("get"))
-		router.POST("/test", testHandler("post"))
-
-		const numGoroutines = 30
-		const iterations = 20
-
-		var wg sync.WaitGroup
-
-		// Goroutines that change the MethodNotAllowed handler
-		for i := range numGoroutines / 3 {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for range iterations {
-					router.MethodNotAllowed(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						w.WriteHeader(http.StatusMethodNotAllowed)
-						_, _ = fmt.Fprintf(w, "custom-405-%d", id)
-					}))
-				}
-			}(i)
-		}
-
-		// Goroutines that trigger 405 responses
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for range iterations {
-					req := httptest.NewRequest(http.MethodPut, "/test", nil)
-					w := httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-				}
-			}(i)
-		}
-
-		wg.Wait()
-	})
-}
-
-func TestRouter_ConcurrentGroupCreation(t *testing.T) {
-	t.Run("concurrent Group() calls with handler changes", func(t *testing.T) {
-		router := NewRouter()
-
-		// Set up initial handlers
-		router.NotFound(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte("parent-404"))
-		}))
-
-		const numGoroutines = 20
-		const iterations = 10
-
-		var wg sync.WaitGroup
-
-		// Goroutines that create groups
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for j := range iterations {
-					router.Group(func(api Router) {
-						// Register routes in group
-						api.GET(fmt.Sprintf("/group-%d/route-%d", id, j), testHandler("group"))
-					})
-				}
-			}(i)
-		}
-
-		// Goroutines that change handlers on parent
-		for i := range numGoroutines / 2 {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for range iterations {
-					router.NotFound(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						w.WriteHeader(http.StatusNotFound)
-						_, _ = fmt.Fprintf(w, "updated-404-%d", id)
-					}))
-				}
-			}(i)
-		}
-
-		// Goroutines that make requests
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for range iterations {
-					// Request non-existent path (triggers NotFound handler)
-					req := httptest.NewRequest(http.MethodGet, "/nonexistent", nil)
-					w := httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-				}
-			}(i)
-		}
-
-		wg.Wait()
-	})
-
-	t.Run("concurrent group route registration and access", func(t *testing.T) {
-		router := NewRouter()
-
-		const numGoroutines = 30
-		const iterations = 20
-
-		var wg sync.WaitGroup
-
-		// Create initial group
-		router.Group(func(api Router) {
-			api.GET("/api/v1/users", testHandler("users"))
-			api.POST("/api/v1/users", testHandler("create-user"))
-		})
-
-		// Concurrently add more groups and routes
-		for i := range numGoroutines / 2 {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for j := range iterations {
-					router.Group(func(api Router) {
-						api.GET(fmt.Sprintf("/api/v%d/resource-%d", id, j), testHandler("resource"))
-					})
-				}
-			}(i)
-		}
-
-		// Concurrently make requests to various paths
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for range iterations {
-					// Request existing group route
-					req := httptest.NewRequest(http.MethodGet, "/api/v1/users", nil)
-					w := httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-
-					// Request with wrong method (405 path)
-					req = httptest.NewRequest(http.MethodPut, "/api/v1/users", nil)
-					w = httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-				}
-			}(i)
-		}
-
-		wg.Wait()
-	})
-}
-
-func TestRouter_ConcurrentMixedOperations(t *testing.T) {
-	t.Run("comprehensive mixed concurrent operations", func(t *testing.T) {
-		router := NewRouter()
-
-		// Set up initial state
-		router.GET("/", testHandler("root"))
-		router.NotFound(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte("not-found"))
-		}))
-		router.MethodNotAllowed(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			_, _ = w.Write([]byte("method-not-allowed"))
-		}))
-
-		const numWorkers = 10
-		const iterations = 50
-
-		var wg sync.WaitGroup
-
-		// Worker 1: Register routes
-		wg.Go(func() {
-			for i := range iterations {
-				router.GET(fmt.Sprintf("/route-%d", i), testHandler(fmt.Sprintf("handler-%d", i)))
-				router.POST(fmt.Sprintf("/route-%d", i), testHandler(fmt.Sprintf("post-handler-%d", i)))
-			}
-		})
-
-		// Worker 2: Create groups with routes
-		wg.Go(func() {
-			for i := range iterations {
-				router.Group(func(api Router) {
-					api.GET(fmt.Sprintf("/group-%d/item", i), testHandler("group-item"))
-					api.Use(func(next http.Handler) http.Handler {
-						return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-							next.ServeHTTP(w, r)
-						})
-					})
-				})
-			}
-		})
-
-		// Worker 3: Change NotFound handler
-		wg.Go(func() {
-			for i := range iterations {
-				router.NotFound(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.WriteHeader(http.StatusNotFound)
-					_, _ = fmt.Fprintf(w, "404-v%d", i)
-				}))
-			}
-		})
-
-		// Worker 4: Change MethodNotAllowed handler
-		wg.Go(func() {
-			for i := range iterations {
-				router.MethodNotAllowed(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.WriteHeader(http.StatusMethodNotAllowed)
-					_, _ = fmt.Fprintf(w, "405-v%d", i)
-				}))
-			}
-		})
-
-		// Workers 5-10: Make various requests
-		for workerID := range numWorkers - 4 {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
-				for i := range iterations {
-					// Existing route
-					req := httptest.NewRequest(http.MethodGet, "/", nil)
-					w := httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-
-					// Registered route
-					req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/route-%d", i%10), nil)
-					w = httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-
-					// Non-existent route (404)
-					req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/unknown-%d-%d", id, i), nil)
-					w = httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-
-					// Wrong method (405)
-					req = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/route-%d", i%10), nil)
-					w = httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-
-					// Group route
-					req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/group-%d/item", i%10), nil)
-					w = httptest.NewRecorder()
-					router.ServeHTTP(w, req)
-				}
-			}(workerID)
-		}
-
-		wg.Wait()
-	})
-}
-
-func TestHeadResponseWriter_Flush(t *testing.T) {
-	tests := []struct {
-		name              string
-		underlyingFlusher bool
-		expectFlushCalled bool
-	}{
-		{
-			name:              "flush passes through to underlying Flusher",
-			underlyingFlusher: true,
-			expectFlushCalled: true,
-		},
-		{
-			name:              "flush no-op when underlying doesn't implement Flusher",
-			underlyingFlusher: false,
-			expectFlushCalled: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var base http.ResponseWriter
-			var flushCalled *bool
-
-			if tt.underlyingFlusher {
-				rec := &flusherRecorder{ResponseRecorder: httptest.NewRecorder()}
-				base = rec
-				flushCalled = &rec.flushed
-			} else {
-				rec := httptest.NewRecorder()
-				base = rec
-				flushCalled = new(bool)
-			}
-
-			// Wrap with headResponseWriter
-			hrw := &headResponseWriter{
-				ResponseWriter: base,
-			}
-
-			// Call Flush
-			hrw.Flush()
-
-			zhtest.AssertEqual(t, *flushCalled, tt.expectFlushCalled)
-		})
-	}
 }
 
 // TestDefaultNotFoundHandler_AcceptJSON verifies that the default NotFound handler
@@ -2251,239 +1217,49 @@ func TestDefaultMethodNotAllowedHandler_PlainText(t *testing.T) {
 		BodyContains("HTTP method is not allowed")
 }
 
-func TestRouter_StaticCacheControl(t *testing.T) {
-	router := NewRouter()
-	router.SetConfig(Config{
-		StaticCacheControl: func(name string, fallback bool) string {
-			if fallback || name == "index.html" {
-				return "no-cache"
-			}
-			return "public, max-age=31536000, immutable"
-		},
-	})
-	router.Static(testStaticFS, "testdata/static", true)
-
-	req := httptest.NewRequest(http.MethodGet, "/app.js", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	zhtest.AssertWith(t, w).Status(http.StatusOK)
-	zhtest.AssertEqual(t, "public, max-age=31536000, immutable",
-		w.Header().Get(httpx.HeaderCacheControl))
-
-	req = httptest.NewRequest(http.MethodGet, "/some/client/route", nil)
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	zhtest.AssertWith(t, w).Status(http.StatusOK)
-	zhtest.AssertEqual(t, "no-cache", w.Header().Get(httpx.HeaderCacheControl))
-}
-
-func TestRouter_FilesCacheControl(t *testing.T) {
-	router := NewRouter()
-	router.SetConfig(Config{
-		StaticCacheControl: func(name string, fallback bool) string {
-			if fallback {
-				return "no-cache"
-			}
-			return "public, max-age=60"
-		},
-	})
-	router.Files("/static/", testFilesFS, "testdata/files")
-
-	req := httptest.NewRequest(http.MethodGet, "/static/test.txt", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	zhtest.AssertWith(t, w).Status(http.StatusOK)
-	zhtest.AssertEqual(t, "public, max-age=60", w.Header().Get(httpx.HeaderCacheControl))
-}
-
-func TestRouter_StaticAPIPrefixSegments(t *testing.T) {
-	router := NewRouter()
-	router.Static(testStaticFS, "testdata/static", true, "/api/")
-
-	// The bare prefix and paths below it are excluded from the SPA fallback.
-	for _, path := range []string{"/api", "/api/", "/api/users"} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req)
-		zhtest.AssertWith(t, w).Status(http.StatusNotFound)
-	}
-
-	// A path that merely starts with the same characters is not excluded.
-	req := httptest.NewRequest(http.MethodGet, "/apix/users", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	zhtest.AssertWith(t, w).Status(http.StatusOK)
-}
-
-func TestRouter_StaticPrefixServesExistingFiles(t *testing.T) {
-	router := NewRouter()
-	router.Static(testStaticFS, "testdata/static", true, "/api/", "/assets/")
-
-	// Existing files under a prefix are still served.
-	req := httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	zhtest.AssertWith(t, w).Status(http.StatusOK).BodyContains("asset served")
-
-	// Missing paths under a prefix do not fall back to the SPA shell.
-	req = httptest.NewRequest(http.MethodGet, "/assets/missing.js", nil)
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	zhtest.AssertWith(t, w).Status(http.StatusNotFound)
-
-	// Other missing paths still fall back.
-	req = httptest.NewRequest(http.MethodGet, "/client/route", nil)
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	zhtest.AssertWith(t, w).Status(http.StatusOK).BodyContains("<!DOCTYPE html>")
-}
-
-func TestRouter_StaticCacheControlAfterGroupRegistration(t *testing.T) {
-	router := NewRouter()
-	router.Group(func(g Router) {
-		g.Static(testStaticFS, "testdata/static", true)
-	})
-
-	// Groups share the parent's config holder, so a later SetConfig applies.
-	router.SetConfig(Config{
-		StaticCacheControl: func(string, bool) string { return "max-age=60" },
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/app.js", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	zhtest.AssertWith(t, w).Status(http.StatusOK)
-	zhtest.AssertEqual(t, "max-age=60", w.Header().Get(httpx.HeaderCacheControl))
-}
-
-func TestRouter_StaticCacheControlDirectoryIndex(t *testing.T) {
-	router := NewRouter()
-	router.SetConfig(Config{
-		StaticCacheControl: func(name string, fallback bool) string { return "file:" + name },
-	})
-	router.FilesDir("/files/", "testdata/files")
-
-	// A directory index gets the policy for the resolved index.html.
-	req := httptest.NewRequest(http.MethodGet, "/files/", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	zhtest.AssertWith(t, w).Status(http.StatusOK).BodyContains("files index")
-	zhtest.AssertEqual(t, "file:index.html", w.Header().Get(httpx.HeaderCacheControl))
-
-	// A direct index.html request is a redirect, not a successful response.
-	req = httptest.NewRequest(http.MethodGet, "/files/index.html", nil)
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	zhtest.AssertEqual(t, http.StatusMovedPermanently, w.Code)
-	zhtest.AssertEqual(t, "", w.Header().Get(httpx.HeaderCacheControl))
-
-	// A nested directory index uses its path relative to the served root.
-	req = httptest.NewRequest(http.MethodGet, "/files/docs/", nil)
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	zhtest.AssertWith(t, w).Status(http.StatusOK).BodyContains("docs index")
-	zhtest.AssertEqual(t, "file:docs/index.html", w.Header().Get(httpx.HeaderCacheControl))
-}
-
-func TestRouter_StaticCacheControlConcurrentSetConfig(t *testing.T) {
-	router := NewRouter()
-	router.SetConfig(Config{
-		StaticCacheControl: func(string, bool) string { return "max-age=1" },
-	})
-	router.Static(testStaticFS, "testdata/static", true)
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		for range 200 {
-			router.SetConfig(Config{
-				StaticCacheControl: func(string, bool) string { return "max-age=2" },
-			})
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		for range 200 {
-			req := httptest.NewRequest(http.MethodGet, "/app.js", nil)
-			router.ServeHTTP(httptest.NewRecorder(), req)
-		}
-	}()
-	wg.Wait()
-}
-
-func TestHasPathPrefix(t *testing.T) {
-	tests := []struct {
-		path   string
-		prefix string
-		want   bool
-	}{
-		{"/api", "/api/", true},
-		{"/api/notes", "/api/", true},
-		{"/api", "/api", true},
-		{"/apix", "/api", false},
-		{"/apix/notes", "/api/", false},
-		{"/anything", "/", true},
-		{"/anything", "", false},
-	}
-	for _, tt := range tests {
-		if got := hasPathPrefix(tt.path, tt.prefix); got != tt.want {
-			t.Errorf("hasPathPrefix(%q, %q) = %v, want %v", tt.path, tt.prefix, got, tt.want)
-		}
-	}
-}
-
-type statErrorFile struct{}
-
-func (statErrorFile) Stat() (fs.FileInfo, error) { return nil, fmt.Errorf("stat failed") }
-func (statErrorFile) Read([]byte) (int, error)   { return 0, io.EOF }
-func (statErrorFile) Close() error               { return nil }
-
-type statErrorFS struct{}
-
-func (statErrorFS) Open(string) (fs.File, error) { return statErrorFile{}, nil }
-
 func TestConfigHolderNil(t *testing.T) {
 	var h *configHolder
-	zhtest.AssertEqual(t, "", h.get().Addr)
-	h.set(Config{Addr: "ignored"})
-	zhtest.AssertEqual(t, "", h.get().Addr)
+	zhtest.AssertEqual(t, "", h.get().HTTP.Addr)
 }
 
-func TestSetStaticCacheControlNil(t *testing.T) {
-	w := httptest.NewRecorder()
-	setStaticCacheControl(w, nil, "app.js", false)
-	zhtest.AssertEqual(t, "", w.Header().Get(httpx.HeaderCacheControl))
-}
-
-func TestStatStaticPath_StatError(t *testing.T) {
-	_, ok := statStaticPath(statErrorFS{}, "file")
-	zhtest.AssertFalse(t, ok)
-}
-
-func TestStaticInvalidEmbedDirPanics(t *testing.T) {
-	t.Run("Files", func(t *testing.T) {
-		defer func() {
-			zhtest.AssertNotNil(t, recover())
-		}()
-		NewRouter().Files("/static/", testFilesFS, "../invalid")
-	})
-
-	t.Run("Static", func(t *testing.T) {
-		defer func() {
-			zhtest.AssertNotNil(t, recover())
-		}()
-		NewRouter().Static(testStaticFS, "../invalid", true)
-	})
-}
-
-func TestStaticDirMissingDirectory(t *testing.T) {
+func TestRouter_TRACE(t *testing.T) {
 	router := NewRouter()
-	router.StaticDir(t.TempDir()+"/missing", true)
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	rr := httptest.NewRecorder()
-	router.ServeHTTP(rr, req)
+	handlerCalled := false
+	router.TRACE("/trace", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
 
-	zhtest.AssertEqual(t, http.StatusNotFound, rr.Code)
+	req := httptest.NewRequest(http.MethodTrace, "/trace", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	zhtest.AssertTrue(t, handlerCalled)
+	zhtest.AssertWith(t, w).Status(http.StatusOK)
+
+	zhtest.AssertTrue(t, slices.ContainsFunc(router.Routes(), func(route Route) bool {
+		return route.Method == http.MethodTrace && route.Pattern == "/trace"
+	}))
+}
+
+func TestRouter_Handle(t *testing.T) {
+	router := NewRouter()
+
+	handlerCalled := false
+	router.Handle("PROPFIND", "/dav", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest("PROPFIND", "/dav", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	zhtest.AssertTrue(t, handlerCalled)
+	zhtest.AssertWith(t, w).Status(http.StatusOK)
+
+	zhtest.AssertTrue(t, slices.ContainsFunc(router.Routes(), func(route Route) bool {
+		return route.Method == "PROPFIND" && route.Pattern == "/dav"
+	}))
 }

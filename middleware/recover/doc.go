@@ -5,22 +5,23 @@
 //
 // # Usage
 //
-//	import "github.com/alexferl/zerohttp/middleware/recover"
+//	import "go.zerohttp.dev/zerohttp/v2/middleware/recover"
 //
 //	// Use defaults
 //	app.Use(recover.New())
 //
-//	// Custom error handler
-//	app.Use(recover.New(recover.Config{
-//	    ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-//	        log.Printf("Panic: %v\n%s", err, debug.Stack())
-//	        http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-//	    },
-//	}))
+// Panics are logged through the request-scoped logger from [log.FromContext],
+// which the server populates from its own Logger configuration.
 //
 // # Disable Stack Traces
 //
 //	app.Use(recover.New(recover.Config{
-//	    LogStack: false,
+//	    EnableStackTrace: new(false),
 //	}))
+//
+// # Request IDs
+//
+// Panic logs include the request ID stored by the requestid middleware. When
+// that middleware is not installed, the ID is read from
+// [Config.RequestIDHeader] instead.
 package recover

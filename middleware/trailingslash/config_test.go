@@ -4,18 +4,18 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestTrailingSlashConfig_DefaultValues(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	zhtest.AssertEqual(t, RedirectAction, cfg.Action)
 	zhtest.AssertFalse(t, cfg.PreferTrailingSlash)
-	zhtest.AssertEqual(t, http.StatusMovedPermanently, cfg.RedirectCode)
+	zhtest.AssertEqual(t, http.StatusPermanentRedirect, cfg.RedirectCode)
 
 	// Test default redirect code specifically
-	zhtest.AssertEqual(t, 301, cfg.RedirectCode)
-	zhtest.AssertEqual(t, http.StatusMovedPermanently, cfg.RedirectCode)
+	zhtest.AssertEqual(t, 308, cfg.RedirectCode)
+	zhtest.AssertEqual(t, http.StatusPermanentRedirect, cfg.RedirectCode)
 }
 
 func TestTrailingSlashConfig_ActionConstants(t *testing.T) {
@@ -140,7 +140,7 @@ func TestTrailingSlashConfig_UsageScenarios(t *testing.T) {
 
 func TestTrailingSlashConfig_EdgeCases(t *testing.T) {
 	t.Run("boolean toggling", func(t *testing.T) {
-		cfg := DefaultConfig
+		cfg := DefaultConfig()
 		// Start with default (false)
 		zhtest.AssertFalse(t, cfg.PreferTrailingSlash)
 		// Toggle to true
@@ -152,13 +152,13 @@ func TestTrailingSlashConfig_EdgeCases(t *testing.T) {
 	})
 
 	t.Run("default behavior validation", func(t *testing.T) {
-		cfg := DefaultConfig
+		cfg := DefaultConfig()
 		// Should redirect by default
 		zhtest.AssertEqual(t, RedirectAction, cfg.Action)
 		// Should prefer no trailing slash (API style)
 		zhtest.AssertFalse(t, cfg.PreferTrailingSlash)
 		// Should use permanent redirect
-		zhtest.AssertEqual(t, http.StatusMovedPermanently, cfg.RedirectCode)
+		zhtest.AssertEqual(t, http.StatusPermanentRedirect, cfg.RedirectCode)
 	})
 
 	t.Run("zero values", func(t *testing.T) {

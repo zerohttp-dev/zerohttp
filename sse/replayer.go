@@ -1,13 +1,15 @@
 package sse
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strconv"
 	"sync"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 )
 
 // Replayer defines the interface for event replay storage.
@@ -20,11 +22,38 @@ type Replayer interface {
 	Replay(afterID string, send func(Event) error) (int, error)
 }
 
-// Ensure MemoryReplayer implements Replayer
-var _ Replayer = (*MemoryReplayer)(nil)
+// ReplayIDValidator is an optional interface for Replayer implementations
+// that can validate a Last-Event-ID without sending events. WithReplay calls
+// it before writing the SSE response, so an invalid ID can still return a
+// normal HTTP error.
+type ReplayIDValidator interface {
+	ValidateReplayID(afterID string) error
+}
+
+// Ensure MemoryReplayer implements Replayer and ReplayIDValidator
+var (
+	_ Replayer          = (*MemoryReplayer)(nil)
+	_ ReplayIDValidator = (*MemoryReplayer)(nil)
+)
+
+// validateReplayPrerequisites checks everything WithReplay needs before any
+// response bytes are written.
+func validateReplayPrerequisites(replayer Replayer, afterID string) error {
+	if afterID == "" {
+		return nil
+	}
+	if replayer == nil {
+		return fmt.Errorf("sse: Last-Event-ID header present but no replayer configured")
+	}
+	if validator, ok := replayer.(ReplayIDValidator); ok {
+		return validator.ValidateReplayID(afterID)
+	}
+	return nil
+}
 
 // MemoryReplayer stores events in memory with a circular buffer.
-// Events can be limited by max count and/or TTL.
+// Events can be limited by max count and/or TTL. The TTL is enforced on both
+// Store and Replay, so expired events are never replayed.
 type MemoryReplayer struct {
 	events    []storedEvent
 	maxEvents int
@@ -60,23 +89,14 @@ func (r *MemoryReplayer) Store(event Event) Event {
 	defer r.mu.Unlock()
 
 	now := time.Now()
-
-	if r.ttl > 0 {
-		valid := make([]storedEvent, 0, len(r.events))
-		for _, e := range r.events {
-			if now.Sub(e.timestamp) < r.ttl {
-				valid = append(valid, e)
-			}
-		}
-		r.events = valid
-	}
+	r.pruneExpiredLocked(now)
 
 	r.lastID++
 	event.ID = strconv.FormatInt(r.lastID, 10)
 
 	r.events = append(r.events, storedEvent{
 		id:        r.lastID,
-		event:     event,
+		event:     cloneEvent(event),
 		timestamp: now,
 	})
 
@@ -87,26 +107,55 @@ func (r *MemoryReplayer) Store(event Event) Event {
 	return event
 }
 
-// Replay sends all events after the given ID to the provided send function.
-func (r *MemoryReplayer) Replay(afterID string, send func(Event) error) (int, error) {
-	startID := int64(0)
-	if afterID != "" {
-		var err error
-		startID, err = strconv.ParseInt(afterID, 10, 64)
-		if err != nil {
-			return 0, fmt.Errorf("sse: invalid Last-Event-ID: %w", err)
-		}
+// pruneExpiredLocked drops events older than the TTL. The caller must hold mu.
+// Expiration runs on both Store and Replay so a replay cannot return events
+// that outlived their TTL while no new events were being stored.
+func (r *MemoryReplayer) pruneExpiredLocked(now time.Time) {
+	if r.ttl <= 0 {
+		return
 	}
 
-	// Snapshot events under lock, then release before I/O
-	r.mu.RLock()
+	valid := make([]storedEvent, 0, len(r.events))
+	for _, e := range r.events {
+		if now.Sub(e.timestamp) < r.ttl {
+			valid = append(valid, e)
+		}
+	}
+	r.events = valid
+}
+
+// ValidateReplayID reports whether afterID is a valid numeric event ID.
+func (r *MemoryReplayer) ValidateReplayID(afterID string) error {
+	if afterID == "" {
+		return nil
+	}
+	if _, err := strconv.ParseInt(afterID, 10, 64); err != nil {
+		return fmt.Errorf("sse: invalid Last-Event-ID: %w", err)
+	}
+	return nil
+}
+
+// Replay sends all events after the given ID to the provided send function.
+// Events older than the TTL are pruned first, so they are never replayed.
+func (r *MemoryReplayer) Replay(afterID string, send func(Event) error) (int, error) {
+	if err := r.ValidateReplayID(afterID); err != nil {
+		return 0, err
+	}
+	startID := int64(0)
+	if afterID != "" {
+		startID, _ = strconv.ParseInt(afterID, 10, 64)
+	}
+
+	// Prune and snapshot under the write lock, then release before I/O.
+	r.mu.Lock()
+	r.pruneExpiredLocked(time.Now())
 	var snapshot []Event
 	for _, se := range r.events {
 		if se.id > startID {
-			snapshot = append(snapshot, se.event)
+			snapshot = append(snapshot, cloneEvent(se.event))
 		}
 	}
-	r.mu.RUnlock()
+	r.mu.Unlock()
 
 	count := 0
 	for _, event := range snapshot {
@@ -118,25 +167,81 @@ func (r *MemoryReplayer) Replay(afterID string, send func(Event) error) (int, er
 	return count, nil
 }
 
-// WithReplay creates a new SSE connection and replays missed events if Last-Event-ID header is present.
-// After replay completes, the connection is ready for new events.
-func WithReplay(w http.ResponseWriter, r *http.Request, replayer Replayer) (*SSE, error) {
+// ReplayRegistrar registers a connection and replays missed events as a single
+// atomic step, buffering broadcasts made during the replay. Hub implements it;
+// custom broadcasters can implement it to participate in [WithReplay] without
+// losing atomicity.
+type ReplayRegistrar interface {
+	RegisterWithReplay(ctx context.Context, conn Connection, replayer Replayer, afterID string) error
+}
+
+// ReplayOption configures WithReplay.
+type ReplayOption func(*replayOptions)
+
+type replayOptions struct {
+	registrar ReplayRegistrar
+}
+
+// WithHub registers the connection with h as part of WithReplay. Broadcasts
+// made while events are replayed are buffered and delivered after the replay,
+// skipping events whose IDs were already replayed. Any ReplayRegistrar can be
+// passed; the built-in Hub and types that wrap it work. Without WithHub the
+// caller is responsible for registering the returned stream.
+func WithHub(h ReplayRegistrar) ReplayOption {
+	return func(o *replayOptions) { o.registrar = h }
+}
+
+// registrarIsNil reports whether r is nil, including a typed nil pointer. A
+// nil registrar disables registration, as WithHub(nil) did before the
+// parameter was widened to an interface.
+func registrarIsNil(r ReplayRegistrar) bool {
+	if r == nil {
+		return true
+	}
+	v := reflect.ValueOf(r)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
+	}
+}
+
+// WithReplay creates a new SSE connection and replays missed events if the
+// Last-Event-ID header is present. Replay prerequisites, including the ID
+// itself when the replayer implements ReplayIDValidator, are checked before
+// the SSE response is committed, so an invalid request can still return a
+// normal HTTP error.
+//
+// Use WithHub to register the connection before replaying. Broadcasts made
+// during replay are then buffered instead of interleaving with replayed
+// events.
+func WithReplay(w http.ResponseWriter, r *http.Request, replayer Replayer, opts ...ReplayOption) (*SSE, error) {
+	lastEventID := r.Header.Get(httpx.HeaderLastEventId)
+	if err := validateReplayPrerequisites(replayer, lastEventID); err != nil {
+		return nil, err
+	}
+
+	var options replayOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
+
 	stream, err := New(w, r)
 	if err != nil {
 		return nil, err
 	}
 
-	// Check for Last-Event-ID header for replay
-	lastEventID := r.Header.Get(httpx.HeaderLastEventId)
-	if lastEventID != "" {
-		if replayer == nil {
+	if !registrarIsNil(options.registrar) {
+		if err := options.registrar.RegisterWithReplay(r.Context(), stream, replayer, lastEventID); err != nil {
 			_ = stream.Close()
-			return nil, fmt.Errorf("sse: Last-Event-ID header present but no replayer configured")
+			return nil, fmt.Errorf("sse: replay failed: %w", err)
 		}
-		_, err := replayer.Replay(lastEventID, func(event Event) error {
-			return stream.Send(event)
-		})
-		if err != nil {
+		return stream, nil
+	}
+
+	if lastEventID != "" {
+		if _, err := replayer.Replay(lastEventID, stream.Send); err != nil {
 			_ = stream.Close()
 			return nil, fmt.Errorf("sse: replay failed: %w", err)
 		}

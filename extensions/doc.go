@@ -6,16 +6,16 @@
 //
 // # Available Extensions
 //
-//   - [github.com/alexferl/zerohttp/extensions/autocert] - Automatic TLS certificate
+//   - [go.zerohttp.dev/zerohttp/v2/extensions/autocert] - Automatic TLS certificate
 //     management (Let's Encrypt) via golang.org/x/crypto/acme/autocert
 //
-//   - [github.com/alexferl/zerohttp/extensions/http3] - HTTP/3 support via
+//   - [go.zerohttp.dev/zerohttp/v2/extensions/http3] - HTTP/3 support via
 //     github.com/quic-go/quic-go/http3
 //
-//   - [github.com/alexferl/zerohttp/extensions/webtransport] - WebTransport support
+//   - [go.zerohttp.dev/zerohttp/v2/extensions/webtransport] - WebTransport support
 //     via github.com/quic-go/webtransport-go
 //
-//   - [github.com/alexferl/zerohttp/extensions/websocket] - WebSocket support
+//   - [go.zerohttp.dev/zerohttp/v2/extensions/websocket] - WebSocket support
 //     via github.com/gorilla/websocket
 //
 // # Usage
@@ -23,20 +23,36 @@
 // Extensions are configured via Config options:
 //
 //	import (
-//	    zh "github.com/alexferl/zerohttp"
-//	    "github.com/alexferl/zerohttp/extensions/autocert"
-//	    "github.com/alexferl/zerohttp/extensions/http3"
+//	    zh "go.zerohttp.dev/zerohttp/v2"
+//	    "go.zerohttp.dev/zerohttp/v2/extensions/autocert"
+//	    "go.zerohttp.dev/zerohttp/v2/extensions/http3"
 //	)
 //
-//	// HTTP/3 with autocert
-//	mgr := &autocert.Manager{...}
+//	// HTTP/3 with autocert. The injected server must implement the optional
+//	// autocert.ServerWithAutocert capability; quic-go's http3.Server needs an
+//	// adapter for this.
+//	var mgr autocert.Manager = myManager
 //	app := zh.New(zh.Config{
 //	    Extensions: zh.ExtensionsConfig{
 //	        AutocertManager: mgr,
-//	        HTTP3Server:     &http3.Server{...},
+//	        HTTP3Server:     myHTTP3Adapter{server: quicServer},
 //	    },
 //	})
 //
 // Each extension package defines interfaces that third-party libraries can
 // implement to integrate with zerohttp.
+//
+// # Optional Capabilities
+//
+// Optional capabilities use one pattern. The package that owns a capability
+// defines a small interface for it, and the extension interfaces compose that
+// capability with their required base interface:
+//
+//   - autocert.ServerWithAutocert: start a QUIC server with autocert.
+//   - autocert.TLSConfigServer: let zerohttp manage a QUIC server's TLS config.
+//   - ServerWithShutdown: drain open work before closing.
+//
+// Capabilities are injected through ExtensionsConfig fields. zerohttp checks
+// optional interfaces with a type assertion at startup, so an adapter only
+// implements the capabilities it supports.
 package extensions

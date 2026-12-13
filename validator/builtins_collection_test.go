@@ -2,9 +2,10 @@ package validator
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestUniqueValidator(t *testing.T) {
@@ -91,6 +92,62 @@ func TestUniqueValidator(t *testing.T) {
 		}
 		err := New().Struct(&input)
 		zhtest.AssertError(t, err)
+	})
+
+	t.Run("unique on unhashable elements does not panic", func(t *testing.T) {
+		type TestUnique struct {
+			Items []any `validate:"unique"`
+		}
+		tests := []struct {
+			name    string
+			items   []any
+			wantErr bool
+		}{
+			{"duplicate slices", []any{[]int{1, 2}, []int{1, 2}}, true},
+			{"distinct slices", []any{[]int{1}, []int{2}}, false},
+			{"duplicate maps", []any{map[string]int{"a": 1}, map[string]int{"a": 1}}, true},
+			{"distinct maps", []any{map[string]int{"a": 1}, map[string]int{"b": 2}}, false},
+			{"mixed hashable and unhashable", []any{[]int{1}, "x", []int{2}}, false},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				input := TestUnique{Items: tt.items}
+				err := New().Struct(&input)
+				if tt.wantErr {
+					zhtest.AssertError(t, err)
+				} else {
+					zhtest.AssertNoError(t, err)
+				}
+			})
+		}
+	})
+
+	t.Run("unique on structs containing slices", func(t *testing.T) {
+		type Item struct {
+			Tags []string
+		}
+		type TestUnique struct {
+			Items []Item `validate:"unique"`
+		}
+		tests := []struct {
+			name    string
+			items   []Item
+			wantErr bool
+		}{
+			{"duplicate structs", []Item{{Tags: []string{"a"}}, {Tags: []string{"a"}}}, true},
+			{"distinct structs", []Item{{Tags: []string{"a"}}, {Tags: []string{"b"}}}, false},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				input := TestUnique{Items: tt.items}
+				err := New().Struct(&input)
+				if tt.wantErr {
+					zhtest.AssertError(t, err)
+				} else {
+					zhtest.AssertNoError(t, err)
+				}
+			})
+		}
 	})
 
 	t.Run("unique on pointer slice compares addresses", func(t *testing.T) {
@@ -208,7 +265,7 @@ func TestEachValidator(t *testing.T) {
 					if tt.errIdx >= 0 {
 						var ve ValidationErrors
 						zhtest.AssertTrue(t, errors.As(err, &ve))
-						fieldName := "Tags[" + string(rune('0'+tt.errIdx)) + "]"
+						fieldName := "tags[" + strconv.Itoa(tt.errIdx) + "]"
 						zhtest.AssertNotEqual(t, 0, len(ve.FieldErrors(fieldName)))
 					}
 				} else {
@@ -241,7 +298,7 @@ func TestEachValidator(t *testing.T) {
 					if tt.errIdx >= 0 {
 						var ve ValidationErrors
 						zhtest.AssertTrue(t, errors.As(err, &ve))
-						fieldName := "Emails[" + string(rune('0'+tt.errIdx)) + "]"
+						fieldName := "emails[" + strconv.Itoa(tt.errIdx) + "]"
 						zhtest.AssertNotEqual(t, 0, len(ve.FieldErrors(fieldName)))
 					}
 				} else {
@@ -300,7 +357,7 @@ func TestEachValidator(t *testing.T) {
 					if tt.errIdx >= 0 {
 						var ve ValidationErrors
 						zhtest.AssertTrue(t, errors.As(err, &ve))
-						fieldName := "Tags[" + string(rune('0'+tt.errIdx)) + "]"
+						fieldName := "tags[" + strconv.Itoa(tt.errIdx) + "]"
 						zhtest.AssertNotEqual(t, 0, len(ve.FieldErrors(fieldName)))
 					}
 				} else {
@@ -394,13 +451,13 @@ func TestEachValidator(t *testing.T) {
 				name:     "invalid score",
 				grades:   map[string]ScoreEntry{"math": {Score: 105, Name: "Math"}},
 				wantErr:  true,
-				errField: "Grades[math].Score",
+				errField: "grades[math].score",
 			},
 			{
 				name:     "missing required",
 				grades:   map[string]ScoreEntry{"math": {Score: 90, Name: ""}},
 				wantErr:  true,
-				errField: "Grades[math].Name",
+				errField: "grades[math].name",
 			},
 		}
 		for _, tt := range tests {
@@ -419,6 +476,31 @@ func TestEachValidator(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	t.Run("each with map of pointer structs", func(t *testing.T) {
+		type ScoreEntry struct {
+			Score int    `validate:"gte=0,lte=100"`
+			Name  string `validate:"required"`
+		}
+		type TestMapPtr struct {
+			Grades map[string]*ScoreEntry `validate:"each"`
+		}
+
+		valid := TestMapPtr{Grades: map[string]*ScoreEntry{
+			"math": {Score: 90, Name: "Math"},
+		}}
+		zhtest.AssertNoError(t, New().Struct(&valid))
+
+		invalid := TestMapPtr{Grades: map[string]*ScoreEntry{
+			"math": {Score: 105, Name: "Math"},
+		}}
+		err := New().Struct(&invalid)
+		zhtest.AssertError(t, err)
+
+		var ve ValidationErrors
+		zhtest.AssertTrue(t, errors.As(err, &ve))
+		zhtest.AssertNotEqual(t, 0, len(ve.FieldErrors("grades[math].score")))
 	})
 
 	t.Run("each with numeric range on map", func(t *testing.T) {
@@ -441,13 +523,13 @@ func TestEachValidator(t *testing.T) {
 				name:     "score too low",
 				scores:   map[string]int{"math": -5, "science": 85},
 				wantErr:  true,
-				errField: "Scores[math]",
+				errField: "scores[math]",
 			},
 			{
 				name:     "score too high",
 				scores:   map[string]int{"math": 90, "science": 105},
 				wantErr:  true,
-				errField: "Scores[science]",
+				errField: "scores[science]",
 			},
 			{
 				name:    "empty map",

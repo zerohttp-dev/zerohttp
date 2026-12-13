@@ -3,8 +3,9 @@ package apikeyauth
 import (
 	"context"
 	"net/http"
+	"slices"
 
-	"github.com/alexferl/zerohttp/httpx"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 )
 
 // Key is an accepted API key. Multiple Key values with the same ID are rotation
@@ -32,8 +33,8 @@ type Identity struct {
 // Config configures API key authentication middleware.
 type Config struct {
 	// Keys is the static set of accepted API keys. Exactly one of Keys or
-	// Lookup must be set. Secrets are hashed in memory and compared in constant
-	// time against every configured key.
+	// Lookup must be set. Secrets are stored as keyed hashes in memory and
+	// compared in constant time against every configured key.
 	Keys []Key
 
 	// Lookup resolves a presented key dynamically. Exactly one of Keys or
@@ -62,7 +63,8 @@ type Config struct {
 	// Default: 401 for missing or invalid keys, 500 for lookup failures.
 	ErrorHandler http.HandlerFunc
 
-	// OnSuccess is called after a key is accepted.
+	// OnSuccess is called after a key is accepted. The identity is already
+	// available through [GetIdentity] on the request passed to the callback.
 	OnSuccess func(r *http.Request, identity Identity)
 
 	// ExcludedPaths contains paths that skip API key authentication.
@@ -81,10 +83,47 @@ type Config struct {
 	IncludedPaths []string
 }
 
-// DefaultConfig is the default configuration for the API key middleware.
-var DefaultConfig = Config{
-	HeaderName:    httpx.HeaderXAPIKey,
-	QueryParam:    "",
-	ExcludedPaths: []string{},
-	IncludedPaths: []string{},
+// DefaultConfig returns the default configuration for the API key middleware.
+func DefaultConfig() Config {
+	return Config{
+		HeaderName:    httpx.HeaderXAPIKey,
+		QueryParam:    "",
+		ExcludedPaths: []string{},
+		IncludedPaths: []string{},
+	}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.Keys != nil {
+		d.Keys = slices.Clone(c.Keys)
+	}
+	if c.Lookup != nil {
+		d.Lookup = c.Lookup
+	}
+	if c.Extractor != nil {
+		d.Extractor = c.Extractor
+	}
+	if c.HeaderName != "" {
+		d.HeaderName = c.HeaderName
+	}
+	if c.QueryParam != "" {
+		d.QueryParam = c.QueryParam
+	}
+	if c.ErrorHandler != nil {
+		d.ErrorHandler = c.ErrorHandler
+	}
+	if c.OnSuccess != nil {
+		d.OnSuccess = c.OnSuccess
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	return d
 }

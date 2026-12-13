@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	zh "github.com/alexferl/zerohttp"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 func testAuthA(next http.Handler) http.Handler { return next }
@@ -17,6 +17,56 @@ func testEndpointHandler(ep Endpoint) http.Handler {
 			return &testUserResp{}, nil
 		},
 	)
+}
+
+func TestCollect_SecurityUndeclared(t *testing.T) {
+	router := zh.NewRouter()
+	router.GET("/private", testEndpointHandler(Endpoint{Security: []string{"missing"}}))
+
+	_, err := Collect(router, Config{Info: Info{Title: "T", Version: "1"}})
+	if err == nil {
+		t.Fatal("expected an error for an undeclared security scheme")
+	}
+	if !strings.Contains(err.Error(), `security scheme "missing" is not declared`) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestCollect_SecurityInvalidDeclarations(t *testing.T) {
+	tests := []struct {
+		name     string
+		security []Security
+		want     string
+	}{
+		{
+			name:     "empty name",
+			security: []Security{{Scheme: SecurityScheme{Type: "http", Scheme: "bearer"}}},
+			want:     "must not be empty",
+		},
+		{
+			name: "duplicate name",
+			security: []Security{
+				HTTPBearer("auth", nil),
+				HTTPBasic("auth", nil),
+			},
+			want: `security scheme "auth" is declared more than once`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Collect(zh.NewRouter(), Config{
+				Info:     Info{Title: "T", Version: "1"},
+				Security: tt.security,
+			})
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want %q", err, tt.want)
+			}
+		})
+	}
 }
 
 func TestSecurityHelpers(t *testing.T) {
@@ -109,7 +159,8 @@ func TestCollect_SecurityGlobalUse(t *testing.T) {
 func TestCollect_SecurityServerMiddleware(t *testing.T) {
 	auth := zh.MiddlewareFunc(testAuthA)
 
-	app := zh.New(zh.Config{ServerMiddleware: []zh.MiddlewareFunc{auth}})
+	app := zh.New()
+	app.Pre(auth)
 	app.GET("/private", testEndpointHandler(Endpoint{}))
 
 	doc, err := Collect(app, Config{
@@ -155,8 +206,11 @@ func TestCollect_SecurityExplicitOverride(t *testing.T) {
 	router.GET("/private", testEndpointHandler(Endpoint{Security: []string{"other"}}), auth)
 
 	doc, err := Collect(router, Config{
-		Info:     Info{Title: "T", Version: "1"},
-		Security: []Security{HTTPBearer("bearerAuth", auth)},
+		Info: Info{Title: "T", Version: "1"},
+		Security: []Security{
+			HTTPBearer("bearerAuth", auth),
+			{Name: "other", Scheme: SecurityScheme{Type: "http", Scheme: "bearer"}},
+		},
 	})
 	if err != nil {
 		t.Fatalf("Collect() error = %v", err)

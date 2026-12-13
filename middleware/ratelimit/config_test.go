@@ -5,12 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestRateLimitConfig_DefaultValues(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	zhtest.AssertEqual(t, 100, cfg.Rate)
 	zhtest.AssertEqual(t, time.Minute, cfg.Window)
 	zhtest.AssertEqual(t, TokenBucket, cfg.Algorithm)
@@ -18,6 +18,8 @@ func TestRateLimitConfig_DefaultValues(t *testing.T) {
 	zhtest.AssertEqual(t, http.StatusTooManyRequests, cfg.StatusCode)
 	zhtest.AssertEqual(t, "Rate limit exceeded", cfg.Message)
 	zhtest.AssertTrue(t, *cfg.IncludeHeaders)
+	zhtest.AssertFalse(t, *cfg.FailOpen)
+	zhtest.AssertEqual(t, DefaultMaxKeys, *cfg.MaxKeys)
 	zhtest.AssertEqual(t, 0, len(cfg.ExcludedPaths))
 	zhtest.AssertEqual(t, 0, len(cfg.IncludedPaths))
 }

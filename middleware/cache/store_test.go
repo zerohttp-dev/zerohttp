@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestCacheMemoryStore(t *testing.T) {
@@ -124,6 +124,26 @@ func TestCacheMemoryStore(t *testing.T) {
 		zhtest.AssertTrue(t, found)
 		zhtest.AssertEqual(t, "v2", string(retrieved.Body))
 	})
+}
+
+func TestCacheMemoryStore_ZeroTTLPersists(t *testing.T) {
+	store := NewMemoryStore(10)
+	ctx := context.Background()
+	record := Record{StatusCode: 200, Body: []byte("persistent")}
+
+	zhtest.AssertNoError(t, store.Set(ctx, "key", record, 0))
+
+	retrieved, found, err := store.Get(ctx, "key")
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertTrue(t, found)
+	zhtest.AssertEqual(t, "persistent", string(retrieved.Body))
+}
+
+func TestCacheMemoryStore_NegativeTTL(t *testing.T) {
+	store := NewMemoryStore(10)
+
+	err := store.Set(context.Background(), "key", Record{}, -time.Second)
+	zhtest.AssertError(t, err)
 }
 
 func TestCacheMemoryStore_Delete(t *testing.T) {

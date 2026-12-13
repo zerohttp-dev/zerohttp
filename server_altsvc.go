@@ -8,18 +8,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexferl/zerohttp/extensions/http3"
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 )
 
 // defaultAltSvcMaxAge is how long an Alt-Svc advertisement is valid by default.
 const defaultAltSvcMaxAge = 24 * time.Hour
 
-// buildAltSvcHeader returns the Alt-Svc header value advertising server, or
-// an empty string when advertising is disabled or no server is configured.
-func buildAltSvcHeader(server http3.Server, cfg HTTP3AltSvcConfig, tlsAddr string) string {
-	if server == nil || !zconfig.OrDefault(cfg.Enabled, true) {
+// buildAltSvcHeader returns the Alt-Svc header value advertising HTTP/3, or an
+// empty string when advertising is disabled or neither HTTP/3 nor WebTransport
+// is configured.
+func buildAltSvcHeader(configured bool, cfg AltSvcConfig, tlsAddr string) string {
+	if !configured || !zconfig.OrDefault(cfg.Enabled, true) {
 		return ""
 	}
 
@@ -42,17 +42,23 @@ func buildAltSvcHeader(server http3.Server, cfg HTTP3AltSvcConfig, tlsAddr strin
 	return fmt.Sprintf(`h3=":%s"; ma=%d`, port, seconds)
 }
 
+// refreshAltSvcHeader recomputes the Alt-Svc value from the current HTTP/3
+// configuration and TLS address. It runs at construction and again in Start
+// after the TLS listener is bound, so the advertised port is the one actually
+// in use, including an ephemeral port.
+func (s *Server) refreshAltSvcHeader(tlsAddr string) {
+	configured := s.http3Server != nil || s.webTransportServer != nil
+	value := buildAltSvcHeader(configured, s.altSvc, tlsAddr)
+	s.altSvcHeader.Store(&value)
+}
+
 // withAltSvc wraps next so HTTPS responses advertise the configured HTTP/3
-// server. The header value is read under the server lock so a later
-// SetHTTP3Server call is reflected.
+// server. The header value is read atomically, so a response never takes the
+// server lock and Start can update the value before serving begins.
 func (s *Server) withAltSvc(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.mu.RLock()
-		value := s.altSvcHeader
-		s.mu.RUnlock()
-
-		if value != "" {
-			w.Header().Set(httpx.HeaderAltSvc, value)
+		if value := s.altSvcHeader.Load(); value != nil && *value != "" {
+			w.Header().Set(httpx.HeaderAltSvc, *value)
 		}
 
 		next.ServeHTTP(w, r)

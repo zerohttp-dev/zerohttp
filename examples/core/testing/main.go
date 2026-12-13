@@ -1,10 +1,11 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 type User struct {
@@ -25,7 +26,7 @@ func main() {
 	app.POST("/users", zh.HandlerFunc(createUser))
 	app.GET("/health", zh.HandlerFunc(healthCheck))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func getUser(w http.ResponseWriter, r *http.Request) error {
@@ -33,10 +34,10 @@ func getUser(w http.ResponseWriter, r *http.Request) error {
 
 	user, ok := users[id]
 	if !ok {
-		return zh.R.ProblemDetail(w, zh.NewProblemDetail(http.StatusNotFound, "User not found"))
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusNotFound, "User not found"))
 	}
 
-	return zh.R.JSON(w, http.StatusOK, user)
+	return zh.Render.JSON(w, http.StatusOK, user)
 }
 
 func createUser(w http.ResponseWriter, r *http.Request) error {
@@ -45,7 +46,7 @@ func createUser(w http.ResponseWriter, r *http.Request) error {
 		Email string `json:"email" validate:"required,email"`
 	}
 
-	if err := zh.B.JSON(r.Body, &req); err != nil {
+	if err := zh.Bind.JSON(r.Body, &req); err != nil {
 		return err
 	}
 
@@ -59,9 +60,9 @@ func createUser(w http.ResponseWriter, r *http.Request) error {
 		Email: req.Email,
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, user)
+	return zh.Render.JSON(w, http.StatusCreated, user)
 }
 
 func healthCheck(w http.ResponseWriter, _ *http.Request) error {
-	return zh.R.JSON(w, http.StatusOK, zh.M{"status": "ok"})
+	return zh.Render.JSON(w, http.StatusOK, zh.M{"status": "ok"})
 }

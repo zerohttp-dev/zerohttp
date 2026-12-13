@@ -1,11 +1,12 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/securityheaders"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/securityheaders"
 )
 
 func main() {
@@ -19,14 +20,14 @@ func main() {
 
 	// This endpoint shows default security headers
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Check response headers for security headers",
 		})
 	}))
 
 	// This endpoint has relaxed CSP (API documentation, etc.)
 	app.GET("/api/docs", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Relaxed CSP for API docs",
 		})
 	}),
@@ -35,5 +36,5 @@ func main() {
 		}),
 	)
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

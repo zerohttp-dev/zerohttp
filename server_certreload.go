@@ -2,12 +2,12 @@ package zerohttp
 
 import (
 	"crypto/tls"
+	"log/slog"
 	"os"
 	"sync"
 	"time"
 
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	zlog "github.com/alexferl/zerohttp/log"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 )
 
 // certReloader serves a certificate from disk and reloads it when the
@@ -15,7 +15,7 @@ import (
 type certReloader struct {
 	certFile string
 	keyFile  string
-	logger   zlog.Logger
+	logger   *slog.Logger
 
 	mu       sync.Mutex
 	cert     *tls.Certificate
@@ -25,7 +25,7 @@ type certReloader struct {
 	keySize  int64
 }
 
-func newCertReloader(certFile, keyFile string, logger zlog.Logger) (*certReloader, error) {
+func newCertReloader(certFile, keyFile string, logger *slog.Logger) (*certReloader, error) {
 	r := &certReloader{
 		certFile: certFile,
 		keyFile:  keyFile,
@@ -48,10 +48,9 @@ func (r *certReloader) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, e
 	}
 
 	if err := r.reloadLocked(); err != nil {
-		r.logger.Error("Failed to reload TLS certificate",
-			zlog.E(err),
-			zlog.F("cert", r.certFile),
-			zlog.F("key", r.keyFile),
+		r.logger.Error("Failed to reload TLS certificate", "error", err,
+			"cert", r.certFile,
+			"key", r.keyFile,
 		)
 		return r.cert, nil
 	}
@@ -105,9 +104,7 @@ func (r *certReloader) reloadLocked() error {
 // otherwise it loads the pair once into Certificates.
 func (s *Server) loadTLSCertificate(certFile, keyFile string) error {
 	if s.tlsServer.TLSConfig == nil {
-		s.tlsServer.TLSConfig = &tls.Config{
-			MinVersion: tls.VersionTLS13,
-		}
+		s.tlsServer.TLSConfig = newDefaultTLSConfig()
 	}
 
 	if zconfig.OrDefault(s.tlsOptions.ReloadCertificates, false) &&

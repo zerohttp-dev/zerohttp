@@ -9,8 +9,8 @@
 // Configure zerohttp with your WebSocket upgrader:
 //
 //	import (
-//	    zh "github.com/alexferl/zerohttp"
-//	    "github.com/alexferl/zerohttp/extensions/websocket"
+//	    zh "go.zerohttp.dev/zerohttp/v2"
+//	    "go.zerohttp.dev/zerohttp/v2/extensions/websocket"
 //	    gorillaws "github.com/gorilla/websocket"
 //	)
 //
@@ -21,8 +21,15 @@
 //
 //	func (u *GorillaUpgrader) Upgrade(w http.ResponseWriter, r *http.Request) (websocket.Connection, error) {
 //	    conn, err := u.upgrader.Upgrade(w, r, nil)
-//	    // Wrap conn in a type that implements websocket.Connection...
+//	    if err != nil {
+//	        return nil, err
+//	    }
+//	    return &GorillaConn{conn: conn}, nil
 //	}
+//
+// The connection adapter converts gorilla's int message types to
+// websocket.MessageType and maps the context deadline or cancellation to the
+// underlying connection's read and write deadlines.
 //
 //	app := zh.New(zh.Config{
 //	    WebSocketUpgrader: &GorillaUpgrader{},
@@ -37,7 +44,7 @@
 //
 //	    // Handle WebSocket connection
 //	    for {
-//	        mt, msg, err := conn.ReadMessage()
+//	        mt, msg, err := conn.ReadMessage(r.Context())
 //	        if err != nil {
 //	            return err
 //	        }
@@ -61,4 +68,9 @@
 //	if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 //	    // Client disconnected normally
 //	}
+//
+// IsCloseError and IsUnexpectedCloseError recognize zerohttp's [CloseError],
+// errors with a CloseCode() int method, and adapter errors with an integer
+// Code field, such as gorilla/websocket.CloseError. Use [CloseCodeFromError]
+// to read the code directly.
 package websocket

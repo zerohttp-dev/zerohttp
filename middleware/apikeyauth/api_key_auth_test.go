@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/metrics"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func staticKeys() []Key {
@@ -224,13 +224,18 @@ func TestAPIKeyAuth_Paths(t *testing.T) {
 }
 
 func TestAPIKeyAuth_OnSuccess(t *testing.T) {
-	var called atomic.Bool
-	var got Identity
+	var (
+		called         atomic.Bool
+		got            Identity
+		ctxIdentity    Identity
+		ctxHadIdentity bool
+	)
 	h := New(Config{
 		Keys: staticKeys(),
-		OnSuccess: func(_ *http.Request, identity Identity) {
+		OnSuccess: func(r *http.Request, identity Identity) {
 			called.Store(true)
 			got = identity
+			ctxIdentity, ctxHadIdentity = GetIdentity(r)
 		},
 	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -239,10 +244,33 @@ func TestAPIKeyAuth_OnSuccess(t *testing.T) {
 	serve(t, h, "/", map[string]string{httpx.HeaderXAPIKey: "secret-a"})
 	zhtest.AssertTrue(t, called.Load())
 	zhtest.AssertEqual(t, "svc-a", got.KeyID)
+	zhtest.AssertTrue(t, ctxHadIdentity)
+	zhtest.AssertEqual(t, "svc-a", ctxIdentity.KeyID)
 
 	called.Store(false)
 	serve(t, h, "/", map[string]string{httpx.HeaderXAPIKey: "wrong"})
 	zhtest.AssertFalse(t, called.Load())
+}
+
+func TestAPIKeyAuth_IdentityScopesAreIsolated(t *testing.T) {
+	var (
+		seen  [][]string
+		calls int
+	)
+	h := New(Config{Keys: staticKeys()})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		identity, _ := GetIdentity(r)
+		seen = append(seen, append([]string(nil), identity.Scopes...))
+		identity.Scopes[0] = "mutated"
+		calls++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	serve(t, h, "/", map[string]string{httpx.HeaderXAPIKey: "secret-a"})
+	serve(t, h, "/", map[string]string{httpx.HeaderXAPIKey: "secret-a"})
+
+	zhtest.AssertEqual(t, 2, calls)
+	zhtest.AssertEqual(t, []string{"read"}, seen[0])
+	zhtest.AssertEqual(t, []string{"read"}, seen[1])
 }
 
 func TestAPIKeyAuth_Metrics(t *testing.T) {
@@ -266,9 +294,9 @@ func TestAPIKeyAuth_Metrics(t *testing.T) {
 	request("wrong")
 	request("secret-a")
 
-	zhtest.AssertEqual(t, uint64(1), authCounter(reg, "missing"))
-	zhtest.AssertEqual(t, uint64(1), authCounter(reg, "invalid"))
-	zhtest.AssertEqual(t, uint64(1), authCounter(reg, "valid"))
+	zhtest.AssertEqual(t, float64(1), authCounter(reg, "missing"))
+	zhtest.AssertEqual(t, float64(1), authCounter(reg, "invalid"))
+	zhtest.AssertEqual(t, float64(1), authCounter(reg, "valid"))
 }
 
 func TestAPIKeyAuth_MetricsLookupError(t *testing.T) {
@@ -288,7 +316,7 @@ func TestAPIKeyAuth_MetricsLookupError(t *testing.T) {
 	h.ServeHTTP(w, req)
 
 	zhtest.AssertEqual(t, http.StatusInternalServerError, w.Code)
-	zhtest.AssertEqual(t, uint64(1), authCounter(reg, "error"))
+	zhtest.AssertEqual(t, float64(1), authCounter(reg, "error"))
 }
 
 func TestAPIKeyAuth_GetIdentityWithoutMiddleware(t *testing.T) {
@@ -326,7 +354,7 @@ func TestAPIKeyAuth_InvalidConfig(t *testing.T) {
 	}, "same secret")
 }
 
-func authCounter(reg metrics.Registry, result string) uint64 {
+func authCounter(reg metrics.Registry, result string) float64 {
 	for _, family := range reg.Gather() {
 		if family.Name != "api_key_auth_requests_total" {
 			continue

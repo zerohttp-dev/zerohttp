@@ -11,10 +11,28 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/validator"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/validator"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
+
+// validationErrorFields decodes the 422 errors array into field -> detail.
+func validationErrorFields(t *testing.T, result map[string]any) map[string]string {
+	t.Helper()
+
+	raw, ok := result["errors"].([]any)
+	zhtest.AssertTrue(t, ok)
+
+	fields := make(map[string]string, len(raw))
+	for _, item := range raw {
+		obj, ok := item.(map[string]any)
+		zhtest.AssertTrue(t, ok)
+		field, _ := obj["field"].(string)
+		detail, _ := obj["detail"].(string)
+		fields[field] = detail
+	}
+	return fields
+}
 
 func TestBindAndValidate(t *testing.T) {
 	type TestRequest struct {
@@ -240,19 +258,269 @@ func TestBindAndValidate_HeadMethod(t *testing.T) {
 	zhtest.AssertEqual(t, "John", dst.Name)
 }
 
-func TestBindAndValidate_DefaultToJSON(t *testing.T) {
-	// Unknown content-type on POST should default to JSON
+func TestBindAndValidate_EmptyJSONBody(t *testing.T) {
+	type TestRequest struct {
+		Name string `json:"name"`
+	}
+
+	for _, method := range []string{http.MethodGet, http.MethodDelete, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			req := httptest.NewRequest(method, "/test", http.NoBody)
+			req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+
+			var dst TestRequest
+			err := BindAndValidate(req, &dst)
+			zhtest.AssertNoError(t, err)
+			zhtest.AssertEqual(t, "", dst.Name)
+		})
+	}
+}
+
+func TestBindAndValidate_EmptyJSONBodyStillValidates(t *testing.T) {
+	req := httptest.NewRequest(http.MethodDelete, "/test", http.NoBody)
+	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+
+	var dst struct {
+		Name string `json:"name" validate:"required"`
+	}
+	err := BindAndValidate(req, &dst)
+	zhtest.AssertError(t, err)
+	zhtest.AssertFalse(t, IsBindError(err))
+	zhtest.AssertTrue(t, IsValidationError(err))
+}
+
+func TestBindAndValidate_EmptyJSONBodyUnknownLength(t *testing.T) {
+	// A chunked request can have an unknown ContentLength and still send an
+	// empty body; the decoder reports io.EOF and that must not be a 400.
+	req := httptest.NewRequest(http.MethodDelete, "/test", strings.NewReader(""))
+	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+	req.ContentLength = -1
+
+	var dst struct {
+		Name string `json:"name"`
+	}
+	err := BindAndValidate(req, &dst)
+	zhtest.AssertNoError(t, err)
+}
+
+func TestBindAndValidate_UnsupportedMediaType(t *testing.T) {
+	// An unknown content-type is rejected with 415 instead of falling back to
+	// JSON parsing.
 	req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader(`{"name":"John"}`))
 	req.Header.Set(httpx.HeaderContentType, "application/xml")
 
-	type TestRequest struct {
+	var dst struct {
 		Name string `json:"name" validate:"required"`
 	}
-
-	var dst TestRequest
 	err := BindAndValidate(req, &dst)
+	zhtest.AssertError(t, err)
+	zhtest.AssertTrue(t, IsUnsupportedMediaTypeError(err))
+	zhtest.AssertFalse(t, IsBindError(err))
+
+	var ute *validator.UnsupportedMediaTypeError
+	zhtest.AssertTrue(t, errors.As(err, &ute))
+	zhtest.AssertEqual(t, "application/xml", ute.ContentType)
+}
+
+func TestBindAndValidate_MediaTypes(t *testing.T) {
+	type TestRequest struct {
+		Name string `json:"name" form:"name"`
+	}
+
+	tests := []struct {
+		name            string
+		contentType     string
+		body            string
+		wantName        string
+		wantUnsupported bool
+	}{
+		{
+			name:        "json",
+			contentType: "application/json",
+			body:        `{"name":"John"}`,
+			wantName:    "John",
+		},
+		{
+			name:        "json uppercase with charset",
+			contentType: "APPLICATION/JSON; charset=utf-8",
+			body:        `{"name":"John"}`,
+			wantName:    "John",
+		},
+		{
+			name:        "vendor json",
+			contentType: "application/vnd.api+json",
+			body:        `{"name":"John"}`,
+			wantName:    "John",
+		},
+		{
+			name:        "vendor json with charset",
+			contentType: "application/problem+json; charset=UTF-8",
+			body:        `{"name":"John"}`,
+			wantName:    "John",
+		},
+		{
+			name:        "uppercase vendor json",
+			contentType: "Application/Vnd.Api+Json",
+			body:        `{"name":"John"}`,
+			wantName:    "John",
+		},
+		{
+			name:        "form",
+			contentType: "application/x-www-form-urlencoded",
+			body:        "name=John",
+			wantName:    "John",
+		},
+		{
+			name:            "xml is unsupported",
+			contentType:     "application/xml",
+			body:            `<name>John</name>`,
+			wantUnsupported: true,
+		},
+		{
+			name:            "plain text is unsupported",
+			contentType:     "text/plain",
+			body:            "John",
+			wantUnsupported: true,
+		},
+		{
+			name:            "json suffix only counts as a suffix",
+			contentType:     "application/jsonx",
+			body:            `{"name":"John"}`,
+			wantUnsupported: true,
+		},
+		{
+			name:            "malformed content type",
+			contentType:     "application/json; =",
+			body:            `{"name":"John"}`,
+			wantUnsupported: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader(tt.body))
+			req.Header.Set(httpx.HeaderContentType, tt.contentType)
+
+			var dst TestRequest
+			err := BindAndValidate(req, &dst)
+
+			if tt.wantUnsupported {
+				zhtest.AssertError(t, err)
+				zhtest.AssertTrue(t, IsUnsupportedMediaTypeError(err))
+				return
+			}
+
+			zhtest.AssertNoError(t, err)
+			zhtest.AssertEqual(t, tt.wantName, dst.Name)
+		})
+	}
+}
+
+func TestBindAndValidate_UnknownFieldPolicy(t *testing.T) {
+	type TestRequest struct {
+		Name string `json:"name" form:"name" query:"name"`
+	}
+
+	t.Run("json rejects unknown fields by default", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader(`{"name":"John","extra":"x"}`))
+		req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+
+		var dst TestRequest
+		err := BindAndValidate(req, &dst)
+		zhtest.AssertError(t, err)
+		zhtest.AssertTrue(t, IsUnknownFieldError(err))
+	})
+
+	t.Run("json ignore option", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader(`{"name":"John","extra":"x"}`))
+		req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+
+		var dst TestRequest
+		err := BindAndValidate(req, &dst, WithUnknownFields(UnknownFieldsIgnore))
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertEqual(t, "John", dst.Name)
+	})
+
+	t.Run("form ignores unknown keys by default", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader("name=John&extra=x"))
+		req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationFormURLEncoded)
+
+		var dst TestRequest
+		err := BindAndValidate(req, &dst)
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertEqual(t, "John", dst.Name)
+	})
+
+	t.Run("form strict option", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader("name=John&extra=x"))
+		req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationFormURLEncoded)
+
+		var dst TestRequest
+		err := BindAndValidate(req, &dst, WithUnknownFields(UnknownFieldsReject))
+		zhtest.AssertError(t, err)
+		zhtest.AssertTrue(t, IsUnknownFieldError(err))
+
+		var ufe *validator.UnknownFieldError
+		zhtest.AssertTrue(t, errors.As(err, &ufe))
+		zhtest.AssertEqual(t, "extra", ufe.Field)
+	})
+
+	t.Run("query ignores unknown keys by default", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/test?name=John&extra=x", nil)
+
+		var dst TestRequest
+		err := BindAndValidate(req, &dst)
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertEqual(t, "John", dst.Name)
+	})
+
+	t.Run("query strict option", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/test?name=John&extra=x", nil)
+
+		var dst TestRequest
+		err := BindAndValidate(req, &dst, WithUnknownFields(UnknownFieldsReject))
+		zhtest.AssertError(t, err)
+		zhtest.AssertTrue(t, IsUnknownFieldError(err))
+	})
+
+	t.Run("form strict reports the first key in sorted order", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader("z=1&name=John&a=2"))
+		req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationFormURLEncoded)
+
+		var dst TestRequest
+		err := BindAndValidate(req, &dst, WithUnknownFields(UnknownFieldsReject))
+
+		var ufe *validator.UnknownFieldError
+		zhtest.AssertTrue(t, errors.As(err, &ufe))
+		zhtest.AssertEqual(t, "a", ufe.Field)
+	})
+}
+
+func TestUnsupportedMediaTypeHTTPResponse(t *testing.T) {
+	handler := HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Name string `json:"name"`
+		}
+		return BindAndValidate(r, &req)
+	})
+
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	resp, err := http.Post(server.URL, "application/xml", strings.NewReader("<name>John</name>"))
 	zhtest.AssertNoError(t, err)
-	zhtest.AssertEqual(t, "John", dst.Name)
+	defer func() { _ = resp.Body.Close() }()
+
+	zhtest.AssertEqual(t, http.StatusUnsupportedMediaType, resp.StatusCode)
+	zhtest.AssertEqual(t, httpx.MIMEApplicationProblemJSON, resp.Header.Get(httpx.HeaderContentType))
+
+	var result map[string]any
+	err = json.NewDecoder(resp.Body).Decode(&result)
+	zhtest.AssertNoError(t, err)
+
+	zhtest.AssertEqual(t, "Unsupported Media Type", result["title"])
+	zhtest.AssertEqual(t, float64(http.StatusUnsupportedMediaType), result["status"])
+	zhtest.AssertContains(t, result["detail"].(string), "application/xml")
 }
 
 func TestBindAndValidate_NoContentType(t *testing.T) {
@@ -296,7 +564,7 @@ func TestValidationHTTPResponse(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusCreated, M{"name": req.Name, "email": req.Email})
+		return Render.JSON(w, http.StatusCreated, M{"name": req.Name, "email": req.Email})
 	})
 
 	server := httptest.NewServer(handler)
@@ -354,9 +622,7 @@ func TestValidationHTTPResponse(t *testing.T) {
 				zhtest.AssertTrue(t, ok)
 
 				// Check specific errors
-				e, ok := result["errors"].(map[string]any)
-				zhtest.AssertTrue(t, ok)
-
+				e := validationErrorFields(t, result)
 				for field := range tt.wantErrors {
 					_, ok := e[field]
 					zhtest.AssertTrue(t, ok)
@@ -376,7 +642,7 @@ func TestBindingHTTPResponse(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusOK, M{"name": req.Name})
+		return Render.JSON(w, http.StatusOK, M{"name": req.Name})
 	})
 
 	server := httptest.NewServer(handler)
@@ -430,7 +696,7 @@ func TestUnknownFieldHTTPResponse(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusOK, M{"name": req.Name})
+		return Render.JSON(w, http.StatusOK, M{"name": req.Name})
 	})
 
 	server := httptest.NewServer(handler)
@@ -451,14 +717,9 @@ func TestUnknownFieldHTTPResponse(t *testing.T) {
 	zhtest.AssertEqual(t, float64(http.StatusUnprocessableEntity), result["status"])
 	zhtest.AssertEqual(t, "Validation failed", result["detail"])
 
-	e, ok := result["errors"].(map[string]any)
-	zhtest.AssertTrue(t, ok)
+	e := validationErrorFields(t, result)
 	zhtest.AssertEqual(t, 1, len(e))
-
-	unknownErrs, ok := e["unknown"].([]any)
-	zhtest.AssertTrue(t, ok)
-	zhtest.AssertEqual(t, 1, len(unknownErrs))
-	zhtest.AssertEqual(t, "extra inputs are not permitted", unknownErrs[0])
+	zhtest.AssertEqual(t, "extra inputs are not permitted", e["unknown"])
 }
 
 // crossFieldOrder for testing cross-field validation
@@ -482,7 +743,7 @@ func TestCrossFieldValidationHTTP(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusCreated, M{"total": req.Total})
+		return Render.JSON(w, http.StatusCreated, M{"total": req.Total})
 	})
 
 	server := httptest.NewServer(handler)
@@ -500,11 +761,10 @@ func TestCrossFieldValidationHTTP(t *testing.T) {
 	err = json.NewDecoder(resp.Body).Decode(&result)
 	zhtest.AssertNoError(t, err)
 
-	e, ok := result["errors"].(map[string]any)
-	zhtest.AssertTrue(t, ok)
+	e := validationErrorFields(t, result)
 
 	// Error should be on crossFieldOrder (the struct type name)
-	_, ok = e["crossFieldOrder"]
+	_, ok := e["crossFieldOrder"]
 	zhtest.AssertTrue(t, ok)
 }
 
@@ -518,7 +778,7 @@ func TestEachValidationHTTP(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusCreated, M{"tags": req.Tags})
+		return Render.JSON(w, http.StatusCreated, M{"tags": req.Tags})
 	})
 
 	server := httptest.NewServer(handler)
@@ -536,11 +796,10 @@ func TestEachValidationHTTP(t *testing.T) {
 	err = json.NewDecoder(resp.Body).Decode(&result)
 	zhtest.AssertNoError(t, err)
 
-	e, ok := result["errors"].(map[string]any)
-	zhtest.AssertTrue(t, ok)
+	e := validationErrorFields(t, result)
 
 	// Check each validation errors use JSON field names with index
-	_, ok = e["tags[0]"]
+	_, ok := e["tags[0]"]
 	zhtest.AssertTrue(t, ok)
 	_, ok = e["tags[1]"]
 	zhtest.AssertTrue(t, ok)
@@ -559,7 +818,7 @@ func TestValidationWithAndWithoutRecoverMiddleware(t *testing.T) {
 		if err := BindAndValidate(r, &req); err != nil {
 			return err
 		}
-		return R.JSON(w, http.StatusOK, M{"name": req.Name, "email": req.Email})
+		return Render.JSON(w, http.StatusOK, M{"name": req.Name, "email": req.Email})
 	})
 
 	// Test without Recover middleware (direct handler)
@@ -607,8 +866,8 @@ func TestValidationWithAndWithoutRecoverMiddleware(t *testing.T) {
 	zhtest.AssertEqual(t, handlerResult["detail"], appResult["detail"])
 
 	// Compare errors
-	handlerErrors, _ := handlerResult["errors"].(map[string]any)
-	appErrors, _ := appResult["errors"].(map[string]any)
+	handlerErrors := validationErrorFields(t, handlerResult)
+	appErrors := validationErrorFields(t, appResult)
 
 	zhtest.AssertEqual(t, len(handlerErrors), len(appErrors))
 
@@ -644,4 +903,155 @@ func TestRenderAndValidate_Returns500(t *testing.T) {
 
 	// Verify it's not returning 422 Unprocessable Entity
 	zhtest.AssertNotEqual(t, http.StatusUnprocessableEntity, resp.StatusCode)
+}
+
+func TestBindAndValidate_UsesConfiguredValidator(t *testing.T) {
+	newRequest := func() *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader(`{"name":"x"}`))
+		req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+		return req
+	}
+
+	register := func(app *Server) {
+		app.POST("/test", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+			var dst struct {
+				Name string `json:"name"`
+			}
+			return BindAndValidate(r, &dst)
+		}))
+	}
+
+	t.Run("Config.Validator", func(t *testing.T) {
+		v := &mockValidator{structErr: validator.ValidationErrors{"": {"always fails"}}}
+		app := New(Config{Validator: v})
+		register(app)
+
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, newRequest())
+		zhtest.AssertTrue(t, v.structCalled)
+		zhtest.AssertEqual(t, http.StatusUnprocessableEntity, rec.Code)
+	})
+
+	t.Run("falls back to package validator", func(t *testing.T) {
+		req := newRequest()
+		zhtest.AssertEqual(t, Validate, ValidatorForRequest(req))
+	})
+}
+
+func TestRenderAndValidate_SkipsNonStructValues(t *testing.T) {
+	type Response struct {
+		Name string `validate:"required"`
+	}
+
+	values := []struct {
+		name string
+		data any
+	}{
+		{"nil", nil},
+		{"string", "hello"},
+		{"integer", 42},
+		{"boolean", true},
+		{"map", map[string]any{"name": "John"}},
+		{"map of structs", map[string]Response{"bad": {}}},
+		{"slice of ints", []int{1, 2, 3}},
+		{"slice of strings", []string{"a", "b"}},
+		{"nil pointer", (*Response)(nil)},
+		{"nil slice", []Response(nil)},
+		{"slice with nil pointer", []*Response{nil}},
+		{"array of ints", [2]int{1, 2}},
+	}
+
+	for _, tt := range values {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+
+			err := RenderAndValidate(w, http.StatusOK, tt.data)
+
+			zhtest.AssertNoError(t, err)
+			zhtest.AssertEqual(t, http.StatusOK, w.Code)
+		})
+	}
+}
+
+func TestRenderAndValidate_ValidatesStructElements(t *testing.T) {
+	type Response struct {
+		Name string `validate:"required"`
+	}
+
+	tests := []struct {
+		name    string
+		data    any
+		wantErr bool
+	}{
+		{
+			name:    "slice of valid pointers",
+			data:    []*Response{{Name: "John"}},
+			wantErr: false,
+		},
+		{
+			name:    "slice of pointers with invalid element",
+			data:    []*Response{{Name: "John"}, {}},
+			wantErr: true,
+		},
+		{
+			name:    "slice of pointers with nil element",
+			data:    []*Response{nil},
+			wantErr: false,
+		},
+		{
+			name:    "array of valid structs",
+			data:    [1]Response{{Name: "John"}},
+			wantErr: false,
+		},
+		{
+			name:    "array with invalid struct",
+			data:    [1]Response{{}},
+			wantErr: true,
+		},
+		{
+			name:    "interface slice with invalid struct",
+			data:    []any{Response{}},
+			wantErr: true,
+		},
+		{
+			name:    "pointer to slice of structs",
+			data:    &[]Response{{Name: "John"}, {}},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+
+			err := RenderAndValidate(w, http.StatusOK, tt.data)
+
+			if tt.wantErr {
+				zhtest.AssertError(t, err)
+				zhtest.AssertContains(t, err.Error(), "invalid response data")
+				return
+			}
+			zhtest.AssertNoError(t, err)
+			zhtest.AssertEqual(t, http.StatusOK, w.Code)
+		})
+	}
+}
+
+func TestBindAndValidate_FieldNamesMatchBinding(t *testing.T) {
+	type Request struct {
+		UserName string `validate:"required"`
+	}
+
+	// The binder maps this field to user_name by default. Validation errors
+	// use the same canonical name.
+	req := httptest.NewRequest(http.MethodPost, "/test?user_name=", nil)
+	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationFormURLEncoded)
+
+	var dst Request
+	err := BindAndValidate(req, &dst)
+
+	var ve validator.ValidationErrors
+	zhtest.AssertTrue(t, errors.As(err, &ve))
+	zhtest.AssertGreater(t, len(ve.FieldErrors("user_name")), 0)
+	zhtest.AssertEqual(t, 0, len(ve.FieldErrors("UserName")))
 }

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestGetJWTClaims_NotSet(t *testing.T) {
@@ -363,7 +363,7 @@ func TestAddExpirationToClaims(t *testing.T) {
 
 func TestAddTypeToClaims(t *testing.T) {
 	claims := map[string]any{"sub": "user123"}
-	result := addTypeToClaims(claims, "refresh")
+	result := addTypeToClaims(claims)
 
 	resultMap, ok := result.(map[string]any)
 	zhtest.AssertTrue(t, ok)
@@ -729,7 +729,7 @@ func TestExpiration_NonMapClaims(t *testing.T) {
 }
 
 func TestExpiration_Int64(t *testing.T) {
-	claims := map[string]any{"exp": int64(time.Now().Add(time.Hour).Unix())}
+	claims := map[string]any{"exp": time.Now().Add(time.Hour).Unix()}
 	jwt := Claims{claims: claims}
 	exp := jwt.Expiration()
 	zhtest.AssertFalse(t, exp.IsZero())
@@ -811,7 +811,7 @@ func TestAddExpirationToClaims_NonMap(t *testing.T) {
 
 func TestAddTypeToClaims_NonMap(t *testing.T) {
 	claims := "not a map"
-	result := addTypeToClaims(claims, "refresh")
+	result := addTypeToClaims(claims)
 	zhtest.AssertEqual(t, claims, result)
 }
 
@@ -895,7 +895,7 @@ func TestAddExpirationToClaims_HS256Claims(t *testing.T) {
 func TestAddTypeToClaims_HS256Claims(t *testing.T) {
 	claims := HS256Claims{"sub": "user123"}
 
-	result := addTypeToClaims(claims, "refresh")
+	result := addTypeToClaims(claims)
 
 	resultMap, ok := result.(HS256Claims)
 	zhtest.AssertTrue(t, ok)

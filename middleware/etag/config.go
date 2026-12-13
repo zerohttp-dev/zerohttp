@@ -1,9 +1,12 @@
 package etag
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 
-	"github.com/alexferl/zerohttp/httpx"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 )
 
 // Algorithm defines the hashing algorithm for ETag generation
@@ -22,14 +25,19 @@ type Config struct {
 	// Default: FNV
 	Algorithm Algorithm
 
-	// Weak determines if ETags should be prefixed with "W/".
+	// Weak determines if ETags should be prefixed with "W/". A HEAD response
+	// with no body always uses a weak ETag because its metadata cannot prove
+	// byte equality.
 	// Use a pointer to distinguish between "not set" and "explicitly set to false".
 	// Default: false
 	Weak *bool
 
-	// MaxBufferSize is the maximum response body size to buffer for ETag generation.
+	// MaxBufferSize is the maximum response body size to buffer for ETag
+	// generation. Nil uses the default; an explicit 0 means unlimited; a
+	// negative value panics.
+	// Use a pointer to distinguish between "not set" and an explicit 0.
 	// Default: 1MB
-	MaxBufferSize int64
+	MaxBufferSize *int64
 
 	// SkipStatusCodes contains status codes that should not have ETags generated.
 	// Default: error status codes (4xx, 5xx, redirects)
@@ -57,32 +65,66 @@ type Config struct {
 	ExcludedFunc func(r *http.Request) bool
 }
 
-// DefaultConfig contains the default values for ETag configuration
-var DefaultConfig = Config{
-	Algorithm:     FNV,
-	Weak:          new(false),
-	MaxBufferSize: 1024 * 1024, // 1MB
-	SkipStatusCodes: map[int]struct{}{
-		http.StatusNoContent:           {},
-		http.StatusPartialContent:      {},
-		http.StatusMovedPermanently:    {},
-		http.StatusFound:               {},
-		http.StatusNotModified:         {},
-		http.StatusTemporaryRedirect:   {},
-		http.StatusPermanentRedirect:   {},
-		http.StatusBadRequest:          {},
-		http.StatusUnauthorized:        {},
-		http.StatusForbidden:           {},
-		http.StatusNotFound:            {},
-		http.StatusMethodNotAllowed:    {},
-		http.StatusInternalServerError: {},
-		http.StatusBadGateway:          {},
-		http.StatusServiceUnavailable:  {},
-	},
-	SkipContentTypes: map[string]struct{}{
-		httpx.MIMETextEventStream: {}, // SSE streaming
-	},
-	ExcludedPaths: []string{},
-	IncludedPaths: []string{},
-	ExcludedFunc:  nil,
+// DefaultConfig returns the default values for ETag configuration
+func DefaultConfig() Config {
+	return Config{
+		Algorithm:     FNV,
+		Weak:          new(false),
+		MaxBufferSize: new(int64(1024 * 1024)), // 1MB
+		SkipStatusCodes: map[int]struct{}{
+			http.StatusNoContent:           {},
+			http.StatusPartialContent:      {},
+			http.StatusMovedPermanently:    {},
+			http.StatusFound:               {},
+			http.StatusNotModified:         {},
+			http.StatusTemporaryRedirect:   {},
+			http.StatusPermanentRedirect:   {},
+			http.StatusBadRequest:          {},
+			http.StatusUnauthorized:        {},
+			http.StatusForbidden:           {},
+			http.StatusNotFound:            {},
+			http.StatusMethodNotAllowed:    {},
+			http.StatusInternalServerError: {},
+			http.StatusBadGateway:          {},
+			http.StatusServiceUnavailable:  {},
+		},
+		SkipContentTypes: map[string]struct{}{
+			httpx.MIMETextEventStream: {}, // SSE streaming
+		},
+		ExcludedPaths: []string{},
+		IncludedPaths: []string{},
+		ExcludedFunc:  nil,
+	}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.Algorithm != "" {
+		d.Algorithm = c.Algorithm
+	}
+	if c.Weak != nil {
+		d.Weak = zconfig.ClonePtr(c.Weak)
+	}
+	if c.MaxBufferSize != nil {
+		d.MaxBufferSize = zconfig.ClonePtr(c.MaxBufferSize)
+	}
+	if c.SkipStatusCodes != nil {
+		d.SkipStatusCodes = maps.Clone(c.SkipStatusCodes)
+	}
+	if c.SkipContentTypes != nil {
+		d.SkipContentTypes = maps.Clone(c.SkipContentTypes)
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	if c.ExcludedFunc != nil {
+		d.ExcludedFunc = c.ExcludedFunc
+	}
+	return d
 }

@@ -1,11 +1,12 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/setheader"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/setheader"
 )
 
 func main() {
@@ -20,14 +21,14 @@ func main() {
 
 	// This endpoint has global headers
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Check response headers",
 		})
 	}))
 
 	// This endpoint has additional route-specific headers
 	app.GET("/api", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "API endpoint",
 		})
 	}),
@@ -38,5 +39,5 @@ func main() {
 		}),
 	)
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

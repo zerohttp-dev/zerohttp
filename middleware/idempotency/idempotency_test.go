@@ -7,12 +7,16 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/storage"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestIdempotency_Basic(t *testing.T) {
@@ -51,12 +55,12 @@ func TestIdempotency_Basic(t *testing.T) {
 		zhtest.AssertEqual(t, "value", w2.Header().Get("X-Custom"))
 	})
 
-	t.Run("different body creates different cache entry", func(t *testing.T) {
+	t.Run("different body with the same key is rejected", func(t *testing.T) {
 		callCount := 0
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			callCount++
 			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"` + string(rune('0'+callCount)) + `"}`))
+			_, _ = w.Write([]byte(`{"id":"` + strconv.Itoa(callCount) + `"}`))
 		})
 
 		idempotencyMiddleware := New(Config{
@@ -68,14 +72,16 @@ func TestIdempotency_Basic(t *testing.T) {
 		req1.Header.Set(httpx.HeaderIdempotencyKey, "key-456")
 		w1 := httptest.NewRecorder()
 		idempotencyMiddleware(handler).ServeHTTP(w1, req1)
+		zhtest.AssertEqual(t, http.StatusCreated, w1.Code)
 
-		// Same key but different body - should hit handler again
+		// Same key but different body - must not execute the handler again
 		req2 := httptest.NewRequest(http.MethodPost, "/api/payments", bytes.NewReader([]byte(`{"amount":200}`)))
 		req2.Header.Set(httpx.HeaderIdempotencyKey, "key-456")
 		w2 := httptest.NewRecorder()
 		idempotencyMiddleware(handler).ServeHTTP(w2, req2)
 
-		zhtest.AssertEqual(t, 2, callCount)
+		zhtest.AssertEqual(t, http.StatusUnprocessableEntity, w2.Code)
+		zhtest.AssertEqual(t, 1, callCount)
 	})
 
 	t.Run("does not cache error responses", func(t *testing.T) {
@@ -104,6 +110,54 @@ func TestIdempotency_Basic(t *testing.T) {
 
 		zhtest.AssertEqual(t, 2, callCount)
 	})
+}
+
+// secondGetStore returns a stored record only after the first Get and the
+// lock acquisition, simulating a concurrent request that stored a response
+// between the middleware's two steps.
+type secondGetStore struct {
+	*MemoryStore
+	gets   int
+	record Record
+}
+
+func (s *secondGetStore) Get(context.Context, string) (Record, bool, error) {
+	s.gets++
+	if s.gets >= 2 {
+		return s.record, true, nil
+	}
+	return Record{}, false, nil
+}
+
+func TestIdempotency_RechecksAfterLock(t *testing.T) {
+	store := &secondGetStore{
+		MemoryStore: NewMemoryStore(10),
+		record: Record{
+			StatusCode: http.StatusCreated,
+			Headers:    []string{"X-Cached", "yes"},
+			Body:       []byte(`{"cached":true}`),
+		},
+	}
+
+	called := false
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+	})
+
+	middleware := New(Config{Store: store, TTL: time.Hour})
+	req := httptest.NewRequest(http.MethodPost, "/api/payments", bytes.NewReader([]byte(`{"amount":100}`)))
+	req.Header.Set(httpx.HeaderIdempotencyKey, "key-race")
+	w := httptest.NewRecorder()
+
+	middleware(handler).ServeHTTP(w, req)
+
+	zhtest.AssertFalse(t, called)
+	zhtest.AssertWith(t, w).
+		Status(http.StatusCreated).
+		Header(httpx.HeaderXIdempotencyReplay, "true").
+		Header("X-Cached", "yes").
+		Body(`{"cached":true}`)
+	zhtest.AssertEqual(t, 2, store.gets)
 }
 
 func TestIdempotency_Methods(t *testing.T) {
@@ -343,7 +397,7 @@ func TestIdempotency_MaxBodySize(t *testing.T) {
 
 		idempotencyMiddleware := New(Config{
 			TTL:         time.Hour,
-			MaxBodySize: 10, // Very small
+			MaxBodySize: new(int64(10)), // Very small
 		})
 
 		// First request with large body
@@ -518,27 +572,49 @@ func TestIdempotency_StoreLockUnlock(t *testing.T) {
 		store := NewMemoryStore(100)
 		ctx := context.Background()
 
-		// First lock should succeed
-		locked, err := store.Lock(ctx, "test-key")
+		// First lock should succeed and return a lease token
+		token1, locked, err := store.Lock(ctx, "test-key")
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertTrue(t, locked)
+		zhtest.AssertNotEqual(t, storage.LockToken(""), token1)
 
-		// Second lock should fail (already locked)
-		locked2, err := store.Lock(ctx, "test-key")
+		// Second lock should fail (already locked) and return no token
+		token2, locked2, err := store.Lock(ctx, "test-key")
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertFalse(t, locked2)
+		zhtest.AssertEqual(t, storage.LockToken(""), token2)
 
-		// Unlock should succeed
-		err = store.Unlock(ctx, "test-key")
+		// Unlock should succeed only with the token from Lock
+		err = store.Unlock(ctx, "test-key", token1)
 		zhtest.AssertNoError(t, err)
 
 		// Lock should succeed again after unlock
-		locked3, err := store.Lock(ctx, "test-key")
+		token3, locked3, err := store.Lock(ctx, "test-key")
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertTrue(t, locked3)
 
 		// Cleanup
-		_ = store.Unlock(ctx, "test-key")
+		_ = store.Unlock(ctx, "test-key", token3)
+	})
+
+	t.Run("stale token does not release the lock", func(t *testing.T) {
+		store := NewMemoryStore(100)
+		ctx := context.Background()
+
+		token, locked, err := store.Lock(ctx, "test-key")
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertTrue(t, locked)
+
+		err = store.Unlock(ctx, "test-key", "not-the-holder")
+		zhtest.AssertErrorIs(t, err, storage.ErrLockNotHeld)
+
+		// The original lease is still held.
+		_, locked2, err := store.Lock(ctx, "test-key")
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertFalse(t, locked2)
+
+		err = store.Unlock(ctx, "test-key", token)
+		zhtest.AssertNoError(t, err)
 	})
 
 	t.Run("different keys can be locked independently", func(t *testing.T) {
@@ -546,27 +622,28 @@ func TestIdempotency_StoreLockUnlock(t *testing.T) {
 		ctx := context.Background()
 
 		// Lock first key
-		locked1, err := store.Lock(ctx, "key-1")
+		token1, locked1, err := store.Lock(ctx, "key-1")
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertTrue(t, locked1)
 
 		// Lock second key should also succeed
-		locked2, err := store.Lock(ctx, "key-2")
+		token2, locked2, err := store.Lock(ctx, "key-2")
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertTrue(t, locked2)
 
 		// Cleanup
-		_ = store.Unlock(ctx, "key-1")
-		_ = store.Unlock(ctx, "key-2")
+		_ = store.Unlock(ctx, "key-1", token1)
+		_ = store.Unlock(ctx, "key-2", token2)
 	})
 
-	t.Run("unlock non-existent key is safe", func(t *testing.T) {
+	t.Run("unlock non-existent key returns ErrLockNotHeld", func(t *testing.T) {
 		store := NewMemoryStore(100)
 		ctx := context.Background()
 
-		// Unlocking a key that was never locked should not panic
-		err := store.Unlock(ctx, "never-locked")
-		zhtest.AssertNoError(t, err)
+		// Unlocking a key that was never locked must not panic and must not
+		// report success for a lease the caller does not hold.
+		err := store.Unlock(ctx, "never-locked", "some-token")
+		zhtest.AssertErrorIs(t, err, storage.ErrLockNotHeld)
 	})
 }
 
@@ -781,14 +858,18 @@ func (e *errorStore) Set(ctx context.Context, key string, record Record, ttl tim
 	return nil
 }
 
-func (e *errorStore) Lock(ctx context.Context, key string) (bool, error) {
-	if e.failLock {
-		return false, errors.New("store lock error")
-	}
-	return true, nil
+func (e *errorStore) Delete(context.Context, string) error {
+	return nil
 }
 
-func (e *errorStore) Unlock(ctx context.Context, key string) error {
+func (e *errorStore) Lock(ctx context.Context, key string) (storage.LockToken, bool, error) {
+	if e.failLock {
+		return "", false, errors.New("store lock error")
+	}
+	return "test-token", true, nil
+}
+
+func (e *errorStore) Unlock(ctx context.Context, key string, token storage.LockToken) error {
 	if e.failUnlock {
 		return errors.New("store unlock error")
 	}
@@ -924,9 +1005,10 @@ func TestIdempotency_PanicRecovery(t *testing.T) {
 
 		// Verify lock was released by trying to lock again
 		ctx := context.Background()
-		locked, err := store.Lock(ctx, "key-panic:POST:/api/payments:fef5c3c40c3c0f3887720d0d0bc7e26d61ebd42d82697109469727e790f35837")
+		token, locked, err := store.Lock(ctx, "key-panic:POST:/api/payments:fef5c3c40c3c0f3887720d0d0bc7e26d61ebd42d82697109469727e790f35837")
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertTrue(t, locked)
+		_ = store.Unlock(ctx, "key-panic:POST:/api/payments:fef5c3c40c3c0f3887720d0d0bc7e26d61ebd42d82697109469727e790f35837", token)
 	})
 }
 
@@ -1081,5 +1163,192 @@ func TestIdempotency_BothExcludedAndIncludedPathsPanics(t *testing.T) {
 			ExcludedPaths: []string{"/webhook"},
 			IncludedPaths: []string{"/api"},
 		})
+	})
+}
+
+type tracedResponse struct {
+	status int
+	oneXX  []int
+	body   string
+	header http.Header
+}
+
+func doTracedRequest(t *testing.T, handler http.Handler, method string, header http.Header) tracedResponse {
+	t.Helper()
+
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	var oneXX []int
+	trace := &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
+			oneXX = append(oneXX, code)
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(
+		httptrace.WithClientTrace(context.Background(), trace),
+		method, srv.URL+"/", nil,
+	)
+	zhtest.AssertNoError(t, err)
+	req.Header = header.Clone()
+
+	resp, err := http.DefaultClient.Do(req)
+	zhtest.AssertNoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	zhtest.AssertNoError(t, err)
+
+	return tracedResponse{
+		status: resp.StatusCode,
+		oneXX:  oneXX,
+		body:   string(body),
+		header: resp.Header.Clone(),
+	}
+}
+
+func TestIdempotency_EarlyHintsForwardedOnce(t *testing.T) {
+	handler := New(Config{TTL: time.Hour})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add(httpx.HeaderLink, `</style.css>; rel="preload"; as="style"`)
+		w.WriteHeader(http.StatusEarlyHints)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+
+	header := http.Header{httpx.HeaderIdempotencyKey: {"trace"}}
+	resp := doTracedRequest(t, handler, http.MethodPost, header)
+	zhtest.AssertEqual(t, http.StatusCreated, resp.status)
+	zhtest.AssertEqual(t, []int{http.StatusEarlyHints}, resp.oneXX)
+	zhtest.AssertEqual(t, "created", resp.body)
+}
+
+func TestIdempotencyCacheKeyIncludesHostAndQuery(t *testing.T) {
+	newRequest := func(method, target string) *http.Request {
+		return httptest.NewRequest(method, target, nil)
+	}
+
+	base := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/items?page=1"))
+	same := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/items?page=1"))
+	otherQuery := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/items?page=2"))
+	otherHost := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://other.example.com/items?page=1"))
+	otherPath := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/other?page=1"))
+	otherMethod := idempotencyCacheKey("key", newRequest(http.MethodPut, "https://api.example.com/items?page=1"))
+	otherKey := idempotencyCacheKey("other", newRequest(http.MethodPost, "https://api.example.com/items?page=1"))
+
+	zhtest.AssertEqual(t, base, same)
+	zhtest.AssertNotEqual(t, base, otherQuery)
+	zhtest.AssertNotEqual(t, base, otherHost)
+	zhtest.AssertNotEqual(t, base, otherPath)
+	zhtest.AssertNotEqual(t, base, otherMethod)
+	zhtest.AssertNotEqual(t, base, otherKey)
+}
+
+func TestIdempotency_BodyMismatchReturns422(t *testing.T) {
+	calls := 0
+	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+
+	send := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/payments", strings.NewReader(body))
+		req.Header.Set(httpx.HeaderIdempotencyKey, "same-key")
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+
+	first := send(`{"amount":100}`)
+	zhtest.AssertEqual(t, http.StatusCreated, first.Code)
+	zhtest.AssertEqual(t, "", first.Header().Get(httpx.HeaderXIdempotencyReplay))
+
+	mismatch := send(`{"amount":200}`)
+	zhtest.AssertEqual(t, http.StatusUnprocessableEntity, mismatch.Code)
+	zhtest.AssertEqual(t, 1, calls)
+}
+
+func TestIdempotency_StoreOperationsUseDetachedContext(t *testing.T) {
+	store := &contextRecordingStore{MemoryStore: NewMemoryStore(0)}
+	ctx, cancel := context.WithCancel(context.Background())
+
+	handler := New(Config{Store: store})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Simulate the client disconnecting while the handler is running.
+		cancel()
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/payments", strings.NewReader("body")).WithContext(ctx)
+	req.Header.Set(httpx.HeaderIdempotencyKey, "key")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	zhtest.AssertEqual(t, http.StatusCreated, rr.Code)
+	zhtest.AssertEqual(t, 1, store.setCalls)
+	zhtest.AssertEqual(t, 1, store.unlockCalls)
+	zhtest.AssertNil(t, store.setErr)
+	zhtest.AssertNil(t, store.unlockErr)
+}
+
+// contextRecordingStore records the context error observed by Set and Unlock.
+type contextRecordingStore struct {
+	*MemoryStore
+	setCalls    int
+	unlockCalls int
+	setErr      error
+	unlockErr   error
+}
+
+func (s *contextRecordingStore) Set(ctx context.Context, key string, record Record, ttl time.Duration) error {
+	s.setCalls++
+	s.setErr = ctx.Err()
+	return s.MemoryStore.Set(ctx, key, record, ttl)
+}
+
+func (s *contextRecordingStore) Unlock(ctx context.Context, key string, token storage.LockToken) error {
+	s.unlockCalls++
+	s.unlockErr = ctx.Err()
+	return s.MemoryStore.Unlock(ctx, key, token)
+}
+
+func TestIdempotencyKeyIncludesQueryAndHost(t *testing.T) {
+	t.Run("query string", func(t *testing.T) {
+		calls := 0
+		handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		}))
+
+		for _, target := range []string{"/items?page=1", "/items?page=2"} {
+			req := httptest.NewRequest(http.MethodPost, target, strings.NewReader("body"))
+			req.Header.Set(httpx.HeaderIdempotencyKey, "same-key")
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+			zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+		}
+
+		zhtest.AssertEqual(t, 2, calls)
+	})
+
+	t.Run("host", func(t *testing.T) {
+		calls := 0
+		handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		for _, host := range []string{"a.example.com", "b.example.com"} {
+			req := httptest.NewRequest(http.MethodPost, "/items", strings.NewReader("body"))
+			req.Host = host
+			req.Header.Set(httpx.HeaderIdempotencyKey, "same-key")
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+			zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+		}
+
+		zhtest.AssertEqual(t, 2, calls)
 	})
 }

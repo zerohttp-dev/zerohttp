@@ -1,12 +1,13 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/middleware/requestid"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestid"
 )
 
 func main() {
@@ -20,7 +21,7 @@ func main() {
 		// Get request ID from context
 		requestID := requestid.Get(r.Context())
 
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message":    "Hello!",
 			"request_id": requestID,
 		})
@@ -31,7 +32,7 @@ func main() {
 		// The middleware automatically sets the response header
 		requestID := w.Header().Get(httpx.HeaderXRequestId)
 
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message":    "Check response headers too!",
 			"request_id": requestID,
 		})
@@ -41,7 +42,7 @@ func main() {
 	app.GET("/custom", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		requestID := requestid.Get(r.Context())
 
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message":    "Custom generator used",
 			"request_id": requestID,
 		})
@@ -56,5 +57,5 @@ func main() {
 		}),
 	)
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

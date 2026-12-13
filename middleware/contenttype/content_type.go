@@ -1,33 +1,42 @@
 package contenttype
 
 import (
+	"mime"
 	"net/http"
 	"strings"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/internal/problem"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/negotiate"
+	"go.zerohttp.dev/zerohttp/v2/problem"
 )
 
 // New creates a content type middleware with the provided configuration that enforces a whitelist
 // of request Content-Types otherwise responds with a 415 Unsupported Media Type status.
+// Each allowed content type may be a wildcard pattern such as "application/*" or
+// "application/*+json". Requests with a body must carry a syntactically valid,
+// concrete Content-Type that matches one of the patterns.
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("contenttype.New", cfg); ok {
+		c = user.withDefaults()
 	}
 
-	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "ContentType")
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "contenttype")
 
-	allowedContentTypes := make(map[string]struct{}, len(c.ContentTypes))
+	allowedPatterns := make([]string, 0, len(c.ContentTypes))
 	for _, ctype := range c.ContentTypes {
-		allowedContentTypes[strings.TrimSpace(strings.ToLower(ctype))] = struct{}{}
+		ctype = strings.ToLower(strings.TrimSpace(ctype))
+		if ctype == "" {
+			continue
+		}
+		allowedPatterns = append(allowedPatterns, ctype)
 	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !mwutil.ShouldProcessMiddleware(mwutil.OriginalPath(r), c.IncludedPaths, c.ExcludedPaths) {
+			if !mwutil.ShouldProcessRequest(r, c.IncludedPaths, c.ExcludedPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -37,14 +46,13 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			// Extract content type without parameters (charset, boundary, etc.)
-			contentType, _, _ := strings.Cut(r.Header.Get(httpx.HeaderContentType), ";")
-			contentType = strings.ToLower(strings.TrimSpace(contentType))
-
-			if _, ok := allowedContentTypes[contentType]; !ok {
+			contentType, _, err := mime.ParseMediaType(r.Header.Get(httpx.HeaderContentType))
+			contentType = strings.ToLower(contentType)
+			if err != nil || contentType == "" || strings.Contains(contentType, "*") ||
+				!matchesAny(contentType, allowedPatterns) {
 				detail := problem.NewDetail(http.StatusUnsupportedMediaType, "Unsupported content type")
-				if len(c.ContentTypes) > 0 {
-					w.Header().Set(httpx.HeaderAcceptPost, c.ContentTypes[0])
+				if len(allowedPatterns) > 0 {
+					detail.Set("supportedTypes", allowedPatterns)
 				}
 				_ = detail.RenderAuto(w, r)
 				return
@@ -53,4 +61,13 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func matchesAny(mediaType string, patterns []string) bool {
+	for _, pattern := range patterns {
+		if negotiate.Match(pattern, mediaType) {
+			return true
+		}
+	}
+	return false
 }

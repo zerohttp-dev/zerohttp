@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/alexferl/zerohttp/httpx"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 )
 
 // IPExtractor defines a function to extract the real client IP.
@@ -19,6 +19,11 @@ type Config struct {
 	// in front of the server. Forwarding headers (X-Forwarded-For, X-Real-IP,
 	// X-Forwarded, Forwarded) are only honored when the request's immediate
 	// peer (r.RemoteAddr) is one of these proxies.
+	//
+	// Each trusted proxy must overwrite X-Real-IP and X-Forwarded rather than
+	// pass client-supplied values through. X-Forwarded-For and Forwarded are
+	// walked from right to left, so entries appended by untrusted clients
+	// cannot spoof the address returned.
 	//
 	// When empty, forwarding headers are ignored and the client IP is taken
 	// from r.RemoteAddr. Set this whenever the server runs behind a load
@@ -35,10 +40,26 @@ type Config struct {
 	IPExtractor IPExtractor
 }
 
-// DefaultConfig contains the default values for real IP configuration.
+// DefaultConfig returns the default values for real IP configuration.
 // By default no proxies are trusted, so the client IP is taken from
 // r.RemoteAddr and forwarding headers supplied by clients are ignored.
-var DefaultConfig = Config{}
+func DefaultConfig() Config {
+	return Config{}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.TrustedProxies != nil {
+		d.TrustedProxies = slices.Clone(c.TrustedProxies)
+	}
+	if c.IPExtractor != nil {
+		d.IPExtractor = c.IPExtractor
+	}
+	return d
+}
 
 // DefaultIPExtractor extracts the real client IP from various headers without
 // checking whether the request came from a trusted proxy.
@@ -165,7 +186,7 @@ func NewTrustedProxiesExtractor(trustedProxies []string) IPExtractor {
 		}
 
 		if forwarded := r.Header.Get(httpx.HeaderForwarded); forwarded != "" {
-			if ip := forwardedIP(forwarded); ip != "" {
+			if ip := trustedForwardedIP(forwarded, isTrusted); ip != "" {
 				return ip
 			}
 		}
@@ -229,6 +250,45 @@ func parseIP(value string) string {
 		return ""
 	}
 	return ip.String()
+}
+
+// trustedForwardedIP walks an RFC 7239 Forwarded header from right to left,
+// returning the first for= address that is not itself a trusted proxy. The
+// rightmost entries are appended by the proxies closest to us, so a client
+// cannot spoof them. When every hop is a trusted proxy, it falls back to the
+// leftmost valid for= value.
+func trustedForwardedIP(header string, isTrusted func(net.IP) bool) string {
+	elements := strings.Split(header, ",")
+	for _, element := range slices.Backward(elements) {
+		for part := range strings.SplitSeq(element, ";") {
+			part = strings.TrimSpace(part)
+			value, ok := strings.CutPrefix(part, "for=")
+			if !ok {
+				continue
+			}
+			ip := parseIP(value)
+			if ip == "" {
+				continue
+			}
+			if !isTrusted(net.ParseIP(ip)) {
+				return ip
+			}
+		}
+	}
+
+	for _, element := range elements {
+		for part := range strings.SplitSeq(element, ";") {
+			part = strings.TrimSpace(part)
+			value, ok := strings.CutPrefix(part, "for=")
+			if !ok {
+				continue
+			}
+			if ip := parseIP(value); ip != "" {
+				return ip
+			}
+		}
+	}
+	return ""
 }
 
 // forwardedIP extracts the first valid "for=" value from an RFC 7239

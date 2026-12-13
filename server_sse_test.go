@@ -3,8 +3,8 @@ package zerohttp
 import (
 	"testing"
 
-	"github.com/alexferl/zerohttp/sse"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/sse"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestServer_SSEProvider(t *testing.T) {
@@ -13,10 +13,9 @@ func TestServer_SSEProvider(t *testing.T) {
 		zhtest.AssertNil(t, s.SSEProvider())
 	})
 
-	t.Run("SetSSEProvider stores provider", func(t *testing.T) {
-		s := New()
+	t.Run("SSEProvider stores configured provider", func(t *testing.T) {
 		provider := sse.NewDefaultProvider()
-		s.SetSSEProvider(provider)
+		s := New(Config{Extensions: ExtensionsConfig{SSEProvider: provider}})
 
 		zhtest.AssertEqual(t, provider, s.SSEProvider())
 	})

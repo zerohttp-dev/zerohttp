@@ -8,20 +8,20 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 )
 
 // New creates a security headers middleware with the provided configuration
 // that adds various security-related HTTP headers to responses
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("securityheaders.New", cfg); ok {
+		c = user.WithDefaults()
 	}
 
-	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "SecurityHeaders")
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "securityheaders")
 
 	disabled := make(map[string]bool, len(c.DisableHeaders))
 	for _, h := range c.DisableHeaders {
@@ -30,7 +30,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !mwutil.ShouldProcessMiddleware(mwutil.OriginalPath(r), c.IncludedPaths, c.ExcludedPaths) {
+			if !mwutil.ShouldProcessRequest(r, c.IncludedPaths, c.ExcludedPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -49,11 +49,8 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				csp = strings.ReplaceAll(csp, CSPNoncePlaceholder, nonce)
 
 				// Store nonce in context for handlers to use
-				ctxKey := c.ContentSecurityPolicyNonceContextKey
-				if ctxKey == nil {
-					ctxKey = CSPNonceContextKey
-				}
-				r = r.WithContext(context.WithValue(r.Context(), ctxKey, nonce))
+				r = r.WithContext(context.WithValue(
+					r.Context(), c.ContentSecurityPolicyNonceContextKey, nonce))
 			}
 
 			if c.ContentSecurityPolicyReportOnly {
@@ -70,9 +67,10 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			set(httpx.HeaderServer, c.Server)
 
 			// HSTS (only for HTTPS requests)
-			if c.StrictTransportSecurity.MaxAge != 0 && isHTTPS(r) {
+			if c.StrictTransportSecurity.MaxAge != 0 &&
+				isHTTPS(r, zconfig.OrDefault(c.TrustForwardedProto, false)) {
 				hstsValue := fmt.Sprintf("max-age=%d", c.StrictTransportSecurity.MaxAge)
-				if !c.StrictTransportSecurity.ExcludeSubdomains {
+				if c.StrictTransportSecurity.IncludeSubdomains {
 					hstsValue += "; includeSubDomains"
 				}
 				if c.StrictTransportSecurity.PreloadEnabled {
@@ -89,11 +87,18 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 	}
 }
 
-// isHTTPS checks if the request is over HTTPS
-func isHTTPS(r *http.Request) bool {
-	return r.TLS != nil ||
-		r.Header.Get(httpx.HeaderXForwardedProto) == "https" ||
-		r.Header.Get(httpx.HeaderXForwardedProtocol) == "https"
+// isHTTPS reports whether the request is over HTTPS. Forwarded protocol
+// headers are honored only when trustForwarded is set, because any client can
+// send them when the server is reachable directly.
+func isHTTPS(r *http.Request, trustForwarded bool) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if !trustForwarded {
+		return false
+	}
+	return strings.EqualFold(r.Header.Get(httpx.HeaderXForwardedProto), "https") ||
+		strings.EqualFold(r.Header.Get(httpx.HeaderXForwardedProtocol), "https")
 }
 
 // generateNonce creates a random base64-encoded nonce for CSP
@@ -105,12 +110,10 @@ func generateNonce() string {
 
 // GetCSPNonce retrieves the CSP nonce from the request context.
 // Returns empty string if nonce is not present.
-func GetCSPNonce(r *http.Request, key ...any) string {
-	var ctxKey any
+func GetCSPNonce(r *http.Request, key ...Key) string {
+	ctxKey := CSPNonceContextKey
 	if len(key) > 0 {
 		ctxKey = key[0]
-	} else {
-		ctxKey = CSPNonceContextKey
 	}
 	if nonce, ok := r.Context().Value(ctxKey).(string); ok {
 		return nonce

@@ -2,6 +2,8 @@ package apikeyauth
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
@@ -9,11 +11,11 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/internal/problem"
-	"github.com/alexferl/zerohttp/metrics"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/problem"
 )
 
 var (
@@ -58,12 +60,12 @@ type compiledKey struct {
 // New creates an API key authentication middleware with the provided
 // configuration.
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("apikeyauth.New", cfg); ok {
+		c = user.withDefaults()
 	}
 
-	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "APIKeyAuth")
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "apikeyauth")
 
 	if (len(c.Keys) == 0) == (c.Lookup == nil) {
 		panic("apikeyauth: exactly one of Keys or Lookup must be set")
@@ -74,9 +76,13 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 		headerName = httpx.HeaderXAPIKey
 	}
 
-	var keys []compiledKey
+	var (
+		keys      []compiledKey
+		lookupKey []byte
+	)
 	if c.Lookup == nil {
-		keys = compileKeys(c.Keys)
+		lookupKey = newLookupKey()
+		keys = compileKeys(c.Keys, lookupKey)
 	}
 
 	errorHandler := c.ErrorHandler
@@ -88,7 +94,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			reg := metrics.SafeRegistry(metrics.GetRegistry(r.Context()))
 
-			if !mwutil.ShouldProcessMiddleware(mwutil.OriginalPath(r), c.IncludedPaths, c.ExcludedPaths) {
+			if !mwutil.ShouldProcessRequest(r, c.IncludedPaths, c.ExcludedPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -118,7 +124,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					return
 				}
 			} else {
-				identity, ok = matchKey(keys, presented)
+				identity, ok = matchKey(keys, lookupKey, presented)
 			}
 			if !ok {
 				reg.Counter("api_key_auth_requests_total", "result").WithLabelValues("invalid").Inc()
@@ -126,19 +132,43 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
+			// Clone the scopes so a handler or OnSuccess callback cannot mutate
+			// the identity shared by every request that uses this key. Empty
+			// scopes clone to nil or an empty slice without allocating.
 			identity.Scopes = slices.Clone(identity.Scopes)
 			reg.Counter("api_key_auth_requests_total", "result").WithLabelValues("valid").Inc()
+
+			ctx := context.WithValue(r.Context(), IdentityContextKey, identity)
+			r = r.WithContext(ctx)
 			if c.OnSuccess != nil {
 				c.OnSuccess(r, identity)
 			}
-
-			ctx := context.WithValue(r.Context(), IdentityContextKey, identity)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			next.ServeHTTP(w, r)
 		})
 	}
 }
 
-func compileKeys(keys []Key) []compiledKey {
+// newLookupKey returns a random key for hashing configured secrets. A keyed
+// hash keeps the in-memory digests from being useful without the middleware's
+// process-local key.
+func newLookupKey() []byte {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		panic("apikeyauth: failed to generate lookup key: " + err.Error())
+	}
+	return key
+}
+
+// hashSecret returns the keyed digest used for lookup and duplicate detection.
+func hashSecret(lookupKey []byte, secret string) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, lookupKey)
+	_, _ = mac.Write([]byte(secret))
+	var out [sha256.Size]byte
+	copy(out[:], mac.Sum(nil))
+	return out
+}
+
+func compileKeys(keys []Key, lookupKey []byte) []compiledKey {
 	if len(keys) == 0 {
 		panic("apikeyauth: at least one key is required")
 	}
@@ -163,7 +193,7 @@ func compileKeys(keys []Key) []compiledKey {
 			scopesByID[key.ID] = slices.Clone(key.Scopes)
 		}
 
-		hash := sha256.Sum256([]byte(key.Secret))
+		hash := hashSecret(lookupKey, key.Secret)
 		if id, ok := idsBySecret[hash]; ok && id != key.ID {
 			panic(fmt.Sprintf("apikeyauth: the same secret is assigned to key IDs %q and %q", id, key.ID))
 		}
@@ -184,8 +214,8 @@ func compileKeys(keys []Key) []compiledKey {
 // matchKey compares the presented key against every configured key in constant
 // time. It deliberately does not stop at the first match, so the number of
 // comparisons does not reveal which key matched.
-func matchKey(keys []compiledKey, presented string) (Identity, bool) {
-	presentedHash := sha256.Sum256([]byte(presented))
+func matchKey(keys []compiledKey, lookupKey []byte, presented string) (Identity, bool) {
+	presentedHash := hashSecret(lookupKey, presented)
 
 	var (
 		match    int

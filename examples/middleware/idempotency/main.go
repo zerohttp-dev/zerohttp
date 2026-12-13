@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/idempotency"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/idempotency"
 )
 
 func main() {
@@ -19,7 +20,7 @@ func main() {
 		// In a real app, process the payment here
 		paymentID := fmt.Sprintf("pay_%d", time.Now().Unix())
 
-		return zh.R.JSON(w, http.StatusCreated, map[string]any{
+		return zh.Render.JSON(w, http.StatusCreated, map[string]any{
 			"id":        paymentID,
 			"status":    "completed",
 			"amount":    100.00,
@@ -29,7 +30,7 @@ func main() {
 	}),
 		idempotency.New(idempotency.Config{
 			TTL:         24 * time.Hour,
-			MaxBodySize: 1024 * 1024, // 1MB
+			MaxBodySize: new(int64(1024 * 1024)), // 1MB
 		}),
 	)
 
@@ -38,7 +39,7 @@ func main() {
 	app.POST("/api/transfers", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		transferID := fmt.Sprintf("xfer_%d", time.Now().Unix())
 
-		return zh.R.JSON(w, http.StatusCreated, map[string]any{
+		return zh.Render.JSON(w, http.StatusCreated, map[string]any{
 			"id":        transferID,
 			"status":    "pending",
 			"from":      "account_a",
@@ -50,28 +51,28 @@ func main() {
 		idempotency.New(idempotency.Config{
 			Required:    true, // Must provide Idempotency-Key header
 			TTL:         24 * time.Hour,
-			MaxBodySize: 1024 * 1024,
+			MaxBodySize: new(int64(1024 * 1024)),
 		}),
 	)
 
 	// Webhook endpoint - excluded from idempotency
 	// External systems may retry webhooks with same payload
 	app.POST("/api/webhooks", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"status":  "received",
 			"message": "Webhook processed",
 		})
 	}),
 		idempotency.New(idempotency.Config{
 			TTL:           1 * time.Hour,
-			MaxBodySize:   1024 * 1024,
+			MaxBodySize:   new(int64(1024 * 1024)),
 			ExcludedPaths: []string{"/api/webhooks"}, // Skip idempotency for webhooks
 		}),
 	)
 
 	// Large request body - not cached if exceeds limit
 	app.POST("/api/bulk-import", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusAccepted, map[string]any{
+		return zh.Render.JSON(w, http.StatusAccepted, map[string]any{
 			"jobId":       fmt.Sprintf("job_%d", time.Now().Unix()),
 			"status":      "queued",
 			"recordCount": 10000,
@@ -79,13 +80,13 @@ func main() {
 	}),
 		idempotency.New(idempotency.Config{
 			TTL:         1 * time.Hour,
-			MaxBodySize: 1024, // Only cache small requests (1KB)
+			MaxBodySize: new(int64(1024)), // Only cache small requests (1KB)
 		}),
 	)
 
 	// Regular GET endpoint - idempotency only applies to state-changing methods
 	app.GET("/api/status", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"status": "operational",
 		})
 	}),
@@ -94,5 +95,5 @@ func main() {
 		}),
 	)
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

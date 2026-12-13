@@ -10,19 +10,26 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/internal/rwutil"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
+
+// newTestMiddleware creates a proxy and returns its middleware with a cleanup
+// function for tests and benchmarks.
+func newTestMiddleware(cfg Config) (func(http.Handler) http.Handler, func()) {
+	proxy := NewProxy(cfg)
+	return proxy.Handler, func() { _ = proxy.Close() }
+}
 
 func TestReverseProxy_SingleTarget(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("upstream response: " + r.URL.Path))
+		_, _ = w.Write([]byte("upstream response: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 	})
 
@@ -40,11 +47,11 @@ func TestReverseProxy_SingleTarget(t *testing.T) {
 
 func TestReverseProxy_StripPrefix(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target:      upstream.URL,
 		StripPrefix: "/api",
 	})
@@ -59,11 +66,11 @@ func TestReverseProxy_StripPrefix(t *testing.T) {
 
 func TestReverseProxy_StripPrefixRoot(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target:      upstream.URL,
 		StripPrefix: "/api",
 	})
@@ -78,11 +85,11 @@ func TestReverseProxy_StripPrefixRoot(t *testing.T) {
 
 func TestReverseProxy_AddPrefix(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target:    upstream.URL,
 		AddPrefix: "/v2",
 	})
@@ -97,11 +104,11 @@ func TestReverseProxy_AddPrefix(t *testing.T) {
 
 func TestReverseProxy_StripAndAddPrefix(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target:      upstream.URL,
 		StripPrefix: "/api",
 		AddPrefix:   "/v2",
@@ -117,11 +124,11 @@ func TestReverseProxy_StripAndAddPrefix(t *testing.T) {
 
 func TestReverseProxy_Rewrite(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 		Rewrites: []RewriteRule{
 			{Pattern: "/old/*", Replacement: "/new/path"},
@@ -138,11 +145,11 @@ func TestReverseProxy_Rewrite(t *testing.T) {
 
 func TestReverseProxy_RewriteCaptures(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 		Rewrites: []RewriteRule{
 			{Pattern: "/old/*/details", Replacement: "/new/$1/info"},
@@ -158,11 +165,11 @@ func TestReverseProxy_RewriteCaptures(t *testing.T) {
 
 func TestReverseProxy_RewriteCapturesAcrossSegments(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 		Rewrites: []RewriteRule{
 			{Pattern: "/api/v1/*", Replacement: "/api/v2/$1"},
@@ -178,11 +185,11 @@ func TestReverseProxy_RewriteCapturesAcrossSegments(t *testing.T) {
 
 func TestReverseProxy_RewriteNonASCIIPattern(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 		Rewrites: []RewriteRule{
 			{Pattern: "/café/*", Replacement: "/new/$1"},
@@ -198,11 +205,11 @@ func TestReverseProxy_RewriteNonASCIIPattern(t *testing.T) {
 
 func TestReverseProxy_RewriteCaptureWithSuffix(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 		Rewrites: []RewriteRule{
 			{Pattern: "/assets/*", Replacement: "/static/$1_cache"},
@@ -227,11 +234,11 @@ func TestHealthCheckURLPreservesTargetPrefix(t *testing.T) {
 
 func TestReverseProxy_SetHeaders(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(r.Header.Get("X-Custom")))
+		_, _ = w.Write([]byte(r.Header.Get("X-Custom"))) //nolint:gosec // test handler echoes request headers
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 		SetHeaders: map[string]string{
 			"X-Custom": "custom-value",
@@ -256,7 +263,7 @@ func TestReverseProxy_RemoveHeaders(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target:        upstream.URL,
 		RemoveHeaders: []string{"X-Remove"},
 	})
@@ -279,7 +286,7 @@ func TestReverseProxy_ForwardHeaders(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target:         upstream.URL,
 		ForwardHeaders: new(true),
 	})
@@ -302,7 +309,7 @@ func TestReverseProxy_ExcludedPaths(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target:        upstream.URL,
 		ExcludedPaths: []string{"/health", "/metrics"},
 	})
@@ -333,11 +340,11 @@ func TestReverseProxy_ExcludedPaths(t *testing.T) {
 
 func TestReverseProxy_ModifyRequest(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(r.Header.Get("X-Modified")))
+		_, _ = w.Write([]byte(r.Header.Get("X-Modified"))) //nolint:gosec // test handler echoes request headers
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 		ModifyRequest: func(r *http.Request) {
 			r.Header.Set("X-Modified", "modified-value")
@@ -360,7 +367,7 @@ func TestReverseProxy_ModifyResponse(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 		ModifyResponse: func(r *http.Response) error {
 			r.Header.Set("X-Modified", "modified")
@@ -377,7 +384,7 @@ func TestReverseProxy_ModifyResponse(t *testing.T) {
 }
 
 func TestReverseProxy_ErrorHandler(t *testing.T) {
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: "http://localhost:1",
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -394,7 +401,7 @@ func TestReverseProxy_ErrorHandler(t *testing.T) {
 }
 
 func TestReverseProxy_FallbackHandler(t *testing.T) {
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Targets: []Backend{
 			{Target: "http://localhost:1", Healthy: new(false)},
 		},
@@ -424,7 +431,7 @@ func TestReverseProxy_LoadBalancer_RoundRobin(t *testing.T) {
 	}))
 	defer upstream2.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Targets: []Backend{
 			{Target: upstream1.URL, Healthy: new(true)},
 			{Target: upstream2.URL, Healthy: new(true)},
@@ -462,7 +469,7 @@ func TestReverseProxy_LoadBalancer_Random(t *testing.T) {
 	}))
 	defer upstream2.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Targets: []Backend{
 			{Target: upstream1.URL, Healthy: new(true)},
 			{Target: upstream2.URL, Healthy: new(true)},
@@ -491,7 +498,7 @@ func TestReverseProxy_LoadBalancer_LeastConnections(t *testing.T) {
 	}))
 	defer upstream2.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Targets: []Backend{
 			{Target: upstream1.URL, Healthy: new(true)},
 			{Target: upstream2.URL, Healthy: new(true)},
@@ -538,7 +545,7 @@ func TestReverseProxy_HealthCheck(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Targets: []Backend{
 			{Target: upstream.URL, Healthy: new(true)},
 		},
@@ -567,7 +574,80 @@ func TestReverseProxy_HealthCheck(t *testing.T) {
 	rec2 := httptest.NewRecorder()
 	handler.ServeHTTP(rec2, req2)
 
-	zhtest.AssertWith(t, rec2).Status(http.StatusBadGateway)
+	zhtest.AssertWith(t, rec2).Status(http.StatusServiceUnavailable)
+}
+
+func TestReverseProxy_HealthCheckDefaultTimeout(t *testing.T) {
+	var healthChecks atomic.Int32
+	var healthy atomic.Bool
+	healthy.Store(true)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			healthChecks.Add(1)
+			if healthy.Load() {
+				w.WriteHeader(http.StatusOK)
+			} else {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer upstream.Close()
+
+	mw, cleanup := newTestMiddleware(Config{
+		Targets: []Backend{
+			{Target: upstream.URL, Healthy: new(true)},
+		},
+		HealthCheckInterval: 10 * time.Millisecond,
+		HealthCheckPath:     "/health",
+		// HealthCheckTimeout keeps its zero default, which must not create an
+		// already-expired context for the check.
+		FallbackHandler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}),
+	})
+	defer cleanup()
+	handler := mw(nil)
+
+	waitForHealthChecks(t, &healthChecks, 2)
+
+	// At least one check completed, so a zero timeout must have kept the live
+	// backend healthy.
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("ok")
+
+	// Fail the health endpoint and wait for the backend to be marked unhealthy.
+	healthy.Store(false)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if rec.Code == http.StatusServiceUnavailable {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("backend was not marked unhealthy, last status %d", rec.Code)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// The documented fallback handler must answer once no backend is healthy.
+	zhtest.AssertEqual(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+func waitForHealthChecks(t *testing.T, checks *atomic.Int32, want int32) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if checks.Load() >= want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("expected at least %d health checks, got %d", want, checks.Load())
 }
 
 func TestReverseProxy_FlushInterval(t *testing.T) {
@@ -576,7 +656,7 @@ func TestReverseProxy_FlushInterval(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target:        upstream.URL,
 		FlushInterval: 100 * time.Millisecond,
 	})
@@ -600,7 +680,7 @@ func TestReverseProxy_CustomTransport(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target:    upstream.URL,
 		Transport: customTransport,
 	})
@@ -626,7 +706,7 @@ func TestReverseProxy_WithNextHandler(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 	})
 
@@ -646,7 +726,7 @@ func TestReverseProxy_WithNextHandler(t *testing.T) {
 }
 
 func TestReverseProxy_NoHealthyBackends(t *testing.T) {
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Targets: []Backend{
 			{Target: "http://localhost:1", Healthy: new(false)},
 		},
@@ -658,7 +738,7 @@ func TestReverseProxy_NoHealthyBackends(t *testing.T) {
 
 	mw(nil).ServeHTTP(rec, req)
 
-	zhtest.AssertWith(t, rec).Status(http.StatusBadGateway)
+	zhtest.AssertWith(t, rec).Status(http.StatusServiceUnavailable)
 }
 
 func TestReverseProxy_ResponseHeaders(t *testing.T) {
@@ -669,7 +749,7 @@ func TestReverseProxy_ResponseHeaders(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 	})
 
@@ -687,7 +767,7 @@ func TestReverseProxy_PostBody(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 	})
 
@@ -705,7 +785,7 @@ func TestReverseProxy_QueryParams(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target: upstream.URL,
 	})
 
@@ -723,7 +803,7 @@ func TestReverseProxy_HealthCheckCleanup(t *testing.T) {
 	defer upstream.Close()
 
 	// Create reverse proxy with health checks
-	mw, cleanup := New(Config{
+	mw, cleanup := newTestMiddleware(Config{
 		Targets: []Backend{
 			{Target: upstream.URL, Healthy: new(true)},
 		},
@@ -816,11 +896,11 @@ func TestReverseProxy_proxyResponseRecorder_Flush(t *testing.T) {
 func TestReverseProxy_IncludedPaths(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("upstream response: " + r.URL.Path))
+		_, _ = w.Write([]byte("upstream response: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
-	mw, _ := New(Config{
+	mw, _ := newTestMiddleware(Config{
 		Target:        upstream.URL,
 		IncludedPaths: []string{"/api/", "/admin"},
 	})
@@ -860,6 +940,39 @@ func TestReverseProxy_IncludedPaths(t *testing.T) {
 	}
 }
 
+func TestReverseProxy_ClonesCallerConfig(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		zhtest.AssertEqual(t, "", r.Header.Get("X-Added"))
+		zhtest.AssertEqual(t, "one", r.Header.Get("X-Original"))
+		_, _ = w.Write([]byte("upstream"))
+	}))
+	defer upstream.Close()
+
+	excluded := []string{"/health"}
+	headers := map[string]string{"X-Original": "one"}
+	mw, _ := newTestMiddleware(Config{
+		Target:        upstream.URL,
+		ExcludedPaths: excluded,
+		SetHeaders:    headers,
+	})
+	excluded[0] = "/changed"
+	headers["X-Added"] = "two"
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("next"))
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	rec := httptest.NewRecorder()
+	mw(next).ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Body("next")
+
+	req = httptest.NewRequest(http.MethodGet, "/other", nil)
+	rec = httptest.NewRecorder()
+	mw(next).ServeHTTP(rec, req)
+	zhtest.AssertEqual(t, "upstream", rec.Body.String())
+}
+
 func TestReverseProxy_BothExcludedAndIncludedPathsPanics(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -867,7 +980,7 @@ func TestReverseProxy_BothExcludedAndIncludedPathsPanics(t *testing.T) {
 	defer upstream.Close()
 
 	zhtest.AssertPanic(t, func() {
-		_, _ = New(Config{
+		_, _ = newTestMiddleware(Config{
 			Target:        upstream.URL,
 			ExcludedPaths: []string{"/health"},
 			IncludedPaths: []string{"/api"},
@@ -892,11 +1005,11 @@ func TestReverseProxy_ForwardHeadersDoesNotDuplicateClientIP(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_, _ = w.Write([]byte(r.Header.Get(httpx.HeaderXForwardedFor)))
+				_, _ = w.Write([]byte(r.Header.Get(httpx.HeaderXForwardedFor))) //nolint:gosec // test handler echoes request headers
 			}))
 			defer upstream.Close()
 
-			mw, _ := New(Config{
+			mw, _ := newTestMiddleware(Config{
 				Target:         upstream.URL,
 				ForwardHeaders: new(true),
 			})
@@ -912,4 +1025,177 @@ func TestReverseProxy_ForwardHeadersDoesNotDuplicateClientIP(t *testing.T) {
 			zhtest.AssertWith(t, rec).Status(http.StatusOK).Body(tt.expected)
 		})
 	}
+}
+
+func TestReverseProxy_WeightedRoundRobin(t *testing.T) {
+	p := NewProxy(Config{
+		Targets: []Backend{
+			{Target: "http://a.example", Weight: 3},
+			{Target: "http://b.example", Weight: 1},
+		},
+	})
+	defer func() { _ = p.Close() }()
+
+	counts := map[string]int{}
+	for range 8 {
+		b := p.selectBackend()
+		zhtest.AssertNotNil(t, b)
+		counts[b.Target]++
+	}
+	zhtest.AssertEqual(t, 6, counts["http://a.example"])
+	zhtest.AssertEqual(t, 2, counts["http://b.example"])
+}
+
+func TestReverseProxy_WeightedRandom(t *testing.T) {
+	p := NewProxy(Config{
+		Targets: []Backend{
+			{Target: "http://a.example", Weight: 1},
+			{Target: "http://b.example", Weight: 3},
+		},
+		LoadBalancer: Random,
+	})
+	defer func() { _ = p.Close() }()
+
+	// Total weight is 4. Draws 1..3 select the weight-3 backend.
+	for _, draw := range []int{1, 2, 3} {
+		p.randIntN = func(n int) int {
+			zhtest.AssertEqual(t, 4, n)
+			return draw
+		}
+		zhtest.AssertEqual(t, "http://b.example", p.selectBackend().Target)
+	}
+
+	p.randIntN = func(int) int { return 0 }
+	zhtest.AssertEqual(t, "http://a.example", p.selectBackend().Target)
+}
+
+func TestReverseProxy_LeastConnectionsWeighted(t *testing.T) {
+	p := NewProxy(Config{
+		Targets: []Backend{
+			{Target: "http://a.example", Weight: 2},
+			{Target: "http://b.example", Weight: 1},
+			{Target: "http://c.example", Weight: 3},
+		},
+		LoadBalancer: LeastConnections,
+	})
+	defer func() { _ = p.Close() }()
+
+	p.backends[0].activeConns.Store(2) // score 1
+	p.backends[1].activeConns.Store(2) // score 2
+	p.backends[2].activeConns.Store(1) // score 0.33
+	zhtest.AssertEqual(t, "http://c.example", p.selectBackend().Target)
+
+	p.backends[0].activeConns.Store(0)
+	p.backends[2].activeConns.Store(6) // score 2
+	zhtest.AssertEqual(t, "http://a.example", p.selectBackend().Target)
+}
+
+func TestReverseProxy_UnhealthyBackendsSkipped(t *testing.T) {
+	p := NewProxy(Config{
+		Targets: []Backend{
+			{Target: "http://a.example", Healthy: new(false)},
+			{Target: "http://b.example"},
+		},
+	})
+	defer func() { _ = p.Close() }()
+
+	for range 10 {
+		zhtest.AssertEqual(t, "http://b.example", p.selectBackend().Target)
+	}
+
+	p.backends[1].healthy.Store(0)
+	zhtest.AssertNil(t, p.selectBackend())
+}
+
+func TestReverseProxy_TargetMetricSanitized(t *testing.T) {
+	u, err := url.Parse("http://user:secret@example.com:8080/base")
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertEqual(t, "http://example.com:8080/base", metricTarget(u))
+}
+
+func TestNewProxy_RejectsInvalidConfig(t *testing.T) {
+	tests := []Config{
+		{},
+		{Target: "ftp://example.com"},
+		{Target: "http://"},
+		{Target: "http://example.com/#fragment"},
+		{Target: "http://a.example", Targets: []Backend{{Target: "http://b.example"}}},
+		{Targets: []Backend{{Target: ""}}},
+		{Targets: []Backend{{Target: "http://a.example", Weight: -1}}},
+		{Target: "http://a.example", LoadBalancer: LoadBalancerAlgorithm("ip_hash")},
+		{Target: "http://a.example", HealthCheckInterval: -time.Second},
+		{Target: "http://a.example", HealthCheckPath: "%GG"},
+	}
+	for _, cfg := range tests {
+		zhtest.AssertPanic(t, func() { _ = NewProxy(cfg) })
+	}
+}
+
+func TestReverseProxy_DefaultErrorResponses(t *testing.T) {
+	t.Run("no healthy backend", func(t *testing.T) {
+		p := NewProxy(Config{
+			Targets: []Backend{
+				{Target: "http://a.example", Healthy: new(false)},
+			},
+		})
+		defer func() { _ = p.Close() }()
+
+		rec := httptest.NewRecorder()
+		p.Handler(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		zhtest.AssertWith(t, rec).
+			Status(http.StatusServiceUnavailable).
+			IsProblemDetail()
+	})
+
+	t.Run("upstream failure", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		target := upstream.URL
+		upstream.Close()
+
+		p := NewProxy(Config{Target: target})
+		defer func() { _ = p.Close() }()
+
+		rec := httptest.NewRecorder()
+		p.Handler(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		zhtest.AssertWith(t, rec).
+			Status(http.StatusBadGateway).
+			IsProblemDetail()
+	})
+}
+
+type countingTransport struct {
+	count atomic.Int32
+	base  http.RoundTripper
+}
+
+func (t *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	t.count.Add(1)
+	return t.base.RoundTrip(r)
+}
+
+func TestReverseProxy_HealthChecksUseConfiguredTransport(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	transport := &countingTransport{base: http.DefaultTransport}
+	p := NewProxy(Config{
+		Target:              upstream.URL,
+		Transport:           transport,
+		HealthCheckInterval: 10 * time.Millisecond,
+		HealthCheckPath:     "/health",
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for transport.count.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	zhtest.AssertTrue(t, transport.count.Load() >= 2)
+
+	// Close waits for the health check loop, so no further checks run.
+	zhtest.AssertNoError(t, p.Close())
+	after := transport.count.Load()
+	time.Sleep(40 * time.Millisecond)
+	zhtest.AssertEqual(t, after, transport.count.Load())
 }

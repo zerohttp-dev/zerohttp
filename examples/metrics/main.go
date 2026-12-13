@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"math/rand"
@@ -8,9 +9,9 @@ import (
 	"regexp"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/metrics"
-	"github.com/alexferl/zerohttp/middleware/circuitbreaker"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/middleware/circuitbreaker"
 )
 
 // numericIDPattern matches numeric IDs in paths for normalization
@@ -129,5 +130,5 @@ func main() {
 		}))
 	})
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

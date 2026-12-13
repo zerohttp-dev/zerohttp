@@ -1,10 +1,16 @@
 package contentencoding
 
-import "github.com/alexferl/zerohttp/httpx"
+import (
+	"slices"
+
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+)
 
 // Config allows customization of allowed content encodings
 type Config struct {
 	// Encodings is a list of allowed content encodings (gzip, deflate, br, etc.).
+	// The identity encoding is always allowed. An explicit empty list allows
+	// only identity.
 	// Default: [gzip, deflate]
 	Encodings []string
 
@@ -23,9 +29,28 @@ type Config struct {
 	IncludedPaths []string
 }
 
-// DefaultConfig contains the default values for content encoding configuration.
-var DefaultConfig = Config{
-	Encodings:     []string{httpx.ContentEncodingGzip, httpx.ContentEncodingDeflate},
-	ExcludedPaths: []string{},
-	IncludedPaths: []string{},
+// DefaultConfig returns the default values for content encoding configuration.
+func DefaultConfig() Config {
+	return Config{
+		Encodings:     []string{httpx.ContentEncodingGzip, httpx.ContentEncodingDeflate},
+		ExcludedPaths: []string{},
+		IncludedPaths: []string{},
+	}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.Encodings != nil {
+		d.Encodings = slices.Clone(c.Encodings)
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	return d
 }

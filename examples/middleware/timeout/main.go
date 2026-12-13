@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"log"
 	"math/rand"
 	"net/http"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/timeout"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/timeout"
 )
 
 func main() {
@@ -19,7 +20,7 @@ func main() {
 	}))
 
 	app.GET("/fast", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Fast response",
 		})
 	}))
@@ -32,11 +33,11 @@ func main() {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(processTime):
-			return zh.R.JSON(w, http.StatusOK, map[string]string{
+			return zh.Render.JSON(w, http.StatusOK, map[string]string{
 				"message": "Slow response completed",
 			})
 		}
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

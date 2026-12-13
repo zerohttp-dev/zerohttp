@@ -1,11 +1,12 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/trailingslash"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/trailingslash"
 )
 
 func main() {
@@ -13,7 +14,7 @@ func main() {
 
 	// Strip trailing slash - handler always sees /api/users
 	app.GET("/api/users", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Users endpoint",
 			"path":    r.URL.Path,
 		})
@@ -25,7 +26,7 @@ func main() {
 
 	// Append trailing slash - handler always sees /docs/
 	app.GET("/docs", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Docs endpoint",
 			"path":    r.URL.Path,
 		})
@@ -36,5 +37,5 @@ func main() {
 		}),
 	)
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

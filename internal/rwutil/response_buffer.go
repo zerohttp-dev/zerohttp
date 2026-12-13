@@ -11,19 +11,30 @@ import (
 
 // ResponseBuffer is a non-thread-safe buffered ResponseWriter helper.
 // Embed it in a middleware-specific wrapper that owns the mutex.
-// It manages five states: buffering, overflow, header written, body written, and flushed.
+// It manages the buffering, overflow, header, body, flush, and hijack states.
 type ResponseBuffer struct {
 	http.ResponseWriter
 	Buf           bytes.Buffer
 	Status        int
-	MaxBodySize   int64
-	HasWritten    bool // WriteHeader or Write was called
-	HeaderWritten bool // underlying ResponseWriter.WriteHeader was called
-	Buffering     bool // true while buffering, false when in pass-through mode
+	MaxBodySize   int64 // 0 means unlimited; negative values panic in NewResponseBuffer
+	HasWritten    bool  // WriteHeader or Write was called
+	HeaderWritten bool  // underlying ResponseWriter.WriteHeader was called
+	Buffering     bool  // true while buffering, false when in pass-through mode
+	Hijacked      bool  // the connection was taken over by Hijack
+
+	// BeforeCommit runs before the status line is written to the underlying
+	// writer, including informational responses and pass-through commits. A
+	// middleware that keeps its own header map copies it to the underlying
+	// writer here.
+	BeforeCommit func()
 }
 
-// NewResponseBuffer creates a new ResponseBuffer.
+// NewResponseBuffer creates a new ResponseBuffer. A maxBodySize of 0 means
+// unlimited buffering; a negative value panics.
 func NewResponseBuffer(w http.ResponseWriter, maxBodySize int64) *ResponseBuffer {
+	if maxBodySize < 0 {
+		panic("rwutil: maxBodySize must not be negative")
+	}
 	return &ResponseBuffer{
 		ResponseWriter: w,
 		Status:         http.StatusOK,
@@ -40,6 +51,8 @@ func (b *ResponseBuffer) Reset(w http.ResponseWriter) {
 	b.HasWritten = false
 	b.HeaderWritten = false
 	b.Buffering = true
+	b.Hijacked = false
+	b.BeforeCommit = nil
 }
 
 // WriteHeader captures the status code.
@@ -48,6 +61,9 @@ func (b *ResponseBuffer) Reset(w http.ResponseWriter) {
 // final response.
 func (b *ResponseBuffer) WriteHeader(status int) {
 	if IsInformational(status) {
+		if b.BeforeCommit != nil {
+			b.BeforeCommit()
+		}
 		b.ResponseWriter.WriteHeader(status)
 		return
 	}
@@ -62,6 +78,9 @@ func (b *ResponseBuffer) WriteHeader(status int) {
 // Caller should set response headers before calling this.
 func (b *ResponseBuffer) CommitHeader() {
 	if !b.HeaderWritten {
+		if b.BeforeCommit != nil {
+			b.BeforeCommit()
+		}
 		b.ResponseWriter.WriteHeader(b.Status)
 		b.HeaderWritten = true
 	}
@@ -118,12 +137,19 @@ func (b *ResponseBuffer) FlushTo(underlying http.Flusher, onFlush func()) {
 	}
 }
 
-// Hijack implements http.Hijacker.
+// Hijack implements http.Hijacker. A successful hijack records the state and
+// stops buffering; the caller owns the connection from then on.
 func (b *ResponseBuffer) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	if hj, ok := b.ResponseWriter.(http.Hijacker); ok {
-		return hj.Hijack()
+	hj, ok := b.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("response writer does not support hijacking")
 	}
-	return nil, nil, errors.New("response writer does not support hijacking")
+	conn, rw, err := hj.Hijack()
+	if err == nil {
+		b.Hijacked = true
+		b.Buffering = false
+	}
+	return conn, rw, err
 }
 
 // Push implements http.Pusher.

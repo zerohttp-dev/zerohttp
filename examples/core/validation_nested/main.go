@@ -1,11 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 type BulkCreateRequest struct {
@@ -52,7 +53,7 @@ func main() {
 	app.POST("/bulk", zh.HandlerFunc(bulkCreateHandler))
 	app.POST("/organizations", zh.HandlerFunc(createOrganizationHandler))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func bulkCreateHandler(w http.ResponseWriter, r *http.Request) error {
@@ -61,7 +62,7 @@ func bulkCreateHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message":        "Bulk operation completed",
 		"tags_count":     len(req.Tags),
 		"products_count": len(req.Products),
@@ -74,7 +75,7 @@ func createOrganizationHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message": "Organization created",
 		"name":    req.Name,
 		"slug":    req.Slug,

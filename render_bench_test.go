@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/internal/problem"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/problem"
 )
 
 // BenchmarkRenderer_JSON_Baseline compares JSON() method vs stdlib json.NewEncoder directly
@@ -35,7 +35,7 @@ func BenchmarkRenderer_JSON_Baseline(b *testing.B) {
 
 		for b.Loop() {
 			w := httptest.NewRecorder()
-			_ = R.JSON(w, http.StatusOK, data)
+			_ = Render.JSON(w, http.StatusOK, data)
 		}
 	})
 
@@ -126,7 +126,7 @@ func BenchmarkRenderer_JSON_PayloadSizes(b *testing.B) {
 
 			for b.Loop() {
 				w := httptest.NewRecorder()
-				_ = R.JSON(w, http.StatusOK, s.data)
+				_ = Render.JSON(w, http.StatusOK, s.data)
 			}
 		})
 	}
@@ -181,7 +181,7 @@ func BenchmarkRenderer_JSON_DataTypes(b *testing.B) {
 
 			for b.Loop() {
 				w := httptest.NewRecorder()
-				_ = R.JSON(w, http.StatusOK, t.data)
+				_ = Render.JSON(w, http.StatusOK, t.data)
 			}
 		})
 	}
@@ -196,7 +196,7 @@ func BenchmarkRenderer_ProblemDetail(b *testing.B) {
 		for b.Loop() {
 			w := httptest.NewRecorder()
 			detail := NewProblemDetail(http.StatusNotFound, "Resource not found")
-			_ = R.ProblemDetail(w, detail)
+			_ = Render.ProblemDetail(w, detail)
 		}
 	})
 
@@ -209,7 +209,7 @@ func BenchmarkRenderer_ProblemDetail(b *testing.B) {
 			detail := NewProblemDetail(http.StatusBadRequest, "Validation failed")
 			detail.Set("field", "email")
 			detail.Set("constraint", "required")
-			_ = R.ProblemDetail(w, detail)
+			_ = Render.ProblemDetail(w, detail)
 		}
 	})
 
@@ -226,7 +226,7 @@ func BenchmarkRenderer_ProblemDetail(b *testing.B) {
 		for b.Loop() {
 			w := httptest.NewRecorder()
 			detail := problem.NewValidationDetail("Validation failed", errors)
-			_ = R.ProblemDetail(w, detail)
+			_ = Render.ProblemDetail(w, detail)
 		}
 	})
 
@@ -247,7 +247,7 @@ func BenchmarkRenderer_ProblemDetail(b *testing.B) {
 				for b.Loop() {
 					w := httptest.NewRecorder()
 					detail := NewProblemDetail(code, "Test error message")
-					_ = R.ProblemDetail(w, detail)
+					_ = Render.ProblemDetail(w, detail)
 				}
 			})
 		}
@@ -272,7 +272,7 @@ func BenchmarkRenderer_Text(b *testing.B) {
 
 			for b.Loop() {
 				w := httptest.NewRecorder()
-				_ = R.Text(w, http.StatusOK, m.text)
+				_ = Render.Text(w, http.StatusOK, m.text)
 			}
 		})
 	}
@@ -296,7 +296,7 @@ func BenchmarkRenderer_HTML(b *testing.B) {
 
 			for b.Loop() {
 				w := httptest.NewRecorder()
-				_ = R.HTML(w, http.StatusOK, h.data)
+				_ = Render.HTML(w, http.StatusOK, h.data)
 			}
 		})
 	}
@@ -325,7 +325,7 @@ func BenchmarkRenderer_Template(b *testing.B) {
 
 		for b.Loop() {
 			w := httptest.NewRecorder()
-			_ = R.Template(w, http.StatusOK, simpleTmpl, "simple", data)
+			_ = Render.Template(w, http.StatusOK, simpleTmpl, "simple", data)
 		}
 	})
 
@@ -341,7 +341,7 @@ func BenchmarkRenderer_Template(b *testing.B) {
 
 		for b.Loop() {
 			w := httptest.NewRecorder()
-			_ = R.Template(w, http.StatusOK, complexTmpl, "complex", data)
+			_ = Render.Template(w, http.StatusOK, complexTmpl, "complex", data)
 		}
 	})
 }
@@ -359,7 +359,7 @@ func BenchmarkRenderer_Blob(b *testing.B) {
 
 			for b.Loop() {
 				w := httptest.NewRecorder()
-				_ = R.Blob(w, http.StatusOK, "application/octet-stream", data)
+				_ = Render.Blob(w, http.StatusOK, "application/octet-stream", data)
 			}
 		})
 	}
@@ -372,7 +372,7 @@ func BenchmarkRenderer_NoContent(b *testing.B) {
 
 	for b.Loop() {
 		w := httptest.NewRecorder()
-		_ = R.NoContent(w)
+		_ = Render.NoContent(w)
 	}
 }
 
@@ -383,7 +383,7 @@ func BenchmarkRenderer_NotModified(b *testing.B) {
 
 	for b.Loop() {
 		w := httptest.NewRecorder()
-		_ = R.NotModified(w)
+		_ = Render.NotModified(w)
 	}
 }
 
@@ -396,7 +396,7 @@ func BenchmarkRenderer_Redirect(b *testing.B) {
 
 	for b.Loop() {
 		w := httptest.NewRecorder()
-		_ = R.Redirect(w, r, "/new-location", http.StatusFound)
+		_ = Render.Redirect(w, r, "/new-location", http.StatusFound)
 	}
 }
 
@@ -442,7 +442,7 @@ func BenchmarkRenderer_JSON_NestedStructs(b *testing.B) {
 
 		for b.Loop() {
 			w := httptest.NewRecorder()
-			_ = R.JSON(w, http.StatusOK, nested)
+			_ = Render.JSON(w, http.StatusOK, nested)
 		}
 	})
 
@@ -471,7 +471,7 @@ func BenchmarkRenderer_JSON_NestedStructs(b *testing.B) {
 
 		for b.Loop() {
 			w := httptest.NewRecorder()
-			_ = R.JSON(w, http.StatusOK, nestedMap)
+			_ = Render.JSON(w, http.StatusOK, nestedMap)
 		}
 	})
 }
@@ -483,7 +483,7 @@ func BenchmarkRenderer_JSON_Concurrent(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			w := httptest.NewRecorder()
-			_ = R.JSON(w, http.StatusOK, data)
+			_ = Render.JSON(w, http.StatusOK, data)
 		}
 	})
 }
@@ -510,7 +510,7 @@ func BenchmarkRenderer_JSON_StatusCodes(b *testing.B) {
 
 			for b.Loop() {
 				w := httptest.NewRecorder()
-				_ = R.JSON(w, code, data)
+				_ = Render.JSON(w, code, data)
 			}
 		})
 	}

@@ -1,13 +1,14 @@
 package contenttype
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestContentTypeValidation(t *testing.T) {
@@ -88,6 +89,42 @@ func TestContentTypeCustomConfig(t *testing.T) {
 
 			zhtest.AssertEqual(t, tt.expectNext, nextCalled)
 			zhtest.AssertWith(t, rr).Status(tt.expectCode)
+		})
+	}
+}
+
+func TestContentTypeWildcardPatterns(t *testing.T) {
+	tests := []struct {
+		name        string
+		contentType string
+		allowed     []string
+		expectNext  bool
+	}{
+		{"type wildcard accepts json", "application/json", []string{"application/*"}, true},
+		{"type wildcard accepts xml", "application/xml", []string{"application/*"}, true},
+		{"type wildcard rejects text", "text/plain", []string{"application/*"}, false},
+		{"suffix wildcard accepts vendor json", "application/vnd.api+json", []string{"application/*+json"}, true},
+		{"suffix wildcard rejects plain json", "application/json", []string{"application/*+json"}, false},
+		{"suffix wildcard rejects xml", "application/xml", []string{"application/*+json"}, false},
+		{"full wildcard accepts anything", "text/plain", []string{"*/*"}, true},
+		{"subtype wildcard only", "text/plain", []string{"text/*"}, true},
+		{"subtype wildcard rejects application", "application/json", []string{"text/*"}, false},
+		{"wildcard content type rejected", "*/*", []string{"*/*"}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			middleware := New(Config{ContentTypes: tt.allowed})
+			req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader("data"))
+			req.Header.Set(httpx.HeaderContentType, tt.contentType)
+			rr := httptest.NewRecorder()
+			nextCalled := false
+			middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				nextCalled = true
+				w.WriteHeader(http.StatusOK)
+			})).ServeHTTP(rr, req)
+
+			zhtest.AssertEqual(t, tt.expectNext, nextCalled)
 		})
 	}
 }
@@ -251,6 +288,29 @@ func TestContentTypeIncludedPaths(t *testing.T) {
 			zhtest.AssertWith(t, rr).Status(tt.expectCode)
 		})
 	}
+}
+
+func TestContentType_RejectionListsAllTypes(t *testing.T) {
+	middleware := New()
+	handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("data"))
+	req.Header.Set(httpx.HeaderContentType, "application/octet-stream")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	zhtest.AssertEqual(t, http.StatusUnsupportedMediaType, rr.Code)
+	zhtest.AssertWith(t, rr).HeaderNotExists(httpx.HeaderAcceptPost)
+
+	var body map[string]any
+	zhtest.AssertNoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+	zhtest.AssertEqual(t, []any{
+		"application/json",
+		"application/x-www-form-urlencoded",
+		"multipart/form-data",
+	}, body["supportedTypes"])
 }
 
 func TestContentTypeBothExcludedAndIncludedPathsPanics(t *testing.T) {

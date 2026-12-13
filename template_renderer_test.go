@@ -6,20 +6,35 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 //go:embed testdata/templates/*.html
 var testTemplates embed.FS
 
 func TestNewTemplateManager(t *testing.T) {
-	tm := NewTemplateManager(testTemplates, "testdata/templates/*.html")
+	tm, err := NewTemplateManager(testTemplates, "testdata/templates/*.html")
+	zhtest.AssertNoError(t, err)
 	zhtest.AssertNotNil(t, tm)
+
+	t.Run("multiple patterns", func(t *testing.T) {
+		tm, err := NewTemplateManager(testTemplates,
+			"testdata/templates/*.html", "testdata/templates/*.html")
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertNotNil(t, tm)
+	})
+
+	t.Run("parse error is returned", func(t *testing.T) {
+		tm, err := NewTemplateManager(testTemplates, "testdata/missing/*.html")
+		zhtest.AssertError(t, err)
+		zhtest.AssertNil(t, tm)
+	})
 }
 
 func TestTemplateManager_Render(t *testing.T) {
-	tm := NewTemplateManager(testTemplates, "testdata/templates/*.html")
+	tm, err := NewTemplateManager(testTemplates, "testdata/templates/*.html")
+	zhtest.AssertNoError(t, err)
 
 	t.Run("renders template successfully", func(t *testing.T) {
 		w := httptest.NewRecorder()
@@ -32,6 +47,19 @@ func TestTemplateManager_Render(t *testing.T) {
 			Status(http.StatusOK).
 			Header(httpx.HeaderContentType, httpx.MIMETextHTMLCharset).
 			BodyContains("Test Page")
+	})
+
+	t.Run("uses the current package renderer", func(t *testing.T) {
+		original := Render
+		defer func() { Render = original }()
+
+		renderer := &recordingRenderer{Renderer: original}
+		Render = renderer
+
+		w := httptest.NewRecorder()
+		err := tm.Render(w, http.StatusOK, "test.html", map[string]string{"Title": "Test Page"})
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertTrue(t, renderer.templateCalled)
 	})
 
 	t.Run("returns error for missing template", func(t *testing.T) {

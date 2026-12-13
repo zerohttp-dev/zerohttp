@@ -1,12 +1,13 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/servertiming"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/servertiming"
 )
 
 func main() {
@@ -21,7 +22,7 @@ func main() {
 
 		time.Sleep(5 * time.Millisecond)
 
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "check the Server-Timing response header",
 		})
 	}))
@@ -32,11 +33,11 @@ func main() {
 		time.Sleep(10 * time.Millisecond)
 		servertiming.AddDuration(r.Context(), "db", time.Since(start))
 
-		return zh.R.JSON(w, http.StatusOK, []map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, []map[string]string{
 			{"id": "1", "name": "Alice"},
 			{"id": "2", "name": "Bob"},
 		})
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

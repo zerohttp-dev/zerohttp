@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestHMACAuth_MissingAuthorization(t *testing.T) {
@@ -520,7 +520,7 @@ func TestParseAuthorizationHeader(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			parsed, err := parseAuthorizationHeader(tt.header, "X-Timestamp")
+			parsed, err := parseAuthorizationHeader(tt.header)
 			if tt.wantError {
 				zhtest.AssertError(t, err)
 			} else {
@@ -1150,6 +1150,154 @@ func TestHMACAuth_ReplayAttack_Prevented(t *testing.T) {
 	})
 }
 
+func TestHMACAuth_UnsignedRequiredHeaderRejected(t *testing.T) {
+	creds := map[string]string{"test-key": "test-secret-key-that-is-32-bytes-long!"}
+	mw := New(Config{
+		CredentialStore: func(id string) []string {
+			if secret, ok := creds[id]; ok {
+				return []string{secret}
+			}
+			return nil
+		},
+		RequiredHeaders: []string{"host", "x-timestamp", "x-request-id"},
+	})
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signer := NewSigner("test-key", "test-secret-key-that-is-32-bytes-long!")
+	signer.SetHeadersToSign([]string{"host", "x-timestamp"})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	req.Header.Set(httpx.HeaderXRequestId, "present-but-unsigned")
+	err := signer.SignRequest(req)
+	zhtest.AssertNoError(t, err)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+}
+
+func TestHMACAuth_CredentialTimestampBound(t *testing.T) {
+	creds := map[string]string{"test-key": "test-secret-key-that-is-32-bytes-long!"}
+	mw := New(Config{
+		CredentialStore: func(id string) []string {
+			if secret, ok := creds[id]; ok {
+				return []string{secret}
+			}
+			return nil
+		},
+	})
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signer := NewSigner("test-key", "test-secret-key-that-is-32-bytes-long!")
+	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	signedAt := time.Now().UTC().Add(-30 * time.Second)
+	err := signer.SignRequestWithTime(req, signedAt)
+	zhtest.AssertNoError(t, err)
+
+	authHeader := req.Header.Get(httpx.HeaderAuthorization)
+	tamperedAt := time.Now().UTC().Add(-20 * time.Second).Format(time.RFC3339)
+	authHeader = strings.Replace(authHeader, signedAt.Format(time.RFC3339), tamperedAt, 1)
+	req.Header.Set(httpx.HeaderAuthorization, authHeader)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+}
+
+func TestHMACAuth_AccessKeyIDBound(t *testing.T) {
+	secret := "test-secret-key-that-is-32-bytes-long!"
+	creds := map[string]string{"key-a": secret, "key-b": secret}
+	mw := New(Config{
+		CredentialStore: func(id string) []string {
+			if secret, ok := creds[id]; ok {
+				return []string{secret}
+			}
+			return nil
+		},
+	})
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signer := NewSigner("key-a", secret)
+	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	err := signer.SignRequest(req)
+	zhtest.AssertNoError(t, err)
+
+	authHeader := strings.Replace(req.Header.Get(httpx.HeaderAuthorization), "Credential=key-a/", "Credential=key-b/", 1)
+	req.Header.Set(httpx.HeaderAuthorization, authHeader)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+}
+
+func TestHMACAuth_TimestampHeaderBound(t *testing.T) {
+	creds := map[string]string{"test-key": "test-secret-key-that-is-32-bytes-long!"}
+	mw := New(Config{
+		CredentialStore: func(id string) []string {
+			if secret, ok := creds[id]; ok {
+				return []string{secret}
+			}
+			return nil
+		},
+	})
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signer := NewSigner("test-key", "test-secret-key-that-is-32-bytes-long!")
+	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	err := signer.SignRequest(req)
+	zhtest.AssertNoError(t, err)
+
+	req.Header.Set(httpx.HeaderXTimestamp, time.Now().UTC().Add(-10*time.Second).Format(time.RFC3339))
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+}
+
+func TestHMACAuth_PathSpellingBound(t *testing.T) {
+	creds := map[string]string{"test-key": "test-secret-key-that-is-32-bytes-long!"}
+	mw := New(Config{
+		CredentialStore: func(id string) []string {
+			if secret, ok := creds[id]; ok {
+				return []string{secret}
+			}
+			return nil
+		},
+	})
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signer := NewSigner("test-key", "test-secret-key-that-is-32-bytes-long!")
+	req := httptest.NewRequest(http.MethodGet, "/files/report", nil)
+	err := signer.SignRequest(req)
+	zhtest.AssertNoError(t, err)
+
+	req.URL.RawPath = "/files%2Freport"
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+}
+
 func TestHMACAuth_HeaderTampering_Detected(t *testing.T) {
 	// Test that tampering with signed headers invalidates the signature
 	creds := map[string]string{"test-key": "test-secret-key-that-is-32-bytes-long!"}
@@ -1323,7 +1471,7 @@ func TestParseAuthorizationHeader_InvalidCases(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseAuthorizationHeader(tt.header, "X-Timestamp")
+			_, err := parseAuthorizationHeader(tt.header)
 			zhtest.AssertError(t, err)
 		})
 	}
@@ -1489,6 +1637,48 @@ func TestHMACAuth_PresignedURL(t *testing.T) {
 	handler.ServeHTTP(rr, req2)
 
 	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+}
+
+func TestHMACAuth_PresignedURL_ContentType(t *testing.T) {
+	creds := map[string]string{"test-key": "test-secret-key-that-is-32-bytes-long!"}
+	mw := New(Config{
+		CredentialStore: func(id string) []string {
+			if secret, ok := creds[id]; ok {
+				return []string{secret}
+			}
+			return nil
+		},
+		AllowPresignedURLs: true,
+	})
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signer := NewSigner("test-key", "test-secret-key-that-is-32-bytes-long!")
+	req := httptest.NewRequest(http.MethodPut, "https://api.example.com/data", nil)
+	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+
+	presignedURL, err := signer.PresignURL(req, 5*time.Minute)
+	zhtest.AssertNoError(t, err)
+
+	parsedURL, err := url.Parse(presignedURL)
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertTrue(t, strings.Contains(parsedURL.Query().Get(QuerySignedHeaders), "content-type"))
+
+	signedRequest := httptest.NewRequest(http.MethodPut, parsedURL.String(), nil)
+	signedRequest.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, signedRequest)
+	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+
+	tamperedRequest := httptest.NewRequest(http.MethodPut, parsedURL.String(), nil)
+	tamperedRequest.Header.Set(httpx.HeaderContentType, "text/plain")
+
+	rr = httptest.NewRecorder()
+	handler.ServeHTTP(rr, tamperedRequest)
+	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
 }
 
 func TestHMACAuth_PresignedURL_NotAllowed(t *testing.T) {
@@ -1733,13 +1923,182 @@ func TestHMACAuth_BothExcludedAndIncludedPathsPanics(t *testing.T) {
 	})
 }
 
-func TestBuildCanonicalRequest_UsesOriginalPath(t *testing.T) {
+func TestBuildCanonicalRequest_UsesEscapedPath(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v2/users", nil)
-	req = req.WithContext(mwutil.WithOriginalPath(req.Context(), "/users"))
+	req = req.WithContext(mwutil.WithEscapedPath(req.Context(), "/users"))
 
-	parsed := &parsedAuth{Headers: []string{"host"}}
-	canonical := buildCanonicalRequest(req, parsed, []string{"host"}, nil, "UNSIGNED-PAYLOAD", "X-Timestamp")
+	headers := canonicalHeaders(req, []string{"host"}, "X-Timestamp", time.Time{})
+	timestamp := time.Date(2026, 3, 7, 12, 0, 0, 0, time.UTC)
+	canonical := buildCanonicalRequest(req, req.URL.Query(), credentialString("test-key", timestamp), headers, "UNSIGNED-PAYLOAD")
 
 	lines := strings.Split(canonical, "\n")
-	zhtest.AssertEqual(t, url.PathEscape("/users"), lines[1])
+	zhtest.AssertEqual(t, "/users", lines[1])
+	zhtest.AssertEqual(t, "test-key/2026-03-07T12:00:00Z", lines[3])
+}
+
+func TestBuildCanonicalRequest_PreservesEncodedSlash(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/files%2Freport", nil)
+
+	headers := canonicalHeaders(req, []string{"host"}, "X-Timestamp", time.Time{})
+	canonical := buildCanonicalRequest(req, req.URL.Query(), "test-key/2026-03-07T12:00:00Z", headers, "UNSIGNED-PAYLOAD")
+
+	lines := strings.Split(canonical, "\n")
+	zhtest.AssertEqual(t, "/files%2Freport", lines[1])
+}
+
+func TestHMACAuth_RejectsUnsupportedAlgorithm(t *testing.T) {
+	zhtest.AssertPanic(t, func() {
+		_ = New(Config{
+			CredentialStore: func(string) []string {
+				return []string{"test-secret-that-is-32-bytes-long!!"}
+			},
+			Algorithm: HashAlgorithm("MD5"),
+		})
+	})
+}
+
+func TestHMACAuth_PresignedURL_RemovesSignatureParams(t *testing.T) {
+	mw := New(Config{
+		CredentialStore: func(string) []string {
+			return []string{"test-secret-that-is-32-bytes-long!!"}
+		},
+		AllowPresignedURLs: true,
+	})
+
+	var handlerQuery url.Values
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerQuery = r.URL.Query()
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "https://api.example.com/data?keep=yes", nil)
+	signer := NewSigner("test-key", "test-secret-that-is-32-bytes-long!!")
+	presignedURL, err := signer.PresignURL(req, 5*time.Minute)
+	zhtest.AssertNoError(t, err)
+
+	req2 := httptest.NewRequest(http.MethodGet, presignedURL, nil)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req2)
+
+	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+	zhtest.AssertEqual(t, "yes", handlerQuery.Get("keep"))
+	for _, param := range []string{
+		QueryAlgorithm,
+		QueryCredential,
+		QuerySignedHeaders,
+		QuerySignature,
+	} {
+		zhtest.AssertEqual(t, "", handlerQuery.Get(param))
+	}
+}
+
+func TestHMACAuth_UnsignedOptionalHeaderRejected(t *testing.T) {
+	const (
+		keyID  = "test-key"
+		secret = "test-secret-that-is-32-bytes-long!!"
+	)
+
+	newMiddleware := func(optionalHeaders []string) func(http.Handler) http.Handler {
+		return New(Config{
+			CredentialStore: func(string) []string { return []string{secret} },
+			OptionalHeaders: optionalHeaders,
+		})
+	}
+
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	t.Run("present but not signed is rejected", func(t *testing.T) {
+		signer := NewSigner(keyID, secret)
+		req := httptest.NewRequest(http.MethodPost, "/api/data", nil)
+		zhtest.AssertNoError(t, signer.SignRequest(req))
+
+		// Add a header the client did not sign.
+		req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+
+		rr := httptest.NewRecorder()
+		newMiddleware(nil)(okHandler).ServeHTTP(rr, req)
+		zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+	})
+
+	t.Run("present and signed is accepted", func(t *testing.T) {
+		signer := NewSigner(keyID, secret)
+		req := httptest.NewRequest(http.MethodPost, "/api/data", nil)
+		req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+		zhtest.AssertNoError(t, signer.SignRequest(req))
+
+		rr := httptest.NewRecorder()
+		newMiddleware(nil)(okHandler).ServeHTTP(rr, req)
+		zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+	})
+
+	t.Run("absent is accepted", func(t *testing.T) {
+		signer := NewSigner(keyID, secret)
+		req := httptest.NewRequest(http.MethodGet, "/api/data", nil)
+		zhtest.AssertNoError(t, signer.SignRequest(req))
+
+		rr := httptest.NewRecorder()
+		newMiddleware(nil)(okHandler).ServeHTTP(rr, req)
+		zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+	})
+
+	t.Run("empty config disables the check", func(t *testing.T) {
+		signer := NewSigner(keyID, secret)
+		req := httptest.NewRequest(http.MethodPost, "/api/data", nil)
+		zhtest.AssertNoError(t, signer.SignRequest(req))
+		req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+
+		rr := httptest.NewRecorder()
+		newMiddleware([]string{})(okHandler).ServeHTTP(rr, req)
+		zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+	})
+
+	t.Run("custom optional header must be signed", func(t *testing.T) {
+		signer := NewSigner(keyID, secret)
+		signer.SetHeadersToSign([]string{"host", "x-timestamp", "x-request-id"})
+		req := httptest.NewRequest(http.MethodGet, "/api/data", nil)
+		req.Header.Set("X-Request-Id", "abc-123")
+		zhtest.AssertNoError(t, signer.SignRequest(req))
+
+		rr := httptest.NewRecorder()
+		newMiddleware([]string{"X-Request-Id"})(okHandler).ServeHTTP(rr, req)
+		zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+
+		unsigned := httptest.NewRequest(http.MethodGet, "/api/data", nil)
+		signer = NewSigner(keyID, secret)
+		zhtest.AssertNoError(t, signer.SignRequest(unsigned))
+		unsigned.Header.Set("X-Request-Id", "abc-123")
+
+		rr = httptest.NewRecorder()
+		newMiddleware([]string{"X-Request-Id"})(okHandler).ServeHTTP(rr, unsigned)
+		zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+	})
+}
+
+func TestHMACAuth_ErrorValueIsCopied(t *testing.T) {
+	const secret = "test-secret-that-is-32-bytes-long!!"
+
+	var details []string
+	mw := New(Config{
+		CredentialStore: func(string) []string { return []string{secret} },
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request) {
+			if err := GetError(r); err != nil {
+				details = append(details, err.Detail)
+				err.Detail = "mutated by handler"
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		},
+	})
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+
+	for range 2 {
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/data", nil))
+		zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+	}
+
+	zhtest.AssertEqual(t, 2, len(details))
+	zhtest.AssertEqual(t, "Request is missing the Authorization header", details[0])
+	zhtest.AssertEqual(t, "Request is missing the Authorization header", details[1])
 }

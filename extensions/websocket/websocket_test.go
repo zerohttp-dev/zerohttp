@@ -1,11 +1,36 @@
 package websocket
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"net"
 	"testing"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
+
+// gorillaCloseError mirrors gorilla/websocket.CloseError, which adapters may
+// return from their Connection implementations.
+type gorillaCloseError struct {
+	Code int
+	Text string
+}
+
+func (e *gorillaCloseError) Error() string { return "websocket: close" }
+
+type closeCoderError struct {
+	code int
+}
+
+func (e *closeCoderError) Error() string  { return "close" }
+func (e *closeCoderError) CloseCode() int { return e.code }
+
+type codeFieldError struct {
+	Code int
+}
+
+func (e *codeFieldError) Error() string { return "code" }
 
 func TestCloseError(t *testing.T) {
 	tests := []struct {
@@ -37,31 +62,55 @@ func TestIsCloseError(t *testing.T) {
 	tests := []struct {
 		name  string
 		err   error
-		codes []int
+		codes []CloseCode
 		want  bool
 	}{
 		{
 			name:  "nil error",
 			err:   nil,
-			codes: []int{1000},
+			codes: []CloseCode{1000},
 			want:  false,
 		},
 		{
 			name:  "matching code",
 			err:   &CloseError{Code: 1000},
-			codes: []int{1000, 1001},
+			codes: []CloseCode{1000, 1001},
 			want:  true,
 		},
 		{
 			name:  "non-matching code",
 			err:   &CloseError{Code: 1002},
-			codes: []int{1000, 1001},
+			codes: []CloseCode{1000, 1001},
 			want:  false,
 		},
 		{
 			name:  "not a CloseError",
 			err:   errors.New("some error"),
-			codes: []int{1000},
+			codes: []CloseCode{1000},
+			want:  false,
+		},
+		{
+			name:  "gorilla close error",
+			err:   &gorillaCloseError{Code: 1000},
+			codes: []CloseCode{1000},
+			want:  true,
+		},
+		{
+			name:  "wrapped gorilla close error",
+			err:   fmt.Errorf("wrapped: %w", &gorillaCloseError{Code: 1001}),
+			codes: []CloseCode{1001},
+			want:  true,
+		},
+		{
+			name:  "CloseCode method",
+			err:   &closeCoderError{code: 1002},
+			codes: []CloseCode{1002},
+			want:  true,
+		},
+		{
+			name:  "non-close Code field",
+			err:   &codeFieldError{Code: 404},
+			codes: []CloseCode{404},
 			want:  false,
 		},
 	}
@@ -78,31 +127,43 @@ func TestIsUnexpectedCloseError(t *testing.T) {
 	tests := []struct {
 		name          string
 		err           error
-		expectedCodes []int
+		expectedCodes []CloseCode
 		want          bool
 	}{
 		{
 			name:          "nil error",
 			err:           nil,
-			expectedCodes: []int{1000},
+			expectedCodes: []CloseCode{1000},
 			want:          false,
 		},
 		{
 			name:          "expected code",
 			err:           &CloseError{Code: 1000},
-			expectedCodes: []int{1000, 1001},
+			expectedCodes: []CloseCode{1000, 1001},
 			want:          false,
 		},
 		{
 			name:          "unexpected code",
 			err:           &CloseError{Code: 1002},
-			expectedCodes: []int{1000, 1001},
+			expectedCodes: []CloseCode{1000, 1001},
 			want:          true,
 		},
 		{
 			name:          "not a CloseError",
 			err:           errors.New("some error"),
-			expectedCodes: []int{1000},
+			expectedCodes: []CloseCode{1000},
+			want:          false,
+		},
+		{
+			name:          "gorilla close error unexpected",
+			err:           &gorillaCloseError{Code: 1002},
+			expectedCodes: []CloseCode{1000, 1001},
+			want:          true,
+		},
+		{
+			name:          "gorilla close error expected",
+			err:           &gorillaCloseError{Code: 1000},
+			expectedCodes: []CloseCode{1000},
 			want:          false,
 		},
 	}
@@ -165,4 +226,35 @@ func TestMessageTypeConstants(t *testing.T) {
 			zhtest.AssertEqual(t, tt.want, tt.got)
 		})
 	}
+}
+
+type testConn struct{}
+
+func (testConn) ReadMessage(context.Context) (MessageType, []byte, error) {
+	return TextMessage, []byte("hello"), nil
+}
+
+func (testConn) WriteMessage(context.Context, MessageType, []byte) error { return nil }
+func (testConn) SetReadLimit(int64)                                      {}
+func (testConn) Close() error                                            { return nil }
+func (testConn) RemoteAddr() net.Addr                                    { return nil }
+
+func TestConnectionUsesTypedMessagesAndContext(t *testing.T) {
+	var conn Connection = testConn{}
+	ctx := context.Background()
+
+	mt, data, err := conn.ReadMessage(ctx)
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertEqual(t, TextMessage, mt)
+	zhtest.AssertEqual(t, "hello", string(data))
+
+	zhtest.AssertNoError(t, conn.WriteMessage(ctx, BinaryMessage, nil))
+}
+
+func TestIsCloseError_TypedConstants(t *testing.T) {
+	err := &CloseError{Code: CloseNormalClosure}
+	zhtest.AssertTrue(t, IsCloseError(err, CloseNormalClosure, CloseGoingAway))
+	zhtest.AssertFalse(t, IsCloseError(err, CloseGoingAway))
+	zhtest.AssertTrue(t, IsUnexpectedCloseError(err, CloseGoingAway))
+	zhtest.AssertFalse(t, IsUnexpectedCloseError(err, CloseNormalClosure))
 }

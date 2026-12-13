@@ -1,26 +1,23 @@
 package zerohttp
 
 import (
-	"embed"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
-	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
-	"os"
-	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/internal/problem"
-	"github.com/alexferl/zerohttp/log"
-	"github.com/alexferl/zerohttp/middleware/etag"
-	"github.com/alexferl/zerohttp/validator"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/problem"
+	"go.zerohttp.dev/zerohttp/v2/validator"
 )
 
 var (
@@ -78,27 +75,54 @@ type (
 	MiddlewareFunc func(http.Handler) http.Handler
 )
 
-// ServeHTTP implements http.Handler interface.
-// It handles all errors directly; no panic propagation is used.
+// ServeHTTP implements [http.Handler]. Returned errors are converted to HTTP
+// responses as described above. Panics are not recovered here; they propagate
+// to the recover middleware when it is installed, or to net/http otherwise.
+//
+// HEAD responses rely on net/http discarding body writes, so handlers can use
+// the same rendering path as GET. Because the framework no longer buffers the
+// body or commits the status early, panics reach the recover middleware and
+// produce a 500 when the response has not been committed.
 func (h HandlerFunc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// For HEAD requests, wrap the response writer to discard body writes.
-	// This prevents HTTP/2 "request body closed" errors when handlers
-	// (like templ) try to write during HEAD requests.
-	if r.Method == http.MethodHead {
-		hrw := &headResponseWriter{ResponseWriter: w}
-		w = hrw
-		defer func() { _ = hrw.Close() }() // Ensure Content-Length is set after handler completes
+	// Track whether the handler committed a response. Server middleware such
+	// as recover already wraps the writer with a Committed tracker, so only
+	// wrap standalone handlers.
+	committed, ok := w.(interface{ Committed() bool })
+	if !ok {
+		rw := rwutil.NewResponseWriter(w)
+		w = rw
+		committed = rw
 	}
 
 	if err := h(w, r); err != nil {
-		// Handle all errors directly - no panic propagation
-		handleHandlerError(w, err)
+		if committed.Committed() {
+			log.FromContext(r.Context()).Error("Handler error after response committed", "error", err)
+			return
+		}
+		if handler := errorHandlerFromContext(r.Context()); handler != nil {
+			handler(w, r, err)
+			return
+		}
+		handleHandlerError(w, r, err)
 	}
+}
+
+type errorHandlerContextKey struct{}
+
+// withErrorHandler stores the configured handler error renderer in ctx.
+func withErrorHandler(ctx context.Context, handler ErrorHandlerFunc) context.Context {
+	return context.WithValue(ctx, errorHandlerContextKey{}, handler)
+}
+
+// errorHandlerFromContext returns the configured handler error renderer, or nil.
+func errorHandlerFromContext(ctx context.Context) ErrorHandlerFunc {
+	handler, _ := ctx.Value(errorHandlerContextKey{}).(ErrorHandlerFunc)
+	return handler
 }
 
 // handleHandlerError handles all handler errors.
 // Returns appropriate HTTP responses for different error types.
-func handleHandlerError(w http.ResponseWriter, err error) {
+func handleHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 	// Typed errors that carry their own Problem Details take precedence.
 	// This covers *ProblemDetail returned directly, as well as custom error
 	// types implementing ProblemDetailer.
@@ -106,10 +130,10 @@ func handleHandlerError(w http.ResponseWriter, err error) {
 	if errors.As(err, &pdErr) {
 		if pd := pdErr.ProblemDetail(); pd != nil && pd.Status >= 100 && pd.Status <= 599 {
 			if pd.Status >= http.StatusInternalServerError {
-				log.GetGlobalLogger().Error("Handler error", log.E(err))
+				log.FromContext(r.Context()).Error("Handler error", "error", err)
 			}
 			if encErr := pd.Render(w); encErr != nil {
-				log.GetGlobalLogger().Error("Failed to encode problem detail response", log.E(encErr))
+				log.FromContext(r.Context()).Error("Failed to encode problem detail response", "error", encErr)
 			}
 			return
 		}
@@ -117,17 +141,7 @@ func handleHandlerError(w http.ResponseWriter, err error) {
 
 	// Check for validation errors (422)
 	if verr, ok := errors.AsType[validator.ValidationErrorer](err); ok {
-		w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON)
-		w.WriteHeader(http.StatusUnprocessableEntity)
-		response := map[string]any{
-			"title":  "Unprocessable Entity",
-			"status": http.StatusUnprocessableEntity,
-			"detail": "Validation failed",
-			"errors": verr.ValidationErrors(),
-		}
-		if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
-			log.GetGlobalLogger().Error("Failed to encode validation error response", log.E(encErr))
-		}
+		writeValidationProblem(w, r, validationProblemErrors(verr.ValidationErrors()))
 		return
 	}
 
@@ -135,16 +149,35 @@ func handleHandlerError(w http.ResponseWriter, err error) {
 	if IsUnknownFieldError(err) {
 		var ufe *validator.UnknownFieldError
 		errors.As(err, &ufe)
+		unknown := ValidationError{Detail: "extra inputs are not permitted"}
+		if ufe != nil {
+			unknown.Field = ufe.Field
+		}
+		writeValidationProblem(w, r, []ValidationError{unknown})
+		return
+	}
+
+	// Check for unsupported media types (415)
+	if ute, ok := errors.AsType[*validator.UnsupportedMediaTypeError](err); ok {
 		w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON)
-		w.WriteHeader(http.StatusUnprocessableEntity)
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+
+		detail := "Unsupported Content-Type"
+		if ute.ContentType != "" {
+			contentType := ute.ContentType
+			if len(contentType) > 100 {
+				contentType = contentType[:100] + "..."
+			}
+			detail = "Unsupported Content-Type: " + contentType
+		}
+
 		response := map[string]any{
-			"title":  "Unprocessable Entity",
-			"status": http.StatusUnprocessableEntity,
-			"detail": "Validation failed",
-			"errors": map[string][]string{ufe.Field: {"extra inputs are not permitted"}},
+			"title":  "Unsupported Media Type",
+			"status": http.StatusUnsupportedMediaType,
+			"detail": detail,
 		}
 		if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
-			log.GetGlobalLogger().Error("Failed to encode unknown field error response", log.E(encErr))
+			log.FromContext(r.Context()).Error("Failed to encode unsupported media type error response", "error", encErr)
 		}
 		return
 	}
@@ -165,7 +198,7 @@ func handleHandlerError(w http.ResponseWriter, err error) {
 			"detail": detail,
 		}
 		if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
-			log.GetGlobalLogger().Error("Failed to encode binding error response", log.E(encErr))
+			log.FromContext(r.Context()).Error("Failed to encode binding error response", "error", encErr)
 		}
 		return
 	}
@@ -180,14 +213,14 @@ func handleHandlerError(w http.ResponseWriter, err error) {
 			"detail": "Request body exceeds maximum allowed size",
 		}
 		if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
-			log.GetGlobalLogger().Error("Failed to encode payload too large error response", log.E(encErr))
+			log.FromContext(r.Context()).Error("Failed to encode payload too large error response", "error", encErr)
 		}
 		return
 	}
 
 	// For all other errors, return 500 Internal Server Error
 	// Log the actual error for debugging
-	log.GetGlobalLogger().Error("Handler error", log.E(err))
+	log.FromContext(r.Context()).Error("Handler error", "error", err)
 
 	w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON)
 	w.WriteHeader(http.StatusInternalServerError)
@@ -197,62 +230,39 @@ func handleHandlerError(w http.ResponseWriter, err error) {
 		"detail": "An unexpected error occurred",
 	}
 	if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
-		log.GetGlobalLogger().Error("Failed to encode internal server error response", log.E(encErr))
+		log.FromContext(r.Context()).Error("Failed to encode internal server error response", "error", encErr)
 	}
 }
 
-// headResponseWriter wraps a ResponseWriter and discards body writes for HEAD requests.
-// It buffers the response to determine Content-Length before writing headers.
-type headResponseWriter struct {
-	http.ResponseWriter
-	buf  []byte
-	code int
-}
-
-// Ensure headResponseWriter implements http.ResponseWriter
-var _ http.ResponseWriter = (*headResponseWriter)(nil)
-
-func (h *headResponseWriter) Write(p []byte) (int, error) {
-	// Buffer the data instead of discarding immediately
-	h.buf = append(h.buf, p...)
-	return len(p), nil
-}
-
-func (h *headResponseWriter) WriteHeader(code int) {
-	h.code = code
-	// Don't write headers yet - we'll do it in Close()
-}
-
-// Close writes the headers with Content-Length and discards the body.
-// This must be called after the handler completes.
-func (h *headResponseWriter) Close() error {
-	if h.code == 0 {
-		h.code = http.StatusOK
-	}
-	// Set Content-Length based on buffered bytes
-	if len(h.buf) > 0 {
-		h.Header().Set(httpx.HeaderContentLength, fmt.Sprintf("%d", len(h.buf)))
-	}
-	h.ResponseWriter.WriteHeader(h.code)
-	return nil
-}
-
-// Flush implements http.Flusher to support streaming responses like SSE.
-func (h *headResponseWriter) Flush() {
-	if f, ok := h.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
+// writeValidationProblem renders the single 422 body shape used for validation
+// failures and unknown input fields.
+func writeValidationProblem(w http.ResponseWriter, r *http.Request, errs []ValidationError) {
+	if encErr := NewValidationProblemDetail("Validation failed", errs).Render(w); encErr != nil {
+		log.FromContext(r.Context()).Error("Failed to encode validation error response", "error", encErr)
 	}
 }
 
-// Unwrap allows middleware to access the underlying ResponseWriter
-func (h *headResponseWriter) Unwrap() http.ResponseWriter {
-	return h.ResponseWriter
+// validationProblemErrors converts the field-to-messages map used by
+// validator.ValidationErrorer into the ordered error list rendered in problem
+// details. Fields are sorted so the response is deterministic.
+func validationProblemErrors(errs map[string][]string) []ValidationError {
+	fields := make([]string, 0, len(errs))
+	for field := range errs {
+		fields = append(fields, field)
+	}
+	slices.Sort(fields)
+
+	out := make([]ValidationError, 0, len(errs))
+	for _, field := range fields {
+		for _, detail := range errs[field] {
+			out = append(out, ValidationError{Detail: detail, Field: field})
+		}
+	}
+	return out
 }
 
-// Router interface defines the contract for HTTP routing operations.
-// It provides methods for registering HTTP handlers for specific HTTP methods,
-// applying middleware, creating route groups, and customizing error handlers.
-type Router interface {
+// RouteRegisterer registers HTTP handlers, middleware, and route groups.
+type RouteRegisterer interface {
 	// DELETE registers a handler for HTTP DELETE requests to the specified path.
 	// Additional middleware can be provided that will be applied only to this route.
 	DELETE(path string, h http.Handler, mw ...MiddlewareFunc)
@@ -286,143 +296,199 @@ type Router interface {
 	// CONNECT is typically used for WebSocket and WebTransport upgrades.
 	CONNECT(path string, h http.Handler, mw ...MiddlewareFunc)
 
-	// Use adds middleware to the router's global middleware chain.
-	// Middleware is applied to all routes registered after this call.
+	// TRACE registers a handler for HTTP TRACE requests to the specified path.
+	// Additional middleware can be provided that will be applied only to this route.
+	TRACE(path string, h http.Handler, mw ...MiddlewareFunc)
+
+	// Handle registers a handler for any HTTP method and path. It is useful for
+	// methods the per-method helpers do not cover. Additional middleware can be
+	// provided that will be applied only to this route.
+	Handle(method, path string, h http.Handler, mw ...MiddlewareFunc)
+
+	// Use adds middleware to the router's middleware chain.
+	//
+	// Middleware applies to routes registered after the call, in the order it
+	// was added. Use must be called before registering any route in the scope,
+	// including routes in nested groups; it panics otherwise.
 	Use(mw ...MiddlewareFunc)
 
-	// Group creates a new router scope that inherits the current middleware chain.
-	// This allows for organizing routes and applying middleware to specific groups.
+	// Group creates a new router scope that inherits its parent's middleware.
+	// This allows for organizing routes and applying middleware to specific
+	// groups. A group reads its parent's middleware live when it registers a
+	// route, but middleware added to the parent after the group has registered
+	// routes does not affect those routes.
 	//
 	// Group middleware also runs for CORS preflight requests (OPTIONS carrying
 	// Origin and Access-Control-Request-Method) to routes in the group. Install
 	// CORS before middleware that can reject the request, such as auth. Other
 	// auto-generated OPTIONS/405 responses run only router-level middleware.
 	Group(fn func(Router))
+}
 
+// ErrorHandlerRegisterer customizes the handlers for 404 Not Found and
+// 405 Method Not Allowed responses.
+type ErrorHandlerRegisterer interface {
 	// NotFound sets a custom handler for 404 Not Found responses.
 	// If not set, a default handler that returns a problem detail response is used.
+	// It must be called on the root router; calling it on a group panics.
 	NotFound(h http.Handler)
 
 	// MethodNotAllowed sets a custom handler for 405 Method Not Allowed responses.
 	// If not set, a default handler that returns a problem detail response is used.
+	// It must be called on the root router; calling it on a group panics.
 	MethodNotAllowed(h http.Handler)
+}
 
-	// Files serves static files from embedded FS at the specified prefix.
-	// The prefix is stripped from URLs before looking up files in the embedFS.
+// StaticRegisterer registers static file and single-page application handlers.
+type StaticRegisterer interface {
+	// FilesFS serves files from fsys at the specified prefix. dir selects a
+	// subdirectory within fsys; an empty dir or "." serves the root.
 	// Files are served with file-based ETags and range support.
-	Files(prefix string, embedFS embed.FS, dir string)
+	//
+	// Directory listings are disabled unless Config.StaticDirectoryListings
+	// is enabled. A directory request without an index.html returns the
+	// NotFound handler.
+	FilesFS(prefix string, fsys fs.FS, dir string)
 
 	// FilesDir serves static files from a directory at the specified prefix.
 	// The prefix is stripped from URLs before looking up files in the directory.
 	// Files are served with file-based ETags and range support.
+	//
+	// Directory listings are disabled unless Config.StaticDirectoryListings
+	// is enabled. A directory request without an index.html returns the
+	// NotFound handler.
+	//
+	// The directory is opened with os.Root, so symbolic links that resolve
+	// outside dir are not followed.
 	FilesDir(prefix, dir string)
 
-	// Static serves a static web application from embedded FS with configurable fallback behavior.
-	// If fallback is true, falls back to index.html for non-existent files (SPA behavior).
-	// If fallback is false, uses the custom NotFound handler for missing files.
-	// Existing files are served even under an apiPrefix; missing requests under
-	// one return 404 instead of falling back. Prefixes are matched by path
-	// segment, so "/api/" matches "/api" and "/api/notes" but not "/apix".
-	// Files are served with file-based ETags and range support. The Cache-Control
-	// header for successful responses can be set with Config.StaticCacheControl.
-	Static(embedFS embed.FS, distDir string, fallback bool, apiPrefix ...string)
+	// StaticFS serves a single-page application from fsys at the root. dir
+	// selects a subdirectory within fsys; an empty dir or "." serves the root.
+	// Existing files and directory indexes are served first. If cfg.Fallback
+	// is true, other paths serve index.html. Paths under cfg.APIPrefixes never
+	// receive the fallback. Missing paths use the NotFound handler.
+	//
+	// Files are served with file-based ETags and range support. The
+	// Cache-Control header for successful responses can be set with
+	// Config.StaticCacheControl.
+	StaticFS(fsys fs.FS, dir string, cfg StaticConfig)
 
-	// StaticDir serves a static web application from a directory with configurable fallback behavior.
-	// If fallback is true, falls back to index.html for non-existent files (SPA behavior).
-	// If fallback is false, uses the custom NotFound handler for missing files.
-	// Existing files are served even under an apiPrefix; missing requests under
-	// one return 404 instead of falling back. Prefixes are matched by path
-	// segment, so "/api/" matches "/api" and "/api/notes" but not "/apix".
-	// Files are served with file-based ETags and range support. The Cache-Control
-	// header for successful responses can be set with Config.StaticCacheControl.
-	StaticDir(dir string, fallback bool, apiPrefix ...string)
+	// StaticDir serves a single-page application from a directory at the root.
+	// Existing files and directory indexes are served first. If cfg.Fallback
+	// is true, other paths serve index.html. Paths under cfg.APIPrefixes never
+	// receive the fallback. Missing paths use the NotFound handler.
+	//
+	// Files are served with file-based ETags and range support. The directory
+	// is opened with os.Root, so symbolic links that resolve outside dir are
+	// not followed.
+	StaticDir(dir string, cfg StaticConfig)
+}
 
-	// ServeMux returns the underlying http.ServeMux for advanced usage or integration.
-	ServeMux() *http.ServeMux
-
+// RouteInspector exposes the registered routes and their handlers.
+type RouteInspector interface {
 	// Routes returns a snapshot of all registered routes, including those
 	// registered by nested groups. The result is sorted by pattern and method.
+	// GET routes also include an implicit HEAD entry unless HEAD was registered
+	// explicitly; see [Route.Implicit].
 	Routes() []Route
 
-	// RoutePattern returns the registered path pattern that matches the given
-	// method and concrete path, e.g. "/users/{id}" for GET /users/42.
+	// RoutePattern returns the registered path pattern for the request,
+	// e.g. "/users/{id}" for GET /users/42.
 	//
-	// It is intended for low-cardinality labels in metrics and logs. When
-	// several patterns match, the most specific one is returned. It returns
-	// false when no route is registered for the method and path.
-	RoutePattern(method, path string) (string, bool)
+	// When the request has already been routed, the pattern matched by
+	// ServeMux is returned. Before routing, the request is resolved against
+	// the same ServeMux semantics used for dispatch. Implicit HEAD requests
+	// resolve to their GET route, and OPTIONS requests resolve to the path's
+	// route because the router generates OPTIONS responses automatically.
+	// Unmatched requests return false.
+	//
+	// It is intended for low-cardinality labels in metrics and logs.
+	RoutePattern(r *http.Request) (string, bool)
+
+	// RoutePatternPath returns the registered path pattern for a method and
+	// concrete path. It is an approximation of RoutePattern for callers that
+	// do not have a request; prefer RoutePattern whenever one is available.
+	RoutePatternPath(method, path string) (string, bool)
 
 	// RouteHandler returns the handler registered for the given method and
 	// registered path pattern, e.g. "/users/{id}". Static file routes
-	// registered by Files, FilesDir, Static, and StaticDir are included.
+	// registered by FilesFS, FilesDir, StaticFS, and StaticDir are included.
 	//
 	// The handler is the one passed at registration, before any middleware
-	// is applied.
+	// is applied. HEAD resolves to the GET handler when no HEAD route was
+	// registered, matching ServeMux dispatch.
 	RouteHandler(method, pattern string) (http.Handler, bool)
 
 	// RouteMiddleware returns the middleware chain applied to the given method
-	// and registered path pattern. The chain includes the built-in server-level
-	// default middleware, Config.DefaultMiddlewares, Config.ServerMiddleware,
-	// the router's global middleware at registration time, followed by any
-	// route-specific middleware, in execution order.
+	// and registered path pattern. The chain includes the built-in and optional
+	// server-level middleware, middleware added with Pre, the router's global
+	// middleware at registration time, followed by any route-specific
+	// middleware, in execution order.
+	//
+	// HEAD resolves to the GET chain when no HEAD route was registered, matching
+	// ServeMux dispatch. It returns nil when no route is registered for the
+	// method and pattern.
 	//
 	// Middleware applied by manually wrapping the server or router in your own
 	// handler is not visible to introspection.
 	RouteMiddleware(method, pattern string) []MiddlewareFunc
-
-	// ServeHTTP implements the http.Handler interface, making the router compatible
-	// with Go's standard HTTP server and middleware ecosystem.
-	ServeHTTP(w http.ResponseWriter, req *http.Request)
-
-	// Logger returns the logger instance used by the router for logging
-	// requests, errors, and other router-specific events.
-	Logger() log.Logger
-
-	// SetLogger configures the logger instance that the router should use
-	// for logging operations. This allows for custom logger configuration.
-	SetLogger(logger log.Logger)
-
-	// Config returns the current configuration used by the router.
-	// This configuration controls various aspects of router behavior
-	// including middleware settings and error response handling.
-	Config() Config
-
-	// SetConfig updates the router's configuration. This affects how
-	// the router handles various behaviors including middleware settings
-	// and error response processing.
-	//
-	// Note: Changing the configuration affects both regular routes
-	// and 404/405 error responses.
-	SetConfig(config Config)
 }
 
-// Ensure defaultRouter implements Router
-var _ Router = (*defaultRouter)(nil)
+// Router defines the full HTTP routing surface. It combines the smaller
+// interfaces so existing helpers can accept one type, and it embeds
+// [http.Handler].
+type Router interface {
+	RouteRegisterer
+	ErrorHandlerRegisterer
+	StaticRegisterer
+	RouteInspector
+	http.Handler
+}
+
+// Ensure defaultRouter implements every routing capability.
+var (
+	_ Router                 = (*defaultRouter)(nil)
+	_ RouteRegisterer        = (*defaultRouter)(nil)
+	_ ErrorHandlerRegisterer = (*defaultRouter)(nil)
+	_ StaticRegisterer       = (*defaultRouter)(nil)
+	_ RouteInspector         = (*defaultRouter)(nil)
+)
+
+// routerControl is shared by the root router and every group. It owns the
+// error handlers and catch-all finalization, so whichever router serves first
+// installs the same catch-all instead of letting a group override it.
+type routerControl struct {
+	handlerMu               sync.RWMutex
+	notFoundHandler         http.Handler
+	methodNotAllowedHandler http.Handler
+	finalizeOnce            sync.Once
+
+	// chainMu protects the per-scope middleware chains. It is shared so that
+	// fullChain can read a parent chain and its descendants consistently.
+	chainMu sync.RWMutex
+}
+
+func newRouterControl() *routerControl {
+	return &routerControl{
+		notFoundHandler:         defaultNotFoundHandler,
+		methodNotAllowedHandler: defaultMethodNotAllowedHandler,
+	}
+}
 
 // configHolder stores a router's configuration. The parent router and every
-// group share one holder, so SetConfig on either applies everywhere and
+// group share one holder, so they observe the same configuration and
 // request-time reads (such as StaticCacheControl) are race-free.
 type configHolder struct {
-	mu  sync.RWMutex
 	cfg Config
 }
 
-func (h *configHolder) get() Config {
+// get returns the shared configuration without copying it. The configuration
+// is fixed at construction, so callers must not mutate it.
+func (h *configHolder) get() *Config {
 	if h == nil {
-		return Config{}
+		return &Config{}
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.cfg
-}
-
-func (h *configHolder) set(cfg Config) {
-	if h == nil {
-		return
-	}
-	h.mu.Lock()
-	h.cfg = cfg
-	h.mu.Unlock()
+	return &h.cfg
 }
 
 // defaultRouter is the concrete implementation of the Router interface.
@@ -432,23 +498,26 @@ type defaultRouter struct {
 	// mux is the underlying HTTP multiplexer that handles request routing
 	mux *http.ServeMux
 
-	// chain contains the middleware functions that will be applied to all routes
+	// parent is the scope this group was created from, or nil for the root.
+	parent *defaultRouter
+
+	// chain contains the middleware functions added directly to this scope.
+	// A group's effective chain is its ancestors' chains followed by this one.
 	chain []MiddlewareFunc
 
+	// subtreeRoutes counts routes registered in this scope and its groups.
+	// It is protected by routesMu and enforces Use before registration.
+	subtreeRoutes int
+
 	// defaultChain contains the server-level middleware applied around the
-	// router (defaults, DefaultMiddlewares, and ServerMiddleware). It is not
-	// applied per route; it is kept for RouteMiddleware introspection.
+	// router (built-ins, optional metrics and tracing, and middleware added
+	// with Pre). It is not applied per route; it is kept for RouteMiddleware
+	// introspection.
 	defaultChain []MiddlewareFunc
 
-	// handlerMu protects notFoundHandler and methodNotAllowedHandler.
-	// These handlers can be changed at runtime via NotFound() and MethodNotAllowed().
-	handlerMu sync.RWMutex
-
-	// notFoundHandler is called when no route matches the request path
-	notFoundHandler http.Handler
-
-	// methodNotAllowedHandler is called when a path exists but the HTTP method is not allowed
-	methodNotAllowedHandler http.Handler
+	// control owns the error handlers and catch-all finalization. Groups
+	// share their parent's control.
+	control *routerControl
 
 	// routesMu protects registeredRoutes. Uses pointer so groups share the same mutex.
 	routesMu *sync.RWMutex
@@ -456,6 +525,10 @@ type defaultRouter struct {
 	// registeredRoutes tracks which HTTP methods are registered for each path
 	// This is used to distinguish between 404 Not Found and 405 Method Not Allowed
 	registeredRoutes map[string]map[string]bool // path -> method -> bool
+
+	// match mirrors the ServeMux registrations for 404/405 decisions and
+	// route pattern introspection. Groups share the same matcher.
+	match *routeMatcher
 
 	// routeHandlers stores the handler registered for each route, keyed by
 	// path pattern and method.
@@ -472,18 +545,14 @@ type defaultRouter struct {
 	// middleware such as auth must not reject protocol-level responses.
 	routeGroupChain map[string]map[string][]MiddlewareFunc // path -> method -> chain
 
-	// logger is the structured logger used by the server and its middleware
-	// for recording HTTP requests, errors, and server lifecycle events.
-	logger log.Logger
+	// logger is the structured logger used by the router for logging
+	// requests, errors, and server lifecycle events.
+	logger *slog.Logger
 
 	// config holds the complete configuration for the router including
 	// middleware settings and behavioral options. Groups share the parent's
 	// holder, so a config change applies to routes registered in either scope.
 	config *configHolder
-
-	// finalizeOnce ensures the router is finalized exactly once, even with concurrent access.
-	// The finalize operation registers the catch-all handler for 404/405 responses.
-	finalizeOnce sync.Once
 }
 
 // NewRouter creates a new router instance with optional global middleware.
@@ -493,37 +562,97 @@ type defaultRouter struct {
 //
 //	router := NewRouter(loggingMiddleware, authMiddleware)
 func NewRouter(mw ...MiddlewareFunc) Router {
-	cfg := DefaultConfig
-	logger := log.NewDefaultLogger()
+	return newRouter(slog.Default(), mw...)
+}
 
-	// Initialize the package-level logger for error handling
-	log.SetGlobalLogger(logger)
+// newRouter creates a router with the default configuration.
+func newRouter(logger *slog.Logger, mw ...MiddlewareFunc) Router {
+	return newRouterWithConfig(logger, DefaultConfig(), mw...)
+}
+
+// newRouterWithConfig creates a router with the provided logger and
+// configuration. The server uses this to share its settings with the router.
+func newRouterWithConfig(logger *slog.Logger, cfg Config, mw ...MiddlewareFunc) Router {
+	if logger == nil {
+		logger = slog.Default()
+	}
 
 	r := &defaultRouter{
-		mux:                     &http.ServeMux{},
-		chain:                   mw,
-		notFoundHandler:         defaultNotFoundHandler,
-		methodNotAllowedHandler: defaultMethodNotAllowedHandler,
-		routesMu:                &sync.RWMutex{},
-		registeredRoutes:        make(map[string]map[string]bool),
-		routeHandlers:           make(map[string]map[string]http.Handler),
-		routeChain:              make(map[string]map[string][]MiddlewareFunc),
-		routeGroupChain:         make(map[string]map[string][]MiddlewareFunc),
-		logger:                  logger,
-		config:                  &configHolder{cfg: cfg},
+		mux:              &http.ServeMux{},
+		chain:            mw,
+		control:          newRouterControl(),
+		routesMu:         &sync.RWMutex{},
+		registeredRoutes: make(map[string]map[string]bool),
+		match:            newRouteMatcher(),
+		routeHandlers:    make(map[string]map[string]http.Handler),
+		routeChain:       make(map[string]map[string][]MiddlewareFunc),
+		routeGroupChain:  make(map[string]map[string][]MiddlewareFunc),
+		logger:           logger,
+		config:           &configHolder{cfg: cfg},
 	}
 	return r
 }
 
-// Use adds middleware functions to the router's global middleware chain.
-// These middleware functions will be applied to all routes registered after this call.
-// Middleware is executed in the order it was added (first added, first executed).
+// Use adds middleware functions to the router's middleware chain.
+//
+// Middleware applies to routes registered after the call, in the order it was
+// added (first added, first executed). Call Use before registering any route
+// in the scope, including routes in nested groups; it panics otherwise. This
+// keeps middleware, including the chain that handles 404 and 405 responses,
+// consistent for every route in the scope.
 //
 // Example:
 //
 //	router.Use(loggingMiddleware, corsMiddleware)
 func (r *defaultRouter) Use(mw ...MiddlewareFunc) {
+	if len(mw) == 0 {
+		return
+	}
+
+	r.routesMu.Lock()
+	if r.subtreeRoutes > 0 {
+		r.routesMu.Unlock()
+		panic("zerohttp: Use must be called before registering routes")
+	}
+	r.control.chainMu.Lock()
 	r.chain = append(r.chain, mw...)
+	r.control.chainMu.Unlock()
+	r.routesMu.Unlock()
+}
+
+// markRouteLocked records that a route was registered in this scope and all
+// its ancestors. The caller must hold routesMu.
+func (r *defaultRouter) markRouteLocked() {
+	for scope := r; scope != nil; scope = scope.parent {
+		scope.subtreeRoutes++
+	}
+}
+
+// fullChain returns the middleware chain for this scope: ancestor middleware
+// first, then middleware added directly to this router. Groups read their
+// parents live, so middleware added to a parent before a group registers its
+// routes applies to those routes.
+func (r *defaultRouter) fullChain() []MiddlewareFunc {
+	r.control.chainMu.RLock()
+	defer r.control.chainMu.RUnlock()
+	return r.fullChainLocked()
+}
+
+// fullChainLocked builds the effective chain. The caller must hold
+// control.chainMu.
+func (r *defaultRouter) fullChainLocked() []MiddlewareFunc {
+	scopes := make([]*defaultRouter, 0, 4)
+	total := 0
+	for scope := r; scope != nil; scope = scope.parent {
+		scopes = append(scopes, scope)
+		total += len(scope.chain)
+	}
+
+	chain := make([]MiddlewareFunc, 0, total)
+	for _, scope := range slices.Backward(scopes) {
+		chain = append(chain, scope.chain...)
+	}
+	return chain
 }
 
 // setDefaultMiddleware records the server-level default middleware for route
@@ -535,8 +664,10 @@ func (r *defaultRouter) setDefaultMiddleware(mw []MiddlewareFunc) {
 	r.routesMu.Unlock()
 }
 
-// Group creates a new router scope that inherits the current middleware chain.
-// This allows for organizing related routes and applying middleware to specific groups.
+// Group creates a new router scope that inherits its parent's middleware.
+// Use inside the group adds middleware only to routes registered in that
+// group. A group reads its parent's middleware live when it registers a
+// route, so middleware added to the parent before that registration applies.
 // Changes to middleware within the group do not affect the parent router.
 //
 // Example:
@@ -547,24 +678,19 @@ func (r *defaultRouter) setDefaultMiddleware(mw []MiddlewareFunc) {
 //	    api.POST("/users", createUserHandler)
 //	})
 func (r *defaultRouter) Group(fn func(Router)) {
-	r.handlerMu.RLock()
-	notFoundHandler := r.notFoundHandler
-	methodNotAllowedHandler := r.methodNotAllowedHandler
-	r.handlerMu.RUnlock()
-
 	groupRouter := &defaultRouter{
-		mux:                     r.mux,
-		chain:                   slices.Clone(r.chain), // Clone to avoid affecting parent
-		defaultChain:            r.defaultChain,
-		notFoundHandler:         notFoundHandler,
-		methodNotAllowedHandler: methodNotAllowedHandler,
-		routesMu:                r.routesMu,         // Share mutex with parent
-		registeredRoutes:        r.registeredRoutes, // Share map with parent
-		routeHandlers:           r.routeHandlers,    // Share map with parent
-		routeChain:              r.routeChain,       // Share map with parent
-		routeGroupChain:         r.routeGroupChain,  // Share map with parent
-		logger:                  r.logger,
-		config:                  r.config, // Share the holder with the parent.
+		mux:              r.mux,
+		parent:           r,
+		defaultChain:     r.defaultChain,
+		control:          r.control,
+		routesMu:         r.routesMu,         // Share mutex with parent
+		registeredRoutes: r.registeredRoutes, // Share map with parent
+		match:            r.match,            // Share matcher with parent
+		routeHandlers:    r.routeHandlers,    // Share map with parent
+		routeChain:       r.routeChain,       // Share map with parent
+		routeGroupChain:  r.routeGroupChain,  // Share map with parent
+		logger:           r.logger,
+		config:           r.config, // Share the holder with the parent.
 	}
 	fn(groupRouter)
 }
@@ -618,8 +744,25 @@ func (r *defaultRouter) CONNECT(path string, h http.Handler, mw ...MiddlewareFun
 	r.handle(http.MethodConnect, path, h, mw)
 }
 
+// TRACE registers a handler for HTTP TRACE requests to the specified path.
+// Additional route-specific middleware can be provided.
+func (r *defaultRouter) TRACE(path string, h http.Handler, mw ...MiddlewareFunc) {
+	r.handle(http.MethodTrace, path, h, mw)
+}
+
+// Handle registers a handler for any HTTP method and path. It is useful for
+// methods the per-method helpers do not cover. Additional route-specific
+// middleware can be provided.
+func (r *defaultRouter) Handle(method, path string, h http.Handler, mw ...MiddlewareFunc) {
+	r.handle(method, path, h, mw)
+}
+
 // NotFound sets a custom handler for 404 Not Found responses.
 // This handler will be called when no registered route matches the request path.
+//
+// NotFound must be called on the root router, not on a group, because a group
+// has no path scope and the catch-all is shared by all routes. Calling it on a
+// group panics.
 //
 // Example:
 //
@@ -627,14 +770,21 @@ func (r *defaultRouter) CONNECT(path string, h http.Handler, mw ...MiddlewareFun
 //	    http.Error(w, "Custom 404 message", http.StatusNotFound)
 //	}))
 func (r *defaultRouter) NotFound(h http.Handler) {
-	r.handlerMu.Lock()
-	defer r.handlerMu.Unlock()
-	r.notFoundHandler = h
+	if r.parent != nil {
+		panic("zerohttp: NotFound must be called on the root router, not a group")
+	}
+	r.control.handlerMu.Lock()
+	defer r.control.handlerMu.Unlock()
+	r.control.notFoundHandler = h
 }
 
 // MethodNotAllowed sets a custom handler for 405 Method Not Allowed responses.
 // This handler will be called when a path exists but the HTTP method is not registered for it.
 // The handler should check the "Allow" header to see which methods are allowed.
+//
+// MethodNotAllowed must be called on the root router, not on a group, because
+// a group has no path scope and the catch-all is shared by all routes. Calling
+// it on a group panics.
 //
 // Example:
 //
@@ -643,43 +793,16 @@ func (r *defaultRouter) NotFound(h http.Handler) {
 //	    http.Error(w, fmt.Sprintf("Method not allowed. Allowed: %s", allow), http.StatusMethodNotAllowed)
 //	}))
 func (r *defaultRouter) MethodNotAllowed(h http.Handler) {
-	r.handlerMu.Lock()
-	defer r.handlerMu.Unlock()
-	r.methodNotAllowedHandler = h
-}
-
-// Files serves static files from embedded FS at the specified prefix.
-// Files are served with file-based ETags and range support.
-func (r *defaultRouter) Files(prefix string, embedFS embed.FS, dir string) {
-	subFS, err := fs.Sub(embedFS, dir)
-	if err != nil {
-		panic(fmt.Errorf("failed to create sub-filesystem: %w", err))
+	if r.parent != nil {
+		panic("zerohttp: MethodNotAllowed must be called on the root router, not a group")
 	}
-
-	handler := http.StripPrefix(prefix, staticFileHandler(subFS, newStaticETagCache(), r.staticCacheControl()))
-
-	// Ensure prefix ends with slash for subtree matching
-	if !strings.HasSuffix(prefix, "/") {
-		prefix += "/"
-	}
-	r.trackRoute(http.MethodGet, prefix+"{path...}", slices.Clone(r.chain), handler)
-	r.mux.Handle("GET "+prefix, r.wrap(handler, nil))
-}
-
-// FilesDir serves static files from a directory at the specified prefix.
-// Files are served with file-based ETags and range support.
-func (r *defaultRouter) FilesDir(prefix, dir string) {
-	handler := http.StripPrefix(prefix, staticFileHandler(os.DirFS(dir), newStaticETagCache(), r.staticCacheControl()))
-
-	if !strings.HasSuffix(prefix, "/") {
-		prefix += "/"
-	}
-	r.trackRoute(http.MethodGet, prefix+"{path...}", slices.Clone(r.chain), handler)
-	r.mux.Handle("GET "+prefix, r.wrap(handler, nil))
+	r.control.handlerMu.Lock()
+	defer r.control.handlerMu.Unlock()
+	r.control.methodNotAllowedHandler = h
 }
 
 // checkAndMarkRoot atomically verifies that GET / is not yet claimed
-// and claims it for Static/StaticDir. Panics with the caller's name on conflict.
+// and claims it for StaticFS/StaticDir. Panics with the caller's name on conflict.
 func (r *defaultRouter) checkAndMarkRoot(caller string, h http.Handler) {
 	r.routesMu.Lock()
 	defer r.routesMu.Unlock()
@@ -691,385 +814,85 @@ func (r *defaultRouter) checkAndMarkRoot(caller string, h http.Handler) {
 		r.registeredRoutes["/"] = make(map[string]bool)
 	}
 	r.registeredRoutes["/"][http.MethodGet] = true
+	chain := r.fullChain()
 	if r.routeChain["/"] == nil {
 		r.routeChain["/"] = make(map[string][]MiddlewareFunc)
 	}
-	r.routeChain["/"][http.MethodGet] = slices.Clone(r.chain)
+	r.routeChain["/"][http.MethodGet] = chain
 	if r.routeGroupChain["/"] == nil {
 		r.routeGroupChain["/"] = make(map[string][]MiddlewareFunc)
 	}
-	r.routeGroupChain["/"][http.MethodGet] = slices.Clone(r.chain)
+	r.routeGroupChain["/"][http.MethodGet] = chain
 	if r.routeHandlers["/"] == nil {
 		r.routeHandlers["/"] = make(map[string]http.Handler)
 	}
 	r.routeHandlers["/"][http.MethodGet] = h
+	r.markRouteLocked()
 }
 
-// Static serves a static web application from embedded FS with fallback to index.html.
-// Files are served with file-based ETags and range support.
-func (r *defaultRouter) Static(embedFS embed.FS, distDir string, fallback bool, apiPrefix ...string) {
-	// Validate filesystem first before claiming root to avoid blocking recovery
-	subFS, err := fs.Sub(embedFS, distDir)
-	if err != nil {
-		panic(fmt.Errorf("failed to create sub-filesystem: %w", err))
-	}
-
-	handler := r.createStaticHandler(subFS, fallback, apiPrefix, r.staticCacheControl())
-
-	r.checkAndMarkRoot("Static()", handler)
-
-	r.trackRoute(http.MethodGet, "/{path...}", slices.Clone(r.chain), handler)
-	r.mux.Handle("GET /{$}", r.wrap(handler, nil))
-	r.mux.Handle("GET /{path...}", r.wrap(handler, nil))
-}
-
-// StaticDir serves a static web application from a directory with fallback to index.html.
-// Files are served with file-based ETags and range support.
-func (r *defaultRouter) StaticDir(dir string, fallback bool, apiPrefix ...string) {
-	// Note: os.DirFS does not validate the path at construction time.
-	// Unlike fs.Sub in Static(), validation is deferred to Open calls.
-	filesystem := os.DirFS(dir)
-
-	handler := r.createStaticHandler(filesystem, fallback, apiPrefix, r.staticCacheControl())
-
-	r.checkAndMarkRoot("StaticDir()", handler)
-
-	r.trackRoute(http.MethodGet, "/{path...}", slices.Clone(r.chain), handler)
-	r.mux.Handle("GET /{$}", r.wrap(handler, nil))
-	r.mux.Handle("GET /{path...}", r.wrap(handler, nil))
-}
-
-// statusCapture wraps http.ResponseWriter to capture the status code.
-// Used by static file handler to log actual response status instead of hardcoded 200.
-type statusCapture struct {
-	http.ResponseWriter
-	status int
-}
-
-func (s *statusCapture) WriteHeader(code int) {
-	s.status = code
-	s.ResponseWriter.WriteHeader(code)
-}
-
-func (s *statusCapture) Flush() {
-	if f, ok := s.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-// Unwrap allows middleware and http.ResponseController to access the
-// underlying ResponseWriter.
-func (s *statusCapture) Unwrap() http.ResponseWriter {
-	return s.ResponseWriter
-}
-
-// staticETagCache caches ETags for files that cannot be identified by
-// modification time, such as files in an embed.FS. Those files have a zero
-// modification time, so the ETag is derived from their content.
-type staticETagCache struct {
-	m sync.Map
-}
-
-func newStaticETagCache() *staticETagCache {
-	return &staticETagCache{}
-}
-
-func (c *staticETagCache) get(filesystem fs.FS, name string, info fs.FileInfo) string {
-	if modTime := info.ModTime(); !modTime.IsZero() {
-		return etag.GenerateFromFile(modTime.Unix(), info.Size(), false)
-	}
-
-	key := name + ":" + strconv.FormatInt(info.Size(), 10)
-	if cached, ok := c.m.Load(key); ok {
-		return cached.(string)
-	}
-
-	file, err := filesystem.Open(name)
-	if err != nil {
-		return ""
-	}
-	defer func() { _ = file.Close() }()
-
-	h := fnv.New64a()
-	if _, err := io.Copy(h, file); err != nil {
-		return ""
-	}
-	tag := `"` + strconv.FormatUint(h.Sum64(), 16) + `"`
-	c.m.Store(key, tag)
-	return tag
-}
-
-// isIndexHTMLPath reports whether name points directly at an index.html file.
-// http.FileServer redirects those requests to "./" instead of serving the file,
-// so cache metadata must not be attached to the redirect.
-func isIndexHTMLPath(name string) bool {
-	return name == "index.html" || strings.HasSuffix(name, "/index.html")
-}
-
-// setStaticFileHeaders adds ETag and Cache-Control for a file that
-// http.FileServer is about to serve successfully.
-func setStaticFileHeaders(w http.ResponseWriter, filesystem fs.FS, etags *staticETagCache, cacheControl func(string, bool) string, name string, info fs.FileInfo, fallback bool) {
-	if tag := etags.get(filesystem, name, info); tag != "" {
-		w.Header().Set(httpx.HeaderETag, tag)
-	}
-	setStaticCacheControl(w, cacheControl, name, fallback)
-}
-
-// staticFileHandler serves files from filesystem with file-based ETags.
-func staticFileHandler(filesystem fs.FS, etags *staticETagCache, cacheControl func(string, bool) string) http.Handler {
-	fileServer := http.FileServer(http.FS(filesystem))
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		switch {
-		case name == "" || name == ".":
-			// A directory root (for example /files/) is served as index.html.
-			if info, ok := statStaticFile(filesystem, "index.html"); ok {
-				setStaticFileHeaders(w, filesystem, etags, cacheControl, "index.html", info, false)
-			}
-		case !isIndexHTMLPath(name):
-			if info, ok := statStaticPath(filesystem, name); ok {
-				if info.IsDir() {
-					// Serve the directory index rather than the directory
-					// itself. Without a trailing slash FileServer redirects
-					// first, so only add metadata for the successful response.
-					if strings.HasSuffix(r.URL.Path, "/") {
-						index := name + "/index.html"
-						if indexInfo, ok := statStaticFile(filesystem, index); ok {
-							setStaticFileHeaders(w, filesystem, etags, cacheControl, index, indexInfo, false)
-						}
-					}
-				} else {
-					setStaticFileHeaders(w, filesystem, etags, cacheControl, name, info, false)
-				}
-			}
-		}
-		fileServer.ServeHTTP(w, r)
-	})
-}
-
-// statStaticPath returns info for an existing path, including a directory.
-func statStaticPath(filesystem fs.FS, name string) (fs.FileInfo, bool) {
-	file, err := filesystem.Open(name)
-	if err != nil {
-		return nil, false
-	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, false
-	}
-	return info, true
-}
-
-// statStaticFile returns info for a regular file, or false when name is
-// missing or a directory.
-func statStaticFile(filesystem fs.FS, name string) (fs.FileInfo, bool) {
-	info, ok := statStaticPath(filesystem, name)
-	if !ok || info.IsDir() {
-		return nil, false
-	}
-	return info, true
-}
-
-// staticCacheControl returns a function that reads the router's current static
-// cache policy, so SetConfig is honored even when called after route
-// registration.
-func (r *defaultRouter) staticCacheControl() func(string, bool) string {
-	return func(name string, fallback bool) string {
-		// Snapshot under the config lock; the callback itself runs outside it
-		// so it may safely call SetConfig.
-		cfg := r.config.get()
-		if cfg.StaticCacheControl == nil {
-			return ""
-		}
-		return cfg.StaticCacheControl(name, fallback)
-	}
-}
-
-// setStaticCacheControl applies the configured Cache-Control value for a
-// successfully served file.
-func setStaticCacheControl(w http.ResponseWriter, cacheControl func(string, bool) string, name string, fallback bool) {
-	if cacheControl == nil {
-		return
-	}
-	if value := cacheControl(name, fallback); value != "" {
-		w.Header().Set(httpx.HeaderCacheControl, value)
-	}
-}
-
-// hasPathPrefix reports whether p is prefix itself or is under prefix,
-// treating prefix as a path segment rather than a raw string prefix. A
-// trailing slash on prefix is ignored, so "/api/" matches "/api" and
-// "/api/notes" but not "/apix".
-func hasPathPrefix(p, prefix string) bool {
-	if prefix == "" {
-		return false
-	}
-	if prefix == "/" {
-		return true
-	}
-	prefix = strings.TrimSuffix(prefix, "/")
-	return p == prefix || strings.HasPrefix(p, prefix+"/")
-}
-
-func (r *defaultRouter) createStaticHandler(filesystem fs.FS, fallback bool, apiPrefixes []string, cacheControl func(string, bool) string) http.Handler {
-	logger := r.logger
-	fileServer := http.FileServer(http.FS(filesystem))
-	etags := newStaticETagCache()
-
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		r.handlerMu.RLock()
-		notFoundHandler := r.notFoundHandler
-		r.handlerMu.RUnlock()
-
-		// Security: reject any request whose raw path contains ".." before
-		// it can be resolved away by cleaning. fs.FS also enforces this at
-		// Open time via fs.ValidPath, but blocking early allows accurate logging.
-		if strings.Contains(req.URL.Path, "..") {
-			logger.Warn("Path traversal attempt blocked", log.F("path", req.URL.Path))
-			notFoundHandler.ServeHTTP(w, req)
-			return
-		}
-
-		cleanPath := path.Clean(req.URL.Path)
-
-		// Serve existing files first, including files under an apiPrefix. A
-		// prefix only suppresses the index.html fallback for missing paths, so
-		// "/assets/" can 404 missing assets while still serving real ones.
-		// Close immediately after stat - we only need to verify existence.
-		name := strings.TrimPrefix(cleanPath, "/")
-		if stat, ok := statStaticFile(filesystem, name); ok {
-			// http.FileServer redirects direct index.html requests to "./".
-			if !isIndexHTMLPath(name) {
-				if tag := etags.get(filesystem, name, stat); tag != "" {
-					w.Header().Set(httpx.HeaderETag, tag)
-				}
-				setStaticCacheControl(w, cacheControl, name, false)
-			}
-			fileServer.ServeHTTP(w, req)
-			return
-		}
-
-		// Missing paths under an API or asset prefix return 404 instead of
-		// falling back to the SPA shell.
-		for _, prefix := range apiPrefixes {
-			if hasPathPrefix(cleanPath, prefix) {
-				notFoundHandler.ServeHTTP(w, req)
-				return
-			}
-		}
-
-		if fallback {
-			if info, ok := statStaticFile(filesystem, "index.html"); ok {
-				if tag := etags.get(filesystem, "index.html", info); tag != "" {
-					w.Header().Set(httpx.HeaderETag, tag)
-				}
-				setStaticCacheControl(w, cacheControl, "index.html", true)
-			}
-
-			// Serve the SPA entry point. Restore the path so the server-level
-			// request logger and other outer middleware see the public path.
-			originalPath := req.URL.Path
-			req.URL.Path = "/"
-			defer func() { req.URL.Path = originalPath }()
-			fileServer.ServeHTTP(w, req)
-			return
-		}
-
-		notFoundHandler.ServeHTTP(w, req)
-	})
-}
-
-// ServeMux returns the underlying http.ServeMux instance.
-// This can be useful for advanced integration scenarios or when you need
-// to access ServeMux-specific functionality.
-func (r *defaultRouter) ServeMux() *http.ServeMux {
-	return r.mux
+// serveNotFound serves the router's current NotFound handler.
+func (r *defaultRouter) serveNotFound(w http.ResponseWriter, req *http.Request) {
+	r.control.handlerMu.RLock()
+	notFoundHandler := r.control.notFoundHandler
+	r.control.handlerMu.RUnlock()
+	notFoundHandler.ServeHTTP(w, req)
 }
 
 // ServeHTTP implements the http.Handler interface, making the router compatible
 // with Go's standard HTTP server. This is the entry point for all HTTP requests.
 func (r *defaultRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	// Only attach a logger when it differs from the package default.
+	// log.FromContext falls back to slog.Default(), so attaching the default
+	// would add a context value and a request copy to every request for no
+	// behavioral change.
+	if r.logger != slog.Default() {
+		req = req.WithContext(log.WithLogger(req.Context(), r.logger))
+	}
+	// Report the pattern matched by ServeMux, including auto-generated
+	// OPTIONS and 405 responses, to outer middleware. The request passed to
+	// the mux is a copy, so a context-carried state is used instead of
+	// relying on those middleware seeing this request pointer.
+	patternState := mwutil.RoutePatternStateFromContext(req.Context())
+	if patternState != nil {
+		defer func() { patternState.Set(req.Pattern) }()
+	}
 	// Auto-finalize on first use - safe for concurrent access.
-	// The catch-all applies the matching route's middleware itself, so
-	// auto-generated OPTIONS/405 responses get group middleware exactly once.
-	r.finalizeOnce.Do(func() {
-		r.mux.Handle("/", r.catchAllHandler())
+	// The catch-all belongs to the root router and applies the matching
+	// route's middleware itself, so auto-generated OPTIONS/405 responses get
+	// group middleware exactly once. Serving a group directly must not let its
+	// chain take over 404/405 responses for the whole mux.
+	r.control.finalizeOnce.Do(func() {
+		r.mux.Handle("/", r.rootRouter().catchAllHandler())
 	})
 	r.mux.ServeHTTP(w, req)
 }
 
-// Logger returns the logger instance used by the router for logging
-// requests, errors, and other router-specific events.
-func (r *defaultRouter) Logger() log.Logger {
-	return r.logger
-}
-
-// SetLogger configures the logger instance that the router should use
-// for logging operations. This allows for custom logger configuration
-// and ensures consistent logging across the application.
-func (r *defaultRouter) SetLogger(logger log.Logger) {
-	r.logger = logger
-	// Also update the global logger for error handling
-	log.SetGlobalLogger(logger)
-}
-
-// Config returns the current configuration used by the router.
-// This configuration controls various aspects of router behavior
-// including middleware settings and error response handling.
-func (r *defaultRouter) Config() Config {
-	return r.config.get()
-}
-
-// SetConfig updates the router's configuration. This affects how
-// the router handles various behaviors including middleware settings
-// and error response processing. Groups share the parent's configuration,
-// so the change applies to routes registered in either scope. It is safe
-// to call while the router is serving requests.
-//
-// Note: Changing the configuration affects both regular routes
-// and 404/405 error responses.
-func (r *defaultRouter) SetConfig(cfg Config) {
-	r.config.set(cfg)
-}
-
-// wrap applies middleware to a handler function.
-// It combines the router's global middleware chain with route-specific middleware.
-// Middleware is applied in reverse order so that the first middleware added
-// is the outermost (executed first).
-func (r *defaultRouter) wrap(fn http.Handler, mw []MiddlewareFunc) (out http.Handler) {
-	out = fn
-
-	// Combine global and route-specific middleware
-	allMiddleware := append(slices.Clone(r.chain), mw...)
-
-	// Reverse the order so first added middleware executes first
-	slices.Reverse(allMiddleware)
-
-	// Apply middleware from outermost to innermost
-	for _, m := range allMiddleware {
-		out = m(out)
+// rootRouter returns the outermost router in the group hierarchy.
+func (r *defaultRouter) rootRouter() *defaultRouter {
+	for r.parent != nil {
+		r = r.parent
 	}
-	return
+	return r
 }
 
 // handle is the internal method that registers a handler for a specific HTTP method and path.
 // It tracks registered routes for proper 404/405 handling and registers the handler with ServeMux.
 func (r *defaultRouter) handle(method, path string, fn http.Handler, mw []MiddlewareFunc) {
-	// Capture the effective middleware chain now so introspection reflects
-	// the chain that was applied to this route at registration time.
-	chain := append(slices.Clone(r.chain), mw...)
-
-	// Track the route and method for 404/405 determination
+	// Track the route and method for 404/405 determination. The chain is
+	// captured under the same lock as the registration so Use cannot race
+	// ahead of it.
 	r.routesMu.Lock()
-	if r.registeredRoutes[path] == nil {
-		r.registeredRoutes[path] = make(map[string]bool)
-	}
 	// Detect duplicate route registration before overwriting
-	if r.registeredRoutes[path][method] {
+	if r.registeredRoutes[path] != nil && r.registeredRoutes[path][method] {
 		r.routesMu.Unlock()
 		panic(fmt.Sprintf("zerohttp: route %s %s already registered", method, path))
+	}
+
+	baseChain := r.fullChain()
+	chain := append(slices.Clone(baseChain), mw...)
+
+	if r.registeredRoutes[path] == nil {
+		r.registeredRoutes[path] = make(map[string]bool)
 	}
 	r.registeredRoutes[path][method] = true
 	if r.routeHandlers[path] == nil {
@@ -1083,22 +906,27 @@ func (r *defaultRouter) handle(method, path string, fn http.Handler, mw []Middle
 	if r.routeGroupChain[path] == nil {
 		r.routeGroupChain[path] = make(map[string][]MiddlewareFunc)
 	}
-	r.routeGroupChain[path][method] = slices.Clone(r.chain)
+	r.routeGroupChain[path][method] = baseChain
+	r.markRouteLocked()
 	r.routesMu.Unlock()
 
 	// Special handling for root path to prevent catch-all behavior
 	// The {$} pattern ensures exact match for the root path
+	servePattern := method + " " + path
 	if path == "/" {
-		r.mux.Handle(method+" /{$}", r.wrap(fn, mw))
-	} else {
-		r.mux.Handle(method+" "+path, r.wrap(fn, mw))
+		servePattern = method + " /{$}"
 	}
+	// Register with the matcher first so a newly servable route is already
+	// visible to 404/405 decisions and labels.
+	r.match.add(servePattern, path)
+	r.mux.Handle(servePattern, applyMiddleware(fn, chain))
 }
 
 // trackRoute records a route, its middleware chain, and its handler for
 // introspection and 404/405 determination. Static file handlers use it because
 // they register directly with the ServeMux instead of going through handle.
-func (r *defaultRouter) trackRoute(method, pattern string, chain []MiddlewareFunc, h http.Handler) {
+func (r *defaultRouter) trackRoute(pattern string, chain []MiddlewareFunc, h http.Handler) {
+	method := http.MethodGet
 	r.routesMu.Lock()
 	defer r.routesMu.Unlock()
 
@@ -1114,7 +942,7 @@ func (r *defaultRouter) trackRoute(method, pattern string, chain []MiddlewareFun
 	if r.routeGroupChain[pattern] == nil {
 		r.routeGroupChain[pattern] = make(map[string][]MiddlewareFunc)
 	}
-	r.routeGroupChain[pattern][method] = slices.Clone(r.chain)
+	r.routeGroupChain[pattern][method] = slices.Clone(chain)
 
 	if h != nil {
 		if r.routeHandlers[pattern] == nil {
@@ -1122,16 +950,7 @@ func (r *defaultRouter) trackRoute(method, pattern string, chain []MiddlewareFun
 		}
 		r.routeHandlers[pattern][method] = h
 	}
-}
-
-// shouldLogRequest returns true if request logging should be enabled.
-// It checks both the RequestLogger.Enabled setting and DisableDefaultMiddlewares.
-func (r *defaultRouter) shouldLogRequest() bool {
-	cfg := r.config.get()
-	if cfg.DisableDefaultMiddlewares {
-		return false
-	}
-	return cfg.RequestLogger.Enabled == nil || *cfg.RequestLogger.Enabled
+	r.markRouteLocked()
 }
 
 // catchAllHandler returns a handler that processes unmatched requests.
@@ -1146,17 +965,18 @@ func (r *defaultRouter) catchAllHandler() http.HandlerFunc {
 		// with handle() which writes to the same inner map.
 		r.routesMu.RLock()
 
-		// Check if this path matches any registered route pattern.
-		// For parameterized routes, we need to match the pattern, not the exact path.
-		pattern, methods, exists := r.findMatchingRoute(req.URL.Path)
+		// Resolve the path against the ServeMux-backed registry so subtree
+		// patterns, {$}, and wildcards behave exactly as they do for dispatch,
+		// including when different methods registered different patterns.
+		match, exists := r.match.resolvePath(req.URL.Path)
 
 		var groupChain []MiddlewareFunc
 		var methodAllowed bool
 		var allowHeader string
 		var optionsAllowHeader string
 		if exists {
-			optionsAllowHeader = allowedMethods(methods)
-			methodAllowed = methods[req.Method]
+			optionsAllowHeader = allowedMethods(match.methods)
+			methodAllowed = match.methods[req.Method]
 			if !methodAllowed {
 				allowHeader = optionsAllowHeader
 			}
@@ -1165,23 +985,30 @@ func (r *defaultRouter) catchAllHandler() http.HandlerFunc {
 			// auto OPTIONS/405 would let auth middleware reject preflights and
 			// would return 401 where the router should return 405.
 			if req.Method == http.MethodOptions && isCORSPreflight(req) {
-				if chains := r.routeGroupChain[pattern]; chains != nil {
-					groupChain = slices.Clone(chains[firstMethod(methods)])
+				if chains := r.routeGroupChain[match.public]; chains != nil {
+					groupChain = slices.Clone(chains[firstMethod(match.methods)])
 				}
 			}
 		}
 		if groupChain == nil {
-			groupChain = slices.Clone(r.chain)
+			groupChain = r.fullChain()
 		}
 		r.routesMu.RUnlock()
 
 		if !exists {
-			r.handlerMu.RLock()
-			notFoundHandler := r.notFoundHandler
-			r.handlerMu.RUnlock()
-			applyMiddleware(notFoundHandler, slices.Clone(r.chain)).ServeHTTP(w, req)
+			// The catch-all pattern is not a registered route. Clear it so
+			// outer middleware and metrics use the unmatched label.
+			req.Pattern = ""
+			r.control.handlerMu.RLock()
+			notFoundHandler := r.control.notFoundHandler
+			r.control.handlerMu.RUnlock()
+			applyMiddleware(notFoundHandler, r.fullChain()).ServeHTTP(w, req)
 			return
 		}
+
+		// ServeMux matched the catch-all for auto-generated responses. Set the
+		// resolved pattern so outer middleware and metrics see the route.
+		req.Pattern = match.serve
 
 		// Auto-generate OPTIONS response
 		if req.Method == http.MethodOptions {
@@ -1204,9 +1031,9 @@ func (r *defaultRouter) catchAllHandler() http.HandlerFunc {
 		}
 
 		if !methodAllowed {
-			r.handlerMu.RLock()
-			methodNotAllowedHandler := r.methodNotAllowedHandler
-			r.handlerMu.RUnlock()
+			r.control.handlerMu.RLock()
+			methodNotAllowedHandler := r.control.methodNotAllowedHandler
+			r.control.handlerMu.RUnlock()
 
 			h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				w.Header().Set(httpx.HeaderAllow, allowHeader)
@@ -1220,49 +1047,14 @@ func (r *defaultRouter) catchAllHandler() http.HandlerFunc {
 		// ServeMux should have routed to its handler before the catch-all.
 		// Log a warning to help diagnose route registration issues.
 		logger.Warn("Catch-all reached for registered route - route table out of sync",
-			log.F("path", req.URL.Path),
-			log.F("method", req.Method))
+			"path", req.URL.Path,
+			"method", req.Method)
 
-		r.handlerMu.RLock()
-		notFoundHandler := r.notFoundHandler
-		r.handlerMu.RUnlock()
+		r.control.handlerMu.RLock()
+		notFoundHandler := r.control.notFoundHandler
+		r.control.handlerMu.RUnlock()
 		applyMiddleware(notFoundHandler, groupChain).ServeHTTP(w, req)
 	}
-}
-
-// findMatchingRoute checks if the request path matches any registered route pattern.
-// It returns the matched pattern, its methods map, and true if a match is found.
-// This handles parameterized routes like /hello/{name} matching /hello/as.
-// When several patterns match, the most specific one is selected, with a
-// lexical tie-break, so results are deterministic.
-func (r *defaultRouter) findMatchingRoute(path string) (string, map[string]bool, bool) {
-	// First try exact match (fast path for static routes)
-	if methods, exists := r.registeredRoutes[path]; exists {
-		return path, methods, true
-	}
-
-	// For parameterized routes, we need to check each pattern
-	// Go's ServeMux uses patterns like /hello/{name}
-	// We need to check if our path matches any registered pattern
-	bestPattern := ""
-	var bestMethods map[string]bool
-	bestScore := 0
-	for pattern, methods := range r.registeredRoutes {
-		if !matchPattern(pattern, path) {
-			continue
-		}
-		score := patternSpecificity(pattern)
-		if bestPattern == "" || score > bestScore || (score == bestScore && pattern < bestPattern) {
-			bestPattern = pattern
-			bestMethods = methods
-			bestScore = score
-		}
-	}
-
-	if bestPattern == "" {
-		return "", nil, false
-	}
-	return bestPattern, bestMethods, true
 }
 
 // autoResponseWriter shares the underlying header map but discards status and
@@ -1306,47 +1098,6 @@ func applyMiddleware(h http.Handler, chain []MiddlewareFunc) http.Handler {
 	return h
 }
 
-// matchPattern checks if a path matches a route pattern.
-// It handles parameterized segments like {name} and trailing wildcards like
-// {name...} and {...}.
-func matchPattern(pattern, path string) bool {
-	// Split pattern and path into segments
-	patternParts := strings.Split(strings.Trim(pattern, "/"), "/")
-	pathParts := strings.Split(strings.Trim(path, "/"), "/")
-
-	// A trailing wildcard matches the rest of the path, including no segments.
-	if len(patternParts) > 0 {
-		last := patternParts[len(patternParts)-1]
-		if last == "..." || (strings.HasPrefix(last, "{") && strings.HasSuffix(last, "...}")) {
-			if len(pathParts) < len(patternParts)-1 {
-				return false
-			}
-			patternParts = patternParts[:len(patternParts)-1]
-			pathParts = pathParts[:len(patternParts)]
-		}
-	}
-
-	// Different number of segments means no match.
-	if len(patternParts) != len(pathParts) {
-		return false
-	}
-
-	// Compare each segment.
-	for i, p := range patternParts {
-		// Parameterized segment like {name}, it matches any value.
-		if strings.HasPrefix(p, "{") && strings.HasSuffix(p, "}") {
-			continue
-		}
-
-		// Exact match required.
-		if p != pathParts[i] {
-			return false
-		}
-	}
-
-	return true
-}
-
 // defaultNotFoundHandler is the default handler for 404 Not Found responses.
 // It checks the Accept header and returns JSON problem detail by default.
 var defaultNotFoundHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1379,21 +1130,6 @@ var defaultMethodNotAllowedHandler http.Handler = http.HandlerFunc(func(w http.R
 	w.WriteHeader(http.StatusMethodNotAllowed)
 	_, _ = w.Write([]byte("HTTP method is not allowed\n"))
 })
-
-// jsonNotFoundHandler returns a JSON problem detail 404 response.
-func jsonNotFoundHandler(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON)
-	w.WriteHeader(http.StatusNotFound)
-	_, _ = w.Write(preEncodedNotFoundJSON)
-}
-
-// jsonMethodNotAllowedHandler returns a JSON problem detail 405 response.
-// The "Allow" header should be set by the caller to indicate which methods are allowed.
-func jsonMethodNotAllowedHandler(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON)
-	w.WriteHeader(http.StatusMethodNotAllowed)
-	_, _ = w.Write(preEncodedMethodNotAllowedJSON)
-}
 
 // allowedMethods converts a map of HTTP methods to a comma-separated string
 // suitable for the "Allow" header in 405 Method Not Allowed responses.

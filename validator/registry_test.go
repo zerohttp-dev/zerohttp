@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 // Test structs for registry testing
@@ -148,7 +148,7 @@ func TestAnalyzeType_SimpleStruct(t *testing.T) {
 	// Check Name field
 	nameField := info.fields[0]
 	zhtest.AssertEqual(t, 0, nameField.index)
-	zhtest.AssertEqual(t, "Name", nameField.name)
+	zhtest.AssertEqual(t, "name", nameField.name)
 	zhtest.AssertTrue(t, nameField.hasRequired)
 	zhtest.AssertEqual(t, 1, len(nameField.rules))
 
@@ -178,7 +178,7 @@ func TestAnalyzeType_EmbeddedStruct(t *testing.T) {
 	// Check regular field
 	valueField := info.fields[1]
 	zhtest.AssertFalse(t, valueField.isEmbedded)
-	zhtest.AssertEqual(t, "Value", valueField.name)
+	zhtest.AssertEqual(t, "value", valueField.name)
 }
 
 // TestAnalyzeType_PointerFields tests pointer field handling
@@ -245,7 +245,7 @@ func TestAnalyzeType_MixedTags(t *testing.T) {
 
 	// Check skipped JSON field uses struct name
 	skipField := info.fields[1]
-	zhtest.AssertEqual(t, "Skip", skipField.name)
+	zhtest.AssertEqual(t, "skip", skipField.name)
 
 	// Check eachIndex with multiple rules
 	noJSONField := info.fields[2]
@@ -255,7 +255,7 @@ func TestAnalyzeType_MixedTags(t *testing.T) {
 
 	// Check internal field with omitempty json tag
 	internalField := info.fields[3]
-	zhtest.AssertEqual(t, "Internal", internalField.name)
+	zhtest.AssertEqual(t, "internal", internalField.name)
 }
 
 // TestAnalyzeType_UnexportedFields tests that unexported fields are skipped
@@ -264,7 +264,7 @@ func TestAnalyzeType_UnexportedFields(t *testing.T) {
 	info := Registry.GetTypeInfo(typ)
 
 	zhtest.AssertEqual(t, 1, len(info.fields))
-	zhtest.AssertEqual(t, "Public", info.fields[0].name)
+	zhtest.AssertEqual(t, "public", info.fields[0].name)
 }
 
 // TestAnalyzeType_SkipField tests that fields with "-" validate tag are skipped
@@ -273,7 +273,7 @@ func TestAnalyzeType_SkipField(t *testing.T) {
 	info := Registry.GetTypeInfo(typ)
 
 	zhtest.AssertEqual(t, 1, len(info.fields))
-	zhtest.AssertEqual(t, "Keep", info.fields[0].name)
+	zhtest.AssertEqual(t, "keep", info.fields[0].name)
 }
 
 // TestAnalyzeType_HasCustomValidate tests detection of Validate() method
@@ -349,4 +349,32 @@ func TestNestedPointerStruct(t *testing.T) {
 
 	field := info.fields[0]
 	zhtest.AssertTrue(t, field.isPtr)
+}
+
+func TestAnalyzeType_UnexportedEmbeddedStruct(t *testing.T) {
+	type embedded struct {
+		Value string `validate:"required"`
+	}
+	type outer struct {
+		embedded
+	}
+
+	info := Registry.GetTypeInfo(reflect.TypeFor[outer]())
+	zhtest.AssertEqual(t, 1, len(info.fields))
+	zhtest.AssertTrue(t, info.fields[0].isEmbedded)
+	zhtest.AssertFalse(t, info.fields[0].isPtr)
+}
+
+func TestAnalyzeType_PointerEmbeddedStruct(t *testing.T) {
+	type inner struct {
+		Value string `validate:"required"`
+	}
+	type outer struct {
+		*inner
+	}
+
+	info := Registry.GetTypeInfo(reflect.TypeFor[outer]())
+	zhtest.AssertEqual(t, 1, len(info.fields))
+	zhtest.AssertTrue(t, info.fields[0].isEmbedded)
+	zhtest.AssertTrue(t, info.fields[0].isPtr)
 }

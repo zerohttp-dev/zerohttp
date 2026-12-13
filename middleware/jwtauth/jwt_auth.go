@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/internal/problem"
-	"github.com/alexferl/zerohttp/log"
-	"github.com/alexferl/zerohttp/metrics"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/problem"
 )
 
 type (
@@ -57,10 +57,20 @@ var (
 		Status: http.StatusUnauthorized,
 		Detail: "The provided token is invalid or has expired",
 	}
+	errMissingExpiration = &AuthError{
+		Title:  "Missing Expiration",
+		Status: http.StatusUnauthorized,
+		Detail: "Token is missing a valid exp claim",
+	}
 	errMissingRequiredClaim = &AuthError{
 		Title:  "Missing Required Claim",
-		Status: http.StatusForbidden,
+		Status: http.StatusUnauthorized,
 		Detail: "Token is missing a required claim",
+	}
+	errCrossSiteRequest = &AuthError{
+		Title:  "Cross-Site Request Rejected",
+		Status: http.StatusForbidden,
+		Detail: "cookie-authenticated token requests must originate from the same site",
 	}
 	errTokenGeneratorNotConfigured = &AuthError{
 		Title:  "Token Generator Not Configured",
@@ -71,6 +81,16 @@ var (
 		Title:  "Token Store Not Configured",
 		Status: http.StatusUnauthorized,
 		Detail: "JWT authentication is not properly configured",
+	}
+	errTokenRevokerNotConfigured = &AuthError{
+		Title:  "Token Revocation Not Configured",
+		Status: http.StatusInternalServerError,
+		Detail: "Token revocation is not configured",
+	}
+	errRefreshClaimsFailed = &AuthError{
+		Title:  "Refresh Claims Failed",
+		Status: http.StatusInternalServerError,
+		Detail: "failed to build refresh claims",
 	}
 	errTokenGenerationFailed = &AuthError{
 		Title:  "Token Generation Failed",
@@ -92,25 +112,20 @@ var (
 		Status: http.StatusInternalServerError,
 		Detail: "token consumption failed",
 	}
-	errConsumeInProgress = &AuthError{
-		Title:  "Refresh In Progress",
-		Status: http.StatusConflict,
-		Detail: "another token refresh is in progress",
-	}
 )
 
 // New creates a JWT authentication middleware with the provided configuration
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("jwtauth.New", cfg); ok {
+		c = user.withDefaults()
 	}
 
 	if c.Extractor == nil {
 		c.Extractor = extractBearerToken
 	}
 
-	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "JWTAuth")
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "jwtauth")
 
 	errorHandler := c.ErrorHandler
 	if errorHandler == nil {
@@ -118,6 +133,11 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 	}
 
 	onSuccess := c.OnSuccess
+	validator := c.validator()
+	if validator == nil {
+		panic("jwtauth: Validator or Store is required")
+	}
+	revoker := c.revoker()
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -133,14 +153,8 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			if !mwutil.ShouldProcessMiddleware(mwutil.OriginalPath(r), c.IncludedPaths, c.ExcludedPaths) {
+			if !mwutil.ShouldProcessRequest(r, c.IncludedPaths, c.ExcludedPaths) {
 				next.ServeHTTP(w, r)
-				return
-			}
-
-			if c.Store == nil {
-				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("not_configured").Inc()
-				handleJWTError(w, r, errTokenStoreNotConfigured, errorHandler)
 				return
 			}
 
@@ -151,38 +165,54 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			claims, err := c.Store.Validate(r.Context(), tokenString)
+			claims, err := validator.Validate(r.Context(), tokenString)
 			if err != nil {
 				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
 				handleJWTError(w, r, errInvalidToken, errorHandler)
 				return
 			}
 
-			// Normalize claims to map[string]any for consistent access
+			// Normalize claims to a private map for consistent access. A nil or
+			// non-map result is an unusable validator result, not a valid token.
 			normalizedClaims := normalizeClaims(claims)
-
-			revoked, err := c.Store.IsRevoked(r.Context(), normalizedClaims)
-			if err != nil {
-				log.GetGlobalLogger().Error("JWT revocation check failed", log.E(err))
+			if normalizedClaims == nil {
 				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
-				handleJWTError(w, r, &AuthError{
-					Title:  "Token Revocation Check Failed",
-					Status: http.StatusInternalServerError,
-					Detail: "token revocation check failed",
-				}, errorHandler)
-				return
-			}
-			if revoked {
-				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
-				handleJWTError(w, r, &AuthError{
-					Title:  "Token Revoked",
-					Status: http.StatusUnauthorized,
-					Detail: "token has been revoked",
-				}, errorHandler)
+				handleJWTError(w, r, errInvalidToken, errorHandler)
 				return
 			}
 
-			if tokenType := getStringClaim(claims, JWTClaimType); tokenType == TokenTypeRefresh {
+			_, hasExpiration := normalizedClaims[JWTClaimExpiration]
+			expirationValid := !expirationFromClaims(normalizedClaims).IsZero()
+			if (!hasExpiration && !c.AllowMissingExpiration) || (hasExpiration && !expirationValid) {
+				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				handleJWTError(w, r, errMissingExpiration, errorHandler)
+				return
+			}
+
+			if revoker != nil {
+				revoked, err := revoker.IsRevoked(r.Context(), deepCopyMap(normalizedClaims))
+				if err != nil {
+					log.FromContext(r.Context()).Error("JWT revocation check failed", "error", err)
+					reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+					handleJWTError(w, r, &AuthError{
+						Title:  "Token Revocation Check Failed",
+						Status: http.StatusInternalServerError,
+						Detail: "token revocation check failed",
+					}, errorHandler)
+					return
+				}
+				if revoked {
+					reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+					handleJWTError(w, r, &AuthError{
+						Title:  "Token Revoked",
+						Status: http.StatusUnauthorized,
+						Detail: "token has been revoked",
+					}, errorHandler)
+					return
+				}
+			}
+
+			if tokenType := getStringClaim(normalizedClaims, JWTClaimType); tokenType == TokenTypeRefresh {
 				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
 				handleJWTError(w, r, &AuthError{
 					Title:  "Invalid Token Type",
@@ -193,7 +223,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			for _, claim := range c.RequiredClaims {
-				if !hasClaim(claims, claim) {
+				if !hasClaim(normalizedClaims, claim) {
 					reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
 					handleJWTError(w, r, &AuthError{
 						Type:   errMissingRequiredClaim.Type,
@@ -207,14 +237,14 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("valid").Inc()
 
-			if onSuccess != nil {
-				onSuccess(r, normalizedClaims)
-			}
-
 			ctx := r.Context()
 			ctx = context.WithValue(ctx, ClaimsContextKey, normalizedClaims)
 			ctx = context.WithValue(ctx, TokenContextKey, tokenString)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			r = r.WithContext(ctx)
+			if onSuccess != nil {
+				onSuccess(r, deepCopyMap(normalizedClaims))
+			}
+			next.ServeHTTP(w, r)
 		})
 	}
 }
@@ -265,10 +295,9 @@ func GetClaims(r *http.Request) Claims {
 }
 
 // asMap normalizes claims to map[string]any for consistent access.
-// Handles both map[string]any and HS256Claims types.
+// Handles both map[string]any and HS256Claims types without copying.
 func (j Claims) asMap() (map[string]any, bool) {
-	m := normalizeClaims(j.claims)
-	return m, m != nil
+	return claimsToMap(j.claims)
 }
 
 // Subject returns the 'sub' claim.
@@ -294,7 +323,7 @@ func (j Claims) Audience() []string {
 		case string:
 			return []string{v}
 		case []string:
-			return v
+			return append([]string(nil), v...)
 		case []any:
 			audiences := make([]string, 0, len(v))
 			for _, a := range v {
@@ -324,16 +353,7 @@ func (j Claims) Expiration() time.Time {
 	if !ok {
 		return time.Time{}
 	}
-
-	if exp, ok := m[JWTClaimExpiration]; ok {
-		switch v := exp.(type) {
-		case float64:
-			return time.Unix(int64(v), 0)
-		case int64:
-			return time.Unix(v, 0)
-		}
-	}
-	return time.Time{}
+	return expirationFromClaims(m)
 }
 
 // Scopes returns the 'scope' claim as a string slice.
@@ -348,7 +368,7 @@ func (j Claims) Scopes() []string {
 		case string:
 			return strings.Fields(v)
 		case []string:
-			return v
+			return append([]string(nil), v...)
 		case []any:
 			scopes := make([]string, 0, len(v))
 			for _, s := range v {
@@ -367,23 +387,10 @@ func (j Claims) HasScope(scope string) bool {
 	return slices.Contains(j.Scopes(), scope)
 }
 
-// Raw returns the underlying claims.
-// Use this for type assertion with third-party JWT libraries.
-//
-// Example with lestrrat-go/jwx:
-//
-//	token := jwtauth.GetClaims(r).Raw().(jwt.Token)
-//	subject := token.Subject()
+// Raw returns the normalized claims map stored in the request context.
+// It is safe to type assert the result to map[string]any.
 func (j Claims) Raw() JWTClaims {
 	return j.claims
-}
-
-// writeJWTError writes a AuthError response
-func writeJWTError(w http.ResponseWriter, r *http.Request, jwtErr *AuthError) {
-	detail := problem.NewDetail(jwtErr.Status, jwtErr.Detail)
-	detail.Type = jwtErr.Type
-	detail.Title = jwtErr.Title
-	_ = detail.RenderAuto(w, r)
 }
 
 // extractBearerToken extracts the JWT token from the Authorization header
@@ -403,15 +410,39 @@ func extractBearerToken(r *http.Request) string {
 
 // handleJWTError sends an error response
 func handleJWTError(w http.ResponseWriter, r *http.Request, jwtErr *AuthError, handler http.HandlerFunc) {
-	// Add error to context so custom handlers can access it
-	ctx := context.WithValue(r.Context(), ErrorContextKey, jwtErr)
+	// Store a copy so a custom handler cannot mutate the package-level error
+	// values shared by every request.
+	errCopy := *jwtErr
+	ctx := context.WithValue(r.Context(), ErrorContextKey, &errCopy)
 	r = r.WithContext(ctx)
+
+	setJWTChallenge(w, &errCopy)
 
 	if handler != nil {
 		handler(w, r)
 		return
 	}
 	defaultJWTErrorHandler(w, r)
+}
+
+// setJWTChallenge sets the RFC 6750 WWW-Authenticate header for authentication
+// and authorization failures. A missing token gets a bare Bearer challenge;
+// other 401 responses advertise invalid_token and 403 responses
+// insufficient_scope.
+func setJWTChallenge(w http.ResponseWriter, jwtErr *AuthError) {
+	if jwtErr == nil {
+		return
+	}
+	switch jwtErr.Status {
+	case http.StatusUnauthorized:
+		challenge := `Bearer error="invalid_token"`
+		if jwtErr.Title == errMissingToken.Title {
+			challenge = "Bearer"
+		}
+		w.Header().Set(httpx.HeaderWWWAuthenticate, challenge)
+	case http.StatusForbidden:
+		w.Header().Set(httpx.HeaderWWWAuthenticate, `Bearer error="insufficient_scope"`)
+	}
 }
 
 // defaultJWTErrorHandler is the default error handler
@@ -429,50 +460,60 @@ func defaultJWTErrorHandler(w http.ResponseWriter, r *http.Request) {
 
 // hasClaim checks if a claim exists in the claims
 func hasClaim(claims JWTClaims, key string) bool {
-	switch c := claims.(type) {
-	case map[string]any:
-		_, ok := c[key]
-		return ok
-	case HS256Claims:
-		_, ok := c[key]
-		return ok
-	default:
-		// Handle other map types (e.g., jwt.MapClaims from golang-jwt)
-		return getMapClaim(c, key) != nil
+	m, ok := claimsToMap(claims)
+	if !ok {
+		return false
 	}
+	_, ok = m[key]
+	return ok
 }
 
-// normalizeClaims converts claims to map[string]any for consistent access.
-// Handles map[string]any, HS256Claims, and other map types via reflection.
-// Always returns a usable map (never nil) - converts non-map types to map with "_raw" key.
-func normalizeClaims(claims JWTClaims) map[string]any {
+// claimsToMap converts claims to map[string]any without copying.
+// It accepts map[string]any, HS256Claims, and other string-keyed map types via
+// reflection. Nil claims, nil maps, and non-map values report false.
+func claimsToMap(claims JWTClaims) (map[string]any, bool) {
 	if claims == nil {
-		return nil
+		return nil, false
 	}
 	switch c := claims.(type) {
 	case map[string]any:
-		return c
+		if c == nil {
+			return nil, false
+		}
+		return c, true
 	case HS256Claims:
-		return c
+		if c == nil {
+			return nil, false
+		}
+		return map[string]any(c), true
 	default:
 		// Try reflection for other map types (e.g., jwt.MapClaims)
 		v := reflect.ValueOf(claims)
-		if v.Kind() == reflect.Map && v.Type().Key().Kind() == reflect.String {
-			m := make(map[string]any, v.Len())
-			for _, key := range v.MapKeys() {
-				m[key.String()] = v.MapIndex(key).Interface()
-			}
-			return m
+		if v.Kind() != reflect.Map || v.IsNil() || v.Type().Key().Kind() != reflect.String {
+			return nil, false
 		}
-		// Last resort: wrap in a map
-		return map[string]any{"_raw": claims}
+		m := make(map[string]any, v.Len())
+		for _, key := range v.MapKeys() {
+			m[key.String()] = v.MapIndex(key).Interface()
+		}
+		return m, true
 	}
+}
+
+// normalizeClaims converts claims to a deep copy of map[string]any.
+// Returns nil when claims are nil, a nil map, or not a string-keyed map.
+func normalizeClaims(claims JWTClaims) map[string]any {
+	m, ok := claimsToMap(claims)
+	if !ok {
+		return nil
+	}
+	return deepCopyMap(m)
 }
 
 // getStringClaim extracts a string claim from claims
 func getStringClaim(claims JWTClaims, key string) string {
-	m := normalizeClaims(claims)
-	if m == nil {
+	m, ok := claimsToMap(claims)
+	if !ok {
 		return ""
 	}
 	if v, ok := m[key]; ok {
@@ -494,25 +535,13 @@ func getStringClaim(claims JWTClaims, key string) string {
 	return ""
 }
 
-// getMapClaim extracts a value from any map-like type using reflection
+// getMapClaim extracts a value from any string-keyed map.
 func getMapClaim(claims JWTClaims, key string) any {
-	if claims == nil {
+	m, ok := claimsToMap(claims)
+	if !ok {
 		return nil
 	}
-	switch m := claims.(type) {
-	case map[string]any:
-		return m[key]
-	default:
-		v := reflect.ValueOf(claims)
-		if v.Kind() == reflect.Map && v.Type().Key().Kind() == reflect.String {
-			mapKey := reflect.ValueOf(key).Convert(v.Type().Key())
-			val := v.MapIndex(mapKey)
-			if val.IsValid() {
-				return val.Interface()
-			}
-		}
-		return nil
-	}
+	return m[key]
 }
 
 // extractStringValue converts a value to string
@@ -544,14 +573,7 @@ func deepCopyMap(m map[string]any) map[string]any {
 	}
 	newMap := make(map[string]any, len(m))
 	for k, v := range m {
-		switch val := v.(type) {
-		case map[string]any:
-			newMap[k] = deepCopyMap(val)
-		case []any:
-			newMap[k] = deepCopySlice(val)
-		default:
-			newMap[k] = v
-		}
+		newMap[k] = deepCopyValue(v)
 	}
 	return newMap
 }
@@ -563,20 +585,70 @@ func deepCopySlice(s []any) []any {
 	}
 	newSlice := make([]any, len(s))
 	for i, v := range s {
-		switch val := v.(type) {
-		case map[string]any:
-			newSlice[i] = deepCopyMap(val)
-		case []any:
-			newSlice[i] = deepCopySlice(val)
-		default:
-			newSlice[i] = v
-		}
+		newSlice[i] = deepCopyValue(v)
 	}
 	return newSlice
 }
 
-// extractSubject extracts the subject (sub) claim from claims
-// Used during token refresh to identify the user for fetching fresh claims from database
-func extractSubject(claims JWTClaims) string {
-	return getStringClaim(claims, JWTClaimSubject)
+// deepCopyValue copies maps, slices, and arrays, preserving their types.
+// Scalar values are returned unchanged.
+func deepCopyValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		return deepCopyMap(val)
+	case []any:
+		return deepCopySlice(val)
+	case []string:
+		return append([]string(nil), val...)
+	default:
+		return deepCopyReflectValue(v)
+	}
+}
+
+func deepCopyReflectValue(v any) any {
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() {
+		return nil
+	}
+	return deepCopyReflect(rv).Interface()
+}
+
+func deepCopyReflect(rv reflect.Value) reflect.Value {
+	switch rv.Kind() {
+	case reflect.Interface:
+		if rv.IsNil() {
+			return rv
+		}
+		copied := deepCopyReflect(rv.Elem())
+		out := reflect.New(rv.Type()).Elem()
+		out.Set(copied)
+		return out
+	case reflect.Map:
+		if rv.IsNil() {
+			return rv
+		}
+		out := reflect.MakeMapWithSize(rv.Type(), rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			out.SetMapIndex(iter.Key(), deepCopyReflect(iter.Value()))
+		}
+		return out
+	case reflect.Slice:
+		if rv.IsNil() {
+			return rv
+		}
+		out := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			out.Index(i).Set(deepCopyReflect(rv.Index(i)))
+		}
+		return out
+	case reflect.Array:
+		out := reflect.New(rv.Type()).Elem()
+		for i := 0; i < rv.Len(); i++ {
+			out.Index(i).Set(deepCopyReflect(rv.Index(i)))
+		}
+		return out
+	default:
+		return rv
+	}
 }

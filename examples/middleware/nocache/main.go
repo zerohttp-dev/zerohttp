@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/middleware/nocache"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/middleware/nocache"
 )
 
 func main() {
@@ -18,7 +19,7 @@ func main() {
 
 	// This endpoint returns sensitive user data - never cached
 	app.GET("/api/user/profile", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"id":        "user-123",
 			"email":     "user@example.com",
 			"ssn_last4": "6789",
@@ -29,7 +30,7 @@ func main() {
 
 	// This endpoint returns session info - never cached
 	app.GET("/api/session", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"session_id": "sess-abc-123",
 			"expires_at": time.Now().Add(30 * time.Minute).Format(time.RFC3339),
 			"timestamp":  time.Now().Unix(),
@@ -38,7 +39,7 @@ func main() {
 
 	// This endpoint serves dynamic content that changes frequently
 	app.GET("/api/live/status", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"status":    "operational",
 			"timestamp": time.Now().Format(time.RFC3339Nano),
 			"load":      0.75,
@@ -48,7 +49,7 @@ func main() {
 
 	// Example with custom no-cache configuration
 	app.GET("/api/admin/secrets", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Ultra-sensitive admin data",
 		})
 	}),
@@ -61,5 +62,5 @@ func main() {
 		}),
 	)
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

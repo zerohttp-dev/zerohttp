@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
 )
 
 // Metric is a single Server-Timing metric.
@@ -79,20 +79,25 @@ func Start(ctx context.Context, name string) func() {
 //
 // The middleware buffers responses up to Config.MaxBufferSize so the header
 // can include metrics recorded during the handler. Responses that exceed the
-// buffer, or that call Flush, are sent with the metrics collected so far.
+// buffer, or that call Flush, are sent with the metrics collected so far. A
+// nil MaxBufferSize uses the default; an explicit 0 buffers without limit.
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("servertiming.New", cfg); ok {
+		c = user.withDefaults()
 	}
 
-	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "ServerTiming")
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "servertiming")
+
+	if c.MaxBufferSize != nil && *c.MaxBufferSize < 0 {
+		panic("servertiming: MaxBufferSize must not be negative")
+	}
 
 	includeTotal := zconfig.OrDefault(c.IncludeTotal, true)
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !mwutil.ShouldProcessMiddleware(mwutil.OriginalPath(r), c.IncludedPaths, c.ExcludedPaths) {
+			if !mwutil.ShouldProcessRequest(r, c.IncludedPaths, c.ExcludedPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -104,7 +109,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			col := &collector{}
 			tw := &timingWriter{
-				ResponseBuffer: rwutil.NewResponseBuffer(w, c.MaxBufferSize),
+				ResponseBuffer: rwutil.NewResponseBuffer(w, *c.MaxBufferSize),
 				col:            col,
 				start:          time.Now(),
 				includeTotal:   includeTotal,
@@ -147,13 +152,15 @@ func (tw *timingWriter) finalizeLocked() {
 }
 
 // Write finalizes the header before the buffer overflows and commits the
-// response, because metrics can no longer be added after that point.
+// response, because metrics can no longer be added after that point. The
+// buffer is not safe for concurrent use, so tw.mu is held across the write.
 func (tw *timingWriter) Write(p []byte) (int, error) {
 	tw.mu.Lock()
+	defer tw.mu.Unlock()
+
 	if tw.Buffering && tw.MaxBodySize > 0 && int64(tw.Buf.Len()+len(p)) > tw.MaxBodySize {
 		tw.finalizeLocked()
 	}
-	tw.mu.Unlock()
 
 	return tw.ResponseBuffer.Write(p)
 }

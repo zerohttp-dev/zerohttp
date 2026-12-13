@@ -2,14 +2,18 @@ package http3
 
 import (
 	"context"
-	"crypto/tls"
 
-	"github.com/alexferl/zerohttp/extensions/autocert"
+	"go.zerohttp.dev/zerohttp/v2/extensions/autocert"
 )
 
 // Server is the interface that HTTP/3 servers must implement to be used with zerohttp.
 // Users can inject their own HTTP/3 implementation (e.g., github.com/quic-go/quic-go/http3).
 type Server interface {
+	// ListenAndServe starts the HTTP/3 server using its TLS config.
+	// Use this instead of ListenAndServeTLS when the certificate is loaded in
+	// memory, for example from a secret manager.
+	ListenAndServe() error
+
 	// ListenAndServeTLS starts the HTTP/3 server with the provided certificate and key.
 	// Certificate files are in PEM format.
 	ListenAndServeTLS(certFile, keyFile string) error
@@ -21,20 +25,24 @@ type Server interface {
 	Close() error
 }
 
+// ServerWithUnderlying is an optional interface for HTTP/3 adapters that wrap
+// another server object. zerohttp compares the returned server with a
+// WebTransport server's HTTP/3 server so that a server shared by both
+// extensions starts once.
+type ServerWithUnderlying interface {
+	// UnderlyingServer returns the wrapped HTTP/3 server.
+	UnderlyingServer() Server
+}
+
 // ServerWithAutocert is an optional interface for HTTP/3 servers that support
-// automatic certificate management via autocert.Manager. If an HTTP/3 server
-// implements this interface, it will be used by StartAutoTLS to configure
-// HTTP/3 with Let's Encrypt certificates.
+// automatic certificate management via autocert.Manager. It composes the
+// shared [autocert.ServerWithAutocert] capability with [Server].
 //
-// quic-go's http3.Server implements this interface when configured with a TLSConfig
-// containing the autocert GetCertificate function.
+// quic-go's http3.Server has no ListenAndServeTLSWithAutocert method, so use
+// an adapter that implements this interface for AutoTLS.
 type ServerWithAutocert interface {
 	Server
-
-	// ListenAndServeTLSWithAutocert starts the HTTP/3 server with automatic
-	// certificate management using the provided autocert manager.
-	// The manager's GetCertificate function is used to obtain TLS certificates.
-	ListenAndServeTLSWithAutocert(manager autocert.Manager) error
+	autocert.ServerWithAutocert
 }
 
 // ServerWithTLSConfig is an optional interface for HTTP/3 servers whose
@@ -47,10 +55,5 @@ type ServerWithAutocert interface {
 // configuration; HTTP/3 traffic will then not inherit TLSConfig options.
 type ServerWithTLSConfig interface {
 	Server
-
-	// GetTLSConfig returns the server's TLS config, or nil if it has none yet.
-	GetTLSConfig() *tls.Config
-
-	// SetTLSConfig sets the server's TLS config.
-	SetTLSConfig(cfg *tls.Config)
+	autocert.TLSConfigServer
 }

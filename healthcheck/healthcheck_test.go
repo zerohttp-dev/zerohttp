@@ -4,13 +4,14 @@ import (
 	"net/http"
 	"testing"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/zhtest"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestDefaultHealthEndpoints(t *testing.T) {
 	app := zh.New()
-	New(app, DefaultConfig)
+	New(app, DefaultConfig())
 
 	endpoints := []string{"/livez", "/readyz", "/startupz"}
 	for _, endpoint := range endpoints {
@@ -25,7 +26,7 @@ func TestDefaultHealthEndpoints(t *testing.T) {
 func TestCustomEndpoints(t *testing.T) {
 	app := zh.New()
 
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	cfg.LivenessEndpoint = "/health/live"
 	cfg.ReadinessEndpoint = "/health/ready"
 	cfg.StartupEndpoint = "/health/startup"
@@ -69,7 +70,7 @@ func TestCustomHandlers(t *testing.T) {
 
 	app := zh.New()
 
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	cfg.LivenessHandler = livenessHandler
 	cfg.ReadinessHandler = readinessHandler
 	cfg.StartupHandler = startupHandler
@@ -112,7 +113,7 @@ func TestMixedOptions(t *testing.T) {
 
 	app := zh.New()
 
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 	cfg.LivenessEndpoint = "/custom-livez"
 	cfg.ReadinessHandler = customHandler
 	New(app, cfg)
@@ -133,12 +134,12 @@ func TestMixedOptions(t *testing.T) {
 }
 
 func TestDefaultConfig(t *testing.T) {
-	zhtest.AssertEqual(t, "/livez", DefaultConfig.LivenessEndpoint)
-	zhtest.AssertEqual(t, "/readyz", DefaultConfig.ReadinessEndpoint)
-	zhtest.AssertEqual(t, "/startupz", DefaultConfig.StartupEndpoint)
-	zhtest.AssertNotNil(t, DefaultConfig.LivenessHandler)
-	zhtest.AssertNotNil(t, DefaultConfig.ReadinessHandler)
-	zhtest.AssertNotNil(t, DefaultConfig.StartupHandler)
+	zhtest.AssertEqual(t, "/livez", DefaultConfig().LivenessEndpoint)
+	zhtest.AssertEqual(t, "/readyz", DefaultConfig().ReadinessEndpoint)
+	zhtest.AssertEqual(t, "/startupz", DefaultConfig().StartupEndpoint)
+	zhtest.AssertNotNil(t, DefaultConfig().LivenessHandler)
+	zhtest.AssertNotNil(t, DefaultConfig().ReadinessHandler)
+	zhtest.AssertNotNil(t, DefaultConfig().StartupHandler)
 }
 
 func TestNoConfig(t *testing.T) {
@@ -184,4 +185,129 @@ func TestPartialConfig(t *testing.T) {
 		w := zhtest.Serve(app, req)
 		zhtest.AssertWith(t, w).Status(http.StatusOK).Body("ok")
 	})
+}
+
+func TestDisabledProbes(t *testing.T) {
+	app := zh.New()
+	New(app, Config{
+		DisableLiveness:  true,
+		DisableReadiness: true,
+	})
+
+	tests := []struct {
+		endpoint string
+		want     int
+	}{
+		{"/livez", http.StatusNotFound},
+		{"/readyz", http.StatusNotFound},
+		{"/startupz", http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.endpoint, func(t *testing.T) {
+			req := zhtest.NewRequest(http.MethodGet, tt.endpoint).Build()
+			w := zhtest.Serve(app, req)
+			zhtest.AssertWith(t, w).Status(tt.want)
+		})
+	}
+}
+
+func TestDisabledProbeAllowsEndpointReuse(t *testing.T) {
+	app := zh.New()
+	New(app, Config{
+		DisableLiveness:   true,
+		ReadinessEndpoint: "/livez",
+	})
+
+	req := zhtest.NewRequest(http.MethodGet, "/livez").Build()
+	w := zhtest.Serve(app, req)
+	zhtest.AssertWith(t, w).Status(http.StatusOK).Body("ok")
+}
+
+func TestDuplicateEndpointsPanic(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  Config
+	}{
+		{
+			name: "readiness shares liveness endpoint",
+			cfg:  Config{ReadinessEndpoint: "/livez"},
+		},
+		{
+			name: "startup shares readiness endpoint",
+			cfg:  Config{StartupEndpoint: "/readyz"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := zh.New()
+			zhtest.AssertPanicContains(t, func() {
+				New(app, tt.cfg)
+			}, "cannot share endpoint")
+		})
+	}
+}
+
+func TestHeadRequests(t *testing.T) {
+	app := zh.New()
+	New(app)
+
+	for _, endpoint := range []string{"/livez", "/readyz", "/startupz"} {
+		t.Run(endpoint, func(t *testing.T) {
+			req := zhtest.NewRequest(http.MethodHead, endpoint).Build()
+			w := zhtest.Serve(app, req)
+			zhtest.AssertWith(t, w).Status(http.StatusOK)
+		})
+	}
+}
+
+type recordingRouter struct {
+	paths []string
+}
+
+func (r *recordingRouter) GET(path string, _ http.Handler, _ ...zh.MiddlewareFunc) {
+	r.paths = append(r.paths, path)
+}
+
+func TestNewAcceptsRouterInterface(t *testing.T) {
+	router := &recordingRouter{}
+	New(router, Config{DisableStartup: true})
+
+	zhtest.AssertEqual(t, []string{"/livez", "/readyz"}, router.paths)
+}
+
+func TestProbeMetricsExcluded(t *testing.T) {
+	reg := metrics.NewRegistry()
+	app := zh.New(zh.Config{
+		Metrics: metrics.Config{
+			Enabled:       new(true),
+			Registry:      reg,
+			ServerAddr:    new(""),
+			ExcludedPaths: []string{"/livez", "/readyz", "/startupz"},
+		},
+	})
+	New(app)
+	app.GET("/api", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		w.WriteHeader(http.StatusOK)
+		return nil
+	}))
+
+	for _, path := range []string{"/livez", "/readyz", "/startupz", "/api"} {
+		zhtest.Serve(app, zhtest.NewRequest(http.MethodGet, path).Build())
+	}
+
+	var sawAPI bool
+	for _, family := range reg.Gather() {
+		if family.Name != "http_requests_total" {
+			continue
+		}
+		for _, m := range family.Metrics {
+			switch m.Labels["path"] {
+			case "/livez", "/readyz", "/startupz":
+				t.Fatalf("probe path %q recorded in metrics", m.Labels["path"])
+			case "/api":
+				sawAPI = true
+			}
+		}
+	}
+	zhtest.AssertTrue(t, sawAPI)
 }

@@ -2,18 +2,24 @@ package timeout
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/textproto"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/metrics"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/slogtest"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestTimeout_Scenarios(t *testing.T) {
@@ -222,7 +228,8 @@ func TestTimeout_Metrics(t *testing.T) {
 	})
 
 	// Wrap with metrics middleware to provide registry in context
-	metricsMw := metrics.NewMiddleware(reg, metrics.Config{
+	metricsMw := metrics.NewMiddleware(metrics.Config{
+		Registry:      reg,
 		Enabled:       new(true),
 		PathLabelFunc: func(p string) string { return p },
 	})
@@ -295,11 +302,7 @@ func TestTimeout_Flush(t *testing.T) {
 			}
 
 			// Create timeoutWriter
-			tw := &timeoutWriter{
-				w:   base,
-				req: httptest.NewRequest(http.MethodGet, "/", nil),
-				h:   make(http.Header),
-			}
+			tw := newTimeoutWriter(base, httptest.NewRequest(http.MethodGet, "/", nil), nil, 0)
 
 			// Call Flush
 			tw.Flush()
@@ -313,11 +316,7 @@ func TestTimeout_Flush_WritesBufferedData(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	// Create timeoutWriter
-	tw := &timeoutWriter{
-		w:   rec,
-		req: httptest.NewRequest(http.MethodGet, "/", nil),
-		h:   make(http.Header),
-	}
+	tw := newTimeoutWriter(rec, httptest.NewRequest(http.MethodGet, "/", nil), nil, 0)
 
 	// Write some data (buffered)
 	_, _ = tw.Write([]byte("hello"))
@@ -407,18 +406,18 @@ func TestTimeout_ReadFrom(t *testing.T) {
 
 func TestTimeout_Unwrap(t *testing.T) {
 	rec := httptest.NewRecorder()
-	tw := &timeoutWriter{w: rec, h: make(http.Header)}
+	tw := newTimeoutWriter(rec, nil, nil, 0)
 
 	zhtest.AssertTrue(t, tw.Unwrap() == rec)
 }
 
 func TestTimeout_PushUnsupported(t *testing.T) {
-	tw := &timeoutWriter{w: httptest.NewRecorder(), h: make(http.Header)}
+	tw := newTimeoutWriter(httptest.NewRecorder(), nil, nil, 0)
 	zhtest.AssertError(t, tw.Push("/style.css", nil))
 }
 
 func TestTimeout_HijackUnsupported(t *testing.T) {
-	tw := &timeoutWriter{w: httptest.NewRecorder(), h: make(http.Header)}
+	tw := newTimeoutWriter(httptest.NewRecorder(), nil, nil, 0)
 	_, _, err := tw.Hijack()
 	zhtest.AssertError(t, err)
 }
@@ -515,4 +514,223 @@ func TestTimeout_BothExcludedAndIncludedPathsPanics(t *testing.T) {
 			IncludedPaths: []string{"/api"},
 		})
 	})
+}
+
+type tracedResponse struct {
+	status int
+	oneXX  []int
+	body   string
+	header http.Header
+}
+
+func doTracedRequest(t *testing.T, handler http.Handler, method string, header http.Header) tracedResponse {
+	t.Helper()
+
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	var oneXX []int
+	trace := &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
+			oneXX = append(oneXX, code)
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(
+		httptrace.WithClientTrace(context.Background(), trace),
+		method, srv.URL+"/", nil,
+	)
+	zhtest.AssertNoError(t, err)
+	req.Header = header.Clone()
+
+	resp, err := http.DefaultClient.Do(req)
+	zhtest.AssertNoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	zhtest.AssertNoError(t, err)
+
+	return tracedResponse{
+		status: resp.StatusCode,
+		oneXX:  oneXX,
+		body:   string(body),
+		header: resp.Header.Clone(),
+	}
+}
+
+func TestTimeout_EarlyHintsDoNotCommitFinalStatus(t *testing.T) {
+	handler := New(Config{Duration: time.Second})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add(httpx.HeaderLink, `</style.css>; rel="preload"; as="style"`)
+		w.WriteHeader(http.StatusEarlyHints)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+
+	resp := doTracedRequest(t, handler, http.MethodGet, nil)
+	zhtest.AssertEqual(t, http.StatusCreated, resp.status)
+	zhtest.AssertEqual(t, []int{http.StatusEarlyHints}, resp.oneXX)
+	zhtest.AssertEqual(t, "created", resp.body)
+	zhtest.AssertContains(t, resp.header.Get(httpx.HeaderLink), "</style.css>")
+}
+
+func newCaptureLogger() (*slogtest.Handler, *slog.Logger) {
+	handler := slogtest.New()
+	logger := handler.Logger()
+	// The middleware reads the request-scoped logger, falling back to
+	// slog.Default when the request carries none. Tests set the default so
+	// they can assert log output without wrapping every request.
+	slog.SetDefault(logger)
+	return handler, logger
+}
+
+func TestTimeout_FlushThenTimeoutDoesNotAppend(t *testing.T) {
+	finished := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(finished)
+		w.Header().Set("X-Stream", "yes")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("partial"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		time.Sleep(20 * time.Millisecond)
+	})
+
+	rec := zhtest.Serve(New(Config{Duration: 10 * time.Millisecond})(handler), zhtest.NewRequest(http.MethodGet, "/").Build())
+	<-finished
+
+	zhtest.AssertWith(t, rec).Status(http.StatusOK).Header("X-Stream", "yes")
+	zhtest.AssertEqual(t, "partial", rec.Body.String())
+}
+
+func TestTimeout_HandlerCancellationWithoutResponseReturnsTimeout(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	})
+
+	rec := zhtest.Serve(New(Config{Duration: 10 * time.Millisecond})(handler), zhtest.NewRequest(http.MethodGet, "/").Build())
+
+	zhtest.AssertWith(t, rec).Status(http.StatusGatewayTimeout)
+}
+
+func TestTimeout_CallerCancellationCommitsCompletedResponse(t *testing.T) {
+	written := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+		close(written)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req := zhtest.NewRequest(http.MethodGet, "/").Build().WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		New(Config{Duration: time.Hour})(handler).ServeHTTP(rec, req)
+	}()
+
+	<-written
+	time.Sleep(10 * time.Millisecond)
+	cancel()
+
+	select {
+	case <-served:
+	case <-time.After(2 * time.Second):
+		t.Fatal("middleware did not return after caller cancellation")
+	}
+
+	zhtest.AssertWith(t, rec).Status(http.StatusCreated).Body("created")
+}
+
+func TestTimeout_LatePanicIsLogged(t *testing.T) {
+	capture, _ := newCaptureLogger()
+	panicked := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+		defer close(panicked)
+		panic("late panic")
+	})
+
+	rec := zhtest.Serve(New(Config{Duration: 10 * time.Millisecond})(handler),
+		zhtest.NewRequest(http.MethodGet, "/late").Build())
+	zhtest.AssertWith(t, rec).Status(http.StatusGatewayTimeout)
+
+	select {
+	case <-panicked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not panic")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for len(capture.Messages(slog.LevelError)) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	messages := capture.Messages(slog.LevelError)
+	zhtest.AssertEqual(t, 1, len(messages))
+	zhtest.AssertEqual(t, "timeout: handler panicked after the timeout response", messages[0])
+
+	attrs := capture.Attrs(slog.LevelError, messages[0])
+	zhtest.AssertEqual(t, "late panic", attrs["panic"])
+	zhtest.AssertEqual(t, http.MethodGet, attrs["method"])
+	zhtest.AssertEqual(t, "/late", attrs["path"])
+}
+
+func TestTimeout_BoundsResponseBuffer(t *testing.T) {
+	finished := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(finished)
+		_, _ = w.Write([]byte("0123456789abcdef"))
+		<-r.Context().Done()
+	})
+
+	rec := zhtest.Serve(New(Config{
+		Duration:      10 * time.Millisecond,
+		MaxBufferSize: new(int64(8)),
+	})(handler), zhtest.NewRequest(http.MethodGet, "/").Build())
+	<-finished
+
+	// The response overflowed the buffer, so it was committed before the
+	// timeout and must not be replaced by a 504.
+	zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("0123456789abcdef")
+}
+
+func TestTimeoutWriter_BoundsBuffer(t *testing.T) {
+	rec := httptest.NewRecorder()
+	tw := newTimeoutWriter(rec, nil, nil, 4)
+
+	n, err := tw.Write([]byte("0123456789"))
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertEqual(t, 10, n)
+	zhtest.AssertEqual(t, "0123456789", rec.Body.String())
+	zhtest.AssertEqual(t, 0, tw.Buf.Len())
+}
+
+func TestTimeout_GoroutinesReturnToBaseline(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	})
+	mw := New(Config{Duration: 5 * time.Millisecond})(handler)
+
+	before := runtime.NumGoroutine()
+	for range 20 {
+		zhtest.Serve(mw, zhtest.NewRequest(http.MethodGet, "/").Build())
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	zhtest.AssertTrue(t, runtime.NumGoroutine() <= before)
+}
+
+func TestNew_RejectsInvalidConfig(t *testing.T) {
+	tests := []Config{
+		{Duration: -time.Second},
+		{StatusCode: http.StatusOK},
+		{StatusCode: 600},
+	}
+	for _, cfg := range tests {
+		zhtest.AssertPanic(t, func() { New(cfg) })
+	}
 }

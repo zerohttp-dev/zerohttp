@@ -4,11 +4,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestDefaultReverseProxyConfig(t *testing.T) {
-	cfg := DefaultConfig
+	cfg := DefaultConfig()
 
 	zhtest.AssertEqual(t, RoundRobin, cfg.LoadBalancer)
 	zhtest.AssertEqual(t, "/", cfg.HealthCheckPath)

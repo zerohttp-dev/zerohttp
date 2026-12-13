@@ -5,17 +5,15 @@
 // configured, from a vendor media type in the Accept header. Path versions
 // always win, followed by the header, then Accept, then the current version.
 //
-// The middleware must run before routing, so install it through
-// zerohttp.Config.ServerMiddleware:
+// The middleware must run before routing, so install it with app.Pre:
 //
 //	v := versioning.New(versioning.Config{
 //	    Current: "v2",
 //	    Versions: []versioning.Version{{Name: "v1"}, {Name: "v2"}},
 //	})
 //
-//	app := zh.New(zh.Config{
-//	    ServerMiddleware: []zh.MiddlewareFunc{v.Middleware()},
-//	})
+//	app := zh.New()
+//	app.Pre(v.Middleware())
 //
 //	v1 := v.Group(app, "v1")
 //	v1.GET("/users", listUsersV1)
@@ -28,9 +26,15 @@
 // Redirect Location headers are rewritten back to the public path.
 //
 // Header negotiation adds Vary: API-Version. Media type negotiation adds
-// Vary: Accept and rewrites successful application/json responses to the
-// negotiated vendor media type. Problem Details responses keep their
-// application/problem+json content type.
+// Vary: Accept and rewrites JSON responses that carry a body to the negotiated
+// vendor media type, preserving parameters such as charset. Informational
+// responses, 204, 205, and 304 are left unchanged. Problem Details responses
+// keep their application/problem+json content type.
+//
+// Negotiation failures use Problem Details, or Config.ErrorHandler when set.
+// An unsupported API-Version header returns 400 Bad Request, an unsupported
+// vendor media type returns 406 Not Acceptable, and a retired version returns
+// 410 Gone.
 //
 // Deprecated versions get Deprecation, Sunset, and Link headers, plus an
 // optional successor-version link, on every response for the version,
@@ -42,23 +46,26 @@
 package versioning
 
 import (
-	"embed"
+	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/internal/problem"
-	"github.com/alexferl/zerohttp/internal/rwutil"
-	"github.com/alexferl/zerohttp/middleware/deprecation"
+	"go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/negotiate"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/status"
+	"go.zerohttp.dev/zerohttp/v2/middleware/deprecation"
+	"go.zerohttp.dev/zerohttp/v2/problem"
 )
 
 // DefaultHeader is the request header used to negotiate a version when the
@@ -67,6 +74,15 @@ const DefaultHeader = "API-Version"
 
 // versionPlaceholder is replaced with a version name in Config.MediaType.
 const versionPlaceholder = "{version}"
+
+// maxVersionNameLength bounds a normalized version name. The name becomes a
+// path segment and part of a vendor media type.
+const maxVersionNameLength = 64
+
+// versionNamePattern matches a normalized version name: a leading "v",
+// followed by letters, digits, dots, hyphens, or underscores. This keeps the
+// name safe as a path segment and as a media type token.
+var versionNamePattern = regexp.MustCompile(`^v[0-9a-z][0-9a-z._-]*$`)
 
 // Deprecation describes when a version was deprecated and when it will be
 // removed. It maps to the deprecation middleware.
@@ -91,6 +107,12 @@ func (d Deprecation) IsZero() bool {
 // Version describes one API version.
 type Version struct {
 	// Name is the version path segment, for example "v1" or "v2".
+	//
+	// Names are normalized to lower case, and a leading "v" is added when it
+	// is missing. The normalized name must be at most 64 characters and may
+	// contain only letters, digits, dots, hyphens, and underscores after the
+	// leading "v" (for example "v1", "v2", or "v1.2-beta"). New panics on an
+	// invalid name.
 	Name string
 
 	// Deprecation adds deprecation headers to routes in this version.
@@ -239,8 +261,8 @@ func New(cfg Config) *Versioning {
 		if name == "" {
 			panic("versioning: version name is required")
 		}
-		if strings.ContainsAny(name, "/ ") {
-			panic("versioning: version name must not contain spaces or slashes")
+		if err := validateVersionName(name); err != nil {
+			panic("versioning: " + err.Error())
 		}
 		if _, exists := v.versions[name]; exists {
 			panic("versioning: duplicate version " + name)
@@ -261,13 +283,14 @@ func New(cfg Config) *Versioning {
 	return v
 }
 
-// Middleware returns the negotiation middleware. Install it with
-// zerohttp.Config.ServerMiddleware so it runs before routing.
+// Middleware returns the negotiation middleware. Install it with app.Pre so
+// it runs before routing.
 func (v *Versioning) Middleware() zerohttp.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			path := r.URL.Path
-			if !mwutil.ShouldProcessMiddleware(path, nil, v.excludedPaths) {
+			escapedPath := r.URL.EscapedPath()
+			if !mwutil.ShouldProcessMiddleware(escapedPath, nil, v.excludedPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -291,7 +314,13 @@ func (v *Versioning) Middleware() zerohttp.MiddlewareFunc {
 				first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 				if first != pathVersion {
 					ctx := mwutil.WithOriginalPath(r.Context(), path)
+					ctx = mwutil.WithEscapedPath(ctx, escapedPath)
 					r = r.WithContext(ctx)
+					// Copy the URL before rewriting it. The middleware must not
+					// mutate the *url.URL shared with the caller or with an
+					// earlier version of the request.
+					urlCopy := *r.URL
+					r.URL = &urlCopy
 					r.URL.Path = versionPath(pathVersion, strings.TrimPrefix(path, "/"+first))
 					if r.URL.RawPath != "" {
 						// Keep the escaped form consistent with Path so encoded
@@ -348,7 +377,13 @@ func (v *Versioning) Middleware() zerohttp.MiddlewareFunc {
 			v.setVersionHeaders(w, version)
 
 			ctx := mwutil.WithOriginalPath(r.Context(), path)
+			ctx = mwutil.WithEscapedPath(ctx, escapedPath)
 			r = r.WithContext(ctx)
+			// Copy the URL before rewriting it. The middleware must not mutate
+			// the *url.URL shared with the caller or with an earlier version of
+			// the request.
+			urlCopy := *r.URL
+			r.URL = &urlCopy
 			r.URL.Path = versionPath(version, path)
 			if r.URL.RawPath != "" {
 				r.URL.RawPath = versionPath(version, r.URL.RawPath)
@@ -441,7 +476,7 @@ func (v *Versioning) unsupportedVersion(w http.ResponseWriter, r *http.Request, 
 // Accept header. It returns ok=false when the client requested only vendor
 // media types with unsupported versions.
 func (v *Versioning) negotiateAccept(r *http.Request) (version, contentType string, ok bool) {
-	entries := parseAccept(r.Header.Values(httpx.HeaderAccept))
+	entries := negotiate.Parse(r.Header.Values(httpx.HeaderAccept))
 
 	bestVersion := ""
 	bestQ := -1.0
@@ -450,25 +485,29 @@ func (v *Versioning) negotiateAccept(r *http.Request) (version, contentType stri
 	fallback := false
 
 	for _, entry := range entries {
-		switch entry.mediaType {
+		if entry.Q <= 0 {
+			continue // honor q=0 refusals
+		}
+
+		switch entry.MediaType {
 		case httpx.MIMEApplicationJSON, "application/*", "*/*":
 			fallback = true
 			continue
 		}
 
-		if !v.isVersionMediaType(entry.mediaType) {
+		if !v.isVersionMediaType(entry.MediaType) {
 			continue
 		}
 		hasVendor = true
 
-		name, found := v.versionFromMediaType(entry.mediaType)
+		name, found := v.versionFromMediaType(entry.MediaType)
 		if !found {
 			continue
 		}
-		if entry.q > bestQ || (entry.q == bestQ && entry.index < bestIndex) {
+		if entry.Q > bestQ || (entry.Q == bestQ && entry.Index < bestIndex) {
 			bestVersion = name
-			bestQ = entry.q
-			bestIndex = entry.index
+			bestQ = entry.Q
+			bestIndex = entry.Index
 		}
 	}
 
@@ -479,72 +518,6 @@ func (v *Versioning) negotiateAccept(r *http.Request) (version, contentType stri
 		return "", "", false
 	}
 	return "", "", true
-}
-
-type acceptEntry struct {
-	mediaType string
-	q         float64
-	index     int
-}
-
-func parseAccept(values []string) []acceptEntry {
-	var entries []acceptEntry
-	for _, value := range values {
-		for _, part := range splitAccept(value) {
-			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(part))
-			if err != nil {
-				continue
-			}
-
-			q := 1.0
-			if raw, ok := params["q"]; ok {
-				parsed, err := strconv.ParseFloat(raw, 64)
-				if err != nil {
-					continue
-				}
-				q = parsed
-			}
-			if q <= 0 {
-				continue
-			}
-
-			entries = append(entries, acceptEntry{
-				mediaType: mediaType,
-				q:         q,
-				index:     len(entries),
-			})
-		}
-	}
-	return entries
-}
-
-// splitAccept splits an Accept header on commas, ignoring commas inside
-// quoted parameter values.
-func splitAccept(value string) []string {
-	var (
-		parts   []string
-		current strings.Builder
-		quoted  bool
-	)
-
-	for _, r := range value {
-		switch r {
-		case '"':
-			quoted = !quoted
-			current.WriteRune(r)
-		case ',':
-			if quoted {
-				current.WriteRune(r)
-				continue
-			}
-			parts = append(parts, current.String())
-			current.Reset()
-		default:
-			current.WriteRune(r)
-		}
-	}
-	parts = append(parts, current.String())
-	return parts
 }
 
 func (v *Versioning) isVersionMediaType(mediaType string) bool {
@@ -656,7 +629,7 @@ func (w *rewriteWriter) applyContentType(code int) {
 	if w.contentType == "" {
 		return
 	}
-	if code < 200 || code == http.StatusNoContent || code == http.StatusNotModified {
+	if !status.BodyAllowed(code) {
 		return
 	}
 
@@ -666,13 +639,14 @@ func (w *rewriteWriter) applyContentType(code int) {
 		return
 	}
 
-	mediaType, _, err := mime.ParseMediaType(current)
+	mediaType, params, err := mime.ParseMediaType(current)
 	if err != nil {
 		return
 	}
-	if mediaType == httpx.MIMEApplicationJSON {
-		header.Set(httpx.HeaderContentType, w.contentType)
+	if mediaType != httpx.MIMEApplicationJSON {
+		return
 	}
+	header.Set(httpx.HeaderContentType, mime.FormatMediaType(w.contentType, params))
 }
 
 func (w *rewriteWriter) rewriteLocation() {
@@ -758,26 +732,40 @@ func (g *group) CONNECT(path string, h http.Handler, mw ...zerohttp.MiddlewareFu
 	g.Router.CONNECT(g.path(path), h, mw...)
 }
 
+func (g *group) TRACE(path string, h http.Handler, mw ...zerohttp.MiddlewareFunc) {
+	g.Router.TRACE(g.path(path), h, mw...)
+}
+
+func (g *group) Handle(method, path string, h http.Handler, mw ...zerohttp.MiddlewareFunc) {
+	g.Router.Handle(method, g.path(path), h, mw...)
+}
+
 func (g *group) Group(fn func(zerohttp.Router)) {
 	g.Router.Group(func(inner zerohttp.Router) {
 		fn(&group{Router: inner, prefix: g.prefix})
 	})
 }
 
-func (g *group) Files(prefix string, embedFS embed.FS, dir string) {
-	g.Router.Files(g.path(prefix), embedFS, dir)
+func (g *group) FilesFS(prefix string, fsys fs.FS, dir string) {
+	g.Router.FilesFS(g.path(prefix), fsys, dir)
 }
 
 func (g *group) FilesDir(prefix, dir string) {
 	g.Router.FilesDir(g.path(prefix), dir)
 }
 
-func (g *group) Static(embed.FS, string, bool, ...string) {
-	panic("versioning: Static is not supported on a version group; use Files or register it on the parent router")
+// StaticFS registers a single-page application on the underlying router.
+// Static serving is not version-scoped: the application is served at the root,
+// not under the version prefix. Register it once, and add its paths to
+// Config.ExcludedPaths when version negotiation should not rewrite them.
+func (g *group) StaticFS(fsys fs.FS, dir string, cfg zerohttp.StaticConfig) {
+	g.Router.StaticFS(fsys, dir, cfg)
 }
 
-func (g *group) StaticDir(string, bool, ...string) {
-	panic("versioning: StaticDir is not supported on a version group; use FilesDir or register it on the parent router")
+// StaticDir registers a single-page application from dir on the underlying
+// router. Like StaticFS, it serves at the root and is not version-scoped.
+func (g *group) StaticDir(dir string, cfg zerohttp.StaticConfig) {
+	g.Router.StaticDir(dir, cfg)
 }
 
 func normalizeName(name string) string {
@@ -789,6 +777,17 @@ func normalizeName(name string) string {
 		name = "v" + name
 	}
 	return name
+}
+
+// validateVersionName checks a normalized version name.
+func validateVersionName(name string) error {
+	if len(name) > maxVersionNameLength {
+		return fmt.Errorf("version name %q is longer than %d characters", name, maxVersionNameLength)
+	}
+	if !versionNamePattern.MatchString(name) {
+		return fmt.Errorf("invalid version name %q: use letters, digits, dots, hyphens, and underscores after a leading v", name)
+	}
+	return nil
 }
 
 func versionPath(version, path string) string {

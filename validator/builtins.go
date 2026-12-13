@@ -740,14 +740,15 @@ func (v *defaultValidator) registerBuiltins() {
 		return nil
 	}
 
-	// uri - valid URI (any scheme)
+	// uri - valid absolute URI (any scheme, including opaque URIs such as
+	// mailto: and urn:)
 	validators["uri"] = func(value reflect.Value, tag string) error {
 		s, empty, err := stringVal(value, "uri")
 		if err != nil || empty {
 			return err
 		}
 		u, err := url.Parse(s)
-		if err != nil || u.Scheme == "" || u.Host == "" {
+		if err != nil || u.Scheme == "" {
 			return fmt.Errorf("must be a valid URI")
 		}
 		return nil
@@ -838,13 +839,28 @@ func (v *defaultValidator) registerBuiltins() {
 	validators["unique"] = func(value reflect.Value, tag string) error {
 		switch value.Kind() {
 		case reflect.Slice, reflect.Array:
-			seen := make(map[any]struct{})
+			// Hashable elements use a map for O(n) detection. Elements that
+			// are not comparable, such as structs containing slices or maps
+			// inside []any, fall back to reflect.DeepEqual instead of panicking
+			// when used as a map key.
+			seen := make(map[any]struct{}, value.Len())
+			var unhashable []reflect.Value
 			for i := 0; i < value.Len(); i++ {
-				elem := value.Index(i).Interface()
-				if _, exists := seen[elem]; exists {
-					return fmt.Errorf("must have unique elements")
+				elem := value.Index(i)
+				if elem.Comparable() {
+					key := elem.Interface()
+					if _, exists := seen[key]; exists {
+						return fmt.Errorf("must have unique elements")
+					}
+					seen[key] = struct{}{}
+					continue
 				}
-				seen[elem] = struct{}{}
+				for _, previous := range unhashable {
+					if reflect.DeepEqual(previous.Interface(), elem.Interface()) {
+						return fmt.Errorf("must have unique elements")
+					}
+				}
+				unhashable = append(unhashable, elem)
 			}
 			return nil
 		case reflect.Map:

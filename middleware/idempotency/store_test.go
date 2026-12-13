@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestIdempotencyMemoryStore(t *testing.T) {
@@ -53,6 +53,36 @@ func TestIdempotencyMemoryStore(t *testing.T) {
 		zhtest.AssertNoError(t, err)
 		zhtest.AssertFalse(t, found)
 	})
+
+	t.Run("delete removes entry", func(t *testing.T) {
+		store := NewMemoryStore(100)
+		zhtest.AssertNoError(t, store.Set(context.Background(), "key1", Record{StatusCode: 200}, time.Hour))
+		zhtest.AssertNoError(t, store.Delete(context.Background(), "key1"))
+
+		_, found, err := store.Get(context.Background(), "key1")
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertFalse(t, found)
+	})
+}
+
+func TestIdempotencyMemoryStore_ZeroTTLPersists(t *testing.T) {
+	store := NewMemoryStore(10)
+	ctx := context.Background()
+	record := Record{StatusCode: 201, Body: []byte("persistent")}
+
+	zhtest.AssertNoError(t, store.Set(ctx, "key", record, 0))
+
+	retrieved, found, err := store.Get(ctx, "key")
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertTrue(t, found)
+	zhtest.AssertEqual(t, "persistent", string(retrieved.Body))
+}
+
+func TestIdempotencyMemoryStore_NegativeTTL(t *testing.T) {
+	store := NewMemoryStore(10)
+
+	err := store.Set(context.Background(), "key", Record{}, -time.Second)
+	zhtest.AssertError(t, err)
 }
 
 func TestIdempotencyMemoryStore_Close(t *testing.T) {

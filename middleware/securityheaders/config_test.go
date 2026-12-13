@@ -4,12 +4,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestSecurityHeadersConfig_DefaultValues(t *testing.T) {
-	cfg := DefaultConfig
-	expectedCSP := "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; frame-ancestors 'self'; form-action 'self';"
+	cfg := DefaultConfig()
+	expectedCSP := "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'; form-action 'self';"
 	zhtest.AssertEqual(t, expectedCSP, cfg.ContentSecurityPolicy)
 	zhtest.AssertFalse(t, cfg.ContentSecurityPolicyReportOnly)
 	zhtest.AssertEqual(t, "require-corp", cfg.CrossOriginEmbedderPolicy)
@@ -25,7 +25,7 @@ func TestSecurityHeadersConfig_DefaultValues(t *testing.T) {
 
 	// Test default HSTS values
 	zhtest.AssertEqual(t, 0, cfg.StrictTransportSecurity.MaxAge)
-	zhtest.AssertFalse(t, cfg.StrictTransportSecurity.ExcludeSubdomains)
+	zhtest.AssertFalse(t, cfg.StrictTransportSecurity.IncludeSubdomains)
 	zhtest.AssertFalse(t, cfg.StrictTransportSecurity.PreloadEnabled)
 
 	// Test permissions policy
@@ -34,10 +34,15 @@ func TestSecurityHeadersConfig_DefaultValues(t *testing.T) {
 }
 
 func TestStrictTransportSecurity_DefaultValues(t *testing.T) {
-	hsts := DefaultStrictTransportSecurity
+	hsts := DefaultStrictTransportSecurity()
 	zhtest.AssertEqual(t, 0, hsts.MaxAge)
-	zhtest.AssertFalse(t, hsts.ExcludeSubdomains)
+	zhtest.AssertFalse(t, hsts.IncludeSubdomains)
 	zhtest.AssertFalse(t, hsts.PreloadEnabled)
+
+	// Each call returns an independent copy.
+	hsts.MaxAge = 31536000
+	fresh := DefaultStrictTransportSecurity()
+	zhtest.AssertEqual(t, 0, fresh.MaxAge)
 }
 
 func TestPermissionPolicyFeatures(t *testing.T) {
@@ -72,7 +77,7 @@ func TestSecurityHeadersConfig_StructAssignment(t *testing.T) {
 			Server:                          "nginx/1.18.0",
 			StrictTransportSecurity: StrictTransportSecurity{
 				MaxAge:            31536000,
-				ExcludeSubdomains: true,
+				IncludeSubdomains: true,
 				PreloadEnabled:    true,
 			},
 			XContentTypeOptions: "nosniff",
@@ -89,15 +94,15 @@ func TestSecurityHeadersConfig_StructAssignment(t *testing.T) {
 
 	t.Run("policy and server fields", func(t *testing.T) {
 		cfg := Config{
-			ContentSecurityPolicy:           DefaultConfig.ContentSecurityPolicy,
+			ContentSecurityPolicy:           DefaultConfig().ContentSecurityPolicy,
 			ContentSecurityPolicyReportOnly: false,
-			CrossOriginEmbedderPolicy:       DefaultConfig.CrossOriginEmbedderPolicy,
-			CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-			CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
+			CrossOriginEmbedderPolicy:       DefaultConfig().CrossOriginEmbedderPolicy,
+			CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+			CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
 			PermissionsPolicy:               "camera=(), microphone=(), geolocation=()",
 			ReferrerPolicy:                  "strict-origin",
 			Server:                          "nginx/1.18.0",
-			StrictTransportSecurity:         DefaultStrictTransportSecurity,
+			StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 			XContentTypeOptions:             "nosniff",
 			XFrameOptions:                   "SAMEORIGIN",
 			ExcludedPaths:                   []string{},
@@ -112,17 +117,17 @@ func TestSecurityHeadersConfig_StructAssignment(t *testing.T) {
 
 	t.Run("HSTS fields", func(t *testing.T) {
 		cfg := Config{
-			ContentSecurityPolicy:           DefaultConfig.ContentSecurityPolicy,
+			ContentSecurityPolicy:           DefaultConfig().ContentSecurityPolicy,
 			ContentSecurityPolicyReportOnly: false,
-			CrossOriginEmbedderPolicy:       DefaultConfig.CrossOriginEmbedderPolicy,
-			CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-			CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
-			PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
-			ReferrerPolicy:                  DefaultConfig.ReferrerPolicy,
+			CrossOriginEmbedderPolicy:       DefaultConfig().CrossOriginEmbedderPolicy,
+			CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+			CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
+			PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
+			ReferrerPolicy:                  DefaultConfig().ReferrerPolicy,
 			Server:                          "",
 			StrictTransportSecurity: StrictTransportSecurity{
 				MaxAge:            31536000,
-				ExcludeSubdomains: true,
+				IncludeSubdomains: true,
 				PreloadEnabled:    true,
 			},
 			XContentTypeOptions: "nosniff",
@@ -131,22 +136,22 @@ func TestSecurityHeadersConfig_StructAssignment(t *testing.T) {
 		}
 
 		zhtest.AssertEqual(t, 31536000, cfg.StrictTransportSecurity.MaxAge)
-		zhtest.AssertTrue(t, cfg.StrictTransportSecurity.ExcludeSubdomains)
+		zhtest.AssertTrue(t, cfg.StrictTransportSecurity.IncludeSubdomains)
 		zhtest.AssertTrue(t, cfg.StrictTransportSecurity.PreloadEnabled)
 	})
 
 	t.Run("excluded paths field", func(t *testing.T) {
 		excludedPaths := []string{"/api/webhook", "/health", "/metrics"}
 		cfg := Config{
-			ContentSecurityPolicy:           DefaultConfig.ContentSecurityPolicy,
+			ContentSecurityPolicy:           DefaultConfig().ContentSecurityPolicy,
 			ContentSecurityPolicyReportOnly: false,
-			CrossOriginEmbedderPolicy:       DefaultConfig.CrossOriginEmbedderPolicy,
-			CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-			CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
-			PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
-			ReferrerPolicy:                  DefaultConfig.ReferrerPolicy,
+			CrossOriginEmbedderPolicy:       DefaultConfig().CrossOriginEmbedderPolicy,
+			CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+			CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
+			PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
+			ReferrerPolicy:                  DefaultConfig().ReferrerPolicy,
 			Server:                          "",
-			StrictTransportSecurity:         DefaultStrictTransportSecurity,
+			StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 			XContentTypeOptions:             "nosniff",
 			XFrameOptions:                   "DENY",
 			ExcludedPaths:                   excludedPaths,
@@ -158,15 +163,15 @@ func TestSecurityHeadersConfig_StructAssignment(t *testing.T) {
 	t.Run("included paths field", func(t *testing.T) {
 		includedPaths := []string{"/api/public", "/health"}
 		cfg := Config{
-			ContentSecurityPolicy:           DefaultConfig.ContentSecurityPolicy,
+			ContentSecurityPolicy:           DefaultConfig().ContentSecurityPolicy,
 			ContentSecurityPolicyReportOnly: false,
-			CrossOriginEmbedderPolicy:       DefaultConfig.CrossOriginEmbedderPolicy,
-			CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-			CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
-			PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
-			ReferrerPolicy:                  DefaultConfig.ReferrerPolicy,
+			CrossOriginEmbedderPolicy:       DefaultConfig().CrossOriginEmbedderPolicy,
+			CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+			CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
+			PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
+			ReferrerPolicy:                  DefaultConfig().ReferrerPolicy,
 			Server:                          "",
-			StrictTransportSecurity:         DefaultStrictTransportSecurity,
+			StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 			XContentTypeOptions:             "nosniff",
 			XFrameOptions:                   "DENY",
 			IncludedPaths:                   includedPaths,
@@ -183,12 +188,12 @@ func TestSecurityHeadersConfig_MultipleFields(t *testing.T) {
 		ContentSecurityPolicy:           "default-src 'self'",
 		ContentSecurityPolicyReportOnly: true,
 		CrossOriginEmbedderPolicy:       "unsafe-none",
-		CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-		CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
-		PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
+		CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+		CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
+		PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
 		ReferrerPolicy:                  "strict-origin",
 		Server:                          "MyServer/1.0",
-		StrictTransportSecurity:         DefaultStrictTransportSecurity,
+		StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 		XContentTypeOptions:             "nosniff",
 		XFrameOptions:                   "SAMEORIGIN",
 		ExcludedPaths:                   excludedPaths,
@@ -223,13 +228,13 @@ func TestSecurityHeadersConfig_PolicyVariations(t *testing.T) {
 				cfg := Config{
 					ContentSecurityPolicy:           tt.csp,
 					ContentSecurityPolicyReportOnly: false,
-					CrossOriginEmbedderPolicy:       DefaultConfig.CrossOriginEmbedderPolicy,
-					CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-					CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
-					PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
-					ReferrerPolicy:                  DefaultConfig.ReferrerPolicy,
+					CrossOriginEmbedderPolicy:       DefaultConfig().CrossOriginEmbedderPolicy,
+					CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+					CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
+					PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
+					ReferrerPolicy:                  DefaultConfig().ReferrerPolicy,
 					Server:                          "",
-					StrictTransportSecurity:         DefaultStrictTransportSecurity,
+					StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 					XContentTypeOptions:             "nosniff",
 					XFrameOptions:                   "DENY",
 					ExcludedPaths:                   []string{},
@@ -254,15 +259,15 @@ func TestSecurityHeadersConfig_PolicyVariations(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				cfg := Config{
-					ContentSecurityPolicy:           DefaultConfig.ContentSecurityPolicy,
+					ContentSecurityPolicy:           DefaultConfig().ContentSecurityPolicy,
 					ContentSecurityPolicyReportOnly: false,
 					CrossOriginEmbedderPolicy:       tt.coep,
 					CrossOriginOpenerPolicy:         tt.coop,
 					CrossOriginResourcePolicy:       tt.corp,
-					PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
-					ReferrerPolicy:                  DefaultConfig.ReferrerPolicy,
+					PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
+					ReferrerPolicy:                  DefaultConfig().ReferrerPolicy,
 					Server:                          "",
-					StrictTransportSecurity:         DefaultStrictTransportSecurity,
+					StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 					XContentTypeOptions:             "nosniff",
 					XFrameOptions:                   "DENY",
 					ExcludedPaths:                   []string{},
@@ -284,15 +289,15 @@ func TestSecurityHeadersConfig_PolicyVariations(t *testing.T) {
 		for _, policy := range policies {
 			t.Run(policy, func(t *testing.T) {
 				cfg := Config{
-					ContentSecurityPolicy:           DefaultConfig.ContentSecurityPolicy,
+					ContentSecurityPolicy:           DefaultConfig().ContentSecurityPolicy,
 					ContentSecurityPolicyReportOnly: false,
-					CrossOriginEmbedderPolicy:       DefaultConfig.CrossOriginEmbedderPolicy,
-					CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-					CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
-					PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
+					CrossOriginEmbedderPolicy:       DefaultConfig().CrossOriginEmbedderPolicy,
+					CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+					CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
+					PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
 					ReferrerPolicy:                  policy,
 					Server:                          "",
-					StrictTransportSecurity:         DefaultStrictTransportSecurity,
+					StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 					XContentTypeOptions:             "nosniff",
 					XFrameOptions:                   "DENY",
 					ExcludedPaths:                   []string{},
@@ -308,15 +313,15 @@ func TestSecurityHeadersConfig_PolicyVariations(t *testing.T) {
 		for _, option := range options {
 			t.Run(option, func(t *testing.T) {
 				cfg := Config{
-					ContentSecurityPolicy:           DefaultConfig.ContentSecurityPolicy,
+					ContentSecurityPolicy:           DefaultConfig().ContentSecurityPolicy,
 					ContentSecurityPolicyReportOnly: false,
-					CrossOriginEmbedderPolicy:       DefaultConfig.CrossOriginEmbedderPolicy,
-					CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-					CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
-					PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
-					ReferrerPolicy:                  DefaultConfig.ReferrerPolicy,
+					CrossOriginEmbedderPolicy:       DefaultConfig().CrossOriginEmbedderPolicy,
+					CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+					CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
+					PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
+					ReferrerPolicy:                  DefaultConfig().ReferrerPolicy,
 					Server:                          "",
-					StrictTransportSecurity:         DefaultStrictTransportSecurity,
+					StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 					XContentTypeOptions:             "nosniff",
 					XFrameOptions:                   option,
 					ExcludedPaths:                   []string{},
@@ -330,15 +335,15 @@ func TestSecurityHeadersConfig_PolicyVariations(t *testing.T) {
 func TestSecurityHeadersConfig_EdgeCases(t *testing.T) {
 	t.Run("empty excluded paths", func(t *testing.T) {
 		cfg := Config{
-			ContentSecurityPolicy:           DefaultConfig.ContentSecurityPolicy,
+			ContentSecurityPolicy:           DefaultConfig().ContentSecurityPolicy,
 			ContentSecurityPolicyReportOnly: false,
-			CrossOriginEmbedderPolicy:       DefaultConfig.CrossOriginEmbedderPolicy,
-			CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-			CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
-			PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
-			ReferrerPolicy:                  DefaultConfig.ReferrerPolicy,
+			CrossOriginEmbedderPolicy:       DefaultConfig().CrossOriginEmbedderPolicy,
+			CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+			CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
+			PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
+			ReferrerPolicy:                  DefaultConfig().ReferrerPolicy,
 			Server:                          "",
-			StrictTransportSecurity:         DefaultStrictTransportSecurity,
+			StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 			XContentTypeOptions:             "nosniff",
 			XFrameOptions:                   "DENY",
 			ExcludedPaths:                   []string{},
@@ -349,15 +354,15 @@ func TestSecurityHeadersConfig_EdgeCases(t *testing.T) {
 
 	t.Run("nil excluded paths", func(t *testing.T) {
 		cfg := Config{
-			ContentSecurityPolicy:           DefaultConfig.ContentSecurityPolicy,
+			ContentSecurityPolicy:           DefaultConfig().ContentSecurityPolicy,
 			ContentSecurityPolicyReportOnly: false,
-			CrossOriginEmbedderPolicy:       DefaultConfig.CrossOriginEmbedderPolicy,
-			CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-			CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
-			PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
-			ReferrerPolicy:                  DefaultConfig.ReferrerPolicy,
+			CrossOriginEmbedderPolicy:       DefaultConfig().CrossOriginEmbedderPolicy,
+			CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+			CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
+			PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
+			ReferrerPolicy:                  DefaultConfig().ReferrerPolicy,
 			Server:                          "",
-			StrictTransportSecurity:         DefaultStrictTransportSecurity,
+			StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 			XContentTypeOptions:             "nosniff",
 			XFrameOptions:                   "DENY",
 			ExcludedPaths:                   nil,
@@ -367,15 +372,15 @@ func TestSecurityHeadersConfig_EdgeCases(t *testing.T) {
 
 	t.Run("empty included paths", func(t *testing.T) {
 		cfg := Config{
-			ContentSecurityPolicy:           DefaultConfig.ContentSecurityPolicy,
+			ContentSecurityPolicy:           DefaultConfig().ContentSecurityPolicy,
 			ContentSecurityPolicyReportOnly: false,
-			CrossOriginEmbedderPolicy:       DefaultConfig.CrossOriginEmbedderPolicy,
-			CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-			CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
-			PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
-			ReferrerPolicy:                  DefaultConfig.ReferrerPolicy,
+			CrossOriginEmbedderPolicy:       DefaultConfig().CrossOriginEmbedderPolicy,
+			CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+			CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
+			PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
+			ReferrerPolicy:                  DefaultConfig().ReferrerPolicy,
 			Server:                          "",
-			StrictTransportSecurity:         DefaultStrictTransportSecurity,
+			StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 			XContentTypeOptions:             "nosniff",
 			XFrameOptions:                   "DENY",
 			IncludedPaths:                   []string{},
@@ -386,15 +391,15 @@ func TestSecurityHeadersConfig_EdgeCases(t *testing.T) {
 
 	t.Run("nil included paths", func(t *testing.T) {
 		cfg := Config{
-			ContentSecurityPolicy:           DefaultConfig.ContentSecurityPolicy,
+			ContentSecurityPolicy:           DefaultConfig().ContentSecurityPolicy,
 			ContentSecurityPolicyReportOnly: false,
-			CrossOriginEmbedderPolicy:       DefaultConfig.CrossOriginEmbedderPolicy,
-			CrossOriginOpenerPolicy:         DefaultConfig.CrossOriginOpenerPolicy,
-			CrossOriginResourcePolicy:       DefaultConfig.CrossOriginResourcePolicy,
-			PermissionsPolicy:               DefaultConfig.PermissionsPolicy,
-			ReferrerPolicy:                  DefaultConfig.ReferrerPolicy,
+			CrossOriginEmbedderPolicy:       DefaultConfig().CrossOriginEmbedderPolicy,
+			CrossOriginOpenerPolicy:         DefaultConfig().CrossOriginOpenerPolicy,
+			CrossOriginResourcePolicy:       DefaultConfig().CrossOriginResourcePolicy,
+			PermissionsPolicy:               DefaultConfig().PermissionsPolicy,
+			ReferrerPolicy:                  DefaultConfig().ReferrerPolicy,
 			Server:                          "",
-			StrictTransportSecurity:         DefaultStrictTransportSecurity,
+			StrictTransportSecurity:         DefaultStrictTransportSecurity(),
 			XContentTypeOptions:             "nosniff",
 			XFrameOptions:                   "DENY",
 			IncludedPaths:                   nil,
@@ -424,7 +429,7 @@ func TestSecurityHeadersConfig_StructCreation(t *testing.T) {
 		Server:                          "TestServer/1.0",
 		StrictTransportSecurity: StrictTransportSecurity{
 			MaxAge:            31536000,
-			ExcludeSubdomains: true,
+			IncludeSubdomains: true,
 			PreloadEnabled:    true,
 		},
 		XContentTypeOptions: "nosniff",

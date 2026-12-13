@@ -4,7 +4,7 @@ import (
 	"net"
 	"net/http"
 
-	zconfig "github.com/alexferl/zerohttp/internal/config"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 )
 
 // New creates a real IP middleware with the provided configuration that sets
@@ -15,9 +15,9 @@ import (
 // configure Config.TrustedProxies so forwarding headers are only honored from
 // those proxies.
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("realip.New", cfg); ok {
+		c = user.withDefaults()
 	}
 
 	extractor := c.IPExtractor

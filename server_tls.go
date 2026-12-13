@@ -1,9 +1,11 @@
-// This file provides TLS and HTTPS server support. See [Server.ListenAndServeTLS] and [Server.StartAutoTLS].
+// This file provides TLS and HTTPS server support. See [Server.ListenAndServeTLS] and [Server.Start].
 
 package zerohttp
 
 import (
+	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,11 +13,31 @@ import (
 	"sync"
 	"time"
 
-	"github.com/alexferl/zerohttp/extensions/autocert"
-	"github.com/alexferl/zerohttp/extensions/http3"
-	"github.com/alexferl/zerohttp/extensions/webtransport"
-	"github.com/alexferl/zerohttp/log"
+	"go.zerohttp.dev/zerohttp/v2/extensions/autocert"
+	"go.zerohttp.dev/zerohttp/v2/log"
 )
+
+// ensureTLSListener returns the TLS listener, creating one from the configured
+// address when none was provided. created reports whether this call bound a new
+// listener. The TLS server must be configured.
+func (s *Server) ensureTLSListener() (net.Listener, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.tlsListener != nil {
+		return s.tlsListener, false, nil
+	}
+	if s.tlsServer == nil {
+		return nil, false, errors.New("TLS server not configured")
+	}
+
+	ln, err := tls.Listen("tcp", s.tlsServer.Addr, s.tlsServer.TLSConfig)
+	if err != nil {
+		return nil, false, err
+	}
+	s.tlsListener = ln
+	return ln, true, nil
+}
 
 // ListenAndServeTLS starts the HTTPS server with the specified certificate files.
 // It creates a TLS listener if one is not already configured and serves HTTPS
@@ -26,12 +48,17 @@ import (
 //   - certFile: Path to the TLS certificate file in PEM format
 //   - keyFile: Path to the TLS private key file in PEM format
 //
+// This is a low-level helper: it does not run lifecycle hooks, start the
+// metrics server, or start HTTP/3 or WebTransport. Use [Server.Start] for the
+// full lifecycle.
+//
 // This method blocks until the server encounters an error or is shut down.
 // Returns any error encountered while starting or running the TLS server.
 func (s *Server) ListenAndServeTLS(certFile, keyFile string) error {
 	s.mu.Lock()
+	tlsServer := s.tlsServer
 
-	if s.tlsServer == nil {
+	if tlsServer == nil {
 		s.mu.Unlock()
 		s.logger.Debug("TLS server not configured, skipping")
 		return nil
@@ -41,266 +68,197 @@ func (s *Server) ListenAndServeTLS(certFile, keyFile string) error {
 
 	// Load certificates if provided
 	if certFile != "" && keyFile != "" {
-		s.logger.Debug("Loading TLS certificates", log.F("cert", certFile), log.F("key", keyFile))
+		s.logger.Debug("Loading TLS certificates", "cert", certFile, "key", keyFile)
 		if err := s.loadTLSCertificate(certFile, keyFile); err != nil {
 			s.mu.Unlock()
-			s.logger.Error("Failed to load TLS certificates", log.E(err))
+			s.logger.Error("Failed to load TLS certificates", "error", err)
 			return fmt.Errorf("failed to load certificates: %w", err)
 		}
 	}
 
-	var err error
-	if s.tlsListener == nil {
-		s.logger.Debug("Creating TLS listener", log.F("addr", s.tlsServer.Addr))
-		s.tlsListener, err = tls.Listen("tcp", s.tlsServer.Addr, s.tlsServer.TLSConfig)
-		if err != nil {
-			s.logger.Error("Failed to create TLS listener", log.E(err))
-			s.mu.Unlock()
-			return err
-		}
-		s.logger.Debug("TLS listener created successfully")
-	}
-
-	// Apply the TLS options to HTTP/3 and WebTransport as well, so QUIC
-	// traffic enforces the same settings (versions, curves, client auth, ...)
-	// as the HTTPS listener.
-	s.applyHTTP3TLSConfig(nil)
-
 	s.mu.Unlock()
 
+	ln, _, err := s.ensureTLSListener()
+	if err != nil {
+		s.logger.Error("Failed to create TLS listener", "error", err)
+		return err
+	}
+
 	s.logger.Info("Starting HTTPS server",
-		log.F("addr", fmtHTTPSAddr(s.tlsListener.Addr().String())),
-		log.F("cert_file", certFile),
-		log.F("key_file", keyFile))
-
-	// Start HTTP/3 server in background if configured
-	if s.http3Server != nil {
-		go func() {
-			s.logger.Info("Starting HTTP/3 server",
-				log.F("cert_file", certFile),
-				log.F("key_file", keyFile))
-			if err := s.http3Server.ListenAndServeTLS(certFile, keyFile); err != nil {
-				s.logger.Error("HTTP/3 server error", log.E(err))
-			}
-		}()
-	}
-
-	// Start WebTransport server in background if configured
-	if s.webTransportServer != nil {
-		go func() {
-			s.logger.Info("Starting WebTransport server",
-				log.F("cert_file", certFile),
-				log.F("key_file", keyFile))
-			if err := s.webTransportServer.ListenAndServeTLS(certFile, keyFile); err != nil {
-				s.logger.Error("WebTransport server error", log.E(err))
-			}
-		}()
-	}
+		"addr", fmtHTTPSAddr(ln.Addr().String()),
+		"cert_file", certFile,
+		"key_file", keyFile)
 
 	// Use Serve (not ServeTLS) since we already have a tls.Listener
-	return s.tlsServer.Serve(s.tlsListener)
+	return tlsServer.Serve(ln)
 }
 
-// StartTLS is a convenience method that starts only the HTTPS server with
-// the specified certificate files. If the TLS server is not configured,
-// this method returns nil without error.
-//
-// Parameters:
-//   - certFile: Path to the TLS certificate file in PEM format
-//   - keyFile: Path to the TLS private key file in PEM format
-//
-// This is equivalent to calling ListenAndServeTLS directly.
-// Returns any error encountered while starting or running the TLS server.
-func (s *Server) StartTLS(certFile, keyFile string) error {
-	if s.tlsServer == nil {
-		return fmt.Errorf("TLS server not configured")
-	}
+// autoTLSState holds the state shared by Start's AutoTLS mode.
+type autoTLSState struct {
+	// manager is handed to HTTP/3 and WebTransport. It shares the certificate
+	// cache with the configured manager but normalizes client hellos.
+	manager autocert.Manager
 
-	return s.ListenAndServeTLS(certFile, keyFile)
+	// certReady is closed once a certificate is available, or once the QUIC
+	// servers should start and fetch certificates on first handshake.
+	certReady chan struct{}
+
+	certOnce sync.Once
 }
 
-// StartAutoTLS starts the server with automatic TLS certificate management using Let's Encrypt.
-// It starts both HTTP (for ACME challenges) and HTTPS servers.
-// The HTTP server redirects to HTTPS and handles ACME challenges.
-//
-// Users must configure the AutocertManager with their desired host policy before calling
-// this method. For example, using golang.org/x/crypto/acme/autocert:
-//
-//	mgr := &autocert.Manager{
-//	    Cache:      autocert.DirCache("/var/cache/certs"),
-//	    Prompt:     autocert.AcceptTOS,
-//	    HostPolicy: autocert.HostWhitelist("example.com"),
-//	}
-//	srv := zerohttp.New(WithAutocertManager(mgr))
-//	srv.StartAutoTLS()
-//
-// The HTTP server handles:
-//   - ACME challenge requests from Let's Encrypt
-//   - Redirects all other HTTP traffic to HTTPS
-//
-// Returns an error if the autocert manager is not configured or if any server fails to start.
-func (s *Server) StartAutoTLS() error {
-	if s.autocertManager == nil {
-		return fmt.Errorf("autocert manager not configured")
+// signalCertReady closes certReady on the first call and reports whether this
+// call closed it.
+func (a *autoTLSState) signalCertReady() bool {
+	closed := false
+	a.certOnce.Do(func() {
+		closed = true
+		close(a.certReady)
+	})
+	return closed
+}
+
+// configureAutoTLS prepares the HTTPS server and any QUIC servers for
+// automatic certificate management. It must be called before the TLS listener
+// is created.
+func (s *Server) configureAutoTLS() *autoTLSState {
+	state := &autoTLSState{
+		manager: &ecdsaOnlyManager{
+			Manager:  s.autocertManager,
+			allowRSA: s.autocertRSALegacyFallback,
+		},
+		certReady: make(chan struct{}),
 	}
 
-	s.logger.Info("Starting server with AutoTLS...")
-
-	errCh := make(chan error, 4)
-	httpReady := make(chan struct{})
-
-	if s.server == nil {
-		close(httpReady)
+	// Apply the TLS options to HTTP/3 and WebTransport before configuring the
+	// HTTPS server, so all TLS servers share the same settings. The
+	// ECDSA-normalizing manager is passed along because any TLS config created
+	// here supplies the QUIC servers' GetCertificate hook, and it must not be
+	// the raw manager.
+	s.applyHTTP3TLSConfig(state.manager)
+	if s.tlsServer.TLSConfig == nil {
+		s.tlsServer.TLSConfig = newDefaultTLSConfig()
 	}
-
-	// Start HTTP server for ACME challenges and redirects
-	if s.server != nil {
-		go func() {
-			// Create a new server for HTTP with autocert handler
-			httpServer := &http.Server{
-				Addr:    s.server.Addr,
-				Handler: s.autocertManager.HTTPHandler(s.createHTTPSRedirectHandler()),
-			}
-
-			ln, err := net.Listen("tcp", httpServer.Addr)
-			if err != nil {
-				s.logger.Error("Failed to bind HTTP listener", log.E(err))
-				errCh <- err
-				return
-			}
-
-			s.logger.Info("Starting HTTP server for ACME challenges and redirects",
-				log.F("addr", fmtHTTPAddr(httpServer.Addr)))
-			close(httpReady)
-			errCh <- httpServer.Serve(ln)
-		}()
-	}
-
-	certReady := make(chan struct{})
-	var certOnce sync.Once
-	signalCertReady := func() {
-		certOnce.Do(func() {
-			s.logger.Info("AutoTLS certificate is ready")
-			close(certReady)
-		})
-	}
-
-	// GetCertificate asks the autocert manager for a certificate. The client
-	// hello is normalized first so TLS 1.3-only clients (e.g. HTTP/3) and the
-	// synthetic warm-up hello below still get ECDSA certificates; unless the
-	// legacy fallback is enabled, RSA certificates are never requested. See
-	// ecdsaOnlyHello and s.ecdsaFallbackHello.
-	getCertificate := func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	addACMEALPNProto(s.tlsServer.TLSConfig)
+	s.tlsServer.TLSConfig.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		cert, err := s.autocertManager.GetCertificate(s.ecdsaFallbackHello(hello))
-		if err == nil {
-			// Signal that cert is ready (first successful retrieval)
-			signalCertReady()
+		if err == nil && state.signalCertReady() {
+			s.logger.Info("AutoTLS certificate is ready")
 		}
 		return cert, err
 	}
 
-	// autocertManager is the manager handed to HTTP/3 and WebTransport. It
-	// shares the certificate cache with s.autocertManager but normalizes the
-	// hello, since those servers only ever see TLS 1.3-only clients and would
-	// otherwise request RSA certificates.
-	autocertManager := &ecdsaOnlyManager{Manager: s.autocertManager, allowRSA: s.autocertRSALegacyFallback}
+	return state
+}
 
-	// Start HTTPS server with autocert
-	if s.tlsServer != nil {
-		// Apply the TLS options to HTTP/3 and WebTransport before configuring
-		// the HTTPS server, so all TLS servers share the same settings. The
-		// ECDSA-normalizing manager is passed along because any TLS config
-		// created here supplies the QUIC servers' GetCertificate hook, and
-		// it must not be the raw manager.
-		s.applyHTTP3TLSConfig(autocertManager)
-		// Configure TLS with autocert before starting the server goroutine so
-		// the configuration is complete before the listener accepts traffic
-		// and is visible to other goroutines without additional locking.
-		if s.tlsServer.TLSConfig == nil {
-			s.tlsServer.TLSConfig = &tls.Config{
-				MinVersion: tls.VersionTLS13,
-			}
+// autocertWarmUpTimeout bounds how long Start waits for the first certificate
+// before letting the QUIC servers start and fetch one on the first handshake.
+const autocertWarmUpTimeout = 5 * time.Minute
+
+// warmUpAutoTLSCertificate fetches a certificate for the first configured
+// hostname so the QUIC servers can start. Autocert managers that do not
+// provide hostnames skip the warm-up; those servers then fetch a certificate
+// on the first handshake.
+func (s *Server) warmUpAutoTLSCertificate(state *autoTLSState) {
+	s.warmUpAutoTLSCertificateUntil(state, autocertWarmUpTimeout)
+}
+
+// warmUpAutoTLSCertificateUntil is warmUpAutoTLSCertificate with an explicit
+// timeout, so the timeout path can be tested without waiting five minutes.
+func (s *Server) warmUpAutoTLSCertificateUntil(state *autoTLSState, timeout time.Duration) {
+	var hostnames []string
+	if provider, ok := s.autocertManager.(autocert.HostnamesProvider); ok {
+		hostnames = provider.Hostnames()
+	}
+	if len(hostnames) == 0 {
+		if state.signalCertReady() {
+			s.logger.Info("AutocertManager does not provide hostnames; QUIC servers will fetch certificates on first handshake")
 		}
-		addACMEALPNProto(s.tlsServer.TLSConfig)
-		s.tlsServer.TLSConfig.GetCertificate = getCertificate
-
-		go func() {
-			s.logger.Info("Starting HTTPS server with AutoTLS",
-				log.F("addr", fmtHTTPSAddr(s.tlsServer.Addr)))
-			errCh <- s.tlsServer.ListenAndServeTLS("", "")
-		}()
+		return
 	}
 
-	// Warm-up goroutine: proactively fetch certificate for HTTP/3/WebTransport
-	if s.http3Server != nil || s.webTransportServer != nil {
-		go func() {
-			<-httpReady
-			hostnames := s.autocertManager.Hostnames()
-			if len(hostnames) == 0 {
-				s.logger.Error("AutocertManager returned no hostnames, cannot warm up certificate")
-				return
-			}
+	hello := s.ecdsaFallbackHello(&tls.ClientHelloInfo{ServerName: hostnames[0]})
 
-			hello := s.ecdsaFallbackHello(&tls.ClientHelloInfo{ServerName: hostnames[0]})
+	// Attempt immediately so a cached certificate on restart does not incur a
+	// two-second delay.
+	cert, err := s.autocertManager.GetCertificate(hello)
+	if err == nil && cert != nil {
+		if state.signalCertReady() {
+			s.logger.Info("AutoTLS certificate is ready")
+		}
+		return
+	}
+	s.logger.Debug("Certificate not yet ready on first attempt, starting poll loop...", "error", err)
 
-			// Attempt immediately before starting the ticker loop
-			// so a cached cert on restart doesn't incur a 2-second delay
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	deadline := time.After(timeout)
+
+	for {
+		select {
+		case <-ticker.C:
 			cert, err := s.autocertManager.GetCertificate(hello)
-			if err == nil && cert != nil {
-				signalCertReady()
+			if err != nil {
+				s.logger.Debug("Certificate not yet ready, retrying...", "error", err)
+				continue
+			}
+			if cert != nil {
+				if state.signalCertReady() {
+					s.logger.Info("AutoTLS certificate is ready")
+				}
 				return
 			}
-			s.logger.Debug("Certificate not yet ready on first attempt, starting poll loop...", log.E(err))
-
-			ticker := time.NewTicker(2 * time.Second)
-			defer ticker.Stop()
-			timeout := time.After(5 * time.Minute)
-
-			for {
-				select {
-				case <-ticker.C:
-					cert, err := s.autocertManager.GetCertificate(hello)
-					if err != nil {
-						s.logger.Debug("Certificate not yet ready, retrying...", log.E(err))
-						continue
-					}
-					if cert != nil {
-						signalCertReady()
-						return
-					}
-				case <-timeout:
-					s.logger.Error("Timed out waiting for AutoTLS certificate")
-					return
-				}
+		case <-s.lifecycleCtx.Done():
+			return
+		case <-deadline:
+			// Let the QUIC servers start and fetch a certificate on the first
+			// handshake instead of leaving them blocked until shutdown.
+			if state.signalCertReady() {
+				s.logger.Warn("Timed out waiting for AutoTLS certificate; QUIC servers will fetch certificates on first handshake")
 			}
-		}()
-	}
-
-	// Start HTTP/3 server with autocert if supported (after cert is ready)
-	if s.http3Server != nil {
-		if h3Autocert, ok := s.http3Server.(http3.ServerWithAutocert); ok {
-			go func() {
-				s.logger.Info("Waiting for certificate before starting HTTP/3...")
-				<-certReady
-				s.logger.Info("Starting HTTP/3 server with AutoTLS")
-				errCh <- h3Autocert.ListenAndServeTLSWithAutocert(autocertManager)
-			}()
+			return
 		}
 	}
+}
 
-	// Start WebTransport server with autocert if supported (after cert is ready)
-	if s.webTransportServer != nil {
-		if wtAutocert, ok := s.webTransportServer.(webtransport.ServerWithAutocert); ok {
-			go func() {
-				s.logger.Info("Waiting for certificate before starting WebTransport...")
-				<-certReady
-				s.logger.Info("Starting WebTransport server with AutoTLS")
-				errCh <- wtAutocert.ListenAndServeTLSWithAutocert(autocertManager)
-			}()
-		}
+// newACMEServer builds the HTTP server Start uses for ACME challenges. It
+// inherits the configured HTTP server timeouts and error log, falling back to
+// the framework defaults when they are unset.
+func (s *Server) newACMEServer() *http.Server {
+	handler := s.createHTTPSRedirectHandler()
+	if !s.redirectHTTP {
+		handler = s.Handler()
 	}
 
-	return <-errCh
+	srv := &http.Server{
+		Addr:              s.server.Addr,
+		Handler:           s.autocertManager.HTTPHandler(handler),
+		ReadTimeout:       s.server.ReadTimeout,
+		ReadHeaderTimeout: s.server.ReadHeaderTimeout,
+		WriteTimeout:      s.server.WriteTimeout,
+		IdleTimeout:       s.server.IdleTimeout,
+		ErrorLog:          s.server.ErrorLog,
+		BaseContext: func(net.Listener) context.Context {
+			return s.baseCtx
+		},
+	}
+
+	if srv.ReadTimeout <= 0 {
+		srv.ReadTimeout = DefaultReadTimeout
+	}
+	if srv.ReadHeaderTimeout <= 0 {
+		srv.ReadHeaderTimeout = DefaultReadHeaderTimeout
+	}
+	if srv.WriteTimeout <= 0 {
+		srv.WriteTimeout = DefaultWriteTimeout
+	}
+	if srv.IdleTimeout <= 0 {
+		srv.IdleTimeout = DefaultIdleTimeout
+	}
+	if srv.ErrorLog == nil {
+		srv.ErrorLog = log.StdLogger(s.logger)
+	}
+
+	return srv
 }
 
 // acmeALPNProto is the ALPN protocol identifier for the ACME tls-alpn-01
@@ -326,8 +284,8 @@ func addACMEALPNProto(cfg *tls.Config) {
 }
 
 // ecdsaOnlyManager wraps an autocert.Manager, normalizing client hellos with
-// ecdsaFallbackHello before they reach the underlying manager. HTTPHandler and
-// Hostnames are passed through unchanged.
+// ecdsaFallbackHello before they reach the underlying manager. HTTPHandler is
+// passed through unchanged.
 type ecdsaOnlyManager struct {
 	autocert.Manager
 	// allowRSA mirrors ExtensionsConfig.AutocertRSALegacyFallback: when true,
@@ -379,7 +337,7 @@ func (s *Server) ecdsaFallbackHello(hello *tls.ClientHelloInfo) *tls.ClientHello
 // TLS 1.3 suites cannot be configured through tls.Config and are not matched
 // by that function, so a TLS 1.3-only client (HTTP/3 and QUIC clients are)
 // would be handed an RSA-2048 certificate. The same would happen for the
-// synthetic warm-up hello built by StartAutoTLS, which has no cipher suites.
+// synthetic warm-up hello built by Start, which has no cipher suites.
 //
 // autocert keys certificates by the client's capabilities, so a single RSA-only
 // hello also makes every RSA-only client share a certificate this server would
@@ -497,26 +455,19 @@ func canNegotiateECDSA(hello *tls.ClientHelloInfo) bool {
 	return true
 }
 
-// ListenerTLSAddr returns the network address that the HTTPS server is listening on.
-// If a TLS listener is configured, it returns the listener's actual address.
-// If no TLS listener is configured but a TLS server is configured, it returns the server's configured address.
-// If neither is configured, it returns an empty string.
+// ListenerTLSAddr returns the actual network address the HTTPS listener is
+// bound to, or nil if no TLS listener has been created yet.
 //
 // This method is thread-safe and can be called concurrently.
 // The returned address includes both host and port (e.g., "127.0.0.1:8443").
-func (s *Server) ListenerTLSAddr() string {
+func (s *Server) ListenerTLSAddr() net.Addr {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	if s.tlsListener != nil {
-		return s.tlsListener.Addr().String()
+	if s.tlsListener == nil {
+		return nil
 	}
-
-	if s.tlsServer != nil {
-		return s.tlsServer.Addr
-	}
-
-	return ""
+	return s.tlsListener.Addr()
 }
 
 // createHTTPSRedirectHandler creates an HTTP handler that redirects all requests
@@ -526,21 +477,14 @@ func (s *Server) ListenerTLSAddr() string {
 // The redirect preserves the original request path and query parameters.
 // Returns an http.Handler that performs permanent redirects (301) to HTTPS.
 func (s *Server) createHTTPSRedirectHandler() http.Handler {
+	httpsPort := s.httpsRedirectPort()
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Extract host from the request (without port)
 		host, _, err := net.SplitHostPort(r.Host)
 		if err != nil {
 			// No port in Host, use as-is
 			host = r.Host
-		}
-
-		// Get the HTTPS port from the TLS server config
-		httpsPort := ""
-		if s.tlsServer != nil && s.tlsServer.Addr != "" {
-			_, port, err := net.SplitHostPort(s.tlsServer.Addr)
-			if err == nil && port != "" && port != "443" {
-				httpsPort = ":" + port
-			}
 		}
 
 		// Build HTTPS URL by copying the URL and changing scheme
@@ -550,8 +494,35 @@ func (s *Server) createHTTPSRedirectHandler() http.Handler {
 
 		httpsURL := target.String()
 		s.logger.Debug("Redirecting HTTP to HTTPS",
-			log.F("from", r.URL.String()),
-			log.F("to", httpsURL))
+			"from", r.URL.String(),
+			"to", httpsURL)
+		//nolint:gosec // the target is the same host and request path with the TLS scheme
 		http.Redirect(w, r, httpsURL, http.StatusMovedPermanently)
 	})
+}
+
+// httpsRedirectPort returns the ":port" suffix for HTTPS redirects, or "" when
+// the default port 443 applies. The bound TLS listener is preferred over the
+// configured server address so an ephemeral or custom-listener port is kept.
+func (s *Server) httpsRedirectPort() string {
+	s.mu.RLock()
+	ln := s.tlsListener
+	srv := s.tlsServer
+	s.mu.RUnlock()
+
+	addr := ""
+	if ln != nil {
+		addr = ln.Addr().String()
+	} else if srv != nil {
+		addr = srv.Addr
+	}
+	if addr == "" {
+		return ""
+	}
+
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" || port == "443" {
+		return ""
+	}
+	return ":" + port
 }

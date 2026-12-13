@@ -15,6 +15,32 @@ import (
 	"testing"
 )
 
+// RedactedHeaderValue replaces credential-bearing header values in recorded
+// fixtures and in response comparisons.
+const RedactedHeaderValue = "[REDACTED]"
+
+// sensitiveHeaders are stored as RedactedHeaderValue instead of their real
+// values when an exchange is recorded.
+var sensitiveHeaders = map[string]struct{}{
+	"Authorization":       {},
+	"Proxy-Authorization": {},
+	"Cookie":              {},
+	"Set-Cookie":          {},
+}
+
+// redactHeaders replaces the values of credential-bearing headers in place.
+func redactHeaders(h http.Header) http.Header {
+	for key := range h {
+		if _, ok := sensitiveHeaders[http.CanonicalHeaderKey(key)]; !ok {
+			continue
+		}
+		for i := range h[key] {
+			h[key][i] = RedactedHeaderValue
+		}
+	}
+	return h
+}
+
 // Fixture is a recorded sequence of HTTP exchanges.
 type Fixture struct {
 	Exchanges []Exchange `json:"exchanges"`
@@ -53,11 +79,11 @@ func (f Fixture) Save(path string) error {
 	data = append(data, '\n')
 
 	if dir := filepath.Dir(path); dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return fmt.Errorf("zhtest: create fixture directory %s: %w", dir, err)
 		}
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return fmt.Errorf("zhtest: write fixture %s: %w", path, err)
 	}
 	return nil
@@ -65,7 +91,7 @@ func (f Fixture) Save(path string) error {
 
 // LoadFixture reads a fixture from path.
 func LoadFixture(path string) (*Fixture, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // the caller chooses the fixture path
 	if err != nil {
 		return nil, fmt.Errorf("zhtest: read fixture %s: %w", path, err)
 	}
@@ -91,7 +117,8 @@ func (r RecordedRequest) Request() (*http.Request, error) {
 }
 
 // RecordExchange serves req through handler and captures the request and
-// response.
+// response. Authorization, Proxy-Authorization, Cookie, and Set-Cookie header
+// values are recorded as RedactedHeaderValue.
 func RecordExchange(handler http.Handler, req *http.Request) (*Exchange, error) {
 	body, err := readRequestBody(req)
 	if err != nil {
@@ -112,15 +139,46 @@ func RecordExchange(handler http.Handler, req *http.Request) (*Exchange, error) 
 		Request: RecordedRequest{
 			Method: req.Method,
 			URL:    req.URL.String(),
-			Header: req.Header.Clone(),
+			Header: redactHeaders(req.Header.Clone()),
 			Body:   body,
 		},
 		Response: RecordedResponse{
 			Status: resp.StatusCode,
-			Header: resp.Header.Clone(),
+			Header: redactHeaders(resp.Header.Clone()),
 			Body:   respBody,
 		},
 	}, nil
+}
+
+// ExchangeOption configures fixture comparison.
+type ExchangeOption func(*exchangeOptions)
+
+type exchangeOptions struct {
+	ignoredHeaders map[string]struct{}
+}
+
+// IgnoreHeaders marks response headers to ignore when comparing a fixture.
+// Header names are canonicalized. The default volatile headers are always
+// ignored.
+func IgnoreHeaders(headers ...string) ExchangeOption {
+	return func(o *exchangeOptions) {
+		if o.ignoredHeaders == nil {
+			o.ignoredHeaders = make(map[string]struct{}, len(headers))
+		}
+		for _, h := range headers {
+			o.ignoredHeaders[http.CanonicalHeaderKey(h)] = struct{}{}
+		}
+	}
+}
+
+func newExchangeOptions(opts []ExchangeOption) exchangeOptions {
+	var o exchangeOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
+		}
+	}
+	return o
 }
 
 // AssertExchange compares the response from handler for req with the fixture
@@ -128,12 +186,13 @@ func RecordExchange(handler http.Handler, req *http.Request) (*Exchange, error) 
 //
 // Run the test with -zhtest.update (or ZHTEST_UPDATE=1) to record the
 // fixture. Otherwise the handler is served and its status, body, and
-// non-volatile headers are compared with the recorded response.
+// non-volatile headers are compared with the recorded response. Use
+// [IgnoreHeaders] to ignore additional response headers.
 //
 // Example:
 //
 //	zhtest.AssertExchange(t, handler, req, "testdata/get_user.json")
-func AssertExchange(t testing.TB, handler http.Handler, req *http.Request, path string) {
+func AssertExchange(t testing.TB, handler http.Handler, req *http.Request, path string, opts ...ExchangeOption) {
 	t.Helper()
 
 	if updating() {
@@ -159,13 +218,13 @@ func AssertExchange(t testing.TB, handler http.Handler, req *http.Request, path 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
-	if err := compareResponse(f.Exchanges[0].Response, rec.Result()); err != nil {
+	if err := compareResponse(f.Exchanges[0].Response, rec.Result(), opts...); err != nil {
 		t.Errorf("zhtest: fixture %s mismatch: %v", path, err)
 	}
 }
 
 // compareResponse compares a recorded response with an actual response.
-func compareResponse(want RecordedResponse, got *http.Response) error {
+func compareResponse(want RecordedResponse, got *http.Response, opts ...ExchangeOption) error {
 	var body []byte
 	if got.Body != nil {
 		defer func() { _ = got.Body.Close() }()
@@ -183,28 +242,40 @@ func compareResponse(want RecordedResponse, got *http.Response) error {
 	if !bytes.Equal(want.Body, body) {
 		return fmt.Errorf("body mismatch%s", textDiff(want.Body, body))
 	}
-	if wh, gh := cleanHeaders(want.Header), cleanHeaders(got.Header); !headersEqual(wh, gh) {
+	o := newExchangeOptions(opts)
+	if wh, gh := cleanHeaders(want.Header, o.ignoredHeaders), cleanHeaders(got.Header, o.ignoredHeaders); !headersEqual(wh, gh) {
 		return fmt.Errorf("headers: want %v, got %v", wh, gh)
 	}
 	return nil
 }
 
-// cleanHeaders canonicalizes header keys and removes headers that vary
-// between otherwise identical responses.
-func cleanHeaders(h http.Header) http.Header {
+// cleanHeaders canonicalizes header keys, redacts credentials, and removes
+// headers that vary between otherwise identical responses.
+func cleanHeaders(h http.Header, ignored map[string]struct{}) http.Header {
 	c := make(http.Header, len(h))
 	for k, v := range h {
 		c[http.CanonicalHeaderKey(k)] = append([]string(nil), v...)
 	}
-	for _, k := range []string{
-		"Connection",
-		"Content-Length",
-		"Date",
-		"Transfer-Encoding",
-	} {
-		c.Del(k)
+	redactHeaders(c)
+	for k := range c {
+		if isDefaultIgnoredHeader(k) {
+			c.Del(k)
+			continue
+		}
+		if _, ok := ignored[k]; ok {
+			c.Del(k)
+		}
 	}
 	return c
+}
+
+func isDefaultIgnoredHeader(key string) bool {
+	switch key {
+	case "Connection", "Content-Length", "Date", "Transfer-Encoding":
+		return true
+	default:
+		return false
+	}
 }
 
 func headersEqual(a, b http.Header) bool {
@@ -264,8 +335,10 @@ func WithMatcher(m MatchFunc) RecorderOption {
 // Recorder is an http.RoundTripper that records or replays HTTP exchanges.
 //
 // In RecordMode it delegates to an underlying transport, stores each request
-// and response, and writes them to a fixture on Save. In ReplayMode it serves
-// responses from a previously recorded fixture without making network calls.
+// and response, and writes them to a fixture on Save. Authorization,
+// Proxy-Authorization, Cookie, and Set-Cookie header values are stored as
+// RedactedHeaderValue. In ReplayMode it serves responses from a previously
+// recorded fixture without making network calls.
 type Recorder struct {
 	mu        sync.Mutex
 	path      string
@@ -398,7 +471,7 @@ func (r *Recorder) record(req *http.Request) (*http.Response, error) {
 			Request: RecordedRequest{
 				Method: req.Method,
 				URL:    req.URL.String(),
-				Header: req.Header.Clone(),
+				Header: redactHeaders(req.Header.Clone()),
 				Body:   body,
 			},
 			Response: RecordedResponse{Error: err.Error()},
@@ -420,12 +493,12 @@ func (r *Recorder) record(req *http.Request) (*http.Response, error) {
 		Request: RecordedRequest{
 			Method: req.Method,
 			URL:    req.URL.String(),
-			Header: req.Header.Clone(),
+			Header: redactHeaders(req.Header.Clone()),
 			Body:   body,
 		},
 		Response: RecordedResponse{
 			Status: resp.StatusCode,
-			Header: resp.Header.Clone(),
+			Header: redactHeaders(resp.Header.Clone()),
 			Body:   respBody,
 		},
 	})

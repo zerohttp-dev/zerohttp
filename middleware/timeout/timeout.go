@@ -2,7 +2,6 @@ package timeout
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -13,10 +12,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/internal/problem"
-	"github.com/alexferl/zerohttp/metrics"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
+	"go.zerohttp.dev/zerohttp/v2/problem"
 )
 
 // ErrTimeoutWrite is returned when the timeout middleware fails to write response data.
@@ -30,20 +31,30 @@ var ErrTimeoutWrite = errors.New("zerohttp: timeout middleware write failed")
 // context deadline has been reached. If you don't check this channel and return
 // appropriately, the timeout mechanism will be ineffective and the request will
 // continue processing beyond the intended timeout period.
+//
+// Response data is buffered up to Config.MaxBufferSize so a timeout can still
+// replace the response with the configured status. Once the buffer overflows or
+// the handler flushes, the response is committed and a later timeout cannot
+// append another response.
+//
+// New panics when Duration is not positive or StatusCode is outside the
+// 400-599 range.
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("timeout.New", cfg); ok {
+		c = user.withDefaults()
 	}
-
-	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "Timeout")
+	validateConfig(c)
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "timeout")
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !mwutil.ShouldProcessMiddleware(mwutil.OriginalPath(r), c.IncludedPaths, c.ExcludedPaths) {
+			if !mwutil.ShouldProcessRequest(r, c.IncludedPaths, c.ExcludedPaths) {
 				next.ServeHTTP(w, r)
 				return
 			}
+
+			reg := metrics.SafeRegistry(metrics.GetRegistry(r.Context()))
 
 			// Use a stoppable timer rather than context.WithTimeout so a
 			// successful Hijack can end the request deadline without canceling
@@ -58,19 +69,29 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			defer timer.Stop()
 
 			done := make(chan struct{})
-			panicChan := make(chan any, 1)
+			panicChan := make(chan any)
+			stop := make(chan struct{})
+			defer close(stop)
 
-			tw := &timeoutWriter{
-				w:     w,
-				h:     make(http.Header),
-				req:   r,
-				timer: timer,
-			}
+			tw := newTimeoutWriter(w, r, timer, *c.MaxBufferSize)
 
 			go func() {
 				defer func() {
 					if p := recover(); p != nil {
-						panicChan <- p
+						select {
+						case panicChan <- p:
+						case <-stop:
+							// The middleware already returned, so there is no
+							// caller left to re-panic to. Report the panic
+							// instead of silently swallowing it.
+							if p != http.ErrAbortHandler { //nolint:errorlint // panic sentinel, not a wrapped error
+								log.FromContext(r.Context()).Error("timeout: handler panicked after the timeout response",
+									"panic", p,
+									"method", r.Method,
+									"path", r.URL.Path,
+								)
+							}
+						}
 					}
 				}()
 				next.ServeHTTP(tw, r.WithContext(ctx))
@@ -84,45 +105,86 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				tw.mu.Lock()
 				defer tw.mu.Unlock()
 
-				if tw.hijacked {
+				if tw.Hijacked {
 					return
 				}
 
-				tw.writeHeaderToUnderlyingLocked()
-				_, _ = w.Write(tw.wbuf.Bytes()) // Best effort write
+				// A handler that gave up because of the deadline without
+				// producing a response must not turn into an empty 200.
+				if timedOut.Load() && !tw.hasResponseLocked() {
+					tw.err = ErrTimeoutWrite
+					reg.Counter("timeout_requests_total").Inc()
+					renderTimeout(w, r, c)
+					return
+				}
+
+				tw.flushBufferedLocked()
 			case <-ctx.Done():
 				tw.mu.Lock()
 				defer tw.mu.Unlock()
 
-				if tw.hijacked {
+				if tw.Hijacked {
 					return
 				}
 
-				if timedOut.Load() {
-					metrics.SafeRegistry(metrics.GetRegistry(r.Context())).Counter("timeout_requests_total").Inc()
+				tw.err = ErrTimeoutWrite
 
-					detail := problem.NewDetail(c.StatusCode, c.Message)
-					_ = detail.RenderAuto(w, r) // Best effort - client may have disconnected
-					tw.err = ErrTimeoutWrite
+				// If the handler completed at the same moment as the deadline,
+				// prefer its response over the timeout.
+				select {
+				case <-done:
+					if tw.hasResponseLocked() {
+						tw.flushBufferedLocked()
+						return
+					}
+				default:
 				}
+
+				if !timedOut.Load() {
+					// The caller canceled the request. The handler may still be
+					// running, but its writes now fail fast.
+					return
+				}
+
+				reg.Counter("timeout_requests_total").Inc()
+
+				// A response that already reached the client cannot be
+				// replaced, and appending a 504 would corrupt the stream.
+				if tw.HeaderWritten {
+					return
+				}
+
+				renderTimeout(w, r, c)
 			}
 		})
 	}
 }
 
+func renderTimeout(w http.ResponseWriter, r *http.Request, c Config) {
+	_ = problem.NewDetail(c.StatusCode, c.Message).RenderAuto(w, r) // Best effort - client may have disconnected
+}
+
 type timeoutWriter struct {
-	w     http.ResponseWriter
+	*rwutil.ResponseBuffer
 	h     http.Header
-	wbuf  bytes.Buffer
 	req   *http.Request
 	timer *time.Timer
 
-	mu              sync.Mutex
-	err             error
-	wroteHeader     bool
-	wroteUnderlying bool
-	hijacked        bool
-	code            int
+	mu  sync.Mutex
+	err error
+}
+
+func newTimeoutWriter(w http.ResponseWriter, r *http.Request, timer *time.Timer, maxBufferSize int64) *timeoutWriter {
+	tw := &timeoutWriter{
+		ResponseBuffer: rwutil.NewResponseBuffer(w, maxBufferSize),
+		h:              make(http.Header),
+		req:            r,
+		timer:          timer,
+	}
+	tw.BeforeCommit = func() {
+		maps.Copy(tw.ResponseWriter.Header(), tw.h)
+	}
+	return tw
 }
 
 var (
@@ -145,48 +207,36 @@ func (tw *timeoutWriter) Write(p []byte) (int, error) {
 	if tw.err != nil {
 		return 0, tw.err
 	}
+	return tw.ResponseBuffer.Write(p)
+}
 
-	if !tw.wroteHeader {
-		tw.writeHeaderLocked(http.StatusOK)
-	}
+// flushBufferedLocked commits the status, headers, and buffered body. The
+// caller must hold tw.mu.
+func (tw *timeoutWriter) flushBufferedLocked() {
+	tw.Commit()
+}
 
-	return tw.wbuf.Write(p)
+// hasResponseLocked reports whether the handler produced any part of a
+// response. The caller must hold tw.mu.
+func (tw *timeoutWriter) hasResponseLocked() bool {
+	return tw.HasWritten || tw.Buf.Len() > 0
 }
 
 func (tw *timeoutWriter) WriteHeader(code int) {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
-	tw.writeHeaderLocked(code)
-}
 
-func (tw *timeoutWriter) writeHeaderLocked(code int) {
 	if tw.err != nil {
 		return
 	}
-
-	if tw.wroteHeader {
-		return
+	if rwutil.IsInformational(code) {
+		// Informational responses never commit the final status, but a final
+		// status that was already captured has priority over a late 1xx.
+		if tw.HasWritten || tw.HeaderWritten || tw.Hijacked {
+			return
+		}
 	}
-
-	tw.wroteHeader = true
-	tw.code = code
-}
-
-// writeHeaderToUnderlyingLocked commits the status line and headers to the
-// wrapped writer exactly once, so later flushes or the final write do not
-// emit a superfluous WriteHeader call.
-func (tw *timeoutWriter) writeHeaderToUnderlyingLocked() {
-	if tw.wroteUnderlying {
-		return
-	}
-	if !tw.wroteHeader {
-		tw.wroteHeader = true
-		tw.code = http.StatusOK
-	}
-	// The handler sets headers on tw.h; commit them before the status line.
-	maps.Copy(tw.w.Header(), tw.h)
-	tw.w.WriteHeader(tw.code)
-	tw.wroteUnderlying = true
+	tw.ResponseBuffer.WriteHeader(code)
 }
 
 // Flush implements http.Flusher. Flushes buffered content to the underlying writer.
@@ -194,25 +244,19 @@ func (tw *timeoutWriter) Flush() {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
 
-	if tw.err != nil || tw.hijacked {
+	if tw.err != nil || tw.Hijacked {
 		return
 	}
 
-	// Flush buffered content to underlying writer
-	tw.writeHeaderToUnderlyingLocked()
-	if tw.wbuf.Len() > 0 {
-		_, _ = tw.w.Write(tw.wbuf.Bytes())
-		tw.wbuf.Reset()
-	}
-
-	if f, ok := tw.w.(http.Flusher); ok {
+	tw.flushBufferedLocked()
+	if f, ok := tw.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
 // Unwrap returns the underlying ResponseWriter for http.ResponseController.
 func (tw *timeoutWriter) Unwrap() http.ResponseWriter {
-	return tw.w
+	return tw.ResponseWriter
 }
 
 // Hijack flushes the buffered response and hands the connection to the
@@ -224,37 +268,28 @@ func (tw *timeoutWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if tw.err != nil {
 		return nil, nil, tw.err
 	}
-	hj, ok := tw.w.(http.Hijacker)
-	if !ok {
-		return nil, nil, errors.New("timeout: underlying ResponseWriter does not support hijacking")
-	}
 
 	// Commit a response the handler already produced. A bare hijack, such as
 	// a WebSocket upgrade, must not get a status line written before the
 	// handler sends its own handshake.
-	if tw.wroteHeader || tw.wbuf.Len() > 0 {
-		tw.writeHeaderToUnderlyingLocked()
-		if tw.wbuf.Len() > 0 {
-			_, _ = tw.w.Write(tw.wbuf.Bytes())
-			tw.wbuf.Reset()
-		}
+	if tw.HasWritten || tw.Buf.Len() > 0 {
+		tw.flushBufferedLocked()
 	}
 
-	conn, rw, err := hj.Hijack()
+	conn, rw, err := tw.ResponseBuffer.Hijack()
 	if err != nil {
 		return nil, nil, err
 	}
 	if tw.timer != nil {
 		tw.timer.Stop()
 	}
-	tw.hijacked = true
 	tw.err = ErrTimeoutWrite
 	return conn, rw, nil
 }
 
 // Push implements http.Pusher.
 func (tw *timeoutWriter) Push(target string, opts *http.PushOptions) error {
-	if ps, ok := tw.w.(http.Pusher); ok {
+	if ps, ok := tw.ResponseWriter.(http.Pusher); ok {
 		return ps.Push(target, opts)
 	}
 	return errors.New("timeout: underlying ResponseWriter does not support push")

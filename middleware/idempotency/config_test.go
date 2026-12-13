@@ -5,17 +5,17 @@ import (
 	"testing"
 	"time"
 
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/storage"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestDefaultIdempotencyConfig(t *testing.T) {
 	t.Run("default values are set", func(t *testing.T) {
-		cfg := DefaultConfig
+		cfg := DefaultConfig()
 
 		zhtest.AssertEqual(t, "Idempotency-Key", cfg.HeaderName)
 		zhtest.AssertEqual(t, 24*time.Hour, cfg.TTL)
-		zhtest.AssertEqual(t, 1024*1024, cfg.MaxBodySize)
+		zhtest.AssertEqual(t, int64(1024*1024), *cfg.MaxBodySize)
 		zhtest.AssertEqual(t, int64(10*1024*1024), *cfg.MaxResponseSize)
 		zhtest.AssertFalse(t, cfg.Required)
 		zhtest.AssertEqual(t, 0, len(cfg.ExcludedPaths))
@@ -30,11 +30,25 @@ func TestDefaultIdempotencyConfig(t *testing.T) {
 }
 
 func TestIdempotencyConfig_ExplicitZeroMaxResponseSize(t *testing.T) {
-	c := DefaultConfig
-	zconfig.Merge(&c, Config{MaxResponseSize: new(int64(0))})
+	c := (Config{MaxResponseSize: new(int64(0))}).withDefaults()
 
 	zhtest.AssertNotNil(t, c.MaxResponseSize)
 	zhtest.AssertEqual(t, int64(0), *c.MaxResponseSize)
+}
+
+func TestNewNegativeLimitsPanic(t *testing.T) {
+	tests := map[string]Config{
+		"MaxBodySize":     {MaxBodySize: new(int64(-1))},
+		"MaxResponseSize": {MaxResponseSize: new(int64(-1))},
+		"MaxKeys":         {MaxKeys: new(-1)},
+	}
+	for name, cfg := range tests {
+		t.Run(name, func(t *testing.T) {
+			zhtest.AssertPanic(t, func() {
+				_ = New(cfg)
+			})
+		})
+	}
 }
 
 func TestIdempotencyRecord(t *testing.T) {
@@ -58,7 +72,7 @@ func TestIdempotencyConfigCustomization(t *testing.T) {
 		cfg := Config{
 			HeaderName:    "X-Idempotency-Key",
 			TTL:           time.Hour,
-			MaxBodySize:   512 * 1024,
+			MaxBodySize:   new(int64(512 * 1024)),
 			Store:         customStore,
 			Required:      true,
 			ExcludedPaths: []string{"/webhook", "/callback"},
@@ -68,7 +82,7 @@ func TestIdempotencyConfigCustomization(t *testing.T) {
 
 		zhtest.AssertEqual(t, "X-Idempotency-Key", cfg.HeaderName)
 		zhtest.AssertEqual(t, time.Hour, cfg.TTL)
-		zhtest.AssertEqual(t, 512*1024, cfg.MaxBodySize)
+		zhtest.AssertEqual(t, int64(512*1024), *cfg.MaxBodySize)
 		zhtest.AssertEqual(t, customStore, cfg.Store)
 		zhtest.AssertTrue(t, cfg.Required)
 		zhtest.AssertEqual(t, 2, len(cfg.ExcludedPaths))
@@ -81,10 +95,10 @@ func TestIdempotencyConfig_IncludedPaths(t *testing.T) {
 	t.Run("custom included paths", func(t *testing.T) {
 		includedPaths := []string{"/api/public", "/health"}
 		cfg := Config{
-			HeaderName:    DefaultConfig.HeaderName,
-			TTL:           DefaultConfig.TTL,
-			MaxBodySize:   DefaultConfig.MaxBodySize,
-			MaxKeys:       DefaultConfig.MaxKeys,
+			HeaderName:    DefaultConfig().HeaderName,
+			TTL:           DefaultConfig().TTL,
+			MaxBodySize:   DefaultConfig().MaxBodySize,
+			MaxKeys:       DefaultConfig().MaxKeys,
 			IncludedPaths: includedPaths,
 		}
 		zhtest.AssertEqual(t, 2, len(cfg.IncludedPaths))
@@ -118,11 +132,15 @@ func (m *mockIdempotencyStore) Set(ctx context.Context, key string, record Recor
 	return nil
 }
 
-func (m *mockIdempotencyStore) Lock(ctx context.Context, key string) (bool, error) {
-	return true, nil
+func (m *mockIdempotencyStore) Delete(context.Context, string) error {
+	return nil
 }
 
-func (m *mockIdempotencyStore) Unlock(ctx context.Context, key string) error {
+func (m *mockIdempotencyStore) Lock(ctx context.Context, key string) (storage.LockToken, bool, error) {
+	return "mock-token", true, nil
+}
+
+func (m *mockIdempotencyStore) Unlock(ctx context.Context, key string, token storage.LockToken) error {
 	return nil
 }
 

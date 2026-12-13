@@ -1,25 +1,15 @@
 package cache
 
 import (
-	"context"
-	"encoding/json"
-	"time"
-
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/storage"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/storage"
 )
 
 // Codec handles serialization and deserialization of cache records.
-type Codec interface {
-	Marshal(v any) ([]byte, error)
-	Unmarshal(data []byte, v any) error
-}
+type Codec = storage.Codec
 
 // JSONCodec is the default codec using encoding/json.
-type JSONCodec struct{}
-
-func (JSONCodec) Marshal(v any) ([]byte, error)      { return json.Marshal(v) }
-func (JSONCodec) Unmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
+type JSONCodec = storage.JSONCodec
 
 // StorageAdapterConfig configures the StorageAdapter.
 type StorageAdapterConfig struct {
@@ -32,67 +22,51 @@ type StorageAdapterConfig struct {
 	Codec Codec
 }
 
-// DefaultStorageAdapterConfig is the default configuration for StorageAdapter.
-var DefaultStorageAdapterConfig = StorageAdapterConfig{
-	KeyPrefix: "cache:",
-	Codec:     JSONCodec{},
+// DefaultStorageAdapterConfig returns the default configuration for StorageAdapter.
+func DefaultStorageAdapterConfig() StorageAdapterConfig {
+	return StorageAdapterConfig{
+		KeyPrefix: "cache:",
+		Codec:     storage.JSONCodec{},
+	}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c StorageAdapterConfig) withDefaults() StorageAdapterConfig {
+	d := DefaultStorageAdapterConfig()
+	if c.KeyPrefix != "" {
+		d.KeyPrefix = c.KeyPrefix
+	}
+	if c.Codec != nil {
+		d.Codec = c.Codec
+	}
+	return d
 }
 
 // StorageAdapter wraps a storage.Storage to implement the cache.Store interface.
 type StorageAdapter struct {
-	store     storage.Storage
-	keyPrefix string
-	codec     Codec
+	*storage.TypedStore[Record]
 }
 
 // NewStorageAdapter creates a cache.Store from a storage.Storage.
-func NewStorageAdapter(s storage.Storage, cfg ...StorageAdapterConfig) Store {
-	c := DefaultStorageAdapterConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+// It returns [storage.ErrNilStorage] when s is nil.
+func NewStorageAdapter(s storage.Storage, cfg ...StorageAdapterConfig) (Store, error) {
+	if s == nil {
+		return nil, storage.ErrNilStorage
 	}
+
+	c := DefaultStorageAdapterConfig()
+	if user, ok := zconfig.SingleConfig("cache.NewStorageAdapter", cfg); ok {
+		c = user.withDefaults()
+	}
+
 	return &StorageAdapter{
-		store:     s,
-		keyPrefix: c.KeyPrefix,
-		codec:     c.Codec,
-	}
+		TypedStore: storage.NewTypedStore[Record](s, storage.AdapterConfig{
+			KeyPrefix: c.KeyPrefix,
+			Codec:     c.Codec,
+		}),
+	}, nil
 }
 
-func (a *StorageAdapter) prefixKey(key string) string {
-	return a.keyPrefix + key
-}
-
-// Get retrieves a cached record by key.
-func (a *StorageAdapter) Get(ctx context.Context, key string) (Record, bool, error) {
-	data, found, err := a.store.Get(ctx, a.prefixKey(key))
-	if !found || err != nil {
-		return Record{}, false, err
-	}
-
-	var rec Record
-	if err := a.codec.Unmarshal(data, &rec); err != nil {
-		return Record{}, false, err
-	}
-
-	return rec, true, nil
-}
-
-// Set stores a record in the cache with the given TTL.
-func (a *StorageAdapter) Set(ctx context.Context, key string, rec Record, ttl time.Duration) error {
-	data, err := a.codec.Marshal(rec)
-	if err != nil {
-		return err
-	}
-
-	return a.store.Set(ctx, a.prefixKey(key), data, ttl)
-}
-
-// Delete removes a cached record by key.
-func (a *StorageAdapter) Delete(ctx context.Context, key string) error {
-	return a.store.Delete(ctx, a.prefixKey(key))
-}
-
-// Close releases resources associated with the underlying storage.
-func (a *StorageAdapter) Close() error {
-	return a.store.Close()
-}
+var _ Store = (*StorageAdapter)(nil)

@@ -3,6 +3,7 @@ package zerohttp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -12,7 +13,8 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/alexferl/zerohttp/httpx"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/status"
 )
 
 // M is a convenience type for map[string]any, useful for quick JSON responses.
@@ -35,49 +37,100 @@ type M map[string]any
 //	// File download
 //	zh.Render.File(w, r, "/path/to/document.pdf")
 //
-// For convenience, use the [R] alias.
+// Render is a process-wide default. Assign a custom implementation during
+// program initialization, before any server starts, and do not reassign it
+// while requests are in flight.
 var Render Renderer = &defaultRenderer{}
 
-// R is a short alias for [Render].
-//
-//	return zh.R.JSON(w, http.StatusOK, data)
-var R = Render
-
-// Renderer handles response rendering for various content types
-type Renderer interface {
-	// JSON writes a JSON response with the given status code and data
+// JSONRenderer writes JSON responses.
+type JSONRenderer interface {
+	// JSON writes a JSON response with the given status code and data.
 	JSON(w http.ResponseWriter, statusCode int, data any) error
+}
 
-	// Text writes a plain text response with the given status code and data
+// TextRenderer writes plain text responses.
+type TextRenderer interface {
+	// Text writes a plain text response with the given status code and data.
 	Text(w http.ResponseWriter, statusCode int, data string) error
+}
 
-	// HTML writes an HTML response with the given status code and data
+// HTMLRenderer writes HTML responses.
+type HTMLRenderer interface {
+	// HTML writes an HTML response with the given status code and data.
 	HTML(w http.ResponseWriter, statusCode int, data string) error
+}
 
-	// Template renders an HTML template with proper Content-Type header
-	Template(w http.ResponseWriter, code int, tmpl *template.Template, name string, data any) error
+// HTMLTemplateRenderer renders html/template templates to a response.
+type HTMLTemplateRenderer interface {
+	// Template renders an HTML template with the proper Content-Type header.
+	Template(w http.ResponseWriter, statusCode int, tmpl *template.Template, name string, data any) error
+}
 
-	// Blob writes a binary response with the given status code, content type, and data
+// BlobRenderer writes binary responses.
+type BlobRenderer interface {
+	// Blob writes a binary response with the given status code, content type,
+	// and data.
 	Blob(w http.ResponseWriter, statusCode int, contentType string, data []byte) error
+}
 
-	// Stream writes a streaming response with the given status code and content type,
-	// copying data from the provided reader to the response writer
+// StreamRenderer writes streaming responses.
+type StreamRenderer interface {
+	// Stream writes a streaming response with the given status code and
+	// content type, copying data from the provided reader.
 	Stream(w http.ResponseWriter, statusCode int, contentType string, reader io.Reader) error
+}
 
-	// File serves a file as the response, automatically setting appropriate headers
+// FileRenderer serves files.
+type FileRenderer interface {
+	// File serves a file as the response, automatically setting the
+	// appropriate headers.
 	File(w http.ResponseWriter, r *http.Request, filename string) error
+}
 
-	// NoContent writes a 204 No Content response with no body
+// NoContentRenderer writes responses that carry no body.
+type NoContentRenderer interface {
+	// NoContent writes a 204 No Content response with no body.
 	NoContent(w http.ResponseWriter) error
+}
 
-	// NotModified writes a 304 Not Modified response for conditional requests
+// NotModifiedRenderer writes 304 Not Modified responses.
+type NotModifiedRenderer interface {
+	// NotModified writes a 304 Not Modified response for conditional requests.
 	NotModified(w http.ResponseWriter) error
+}
 
-	// Redirect performs an HTTP redirect with the specified status code and location
-	Redirect(w http.ResponseWriter, r *http.Request, url string, code int) error
+// RedirectRenderer performs HTTP redirects.
+type RedirectRenderer interface {
+	// Redirect performs an HTTP redirect with the specified status code and
+	// location.
+	Redirect(w http.ResponseWriter, r *http.Request, location string, statusCode int) error
+}
 
-	// ProblemDetail writes an RFC 9457 Problem Details response
+// ProblemRenderer writes RFC 9457 Problem Details responses.
+type ProblemRenderer interface {
+	// ProblemDetail writes an RFC 9457 Problem Details response.
 	ProblemDetail(w http.ResponseWriter, problem *ProblemDetail) error
+}
+
+// Renderer is the full rendering surface used by [Render]. It combines the
+// capability interfaces so the package-level instance exposes every helper.
+//
+// Custom renderers are an advanced use case. Implement the capability
+// interfaces you need and assign the combination to [Render] or use your
+// renderer directly. Handlers that only need JSON can depend on
+// [JSONRenderer].
+type Renderer interface {
+	JSONRenderer
+	TextRenderer
+	HTMLRenderer
+	HTMLTemplateRenderer
+	BlobRenderer
+	StreamRenderer
+	FileRenderer
+	NoContentRenderer
+	NotModifiedRenderer
+	RedirectRenderer
+	ProblemRenderer
 }
 
 // Ensure defaultRenderer implements Renderer
@@ -90,18 +143,34 @@ type defaultRenderer struct{}
 // The value is encoded before any headers are written, so an encoding error
 // can still be returned to the router for a clean error response.
 func (r *defaultRenderer) JSON(w http.ResponseWriter, statusCode int, data any) error {
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(data); err != nil {
+	if err := status.Validate(statusCode); err != nil {
 		return err
 	}
+	if !status.BodyAllowed(statusCode) {
+		w.WriteHeader(statusCode)
+		return nil
+	}
+	body, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	// json.Encoder.Encode appends a newline; keep the response shape.
+	body = append(body, '\n')
 	w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationJSONCharset)
 	w.WriteHeader(statusCode)
-	_, err := w.Write(buf.Bytes())
+	_, err = w.Write(body)
 	return err
 }
 
 // Text writes a plain text response with the given status code and data
 func (r *defaultRenderer) Text(w http.ResponseWriter, statusCode int, data string) error {
+	if err := status.Validate(statusCode); err != nil {
+		return err
+	}
+	if !status.BodyAllowed(statusCode) {
+		w.WriteHeader(statusCode)
+		return nil
+	}
 	w.Header().Set(httpx.HeaderContentType, httpx.MIMETextPlainCharset)
 	w.WriteHeader(statusCode)
 	_, err := w.Write([]byte(data))
@@ -110,6 +179,13 @@ func (r *defaultRenderer) Text(w http.ResponseWriter, statusCode int, data strin
 
 // HTML writes an HTML response with the given status code and data
 func (r *defaultRenderer) HTML(w http.ResponseWriter, statusCode int, data string) error {
+	if err := status.Validate(statusCode); err != nil {
+		return err
+	}
+	if !status.BodyAllowed(statusCode) {
+		w.WriteHeader(statusCode)
+		return nil
+	}
 	w.Header().Set(httpx.HeaderContentType, httpx.MIMETextHTMLCharset)
 	w.WriteHeader(statusCode)
 	_, err := w.Write([]byte(data))
@@ -117,14 +193,37 @@ func (r *defaultRenderer) HTML(w http.ResponseWriter, statusCode int, data strin
 }
 
 // Template writes an HTML response with the given status code, rendered from the specified template and data
-func (r *defaultRenderer) Template(w http.ResponseWriter, code int, tmpl *template.Template, name string, data any) error {
+func (r *defaultRenderer) Template(w http.ResponseWriter, statusCode int, tmpl *template.Template, name string, data any) error {
+	if err := status.Validate(statusCode); err != nil {
+		return err
+	}
+	if !status.BodyAllowed(statusCode) {
+		w.WriteHeader(statusCode)
+		return nil
+	}
+
+	// Execute before committing headers. A template can fail after writing
+	// part of its output, and a committed 200 cannot be replaced by an error.
+	var buf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
+		return err
+	}
+
 	w.Header().Set(httpx.HeaderContentType, httpx.MIMETextHTMLCharset)
-	w.WriteHeader(code)
-	return tmpl.ExecuteTemplate(w, name, data)
+	w.WriteHeader(statusCode)
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
 // Blob writes a blob response with the given status code, content type, and data
 func (r *defaultRenderer) Blob(w http.ResponseWriter, statusCode int, contentType string, data []byte) error {
+	if err := status.Validate(statusCode); err != nil {
+		return err
+	}
+	if !status.BodyAllowed(statusCode) {
+		w.WriteHeader(statusCode)
+		return nil
+	}
 	w.Header().Set(httpx.HeaderContentType, contentType)
 	w.WriteHeader(statusCode)
 	_, err := w.Write(data)
@@ -134,6 +233,13 @@ func (r *defaultRenderer) Blob(w http.ResponseWriter, statusCode int, contentTyp
 // Stream writes a streaming response with the given status code and content type,
 // copying data from the provided reader to the response writer
 func (r *defaultRenderer) Stream(w http.ResponseWriter, statusCode int, contentType string, reader io.Reader) error {
+	if err := status.Validate(statusCode); err != nil {
+		return err
+	}
+	if !status.BodyAllowed(statusCode) {
+		w.WriteHeader(statusCode)
+		return nil
+	}
 	w.Header().Set(httpx.HeaderContentType, contentType)
 	w.WriteHeader(statusCode)
 	_, err := io.Copy(w, reader)
@@ -144,6 +250,7 @@ func (r *defaultRenderer) Stream(w http.ResponseWriter, statusCode int, contentT
 // It automatically sets the Content-Type header based on the file extension
 // and handles file opening/closing. Also sets ETag and Content-Length headers.
 func (r *defaultRenderer) File(w http.ResponseWriter, req *http.Request, filename string) (err error) {
+	//nolint:gosec // the caller chooses the path; this is the documented file API
 	file, err := os.Open(filename)
 	if err != nil {
 		return err
@@ -203,14 +310,18 @@ func (r *defaultRenderer) NotModified(w http.ResponseWriter) error {
 }
 
 // Redirect performs an HTTP redirect with the specified status code and location
-func (r *defaultRenderer) Redirect(w http.ResponseWriter, req *http.Request, url string, code int) error {
-	http.Redirect(w, req, url, code)
+func (r *defaultRenderer) Redirect(w http.ResponseWriter, req *http.Request, location string, statusCode int) error {
+	if statusCode < http.StatusMultipleChoices || statusCode > 399 {
+		return fmt.Errorf("invalid HTTP redirect status code %d", statusCode)
+	}
+	http.Redirect(w, req, location, statusCode)
 	return nil
 }
 
 // ProblemDetail writes an RFC 9457 Problem Details response
 func (r *defaultRenderer) ProblemDetail(w http.ResponseWriter, problem *ProblemDetail) error {
-	w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON)
-	w.WriteHeader(problem.Status)
-	return json.NewEncoder(w).Encode(problem)
+	if problem == nil {
+		return errors.New("problem detail is nil")
+	}
+	return problem.Render(w)
 }

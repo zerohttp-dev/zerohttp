@@ -8,27 +8,39 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/internal/rwutil"
-	"github.com/alexferl/zerohttp/trace"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/trace"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 // mockTracer is a test tracer that records span creation
 type mockTracer struct {
-	spans []*mockSpan
+	spans           []*mockSpan
+	startedWith     trace.TraceContext
+	sawTraceContext bool
+}
+
+func newTracerMiddleware(t trace.Tracer, cfg ...Config) func(http.Handler) http.Handler {
+	c := DefaultConfig()
+	if len(cfg) > 0 {
+		c = cfg[0]
+	}
+	c.TracerField = t
+	return New(c)
 }
 
 func (m *mockTracer) Start(ctx context.Context, name string, opts ...trace.SpanOption) (context.Context, trace.Span) {
 	span := &mockSpan{name: name}
+	if tc, ok := trace.TraceContextFromContext(ctx); ok {
+		m.startedWith = tc
+		m.sawTraceContext = true
+		span.parent = tc
+	}
 	m.spans = append(m.spans, span)
 
-	// Capture initial attributes from options
-	for _, opt := range opts {
-		// We can't call apply directly since it's unexported,
-		// but we can verify options work through integration tests
-		_ = opt
-	}
+	span.attributes = trace.AttributesFromSpanOptions(opts...)
 
 	return trace.ContextWithSpan(ctx, span), span
 }
@@ -37,12 +49,14 @@ type mockSpan struct {
 	name       string
 	statusCode trace.Code
 	statusDesc string
+	parent     trace.TraceContext
 	attributes []trace.Attribute
 	errors     []error
 	ended      bool
 }
 
-func (m *mockSpan) End() { m.ended = true }
+func (m *mockSpan) End()                { m.ended = true }
+func (m *mockSpan) SetName(name string) { m.name = name }
 func (m *mockSpan) SetStatus(code trace.Code, description string) {
 	m.statusCode = code
 	m.statusDesc = description
@@ -58,7 +72,7 @@ func (m *mockSpan) RecordError(err error, opts ...trace.ErrorOption) {
 
 func TestTrace_CreatesSpan(t *testing.T) {
 	mock := &mockTracer{}
-	mw := New(mock)
+	mw := newTracerMiddleware(mock)
 
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -75,7 +89,7 @@ func TestTrace_CreatesSpan(t *testing.T) {
 
 func TestTrace_SetsAttributes(t *testing.T) {
 	mock := &mockTracer{}
-	mw := New(mock)
+	mw := newTracerMiddleware(mock)
 
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
@@ -98,7 +112,7 @@ func TestTrace_SetsAttributes(t *testing.T) {
 
 func TestTrace_ContentLength(t *testing.T) {
 	mock := &mockTracer{}
-	mw := New(mock)
+	mw := newTracerMiddleware(mock)
 
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -123,7 +137,7 @@ func TestTrace_ContentLength(t *testing.T) {
 
 func TestTrace_ExcludedPaths(t *testing.T) {
 	mock := &mockTracer{}
-	mw := New(mock, Config{
+	mw := newTracerMiddleware(mock, Config{
 		ExcludedPaths: []string{"/health", "/metrics"},
 	})
 
@@ -147,7 +161,7 @@ func TestTrace_ExcludedPaths(t *testing.T) {
 }
 
 func TestTrace_NilTracer(t *testing.T) {
-	mw := New(nil)
+	mw := New()
 
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -177,7 +191,7 @@ func TestTrace_StatusCode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mock := &mockTracer{}
-			mw := New(mock)
+			mw := newTracerMiddleware(mock)
 
 			handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tt.statusCode)
@@ -195,7 +209,7 @@ func TestTrace_StatusCode(t *testing.T) {
 
 func TestTrace_SpanNameFormatter(t *testing.T) {
 	mock := &mockTracer{}
-	mw := New(mock, Config{
+	mw := newTracerMiddleware(mock, Config{
 		SpanNameFormatter: func(r *http.Request) string {
 			return "custom:" + r.Method
 		},
@@ -218,12 +232,17 @@ func TestScheme(t *testing.T) {
 		name       string
 		tls        bool
 		header     string
+		trust      bool
 		wantScheme string
 	}{
-		{"http", false, "", "http"},
-		{"https", true, "", "https"},
-		{"forwarded_https", false, "https", "https"},
-		{"forwarded_http", false, "http", "http"},
+		{"http", false, "", false, "http"},
+		{"https", true, "", false, "https"},
+		{"forwarded ignored by default", false, "https", false, "http"},
+		{"trusted forwarded https", false, "https", true, "https"},
+		{"trusted forwarded http", false, "http", true, "http"},
+		{"trusted forwarded first value", false, "https, http", true, "https"},
+		{"trusted forwarded case and spaces", false, " HTTPS , http", true, "https"},
+		{"trusted forwarded invalid", false, "ftp", true, "http"},
 	}
 
 	for _, tt := range tests {
@@ -236,7 +255,7 @@ func TestScheme(t *testing.T) {
 				req.Header.Set(httpx.HeaderXForwardedProto, tt.header)
 			}
 
-			got := scheme(req)
+			got := scheme(req, tt.trust)
 			zhtest.AssertEqual(t, tt.wantScheme, got)
 		})
 	}
@@ -267,7 +286,7 @@ func TestTraceResponseWriter(t *testing.T) {
 
 func TestTrace_IncludedPaths(t *testing.T) {
 	mock := &mockTracer{}
-	mw := New(mock, Config{
+	mw := newTracerMiddleware(mock, Config{
 		IncludedPaths: []string{"/api/", "/admin"},
 	})
 
@@ -306,7 +325,7 @@ func TestTrace_IncludedPaths(t *testing.T) {
 
 func TestTrace_BothExcludedAndIncludedPathsPanics(t *testing.T) {
 	zhtest.AssertPanic(t, func() {
-		_ = New(&mockTracer{}, Config{
+		_ = newTracerMiddleware(&mockTracer{}, Config{
 			ExcludedPaths: []string{"/health"},
 			IncludedPaths: []string{"/api"},
 		})
@@ -315,7 +334,7 @@ func TestTrace_BothExcludedAndIncludedPathsPanics(t *testing.T) {
 
 func TestTrace_PropagatesTraceContext(t *testing.T) {
 	mock := &mockTracer{}
-	mw := New(mock)
+	mw := newTracerMiddleware(mock)
 
 	const (
 		traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -360,7 +379,7 @@ func TestTrace_PropagatesTraceContext(t *testing.T) {
 
 func TestTrace_NoTraceContext(t *testing.T) {
 	mock := &mockTracer{}
-	mw := New(mock)
+	mw := newTracerMiddleware(mock)
 
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := trace.TraceContextFromContext(r.Context()); ok {
@@ -371,4 +390,230 @@ func TestTrace_NoTraceContext(t *testing.T) {
 
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/test", nil))
+}
+
+func TestTrace_RemoteTraceContextReachesTracer(t *testing.T) {
+	mock := &mockTracer{}
+	mw := newTracerMiddleware(mock)
+
+	const (
+		traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+		spanID  = "00f067aa0ba902b7"
+	)
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/test", nil)
+	req.Header.Set(httpx.HeaderTraceparent, "00-"+traceID+"-"+spanID+"-01")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	if !mock.sawTraceContext {
+		t.Fatal("tracer did not receive the remote trace context")
+	}
+	if mock.startedWith.TraceID != traceID || mock.startedWith.SpanID != spanID || !mock.startedWith.Sampled() {
+		t.Fatalf("tracer parent = %+v", mock.startedWith)
+	}
+	if mock.spans[0].parent.TraceID != traceID || mock.spans[0].parent.SpanID != spanID {
+		t.Fatalf("span parent = %+v", mock.spans[0].parent)
+	}
+}
+
+func TestTrace_NoopSpanWhenTracingDisabled(t *testing.T) {
+	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		span := trace.SpanFromContext(r.Context())
+		span.SetAttributes(trace.String("handler", "ran"))
+		span.End()
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/test", nil))
+	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+}
+
+func TestTracerNew_RejectsMultipleConfigs(t *testing.T) {
+	zhtest.AssertPanicContains(t, func() {
+		New(Config{}, Config{})
+	}, "tracer.New: accepts at most one config")
+}
+
+func TestNew_UsesConfigTracerField(t *testing.T) {
+	mock := &mockTracer{}
+	req := httptest.NewRequest(http.MethodGet, "/config-tracer", nil)
+	zhtest.TestMiddleware(New(Config{TracerField: mock}), req)
+
+	zhtest.AssertEqual(t, 1, len(mock.spans))
+}
+
+func TestTrace_RenamesSpanFromRoutePattern(t *testing.T) {
+	mock := &mockTracer{}
+	mw := newTracerMiddleware(mock)
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		state := mwutil.RoutePatternStateFromContext(r.Context())
+		state.Set("/users/{id}")
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	handler.ServeHTTP(httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodGet, "/users/42", nil))
+
+	zhtest.AssertEqual(t, "GET /users/{id}", mock.spans[0].name)
+}
+
+func TestTrace_UnmatchedSpanName(t *testing.T) {
+	mock := &mockTracer{}
+	mw := newTracerMiddleware(mock)
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+
+	handler.ServeHTTP(httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodGet, "/missing/42", nil))
+
+	zhtest.AssertEqual(t, "GET unmatched", mock.spans[0].name)
+}
+
+func TestTrace_ImplicitStatusAttribute(t *testing.T) {
+	mock := &mockTracer{}
+	mw := newTracerMiddleware(mock)
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("body"))
+	}))
+
+	handler.ServeHTTP(httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodGet, "/test", nil))
+
+	attrs := make(map[string]any)
+	for _, attr := range mock.spans[0].attributes {
+		attrs[attr.Key] = attr.Value
+	}
+	zhtest.AssertEqual(t, http.StatusOK, attrs["http.status_code"])
+}
+
+func TestTrace_InformationalStatusDoesNotOverride(t *testing.T) {
+	mock := &mockTracer{}
+	mw := newTracerMiddleware(mock)
+
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		w.WriteHeader(http.StatusCreated)
+	}))
+
+	handler.ServeHTTP(httptest.NewRecorder(),
+		httptest.NewRequest(http.MethodGet, "/test", nil))
+
+	attrs := make(map[string]any)
+	for _, attr := range mock.spans[0].attributes {
+		attrs[attr.Key] = attr.Value
+	}
+	zhtest.AssertEqual(t, http.StatusCreated, attrs["http.status_code"])
+}
+
+func TestTrace_TrustIncomingTraceContext(t *testing.T) {
+	traceparent := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+	t.Run("trusted by default", func(t *testing.T) {
+		mock := &mockTracer{}
+		handler := newTracerMiddleware(mock)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/test", nil)
+		req.Header.Set("Traceparent", traceparent)
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+		zhtest.AssertTrue(t, mock.sawTraceContext)
+	})
+
+	t.Run("ignored when disabled", func(t *testing.T) {
+		mock := &mockTracer{}
+		handler := newTracerMiddleware(mock, Config{
+			TrustIncomingTraceContext: new(false),
+		})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/test", nil)
+		req.Header.Set("Traceparent", traceparent)
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+		zhtest.AssertFalse(t, mock.sawTraceContext)
+	})
+}
+
+func attributesOf(span *mockSpan) map[string]any {
+	attrs := make(map[string]any, len(span.attributes))
+	for _, attr := range span.attributes {
+		attrs[attr.Key] = attr.Value
+	}
+	return attrs
+}
+
+func TestTrace_HTTPAttributes(t *testing.T) {
+	mock := &mockTracer{}
+	handler := newTracerMiddleware(mock)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/api/users?active=true", strings.NewReader("body"))
+	req.ContentLength = 4
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	attrs := attributesOf(mock.spans[0])
+	zhtest.AssertEqual(t, http.MethodPost, attrs["http.method"])
+	zhtest.AssertEqual(t, "/api/users?active=true", attrs["http.target"])
+	zhtest.AssertEqual(t, "http", attrs["http.scheme"])
+	zhtest.AssertEqual(t, "example.com", attrs["http.host"])
+	zhtest.AssertEqual(t, int64(4), attrs["http.request_content_length"])
+	zhtest.AssertEqual(t, http.StatusOK, attrs["http.status_code"])
+}
+
+func TestTrace_TrustForwardedProto(t *testing.T) {
+	for _, trust := range []bool{false, true} {
+		mock := &mockTracer{}
+		handler := newTracerMiddleware(mock, Config{
+			TrustForwardedProto: new(trust),
+		})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		req := httptest.NewRequest(http.MethodGet, "/test", nil)
+		req.Header.Set(httpx.HeaderXForwardedProto, "https")
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+
+		want := "http"
+		if trust {
+			want = "https"
+		}
+		zhtest.AssertEqual(t, want, attributesOf(mock.spans[0])["http.scheme"])
+	}
+}
+
+func TestTrace_IncomingTraceContextIsParent(t *testing.T) {
+	mock := &mockTracer{}
+	mw := newTracerMiddleware(mock)
+
+	const (
+		traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+		spanID  = "00f067aa0ba902b7"
+	)
+
+	var handlerSpan trace.Span
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerSpan = trace.SpanFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/test", nil)
+	req.Header.Set(httpx.HeaderTraceparent, "00-"+traceID+"-"+spanID+"-01")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	zhtest.AssertEqual(t, 1, len(mock.spans))
+	zhtest.AssertEqual(t, mock.spans[0], handlerSpan)
+	zhtest.AssertTrue(t, mock.sawTraceContext)
+	zhtest.AssertEqual(t, traceID, mock.startedWith.TraceID)
+	zhtest.AssertEqual(t, spanID, mock.startedWith.SpanID)
+	zhtest.AssertEqual(t, traceID, mock.spans[0].parent.TraceID)
+	zhtest.AssertEqual(t, spanID, mock.spans[0].parent.SpanID)
 }

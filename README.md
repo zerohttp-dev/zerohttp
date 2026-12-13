@@ -1,9 +1,8 @@
 # zerohttp
 
-[![CI](https://github.com/alexferl/zerohttp/actions/workflows/test.yaml/badge.svg)](https://github.com/alexferl/zerohttp/actions/workflows/test.yaml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/alexferl/zerohttp.svg)](https://pkg.go.dev/github.com/alexferl/zerohttp)
-[![Coverage](https://coveralls.io/repos/github/alexferl/zerohttp/badge.svg?branch=master)](https://coveralls.io/github/alexferl/zerohttp?branch=master)
-[![Release](https://img.shields.io/github/v/release/alexferl/zerohttp)](https://github.com/alexferl/zerohttp/releases/latest)
+[![CI](https://github.com/zerohttp-dev/zerohttp/actions/workflows/test.yaml/badge.svg)](https://github.com/zerohttp-dev/zerohttp/actions/workflows/test.yaml)
+[![Go Reference](https://pkg.go.dev/badge/go.zerohttp.dev/zerohttp/v2.svg)](https://pkg.go.dev/go.zerohttp.dev/zerohttp/v2)
+[![Release](https://img.shields.io/github/v/release/zerohttp-dev/zerohttp)](https://github.com/zerohttp-dev/zerohttp/releases/latest)
 
 A lightweight, secure-by-default HTTP framework for Go. Built on `net/http` with zero external dependencies.
 
@@ -70,7 +69,7 @@ claiming full compliance:
 ## Installation
 
 ```shell
-go get github.com/alexferl/zerohttp
+go get go.zerohttp.dev/zerohttp/v2
 ```
 
 Requires Go 1.27 or later.
@@ -81,10 +80,11 @@ Requires Go 1.27 or later.
 package main
 
 import (
+    "context"
     "log"
     "net/http"
 
-    zh "github.com/alexferl/zerohttp"
+    zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 func main() {
@@ -95,7 +95,7 @@ func main() {
         return zh.Render.JSON(w, http.StatusOK, zh.M{"message": "Hello, " + name + "!"})
     }))
 
-    log.Fatal(app.Start())
+    log.Fatal(app.Start(context.Background()))
 }
 ```
 
@@ -109,27 +109,27 @@ curl http://localhost:8080/hello/world
 
 See the [`examples/`](examples/) directory for focused examples.
 
-Start from [`zerohttp-starter`](https://github.com/alexferl/zerohttp-starter):
+Start from [`starter`](https://github.com/zerohttp-dev/starter):
 a minimal API starter with typed CRUD, validation, Problem Details, OpenAPI,
 health probes, configuration, metrics, tracing, and Docker.
 
 Example applications built on the starter:
 
-- [`zerohttp-example-fullstack`](https://github.com/alexferl/zerohttp-example-fullstack):
+- [`example-fullstack`](https://github.com/zerohttp-dev/example-fullstack):
   a full-stack starter with a Solid SPA embedded in the Go binary, cookie JWT
   sessions with CSRF, MongoDB and Redis support, and observability.
-- [`zerohttp-example-gateway`](https://github.com/alexferl/zerohttp-example-gateway):
+- [`example-gateway`](https://github.com/zerohttp-dev/example-gateway):
   an API gateway with routing, authentication, weighted traffic, resilience,
   and tracing.
-- [`zerohttp-example-edge-cache`](https://github.com/alexferl/zerohttp-example-edge-cache):
+- [`example-edge-cache`](https://github.com/zerohttp-dev/example-edge-cache):
   an RFC 9111 edge cache with Redis, purge, signed URLs, and tracing.
-- [`zerohttp-example-jobs`](https://github.com/alexferl/zerohttp-example-jobs):
+- [`example-jobs`](https://github.com/zerohttp-dev/example-jobs):
   a simulated pipeline runner with live SSE job logs, Redis Streams replay,
   and Pub/Sub fan-out across replicas.
 
 Integrations such as Redis storage, JWT/JWKS authentication, OpenTelemetry
 tracing, and distributed rate-limit stores live in
-[`zerohttp-contrib`](https://github.com/alexferl/zerohttp-contrib).
+[`contrib`](https://github.com/zerohttp-dev/contrib).
 
 ### Request Binding & Validation
 
@@ -145,7 +145,7 @@ app.POST("/users", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) e
         return err // Automatic Problem Details response
     }
     // Process valid request...
-    return zh.R.JSON(w, http.StatusCreated, req)
+    return zh.Render.JSON(w, http.StatusCreated, req)
 }))
 ```
 
@@ -173,7 +173,7 @@ app.GET("/search", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) e
     if err := zh.BindAndValidate(r, &req); err != nil {
         return err
     }
-    return zh.R.JSON(w, http.StatusOK, zh.M{"results": []string{}})
+    return zh.Render.JSON(w, http.StatusOK, zh.M{"results": []string{}})
 }))
 ```
 
@@ -187,7 +187,7 @@ app.GET("/users/{id}", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Reques
         // Returned errors become RFC 9457 responses automatically.
         return zh.NewProblemDetail(http.StatusNotFound, "user not found")
     }
-    return zh.R.JSON(w, http.StatusOK, user)
+    return zh.Render.JSON(w, http.StatusOK, user)
 }))
 ```
 
@@ -219,11 +219,11 @@ JSON only: no UI, no YAML. Schemas are derived from the same structs and `valida
 
 ```go
 app.GET("/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-    return zh.R.Text(w, http.StatusOK, "healthy")
+    return zh.Render.Text(w, http.StatusOK, "healthy")
 }))
 
 app.GET("/docs", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-    return zh.R.Redirect(w, r, "https://pkg.go.dev/github.com/alexferl/zerohttp", http.StatusFound)
+    return zh.Render.Redirect(w, r, "https://pkg.go.dev/go.zerohttp.dev/zerohttp/v2", http.StatusFound)
 }))
 ```
 
@@ -233,7 +233,7 @@ zerohttp uses struct-based configuration:
 
 ```go
 app := zh.New(zh.Config{
-    Addr: ":8080",
+    HTTP: zh.HTTPConfig{Addr: ":8080"},
     TLS: zh.TLSConfig{
         Addr:     ":8443",
         CertFile: "cert.pem",
@@ -267,9 +267,9 @@ The `storage` package provides a shared interface for middleware storage backend
 
 ```go
 import (
-    "github.com/alexferl/zerohttp/middleware/cache"
-    "github.com/alexferl/zerohttp/middleware/idempotency"
-    "github.com/alexferl/zerohttp/storage"
+    "go.zerohttp.dev/zerohttp/v2/middleware/cache"
+    "go.zerohttp.dev/zerohttp/v2/middleware/idempotency"
+    "go.zerohttp.dev/zerohttp/v2/storage"
 )
 
 // Implement storage.Storage and storage.Locker in your own package
@@ -277,39 +277,46 @@ type MyRedis struct { /* ... */ }
 func (r *MyRedis) Get(ctx context.Context, key string) ([]byte, bool, error) { /* ... */ }
 func (r *MyRedis) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error { /* ... */ }
 func (r *MyRedis) Delete(ctx context.Context, key string) error { /* ... */ }
-func (r *MyRedis) Lock(ctx context.Context, key string, ttl time.Duration) (bool, error) { /* ... */ }
-func (r *MyRedis) Unlock(ctx context.Context, key string) error { /* ... */ }
+func (r *MyRedis) Lock(ctx context.Context, key string, ttl time.Duration) (storage.LockToken, bool, error) { /* ... */ }
+func (r *MyRedis) Unlock(ctx context.Context, key string, token storage.LockToken) error { /* ... */ }
 
 // One backend, multiple middlewares
 redis := &MyRedis{}
 
+cacheStore, err := cache.NewStorageAdapter(redis)
+if err != nil {
+    log.Fatal(err)
+}
 app.Use(cache.New(cache.Config{
-    Store: cache.NewStorageAdapter(redis),
+    Store: cacheStore,
 }))
 
-idempotencyStore, _ := idempotency.NewStorageAdapter(redis)
+idempotencyStore, err := idempotency.NewStorageAdapter(redis)
+if err != nil {
+    log.Fatal(err)
+}
 app.Use(idempotency.New(idempotency.Config{
     Store: idempotencyStore,
 }))
 ```
 
 A ready-made Redis implementation is available in
-[`zerohttp-contrib/storage`](https://github.com/alexferl/zerohttp-contrib/tree/master/storage).
+[`contrib/storage/redis`](https://github.com/zerohttp-dev/contrib/tree/v2/storage/redis).
 
 ## Benchmarks
 
 In-process comparison against `net/http`, Echo, Fiber, Gin, and Chi on the
 same routes and handlers. Median of 6 runs at `GOMAXPROCS=12` on an Apple M2
-Pro with Go 1.27.4. There is no network involved.
+Pro with Go 1.27.5. There is no network involved.
 
 | Framework | GET `/users/{id}` | GET + 3 middleware | POST JSON decode | Allocs (GET) |
 |---|---:|---:|---:|---:|
-| zerohttp | 127 ns | 133 ns | 404 ns | 2 |
-| `net/http` | 123 ns | 130 ns | 398 ns | 2 |
-| Echo | **55 ns** | **81 ns** | 358 ns | **0** |
-| Fiber | 90 ns | 107 ns | **241 ns** | **0** |
-| Gin | 162 ns | 173 ns | 473 ns | 3 |
-| Chi | 277 ns | 285 ns | 476 ns | 5 |
+| zerohttp | 135 ns | 143 ns | 428 ns | 2 |
+| `net/http` | 131 ns | 138 ns | 430 ns | 2 |
+| Echo | **58 ns** | **88 ns** | 392 ns | **0** |
+| Fiber | 102 ns | 118 ns | **257 ns** | **0** |
+| Gin | 174 ns | 186 ns | 508 ns | 3 |
+| Chi | 310 ns | 320 ns | 519 ns | 5 |
 
 zerohttp routes through `net/http`'s `ServeMux`, so it tracks the standard
 library within noise and adds no allocations of its own. The two allocations

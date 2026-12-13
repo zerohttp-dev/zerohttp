@@ -1,10 +1,11 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 type MyError struct {
@@ -17,7 +18,7 @@ func main() {
 	app := zh.New()
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, 200, zh.M{"message": "Hello, World!"})
+		return zh.Render.JSON(w, 200, zh.M{"message": "Hello, World!"})
 	}))
 
 	// Regular ProblemDetail error
@@ -25,7 +26,7 @@ func main() {
 		problem := zh.NewProblemDetail(404, "The requested resource was not found")
 		problem.Type = "https://example.com/probs/not-found"
 		problem.Instance = "/error"
-		return zh.R.ProblemDetail(w, problem)
+		return zh.Render.ProblemDetail(w, problem)
 		// or use Render on the instance:
 		// return problem.Render(w)
 	}))
@@ -50,5 +51,5 @@ func main() {
 		return zh.NewValidationProblemDetail("Custom validation failed", errors)
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
-	"github.com/alexferl/zerohttp/internal/mwutil"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 )
 
 // validateTokenTTLs rejects configurations where a refresh token can expire
@@ -15,11 +17,11 @@ import (
 func validateTokenTTLs(c Config) {
 	accessTTL := c.AccessTokenTTL
 	if accessTTL == 0 {
-		accessTTL = DefaultConfig.AccessTokenTTL
+		accessTTL = DefaultConfig().AccessTokenTTL
 	}
 	refreshTTL := c.RefreshTokenTTL
 	if refreshTTL == 0 {
-		refreshTTL = DefaultConfig.RefreshTokenTTL
+		refreshTTL = DefaultConfig().RefreshTokenTTL
 	}
 	if refreshTTL < accessTTL {
 		panic(fmt.Sprintf(
@@ -41,30 +43,32 @@ const (
 	TokenTypeRefresh = "refresh"
 )
 
-// Store is the interface for JWT token operations.
-// Users implement this interface to integrate their preferred JWT library
-// and handle token persistence (generation, validation, revocation).
-//
-// Best Practice: Validate() should return map[string]any for maximum compatibility
-// with the middleware. If you return a custom type, claims normalization will
-// convert it using reflection, but map[string]any is fastest and most reliable.
-type Store interface {
+// Validator validates and parses JWT tokens.
+type Validator interface {
 	// Validate parses and validates a JWT token, returning the claims.
 	// Returns (claims, nil) on valid token, (nil, error) on invalid.
+	// A nil claims value with a nil error is treated as invalid.
 	//
 	// RECOMMENDED: Return map[string]any for best performance and compatibility.
-	// The middleware will normalize any returned type to map[string]any anyway.
+	// The middleware normalizes any returned string-keyed map to map[string]any.
 	Validate(ctx context.Context, token string) (JWTClaims, error)
+}
 
+// Generator creates signed JWT tokens.
+type Generator interface {
 	// Generate creates a new signed JWT token for the given claims.
 	// Used for access tokens and refresh tokens.
 	//
-	// Note: The TTL is provided so you can set the exp claim correctly for your
-	// JWT library. Some libraries expect time.Time, others expect Unix timestamp.
+	// The implementation must add the exp claim from ttl, or preserve an exp
+	// claim already present in claims, and return an error when it cannot.
+	// The TTL is provided so implementations can choose the representation
+	// their JWT library expects.
 	Generate(ctx context.Context, claims JWTClaims, tokenType TokenType, ttl time.Duration) (string, error)
+}
 
-	// Revoke invalidates a token (called during logout and refresh for stores
-	// that do not implement ConsumingStore).
+// Revoker records and checks token revocation.
+type Revoker interface {
+	// Revoke invalidates a token (called during logout).
 	// Implement this to store revoked token identifiers (e.g., jti) in database/Redis.
 	// Return nil if revocation succeeds or if token doesn't need revocation.
 	// When access and refresh tokens share a jti, pass the longest-lived
@@ -76,44 +80,17 @@ type Store interface {
 	// IsRevoked checks if a token has been revoked by its JTI.
 	// Return (true, nil) if token was revoked, (false, nil) if not revoked.
 	// Return error if the check fails (e.g., database connection error).
-	// Called for every authenticated request, and during logout and refresh for
-	// stores that do not implement ConsumingStore.
+	// Called for every authenticated request and during logout.
 	//
 	// Note: claims is always passed as map[string]any for consistency.
 	IsRevoked(ctx context.Context, claims map[string]any) (bool, error)
-
-	// Close releases resources associated with the store.
-	// Returns an error if the close operation fails.
-	Close() error
 }
 
-// ConsumingStore is an optional extension to Store for stores that can
-// atomically revoke a refresh token.
-//
-// RefreshTokenHandler uses Consume instead of IsRevoked followed by Revoke
-// when Store implements this interface. Consume must check and revoke in one
-// atomic operation and return true only for the caller that performed the
-// revocation. This makes refresh token rotation single-use even when concurrent
-// requests present the same token.
-//
-// Stores that cannot provide an atomic operation may omit this interface. The
-// handler then falls back to IsRevoked and Revoke, which is not safe when
-// concurrent refreshes or multiple instances share a refresh token.
-//
-// Wrappers and decorators around a ConsumingStore must forward Consume
-// explicitly. Embedding only Store hides the method and silently selects the
-// fallback.
-//
-// TODO(v2): split Store into a core interface for validation and generation
-// plus a separate atomic interface required only by refresh-token handling.
-// Not every backend can provide atomic check-and-revoke, so folding Consume
-// into Store would force that capability on stores that do not need it.
-type ConsumingStore interface {
-	Store
-
-	// Consume atomically revokes the token identified by claims and reports
-	// whether this caller performed the revocation. It returns false when the
-	// token was already revoked.
+// Consumer atomically consumes a refresh token.
+type Consumer interface {
+	// Consume atomically claims the token identified by claims and reports
+	// whether this caller claimed it. It returns false when the token was
+	// already consumed or revoked.
 	//
 	// Return ErrTokenNotConsumable when the claims lack the identifier or
 	// expiration needed to enforce single-use. Do not use an empty identifier
@@ -121,6 +98,21 @@ type ConsumingStore interface {
 	//
 	// Note: claims is always passed as map[string]any for consistency.
 	Consume(ctx context.Context, claims map[string]any) (bool, error)
+}
+
+// Store combines validation, generation, revocation, and atomic consumption.
+// It is a convenience for implementations that support all four. Implement only
+// the narrower interfaces when an application needs a subset; Config accepts
+// Validator, Generator, and Revoker separately, and RefreshTokenHandler
+// requires the configured Revoker to implement Consumer.
+//
+// The middleware does not close stores. Close the underlying resources
+// yourself when the application shuts down.
+type Store interface {
+	Validator
+	Generator
+	Revoker
+	Consumer
 }
 
 // AppliesTo reports whether JWT validation runs for path, honoring
@@ -153,10 +145,31 @@ type Config struct {
 	// Default: false
 	CookieOnly bool
 
-	// Store handles all token operations (validate, generate, revoke).
-	// This is the PLUGGABLE INTERFACE - users implement this with their JWT library.
-	// REQUIRED for authentication to work.
+	// Validator validates tokens for the middleware and token handlers.
+	// Required for authentication. When nil, Store is used if set. New panics
+	// when neither is set.
+	Validator Validator
+
+	// Generator issues tokens for GenerateAccessToken, GenerateRefreshToken,
+	// and RefreshTokenHandler. When nil, Store is used if set.
+	Generator Generator
+
+	// Revoker records and checks revocation. Optional for middleware-only
+	// authentication. RefreshTokenHandler and LogoutTokenHandler require it.
+	// When nil, Store is used if set.
+	Revoker Revoker
+
+	// Store provides validation, generation, revocation, and atomic
+	// consumption through one value. The narrower Validator, Generator, and
+	// Revoker fields take precedence when set. A validation-only
+	// implementation should be set as Validator instead.
 	Store Store
+
+	// AllowMissingExpiration allows tokens without an exp claim. Tokens with a
+	// present but malformed exp claim are still rejected.
+	// Default: false. Tokens must expire unless this is explicitly enabled.
+	// The built-in HS256 store always requires exp regardless of this setting.
+	AllowMissingExpiration bool
 
 	// RequiredClaims are claims that MUST be present in the token.
 	// Validation fails if any are missing.
@@ -181,13 +194,24 @@ type Config struct {
 	// Default: [] (OPTIONS is always excluded)
 	ExcludedMethods []string
 
-	// ErrorHandler is called when JWT validation fails.
+	// ErrorHandler is called when JWT validation fails. The failure is
+	// available through [GetError], and the RFC 6750 challenge is set before
+	// the handler is called.
 	// Default: Returns 401/403 with RFC 9457 Problem Details
 	ErrorHandler http.HandlerFunc
 
 	// OnSuccess is called after successful validation (optional).
-	// Use for audit logging, metrics, etc.
+	// Use for audit logging, metrics, etc. The validated claims and raw token
+	// are already available through [GetClaims] and [GetToken] on the request
+	// passed to the callback.
 	OnSuccess func(r *http.Request, claims JWTClaims)
+
+	// RefreshClaims builds the claims for the replacement token pair issued by
+	// RefreshTokenHandler. It receives a deep copy of the validated refresh
+	// token claims and may return a modified copy. When nil, all validated
+	// claims are preserved except type, exp, iat, and jti, which are replaced.
+	// Return an error to abort the refresh without consuming the refresh token.
+	RefreshClaims func(ctx context.Context, claims map[string]any) (map[string]any, error)
 
 	// AccessTokenTTL is the time-to-live for access tokens.
 	// Default: 15 minutes
@@ -250,27 +274,150 @@ type CookieConfig struct {
 	RefreshName string
 }
 
-// DefaultCookieConfig provides sensible defaults for cookies
-var DefaultCookieConfig = CookieConfig{
-	Name:        "access_token",
-	Path:        "/",
-	Secure:      new(true),
-	HttpOnly:    new(true),
-	SameSite:    http.SameSiteStrictMode,
-	RefreshPath: "/auth",
-	RefreshName: "refresh_token",
+// DefaultCookieConfig returns sensible defaults for cookies
+func DefaultCookieConfig() CookieConfig {
+	return CookieConfig{
+		Name:        "access_token",
+		Path:        "/",
+		Secure:      new(true),
+		HttpOnly:    new(true),
+		SameSite:    http.SameSiteStrictMode,
+		RefreshPath: "/auth",
+		RefreshName: "refresh_token",
+	}
 }
 
-// DefaultConfig provides sensible defaults
-var DefaultConfig = Config{
-	Extractor:       extractBearerToken,
-	Cookie:          DefaultCookieConfig,
-	ExcludedPaths:   []string{},
-	IncludedPaths:   []string{},
-	ExcludedMethods: []string{},
-	RequiredClaims:  []string{},
-	AccessTokenTTL:  15 * time.Minute,
-	RefreshTokenTTL: 7 * 24 * time.Hour,
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c CookieConfig) withDefaults() CookieConfig {
+	d := DefaultCookieConfig()
+	if c.Enabled {
+		d.Enabled = true
+	}
+	if c.Name != "" {
+		d.Name = c.Name
+	}
+	if c.Path != "" {
+		d.Path = c.Path
+	}
+	if c.Domain != "" {
+		d.Domain = c.Domain
+	}
+	if c.MaxAge != 0 {
+		d.MaxAge = c.MaxAge
+	}
+	if c.Secure != nil {
+		d.Secure = zconfig.ClonePtr(c.Secure)
+	}
+	if c.HttpOnly != nil {
+		d.HttpOnly = zconfig.ClonePtr(c.HttpOnly)
+	}
+	if c.SameSite != 0 {
+		d.SameSite = c.SameSite
+	}
+	if c.RefreshPath != "" {
+		d.RefreshPath = c.RefreshPath
+	}
+	if c.RefreshName != "" {
+		d.RefreshName = c.RefreshName
+	}
+	return d
+}
+
+// DefaultConfig returns sensible defaults
+func DefaultConfig() Config {
+	return Config{
+		Extractor:       extractBearerToken,
+		Cookie:          DefaultCookieConfig(),
+		ExcludedPaths:   []string{},
+		IncludedPaths:   []string{},
+		ExcludedMethods: []string{},
+		RequiredClaims:  []string{},
+		AccessTokenTTL:  15 * time.Minute,
+		RefreshTokenTTL: 7 * 24 * time.Hour,
+	}
+}
+
+// withDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) withDefaults() Config {
+	d := DefaultConfig()
+	if c.Extractor != nil {
+		d.Extractor = c.Extractor
+	}
+	d.Cookie = c.Cookie.withDefaults()
+	if c.CookieOnly {
+		d.CookieOnly = true
+	}
+	if c.Validator != nil {
+		d.Validator = c.Validator
+	}
+	if c.Generator != nil {
+		d.Generator = c.Generator
+	}
+	if c.Revoker != nil {
+		d.Revoker = c.Revoker
+	}
+	if c.Store != nil {
+		d.Store = c.Store
+	}
+	if c.AllowMissingExpiration {
+		d.AllowMissingExpiration = true
+	}
+	if c.RequiredClaims != nil {
+		d.RequiredClaims = slices.Clone(c.RequiredClaims)
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	if c.ExcludedMethods != nil {
+		d.ExcludedMethods = slices.Clone(c.ExcludedMethods)
+	}
+	if c.ErrorHandler != nil {
+		d.ErrorHandler = c.ErrorHandler
+	}
+	if c.OnSuccess != nil {
+		d.OnSuccess = c.OnSuccess
+	}
+	if c.RefreshClaims != nil {
+		d.RefreshClaims = c.RefreshClaims
+	}
+	if c.AccessTokenTTL != 0 {
+		d.AccessTokenTTL = c.AccessTokenTTL
+	}
+	if c.RefreshTokenTTL != 0 {
+		d.RefreshTokenTTL = c.RefreshTokenTTL
+	}
+	return d
+}
+
+// validator returns the configured narrow validator, falling back to Store.
+func (c Config) validator() Validator {
+	if c.Validator != nil {
+		return c.Validator
+	}
+	return c.Store
+}
+
+// generator returns the configured narrow generator, falling back to Store.
+func (c Config) generator() Generator {
+	if c.Generator != nil {
+		return c.Generator
+	}
+	return c.Store
+}
+
+// revoker returns the configured narrow revoker, falling back to Store.
+func (c Config) revoker() Revoker {
+	if c.Revoker != nil {
+		return c.Revoker
+	}
+	return c.Store
 }
 
 // JWTClaims represents validated JWT claims.

@@ -11,8 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestLink_String(t *testing.T) {
@@ -36,6 +37,21 @@ func TestLink_String(t *testing.T) {
 			link: Link{URI: "/styles.css", Rel: "preload", Params: []string{"", `as="style"`}},
 			want: `</styles.css>; rel="preload"; as="style"`,
 		},
+		{
+			name: "encodes URI delimiters and control characters",
+			link: Link{URI: "/a>b\r\nX-Evil: 1"},
+			want: `</a%3Eb%0D%0AX-Evil:%201>`,
+		},
+		{
+			name: "escapes quoted relation",
+			link: Link{URI: "/styles.css", Rel: `pre"load\test`},
+			want: `</styles.css>; rel="pre\"load\\test"`,
+		},
+		{
+			name: "sanitizes parameters",
+			link: Link{URI: "/styles.css", Params: []string{"as=\"style\"\r\nX-Evil: 1"}},
+			want: `</styles.css>; as="style" X-Evil: 1`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -43,6 +59,15 @@ func TestLink_String(t *testing.T) {
 			zhtest.AssertEqual(t, tt.want, tt.link.String())
 		})
 	}
+}
+
+func TestSendSanitizesRawLinks(t *testing.T) {
+	rr := httptest.NewRecorder()
+	Send(rr, "</a>\r\nX-Evil: 1")
+
+	got := rr.Header().Get(httpx.HeaderLink)
+	zhtest.AssertEqual(t, "</a> X-Evil: 1", got)
+	zhtest.AssertFalse(t, strings.ContainsAny(got, "\r\n"))
 }
 
 func TestSend(t *testing.T) {
@@ -84,7 +109,7 @@ func TestSend(t *testing.T) {
 	zhtest.AssertEqual(t, 2, len(headers[0].Values(httpx.HeaderLink)))
 	zhtest.AssertEqual(t, "ok", string(body))
 	zhtest.AssertEqual(t, http.StatusOK, resp.StatusCode)
-	// RFC 8297 permits keeping the headers on the final response.
+	// The headers remain in the header map and are sent with the final response.
 	zhtest.AssertTrue(t, strings.Contains(resp.Header.Get(httpx.HeaderLink), "</styles.css>"))
 }
 
@@ -107,6 +132,52 @@ func TestSend_NoLinks(t *testing.T) {
 
 	zhtest.AssertEqual(t, 0, len(w.codes))
 	zhtest.AssertEqual(t, "", w.Header().Get(httpx.HeaderLink))
+}
+
+func TestSendAfterCommit(t *testing.T) {
+	rr := httptest.NewRecorder()
+	w := rwutil.NewResponseWriter(rr)
+	w.WriteHeader(http.StatusOK)
+
+	Send(w, `</styles.css>; rel="preload"`)
+
+	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+	zhtest.AssertEqual(t, "", rr.Header().Get(httpx.HeaderLink))
+}
+
+func TestSendThroughMiddleware(t *testing.T) {
+	var codes []int
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw := rwutil.NewResponseWriter(w)
+		Send(rw, `</styles.css>; rel="preload"`)
+		rw.WriteHeader(http.StatusOK)
+		_, _ = rw.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	trace := &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+			codes = append(codes, code)
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(
+		httptrace.WithClientTrace(context.Background(), trace),
+		http.MethodGet, srv.URL, nil,
+	)
+	zhtest.AssertNoError(t, err)
+
+	resp, err := http.DefaultClient.Do(req)
+	zhtest.AssertNoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	zhtest.AssertNoError(t, err)
+
+	zhtest.AssertEqual(t, []int{http.StatusEarlyHints}, codes)
+	zhtest.AssertEqual(t, http.StatusOK, resp.StatusCode)
+	zhtest.AssertEqual(t, "ok", string(body))
 }
 
 type trackingWriter struct {

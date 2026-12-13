@@ -1,11 +1,12 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/middleware/host"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/host"
 )
 
 func main() {
@@ -13,7 +14,7 @@ func main() {
 
 	// Example 1: Basic host validation - exact match only
 	app.GET("/api/basic", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"status": "ok",
 			"host":   r.Host,
 		})
@@ -23,7 +24,7 @@ func main() {
 
 	// Example 2: Allow subdomains
 	app.GET("/api/subdomains", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"status": "ok",
 			"host":   r.Host,
 		})
@@ -34,7 +35,7 @@ func main() {
 
 	// Example 3: Multiple allowed hosts
 	app.GET("/api/multi", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"status": "ok",
 			"host":   r.Host,
 		})
@@ -45,7 +46,7 @@ func main() {
 	// Example 4: Strict port validation
 	// When running on non-standard port, require Host header to include it
 	app.GET("/api/strict-port", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"status": "ok",
 			"host":   r.Host,
 		})
@@ -57,7 +58,7 @@ func main() {
 
 	// Example 5: Excluded paths (health check bypasses validation)
 	app.GET("/health", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"status": "healthy",
 			"host":   r.Host,
 			"note":   "This endpoint bypasses host validation",
@@ -69,7 +70,7 @@ func main() {
 
 	// Example 6: Custom error response
 	app.GET("/api/custom", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, zh.M{
+		return zh.Render.JSON(w, http.StatusOK, zh.M{
 			"status": "ok",
 			"host":   r.Host,
 		})
@@ -79,5 +80,5 @@ func main() {
 		Message:      "Access denied: invalid host",
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

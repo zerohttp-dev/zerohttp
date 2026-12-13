@@ -1,10 +1,11 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	zh "github.com/alexferl/zerohttp"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 type CreateUserRequest struct {
@@ -26,7 +27,7 @@ func main() {
 	app.POST("/users", zh.HandlerFunc(createUserHandler))
 	app.PATCH("/users/{id}", zh.HandlerFunc(updateUserHandler))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func createUserHandler(w http.ResponseWriter, r *http.Request) error {
@@ -35,7 +36,7 @@ func createUserHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message":  "User created",
 		"name":     req.Name,
 		"email":    req.Email,
@@ -61,5 +62,5 @@ func updateUserHandler(w http.ResponseWriter, r *http.Request) error {
 		response["age"] = *req.Age
 	}
 
-	return zh.R.JSON(w, http.StatusOK, response)
+	return zh.Render.JSON(w, http.StatusOK, response)
 }

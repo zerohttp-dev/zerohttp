@@ -1,19 +1,20 @@
 package value
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestWithValue(t *testing.T) {
-	const key = "testKey"
+	key := NewKey[string]("testKey")
 	const value = "testValue"
 
 	// Next handler verifies value is correctly set in context
 	handler := With(key, value)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got, ok := Get[string](r, key)
+		got, ok := Get(r, key)
 		zhtest.AssertTrue(t, ok)
 		zhtest.AssertEqual(t, value, got)
 		w.WriteHeader(http.StatusOK)
@@ -26,19 +27,18 @@ func TestWithValue(t *testing.T) {
 }
 
 func TestGetContextValue_Found(t *testing.T) {
+	stringKey := NewKey[string]("stringKey")
+	intKey := NewKey[int]("intKey")
 	req := zhtest.NewRequest(http.MethodGet, "/").Build()
 
-	// Set values using WithValue middleware
-	handler := With("stringKey", "hello")(
-		With("intKey", 42)(
+	handler := With(stringKey, "hello")(
+		With(intKey, 42)(
 			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				// Test string value
-				str, ok := Get[string](r, "stringKey")
+				str, ok := Get(r, stringKey)
 				zhtest.AssertTrue(t, ok)
 				zhtest.AssertEqual(t, "hello", str)
 
-				// Test int value
-				num, ok := Get[int](r, "intKey")
+				num, ok := Get(r, intKey)
 				zhtest.AssertTrue(t, ok)
 				zhtest.AssertEqual(t, 42, num)
 			}),
@@ -49,41 +49,65 @@ func TestGetContextValue_Found(t *testing.T) {
 }
 
 func TestGetContextValue_NotFound(t *testing.T) {
+	missingKey := NewKey[string]("missingKey")
 	req := zhtest.NewRequest(http.MethodGet, "/").Build()
 
-	// Try to get a value that does not exist
-	got, ok := Get[string](req, "missingKey")
+	got, ok := Get(req, missingKey)
 	zhtest.AssertFalse(t, ok)
 	var zero string
 	zhtest.AssertEqual(t, zero, got)
 }
 
 func TestGetContextValue_WrongType(t *testing.T) {
+	intKey := NewKey[int]("intKey")
+	req := zhtest.NewRequest(http.MethodGet, "/").Build()
+	req = req.WithContext(context.WithValue(req.Context(), intKey, "stringValue"))
+
+	got, ok := Get(req, intKey)
+	zhtest.AssertFalse(t, ok)
+	zhtest.AssertEqual(t, 0, got)
+}
+
+func TestGetContextValue_NilPointer(t *testing.T) {
+	key := NewKey[*string]("ptrKey")
 	req := zhtest.NewRequest(http.MethodGet, "/").Build()
 
-	handler := With("key", "stringValue")(
-		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Try to get string value as int - should fail
-			got, ok := Get[int](r, "key")
-			zhtest.AssertFalse(t, ok)
-			zhtest.AssertEqual(t, 0, got)
-		}),
-	)
+	handler := With(key, (*string)(nil))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, ok := Get(r, key)
+		zhtest.AssertTrue(t, ok)
+		zhtest.AssertNil(t, got)
+	}))
 
 	zhtest.Serve(handler, req)
 }
 
-func TestGetContextValue_NilValue(t *testing.T) {
+func TestWithNamedKeysDoNotCollide(t *testing.T) {
+	keyA := NewKey[string]("a")
+	keyB := NewKey[string]("b")
+
+	handler := With(keyA, "value")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, ok := Get(r, keyA)
+		zhtest.AssertTrue(t, ok)
+		zhtest.AssertEqual(t, "value", got)
+
+		_, ok = Get(r, keyB)
+		zhtest.AssertFalse(t, ok)
+		w.WriteHeader(http.StatusOK)
+	}))
+
 	req := zhtest.NewRequest(http.MethodGet, "/").Build()
+	w := zhtest.Serve(handler, req)
+	zhtest.AssertWith(t, w).Status(http.StatusOK)
+}
 
-	handler := With("key", nil)(
-		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			got, ok := Get[string](r, "key")
-			zhtest.AssertFalse(t, ok)
-			var zero string
-			zhtest.AssertEqual(t, zero, got)
-		}),
-	)
+func TestNewKeyRejectsEmptyName(t *testing.T) {
+	zhtest.AssertPanic(t, func() {
+		_ = NewKey[string]("")
+	})
+}
 
-	zhtest.Serve(handler, req)
+func TestGetNilRequest(t *testing.T) {
+	got, ok := Get[string](nil, NewKey[string]("key"))
+	zhtest.AssertFalse(t, ok)
+	zhtest.AssertEqual(t, "", got)
 }

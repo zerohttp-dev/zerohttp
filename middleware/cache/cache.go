@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/internal/mwutil"
-	"github.com/alexferl/zerohttp/internal/rwutil"
-	"github.com/alexferl/zerohttp/internal/singleflight"
-	"github.com/alexferl/zerohttp/log"
-	"github.com/alexferl/zerohttp/metrics"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/internal/singleflight"
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/metrics"
 )
 
 // New creates an HTTP caching middleware with the provided configuration that
@@ -27,12 +27,19 @@ import (
 // stale-while-revalidate and stale-if-error, invalidates entries after unsafe
 // methods, and coalesces concurrent misses.
 func New(cfg ...Config) func(http.Handler) http.Handler {
-	c := DefaultConfig
-	if len(cfg) > 0 {
-		zconfig.Merge(&c, cfg[0])
+	c := DefaultConfig()
+	if user, ok := zconfig.SingleConfig("cache.New", cfg); ok {
+		c = user.withDefaults()
 	}
 
-	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "Cache")
+	if c.MaxBodySize != nil && *c.MaxBodySize < 0 {
+		panic("cache: MaxBodySize must not be negative")
+	}
+	if c.MaxEntries != nil && *c.MaxEntries < 0 {
+		panic("cache: MaxEntries must not be negative")
+	}
+
+	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "cache")
 
 	statusCodeMap := make(map[int]bool)
 	for _, code := range c.StatusCodes {
@@ -43,7 +50,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 	switch headerStyle {
 	case HeaderStyleLegacy, HeaderStyleStandard, HeaderStyleBoth:
 	default:
-		headerStyle = HeaderStyleStandard
+		panic("cache: unknown header style " + string(headerStyle))
 	}
 
 	// Resolve the status header name(s). An empty primary name disables cache
@@ -71,7 +78,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 	if c.Store != nil {
 		store = c.Store
 	} else {
-		store = NewMemoryStore(zconfig.OrDefault(c.MaxEntries, DefaultMaxEntries))
+		store = NewMemoryStore(*c.MaxEntries)
 	}
 
 	cacheControl := cacheControlValue(c)
@@ -98,7 +105,9 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			respectOrigin:      respectOrigin,
 			cachePrivate:       cachePrivate,
 			cacheSetCookie:     cacheSetCookie,
-			group:              &singleflight.Group{},
+			group:              &singleflight.Group[singleflightResult]{},
+			backgroundGroup:    &singleflight.Group[singleflightResult]{},
+			generations:        make(map[string]uint64),
 		}
 		return http.HandlerFunc(m.serveHTTP)
 	}
@@ -121,8 +130,18 @@ type cacheMiddleware struct {
 	respectOrigin      bool
 	cachePrivate       bool
 	cacheSetCookie     bool
-	group              *singleflight.Group
+	group              *singleflight.Group[singleflightResult]
+	backgroundGroup    *singleflight.Group[singleflightResult]
 	refreshing         sync.Map
+
+	// genMu guards generations, which detects stores that started before an
+	// invalidation so they cannot repopulate the cache with stale data.
+	genMu       sync.Mutex
+	generations map[string]uint64
+
+	// metaMu serializes read-modify-write updates to the variant list stored in
+	// the metadata record.
+	metaMu sync.Mutex
 }
 
 func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +165,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !mwutil.ShouldProcessMiddleware(mwutil.OriginalPath(r), m.cfg.IncludedPaths, m.cfg.ExcludedPaths) {
+	if !mwutil.ShouldProcessRequest(r, m.cfg.IncludedPaths, m.cfg.ExcludedPaths) {
 		m.next.ServeHTTP(w, r)
 		return
 	}
@@ -180,7 +199,11 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Advertise the headers that make up the cache key so downstream caches
 	// honor the same dimensions.
-	addVaryHeaders(w.Header(), m.cfg.Vary)
+	varyHeaders := m.cfg.Vary
+	if m.cacheAuthenticated {
+		varyHeaders = UnionFields(varyHeaders, identityVaryFields)
+	}
+	addVaryHeaders(w.Header(), varyHeaders)
 
 	reqCC := ParseCacheControl(r.Header.Values(httpx.HeaderCacheControl))
 	forceRefresh := false
@@ -205,11 +228,12 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	base := baseCacheKey(r)
+	r = m.withGeneration(r, base)
 	meta, metaFound, err := m.store.Get(r.Context(), metaCacheKey(base))
 	if err != nil {
 		// Log error and continue to handler on cache fetch failure
 		// (fail open - better to serve fresh content than error)
-		log.GetGlobalLogger().Error("Cache store get failed", log.E(err), log.F("method", r.Method), log.F("path", r.URL.Path))
+		log.FromContext(r.Context()).Error("Cache store get failed", "error", err, "method", r.Method, "path", r.URL.Path)
 		metaFound = false
 	}
 
@@ -226,10 +250,15 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	var found bool
 	var key string
 	if metaFound {
-		key = variantCacheKey(base, vary, r)
+		key = m.variantKey(base, vary, r)
 		record, found, err = m.store.Get(r.Context(), key)
 		if err != nil {
-			log.GetGlobalLogger().Error("Cache store get failed", log.E(err), log.F("method", r.Method), log.F("path", r.URL.Path))
+			log.FromContext(r.Context()).Error("Cache store get failed", "error", err, "method", r.Method, "path", r.URL.Path)
+			found = false
+		}
+		if found && !validStoredStatus(record.StatusCode) {
+			// Records written with an incompatible schema can decode without a
+			// status. Serving one would call WriteHeader(0) and panic.
 			found = false
 		}
 	}
@@ -342,10 +371,15 @@ func invalidates(method string) bool {
 // metadata record is the entry point for every variant, so removing it forces
 // the next GET to fetch a new representation.
 func (m *cacheMiddleware) invalidate(r *http.Request) {
-	key := metaCacheKey(getBaseCacheKey(r))
+	base := getBaseCacheKey(r)
+
+	// Bump first so stores that started before this invalidation are discarded
+	// when they try to write their result.
+	m.bumpGeneration(base)
+
 	ctx := context.WithoutCancel(r.Context())
-	if err := m.store.Delete(ctx, key); err != nil {
-		log.GetGlobalLogger().Error("Cache invalidate failed", log.E(err), log.F("method", r.Method), log.F("path", r.URL.Path))
+	if err := deleteVariants(ctx, m.store, base); err != nil {
+		log.FromContext(r.Context()).Error("Cache invalidate failed", "error", err, "method", r.Method, "path", r.URL.Path)
 		return
 	}
 	metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
@@ -403,7 +437,9 @@ func (m *cacheMiddleware) gatewayTimeout(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusGatewayTimeout)
 }
 
-// setCacheStatus writes the configured cache status header(s).
+// setCacheStatus writes the configured cache status header(s). Existing
+// members from other caches are preserved; a previous member from this cache
+// is replaced.
 func (m *cacheMiddleware) setCacheStatus(w http.ResponseWriter, status CacheStatus) {
 	if m.cacheStatusHeader == "" {
 		return
@@ -417,7 +453,7 @@ func (m *cacheMiddleware) setCacheStatus(w http.ResponseWriter, status CacheStat
 		return
 	}
 
-	w.Header().Set(m.cacheStatusHeader, status.String())
+	m.setCacheStatusMember(w.Header(), m.cacheStatusHeader, status.String())
 	if m.legacyStatusHeader != "" {
 		if legacy := legacyCacheStatus(status); legacy != "" {
 			w.Header().Set(m.legacyStatusHeader, legacy)
@@ -425,10 +461,79 @@ func (m *cacheMiddleware) setCacheStatus(w http.ResponseWriter, status CacheStat
 	}
 }
 
+// setCacheStatusMember replaces this cache's member in a comma-separated
+// Cache-Status list while preserving members added by outer caches.
+func (m *cacheMiddleware) setCacheStatusMember(h http.Header, name, value string) {
+	existing := h.Values(name)
+	if len(existing) == 0 {
+		h.Set(name, value)
+		return
+	}
+
+	members := splitHeaderList(strings.Join(existing, ", "))
+	kept := members[:0]
+	for _, member := range members {
+		member = strings.TrimSpace(member)
+		if member == "" || isCacheStatusMember(member, m.cacheName) {
+			continue
+		}
+		kept = append(kept, member)
+	}
+	kept = append(kept, value)
+	h.Set(name, strings.Join(kept, ", "))
+}
+
+// isCacheStatusMember reports whether a Cache-Status member belongs to the
+// named cache.
+func isCacheStatusMember(member, cacheName string) bool {
+	return member == cacheName || strings.HasPrefix(member, cacheName+";")
+}
+
+// splitHeaderList splits a comma-separated header list, ignoring commas inside
+// quoted strings.
+func splitHeaderList(value string) []string {
+	var members []string
+	var b strings.Builder
+	inQuotes := false
+	escaped := false
+	for _, r := range value {
+		switch {
+		case escaped:
+			b.WriteRune(r)
+			escaped = false
+		case inQuotes && r == '\\':
+			b.WriteRune(r)
+			escaped = true
+		case r == '"':
+			inQuotes = !inQuotes
+			b.WriteRune(r)
+		case r == ',' && !inQuotes:
+			members = append(members, b.String())
+			b.Reset()
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return append(members, b.String())
+}
+
+// validStoredStatus reports whether a status read from a cache store can be
+// written to the response. A zero or out-of-range status means the record was
+// written with an incompatible schema or is corrupt.
+func validStoredStatus(code int) bool {
+	return code >= 100 && code <= 999
+}
+
 // writeRecord writes a cached record to the response writer.
 func (m *cacheMiddleware) writeRecord(w http.ResponseWriter, r *http.Request, record Record, status CacheStatus, age time.Duration) {
 	m.setCacheStatus(w, status)
 	w.Header().Set(httpx.HeaderAge, strconv.FormatInt(int64(max(age.Seconds(), 0)), 10))
+
+	if !preconditionsSatisfied(r, record) {
+		w.Header().Del(httpx.HeaderContentLength)
+		w.WriteHeader(http.StatusPreconditionFailed)
+		return
+	}
 
 	notModified := clientNotModified(r, record)
 
@@ -482,6 +587,33 @@ type fetchResult struct {
 	fwdStatus int
 }
 
+// singleflightKind tags the value returned by a coalesced call so a waiter
+// never assumes the wrong result type.
+type singleflightKind int
+
+const (
+	singleflightFetch singleflightKind = iota
+	singleflightRevalidate
+)
+
+// singleflightResult is the tagged value returned through singleflight.
+type singleflightResult struct {
+	kind       singleflightKind
+	fetch      fetchResult
+	revalidate revalidateResult
+}
+
+// fetchOutcome is the result of running the downstream handler for a cache
+// miss. The response is buffered; the caller writes it to the client after any
+// singleflight slot is released.
+type fetchOutcome struct {
+	result       fetchResult
+	recorder     *cacheResponseRecorder
+	cacheControl string
+	etag         string
+	lastModified time.Time
+}
+
 // serveMiss fetches the response from the origin, coalescing concurrent
 // misses for the same key when singleflight is enabled. fallback is set when a
 // stale response may replace a failed origin response.
@@ -497,24 +629,40 @@ func (m *cacheMiddleware) serveMiss(w http.ResponseWriter, r *http.Request, base
 	}
 
 	if !m.singleflight {
-		m.fetchAndWrite(w, r, base, fallback)
+		m.writeFetchOutcome(w, r, m.fetch(w, r, base, fallback))
 		return
 	}
 
-	v, err, leader := m.group.Do(sfKey, func() (any, error) {
-		return m.fetchAndWrite(w, r, base, fallback), nil
+	var outcome fetchOutcome
+	v, err, leader := m.group.Do(r.Context(), sfKey, func() (singleflightResult, error) {
+		outcome = m.fetch(w, r, base, fallback)
+		return singleflightResult{
+			kind:  singleflightFetch,
+			fetch: outcome.result,
+		}, nil
 	})
 	if err != nil {
+		if r.Context().Err() != nil {
+			// This waiter gave up while another request was in flight.
+			return
+		}
 		// The leader panicked. Serve this request independently.
-		m.fetchAndWrite(w, r, base, fallback)
+		m.writeFetchOutcome(w, r, m.fetch(w, r, base, fallback))
 		return
 	}
 	if leader {
-		// fetchAndWrite already wrote the response.
+		// The fetch is complete and the singleflight slot is released. Write
+		// the buffered response now, outside the slot.
+		m.writeFetchOutcome(w, r, outcome)
 		return
 	}
 
-	result := v.(fetchResult)
+	if v.kind != singleflightFetch {
+		// The awaited call was a different operation. Serve independently.
+		m.writeFetchOutcome(w, r, m.fetch(w, r, base, fallback))
+		return
+	}
+	result := v.fetch
 	if result.stale != nil {
 		m.serveStaleOnError(w, r, *result.stale, result.fwdStatus, "stale")
 		return
@@ -522,7 +670,7 @@ func (m *cacheMiddleware) serveMiss(w http.ResponseWriter, r *http.Request, base
 	if result.cacheable {
 		// When the group key was the base key, the leader may have stored a
 		// variant for different Vary values. Only replay a matching response.
-		if variantCacheKey(result.base, result.vary, r) == result.key {
+		if m.variantKey(result.base, result.vary, r) == result.key {
 			m.writeRecord(w, r, result.record, CacheStatus{
 				Fwd:       "miss",
 				FwdStatus: result.record.StatusCode,
@@ -533,7 +681,27 @@ func (m *cacheMiddleware) serveMiss(w http.ResponseWriter, r *http.Request, base
 	}
 	// Non-cacheable responses cannot be replayed safely, so execute the
 	// handler independently.
-	m.fetchAndWrite(w, r, base, fallback)
+	m.writeFetchOutcome(w, r, m.fetch(w, r, base, fallback))
+}
+
+// writeFetchOutcome writes a buffered fetch result to the client. It runs after
+// the singleflight slot is released so waiters are not blocked behind the
+// leader's client write.
+func (m *cacheMiddleware) writeFetchOutcome(w http.ResponseWriter, r *http.Request, outcome fetchOutcome) {
+	if outcome.result.stale != nil {
+		m.serveStaleOnError(w, r, *outcome.result.stale, outcome.result.fwdStatus, "stale")
+		return
+	}
+	if outcome.recorder == nil {
+		return
+	}
+	outcome.recorder.Finalize(
+		outcome.etag,
+		outcome.cacheControl,
+		zconfig.OrDefault(m.cfg.ETag, true),
+		zconfig.OrDefault(m.cfg.LastModified, true),
+		outcome.lastModified,
+	)
 }
 
 // responseStorable reports whether a fetched response may enter the cache.
@@ -574,12 +742,16 @@ func (m *cacheMiddleware) directivesStorable(d Directives, headers http.Header) 
 	return true
 }
 
-// fetchAndWrite runs the handler, stores the response when cacheable, and
-// writes it to w. When fallback is set, the response is buffered so a 5xx can
-// be replaced by the stale record.
-func (m *cacheMiddleware) fetchAndWrite(w http.ResponseWriter, r *http.Request, base string, fallback *Record) fetchResult {
+// fetch runs the handler and stores the response when cacheable. It does not
+// write a buffered response to the client; the caller does that after any
+// singleflight slot is released. Non-cacheable responses stream through to w
+// during the handler call because they cannot be replayed.
+//
+// When fallback is set, the response is buffered so a 5xx can be replaced by
+// the stale record.
+func (m *cacheMiddleware) fetch(w http.ResponseWriter, r *http.Request, base string, fallback *Record) fetchOutcome {
 	recorder := &cacheResponseRecorder{
-		ResponseBuffer:     rwutil.NewResponseBuffer(w, m.cfg.MaxBodySize),
+		ResponseBuffer:     rwutil.NewResponseBuffer(w, *m.cfg.MaxBodySize),
 		statusCodeMap:      m.statusCodeMap,
 		cacheStatusHeader:  m.cacheStatusHeader,
 		legacyStatusHeader: m.legacyStatusHeader,
@@ -595,19 +767,18 @@ func (m *cacheMiddleware) fetchAndWrite(w http.ResponseWriter, r *http.Request, 
 	if r.Context().Err() != nil {
 		// The request was canceled or the background refresh timed out; never
 		// store a response that may be incomplete.
-		return fetchResult{}
+		return fetchOutcome{}
 	}
 
-	if recorder.hijacked {
-		return fetchResult{}
+	if recorder.Hijacked {
+		return fetchOutcome{}
 	}
 
 	// A failed origin response may be replaced by stale content. The response
 	// was buffered only when the request allowed that fallback.
 	if fallback != nil && recorder.Buffering && recorder.Status >= http.StatusInternalServerError {
 		recorder.restoreHeaders()
-		m.serveStaleOnError(w, r, *fallback, recorder.Status, "stale")
-		return fetchResult{stale: fallback, fwdStatus: recorder.Status}
+		return fetchOutcome{result: fetchResult{stale: fallback, fwdStatus: recorder.Status}}
 	}
 
 	var result fetchResult
@@ -616,10 +787,15 @@ func (m *cacheMiddleware) fetchAndWrite(w http.ResponseWriter, r *http.Request, 
 
 	// A response that overflowed MaxBodySize or was flushed before storing has
 	// already been committed to the client; never store its (reset) buffer.
-	if recorder.shouldCache && recorder.Buffering && r.Method != http.MethodHead {
-		outcome = m.storeBuffered(r, base, recorder, time.Now())
+	if recorder.shouldCache && recorder.Buffering {
+		// HEAD responses compute validators but are not stored: the handler may
+		// have suppressed the body, so storing the record could replay an empty
+		// body to a later GET.
+		persist := r.Method != http.MethodHead
+		hadETag := recorder.Header().Get(httpx.HeaderETag) != ""
+		outcome = m.storeBuffered(r, base, recorder, time.Now(), persist)
 		stored = outcome.stored
-		if outcome.record.StatusCode != 0 {
+		if persist && outcome.record.StatusCode != 0 {
 			result = fetchResult{
 				record:    outcome.record,
 				cacheable: true,
@@ -628,6 +804,11 @@ func (m *cacheMiddleware) fetchAndWrite(w http.ResponseWriter, r *http.Request, 
 				key:       outcome.key,
 				vary:      outcome.vary,
 			}
+		}
+		if !persist && !hadETag && len(recorder.Buf.Bytes()) == 0 {
+			// The handler produced no body for HEAD, so a generated ETag would
+			// describe an empty representation rather than the GET response.
+			outcome.etag = ""
 		}
 	}
 
@@ -642,10 +823,23 @@ func (m *cacheMiddleware) fetchAndWrite(w http.ResponseWriter, r *http.Request, 
 		(recorder.Header().Get(httpx.HeaderCacheControl) != "" || recorder.Header().Get(httpx.HeaderExpires) != "") {
 		finalCacheControl = ""
 	}
-	// Finalize writes the response with proper headers
-	recorder.Finalize(outcome.etag, finalCacheControl, zconfig.OrDefault(m.cfg.ETag, true), zconfig.OrDefault(m.cfg.LastModified, true), outcome.lastModified)
 
-	return result
+	return fetchOutcome{
+		result:       result,
+		recorder:     recorder,
+		cacheControl: finalCacheControl,
+		etag:         outcome.etag,
+		lastModified: outcome.lastModified,
+	}
+}
+
+// IsBackgroundRefresh reports whether ctx belongs to a background cache
+// refresh. Middleware with side effects can use it to skip work that should
+// only happen for client requests. Background refreshes still run the
+// downstream chain, so place the cache middleware after middleware that must
+// not run without a client.
+func IsBackgroundRefresh(ctx context.Context) bool {
+	return mwutil.IsBackgroundRefresh(ctx)
 }
 
 // refresh revalidates a stale entry in the background.
@@ -666,21 +860,34 @@ func (m *cacheMiddleware) refresh(r *http.Request, base, key string, record Reco
 		timeout = DefaultRefreshTimeout
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
+	ctx = mwutil.WithBackgroundRefresh(ctx)
 	req := r.Clone(ctx)
 
 	go func() {
 		defer cancel()
 		defer m.refreshing.Delete(sfKey)
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.FromContext(r.Context()).Error("Cache background refresh panicked",
+					"panic", rec,
+					"method", req.Method,
+					"path", req.URL.Path)
+			}
+		}()
+
+		// Background refreshes use a separate singleflight namespace so a
+		// foreground request can never join a refresh and observe its nil
+		// result. The outcome is discarded: a refresh updates storage only.
 		if m.respectOrigin && hasValidators(record) {
-			_, _, _ = m.group.Do(sfKey, func() (any, error) {
-				m.doRevalidate(&discardWriter{}, req, base, key, record, "stale", false, true)
-				return nil, nil
+			_, _, _ = m.backgroundGroup.Do(ctx, sfKey, func() (singleflightResult, error) {
+				m.doRevalidate(&discardWriter{}, req, base, key, record, "stale", false)
+				return singleflightResult{}, nil
 			})
 			return
 		}
-		_, _, _ = m.group.Do(sfKey, func() (any, error) {
-			m.fetchAndWrite(&discardWriter{}, req, base, nil)
-			return nil, nil
+		_, _, _ = m.backgroundGroup.Do(ctx, sfKey, func() (singleflightResult, error) {
+			m.fetch(&discardWriter{}, req, base, nil)
+			return singleflightResult{}, nil
 		})
 	}()
 }
@@ -734,6 +941,38 @@ func (w *cacheStatusWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
+// Hijack forwards to the underlying writer when it supports hijacking.
+func (w *cacheStatusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hijacker, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, http.ErrNotSupported
+	}
+	return hijacker.Hijack()
+}
+
+// Push forwards to the underlying writer when it supports HTTP/2 push.
+func (w *cacheStatusWriter) Push(target string, opts *http.PushOptions) error {
+	pusher, ok := w.ResponseWriter.(http.Pusher)
+	if !ok {
+		return http.ErrNotSupported
+	}
+	return pusher.Push(target, opts)
+}
+
+// ReadFrom forwards to the underlying writer when it supports io.ReaderFrom.
+func (w *cacheStatusWriter) ReadFrom(r io.Reader) (int64, error) {
+	if readerFrom, ok := w.ResponseWriter.(io.ReaderFrom); ok {
+		return readerFrom.ReadFrom(r)
+	}
+	return io.Copy(w.ResponseWriter, r)
+}
+
+var (
+	_ http.Hijacker = (*cacheStatusWriter)(nil)
+	_ http.Pusher   = (*cacheStatusWriter)(nil)
+	_ io.ReaderFrom = (*cacheStatusWriter)(nil)
+)
+
 // cacheControlValue appends stale-while-revalidate to the configured
 // Cache-Control header when stale responses are enabled.
 func cacheControlValue(c Config) string {
@@ -765,12 +1004,11 @@ type cacheResponseRecorder struct {
 	baseHeaders http.Header
 	// suppressBody drops the buffered body from HEAD responses.
 	suppressBody bool
-	hijacked     bool
 }
 
 // WriteHeader captures the status code and determines if response should be cached.
 func (c *cacheResponseRecorder) WriteHeader(statusCode int) {
-	if c.HasWritten || c.hijacked {
+	if c.HasWritten || c.Hijacked {
 		return
 	}
 	if rwutil.IsInformational(statusCode) {
@@ -810,7 +1048,7 @@ func (c *cacheResponseRecorder) WriteHeader(statusCode int) {
 // free of http.ResponseWriter makes that relay explicit and avoids false-positive
 // XSS reports from taint analysis.
 func (c *cacheResponseRecorder) Write(p []byte) (int, error) {
-	if c.hijacked {
+	if c.Hijacked {
 		return io.Writer(c.ResponseWriter).Write(p)
 	}
 	// Once the buffer has been committed (Flush or overflow), write through
@@ -840,7 +1078,7 @@ func (c *cacheResponseRecorder) ShouldCache() bool {
 // Finalize writes the buffered response to the underlying ResponseWriter.
 // etag is the computed ETag to add (if enabled and non-empty).
 func (c *cacheResponseRecorder) Finalize(etag, cacheControl string, enableETag, enableLastMod bool, lastModified time.Time) {
-	if c.hijacked || !c.Buffering {
+	if c.Hijacked || !c.Buffering {
 		return
 	}
 
@@ -883,13 +1121,8 @@ func (c *cacheResponseRecorder) restoreHeaders() {
 	replaceHeaders(c.Header(), c.baseHeaders)
 }
 
-func (c *cacheResponseRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	c.hijacked = true
-	return c.ResponseBuffer.Hijack()
-}
-
 func (c *cacheResponseRecorder) Flush() {
-	if c.hijacked {
+	if c.Hijacked {
 		if flusher, ok := c.ResponseWriter.(http.Flusher); ok {
 			flusher.Flush()
 		}
@@ -930,6 +1163,36 @@ func mergeVaryHeaders(dst http.Header, values []string) {
 			}
 		}
 	}
+}
+
+// generationKey carries the invalidation generation captured at request start.
+type generationKey struct{}
+
+// generation returns the current invalidation generation for base.
+func (m *cacheMiddleware) generation(base string) uint64 {
+	m.genMu.Lock()
+	defer m.genMu.Unlock()
+	return m.generations[base]
+}
+
+// bumpGeneration invalidates stores that started before the call.
+func (m *cacheMiddleware) bumpGeneration(base string) {
+	m.genMu.Lock()
+	defer m.genMu.Unlock()
+	m.generations[base]++
+}
+
+// withGeneration captures the current invalidation generation in the request
+// context so later writes can tell whether an invalidation happened meanwhile.
+func (m *cacheMiddleware) withGeneration(r *http.Request, base string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), generationKey{}, m.generation(base)))
+}
+
+// requestGeneration returns the invalidation generation captured when the
+// request began.
+func requestGeneration(r *http.Request) uint64 {
+	gen, _ := r.Context().Value(generationKey{}).(uint64)
+	return gen
 }
 
 // addVaryHeaders adds any missing Vary header values without duplicating them.

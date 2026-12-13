@@ -5,17 +5,29 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
+
+func TestNewNegativeMaxBodySizePanics(t *testing.T) {
+	zhtest.AssertPanic(t, func() {
+		_ = New(Config{MaxBodySize: new(int64(-1))})
+	})
+}
+
+func TestNewNegativeMaxEntriesPanics(t *testing.T) {
+	zhtest.AssertPanic(t, func() {
+		_ = New(Config{MaxEntries: new(-1)})
+	})
+}
 
 func TestDefaultCacheConfig(t *testing.T) {
 	t.Run("default values are set", func(t *testing.T) {
-		cfg := DefaultConfig
+		cfg := DefaultConfig()
 
 		zhtest.AssertEqual(t, "private, max-age=60", cfg.CacheControl)
 		zhtest.AssertEqual(t, time.Minute, cfg.DefaultTTL)
 		zhtest.AssertEqual(t, DefaultRefreshTimeout, cfg.RefreshTimeout)
-		zhtest.AssertEqual(t, 10*1024*1024, cfg.MaxBodySize)
+		zhtest.AssertEqual(t, int64(10*1024*1024), *cfg.MaxBodySize)
 		zhtest.AssertEqual(t, 10000, *cfg.MaxEntries)
 		zhtest.AssertTrue(t, *cfg.ETag)
 		zhtest.AssertTrue(t, *cfg.LastModified)
@@ -57,7 +69,7 @@ func TestCacheConfigCustomization(t *testing.T) {
 		cfg := Config{
 			CacheControl:  "public, max-age=3600",
 			DefaultTTL:    time.Hour,
-			MaxBodySize:   5 * 1024 * 1024,
+			MaxBodySize:   new(int64(5 * 1024 * 1024)),
 			MaxEntries:    new(5000),
 			ETag:          new(false),
 			LastModified:  new(false),
@@ -69,7 +81,7 @@ func TestCacheConfigCustomization(t *testing.T) {
 
 		zhtest.AssertEqual(t, "public, max-age=3600", cfg.CacheControl)
 		zhtest.AssertEqual(t, time.Hour, cfg.DefaultTTL)
-		zhtest.AssertEqual(t, 5*1024*1024, cfg.MaxBodySize)
+		zhtest.AssertEqual(t, int64(5*1024*1024), *cfg.MaxBodySize)
 		zhtest.AssertEqual(t, 5000, *cfg.MaxEntries)
 		zhtest.AssertFalse(t, *cfg.ETag)
 		zhtest.AssertFalse(t, *cfg.LastModified)

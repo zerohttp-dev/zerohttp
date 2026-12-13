@@ -1,19 +1,20 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"time"
 
-	zh "github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/earlyhints"
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/earlyhints"
 )
 
 func main() {
 	app := zh.New()
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zh.R.JSON(w, http.StatusOK, map[string]any{
+		return zh.Render.JSON(w, http.StatusOK, map[string]any{
 			"endpoints": []string{"/page", "/raw"},
 		})
 	}))
@@ -29,7 +30,7 @@ func main() {
 		// preloaded assets as soon as it receives the 103.
 		time.Sleep(50 * time.Millisecond)
 
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "Early Hints were sent before this response",
 		})
 	}))
@@ -40,10 +41,10 @@ func main() {
 			`</static/font.woff2>; rel="preload"; as="font"; crossorigin`,
 		)
 
-		return zh.R.JSON(w, http.StatusOK, map[string]string{
+		return zh.Render.JSON(w, http.StatusOK, map[string]string{
 			"message": "sent a raw Link header in the 103 response",
 		})
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"time"
 
-	"github.com/alexferl/zerohttp"
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/middleware/compress"
+	"go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/middleware/compress"
 )
 
 func main() {
@@ -29,11 +30,11 @@ func main() {
 	}))
 
 	app.GET("/api/data", zerohttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		return zerohttp.R.JSON(w, http.StatusOK, map[string]any{
+		return zerohttp.Render.JSON(w, http.StatusOK, map[string]any{
 			"message":   "This JSON response is compressed",
 			"timestamp": time.Now().Unix(),
 		})
 	}))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }

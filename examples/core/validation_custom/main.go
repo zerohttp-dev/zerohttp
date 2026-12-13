@@ -1,18 +1,19 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"reflect"
 	"strings"
 
-	zh "github.com/alexferl/zerohttp"
+	zh "go.zerohttp.dev/zerohttp/v2"
 )
 
 func init() {
 	// Register custom validators at startup
-	zh.V.Register("strong_password", func(value reflect.Value, param string) error {
+	zh.Validate.Register("strong_password", func(value reflect.Value, param string) error {
 		if value.Kind() != reflect.String {
 			return fmt.Errorf("strong_password only supports strings")
 		}
@@ -87,7 +88,7 @@ func main() {
 	app.POST("/orders", zh.HandlerFunc(createOrderHandler))
 	app.POST("/register", zh.HandlerFunc(registerHandler))
 
-	log.Fatal(app.Start())
+	log.Fatal(app.Start(context.Background()))
 }
 
 func createOrderHandler(w http.ResponseWriter, r *http.Request) error {
@@ -96,7 +97,7 @@ func createOrderHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message":     "Order created",
 		"customer_id": req.CustomerID,
 		"status":      req.Status,
@@ -111,7 +112,7 @@ func registerHandler(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	return zh.R.JSON(w, http.StatusCreated, zh.M{
+	return zh.Render.JSON(w, http.StatusCreated, zh.M{
 		"message": "Registration successful",
 		"email":   req.Email,
 	})

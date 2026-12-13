@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	zconfig "github.com/alexferl/zerohttp/internal/config"
-	"github.com/alexferl/zerohttp/log"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/log"
 )
 
 // storedResponse describes a buffered response that was prepared for storage.
@@ -24,11 +24,13 @@ type storedResponse struct {
 	lastModified time.Time
 }
 
-// storeBuffered builds a cache record from a buffered response and persists it
-// when the response's directives allow it. The recorder's live header map is
-// updated with the Vary fields and fallback Cache-Control that must also be
-// sent to the client.
-func (m *cacheMiddleware) storeBuffered(r *http.Request, base string, recorder *cacheResponseRecorder, now time.Time) storedResponse {
+// storeBuffered builds a cache record from a buffered response and, when
+// persist is true, stores it if the response's directives allow it. HEAD
+// responses use persist=false so their validators can be computed without
+// storing a record whose body may have been suppressed. The recorder's live
+// header map is updated with the Vary fields and fallback Cache-Control that
+// must also be sent to the client.
+func (m *cacheMiddleware) storeBuffered(r *http.Request, base string, recorder *cacheResponseRecorder, now time.Time, persist bool) storedResponse {
 	headers := http.Header(recorder.headers)
 	responseVary, varyStar := ParseVary(headers.Values(httpx.HeaderVary))
 	if varyStar {
@@ -46,8 +48,12 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, base string, recorder *
 			mergeVaryHeaders(recorder.Header(), []string{httpx.HeaderAcceptEncoding})
 		}
 	}
-	mergeVaryHeaders(headers, vary)
-	mergeVaryHeaders(recorder.Header(), vary)
+	headerVary := vary
+	if m.cacheAuthenticated {
+		headerVary = UnionFields(headerVary, identityVaryFields)
+	}
+	mergeVaryHeaders(headers, headerVary)
+	mergeVaryHeaders(recorder.Header(), headerVary)
 
 	if m.respectOrigin &&
 		headers.Get(httpx.HeaderCacheControl) == "" && headers.Get(httpx.HeaderExpires) == "" {
@@ -91,19 +97,29 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, base string, recorder *
 		ttl = d.StorableTTL(fresh, hasValidators(record), m.cfg.DefaultTTL)
 	}
 
-	variantKey := variantCacheKey(base, vary, r)
+	variantKey := m.variantKey(base, vary, r)
+	gen := requestGeneration(r)
 	stored := false
-	if ttl > 0 {
+	if persist && ttl > 0 && m.generation(base) == gen {
 		ctx := context.WithoutCancel(r.Context())
-		metaErr := m.store.Set(ctx, metaCacheKey(base), newMetaRecord(vary), max(ttl, time.Hour))
+		metaErr := m.storeMeta(ctx, base, vary, variantKey, max(ttl, time.Hour))
 		varErr := m.store.Set(ctx, variantKey, record, ttl)
 		if metaErr != nil {
-			log.GetGlobalLogger().Error("Cache meta store set failed", log.E(metaErr), log.F("method", r.Method), log.F("path", r.URL.Path))
+			log.FromContext(r.Context()).Error("Cache meta store set failed", "error", metaErr, "method", r.Method, "path", r.URL.Path)
 		}
 		if varErr != nil {
-			log.GetGlobalLogger().Error("Cache store set failed", log.E(varErr), log.F("method", r.Method), log.F("path", r.URL.Path))
+			log.FromContext(r.Context()).Error("Cache store set failed", "error", varErr, "method", r.Method, "path", r.URL.Path)
 		}
 		stored = metaErr == nil && varErr == nil
+
+		// An invalidation may have raced with this store. Remove the entry so
+		// content prepared before the invalidation cannot be served.
+		if stored && m.generation(base) != gen {
+			if delErr := m.store.Delete(ctx, variantKey); delErr != nil {
+				log.FromContext(r.Context()).Error("Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+			}
+			stored = false
+		}
 	}
 
 	return storedResponse{
@@ -114,4 +130,26 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, base string, recorder *
 		etag:         eTag,
 		lastModified: lastModified,
 	}
+}
+
+// storeMeta records the Vary fields and variant keys for base. Tracking the
+// variant keys lets invalidation delete every representation instead of only
+// the metadata record.
+func (m *cacheMiddleware) storeMeta(ctx context.Context, base string, vary []string, variantKey string, ttl time.Duration) error {
+	m.metaMu.Lock()
+	defer m.metaMu.Unlock()
+
+	metaKey := metaCacheKey(base)
+	var variants []string
+	meta, found, err := m.store.Get(ctx, metaKey)
+	if err != nil {
+		return err
+	}
+	if found {
+		variants = metaVariants(meta)
+	}
+	if !slices.Contains(variants, variantKey) {
+		variants = append(variants, variantKey)
+	}
+	return m.store.Set(ctx, metaKey, newMetaRecord(vary, variants...), ttl)
 }

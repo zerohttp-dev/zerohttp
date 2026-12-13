@@ -4,7 +4,7 @@ This example demonstrates query parameter binding to structs.
 
 ## Features
 
-- Struct binding with `query` tags (`zh.B.Query()`)
+- Struct binding with `query` tags (`zh.Bind.Query()`)
 - Individual parameter extraction (`zh.QueryParamAs[T]()`)
 - Default values (`zh.QueryParamAsOrDefault()`)
 - Slice binding for multiple values

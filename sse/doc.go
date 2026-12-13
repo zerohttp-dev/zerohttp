@@ -24,7 +24,8 @@
 //	})
 //
 //	app.GET("/events", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-//	    stream, err := sse.New(w, r)
+//	    provider := app.SSEProvider()
+//	    stream, err := provider.New(w, r)
 //	    if err != nil {
 //	        return err
 //	    }
@@ -32,10 +33,12 @@
 //
 //	    for {
 //	        select {
-//	        case <-r.Context().Done():
+//	        case <-stream.Done():
 //	            return nil
 //	        case msg := <-messages:
-//	            stream.Send(sse.Event{Name: "message", Data: []byte(msg)})
+//	            if err := stream.Send(sse.Event{Name: "message", Data: []byte(msg)}); err != nil {
+//	                return err
+//	            }
 //	        }
 //	    }
 //	})
@@ -47,7 +50,8 @@
 //	hub := sse.NewHub()
 //
 //	app.GET("/events", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-//	    stream, err := sse.New(w, r)
+//	    provider := app.SSEProvider()
+//	    stream, err := provider.New(w, r)
 //	    if err != nil {
 //	        return err
 //	    }
@@ -55,7 +59,8 @@
 //	    hub.Register(r.Context(), stream)
 //	    defer hub.Unregister(r.Context(), stream)
 //
-//	    <-r.Context().Done()
+//	    // Done also closes when a hub or the server closes the connection.
+//	    <-stream.Done()
 //	    return nil
 //	})
 //
@@ -64,6 +69,14 @@
 //
 // The Broadcaster interface allows custom implementations (e.g. Redis-backed)
 // for cross-instance broadcasting. The built-in Hub satisfies this interface.
+// Hub accepts any Connection, including the value returned by a Provider, so a
+// custom SSE implementation can be registered and broadcast to through the
+// same interface. The concrete Connection value must be comparable (a pointer,
+// for example), because hubs use it as a map key.
+//
+// Broadcasts are written to each connection concurrently. The built-in SSE
+// bounds every write with Hub.WriteTimeout, so a slow client delays a broadcast
+// by at most that duration. A custom Connection must bound its own Send.
 //
 // Hub also provides OnBroadcast and OnBroadcastTo hooks for observability
 // or intercepting events before delivery.
@@ -75,25 +88,33 @@
 //	replayer := sse.NewMemoryReplayer(1000, time.Hour) // Keep 1000 events for 1 hour
 //
 //	app.GET("/events", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-//	    stream, err := sse.New(w, r)
+//	    // Invalid Last-Event-ID values return an error before the SSE response
+//	    // is committed.
+//	    stream, err := sse.WithReplay(w, r, replayer)
 //	    if err != nil {
 //	        return err
 //	    }
 //	    defer stream.Close()
 //
-//	    // Replay missed events
-//	    lastID := r.Header.Get("Last-Event-ID")
-//	    if lastID != "" {
-//	        replayer.Replay(lastID, stream.Send)
-//	    }
-//
 //	    // Start listening for new events
 //	    for msg := range messages {
 //	        event := replayer.Store(sse.Event{Name: "message", Data: []byte(msg)})
-//	        stream.Send(event)
+//	        if err := stream.Send(event); err != nil {
+//	            return err
+//	        }
 //	    }
 //	    return nil
 //	})
+//
+// When the stream also participates in a hub, pass sse.WithHub. The connection
+// is registered before replay, and broadcasts made during replay are buffered
+// and delivered afterwards without duplicate IDs. WithHub accepts any
+// ReplayRegistrar, so a custom or wrapped hub can participate as well:
+//
+//	stream, err := sse.WithReplay(w, r, replayer, sse.WithHub(hub))
+//
+// MemoryReplayer enforces its TTL on both Store and Replay, so expired events
+// are never sent to a reconnecting client.
 //
 // # Custom Provider
 //

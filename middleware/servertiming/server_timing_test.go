@@ -2,14 +2,17 @@ package servertiming
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/alexferl/zerohttp/httpx"
-	"github.com/alexferl/zerohttp/zhtest"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
 func TestServerTiming_Total(t *testing.T) {
@@ -87,7 +90,7 @@ func TestServerTiming_BufferOverflow(t *testing.T) {
 	})
 	req := zhtest.NewRequest(http.MethodGet, "/").Build()
 	w := zhtest.TestMiddlewareWithHandler(New(Config{
-		MaxBufferSize: 4,
+		MaxBufferSize: new(int64(4)),
 	}), handler, req)
 
 	zhtest.AssertWith(t, w).Status(http.StatusOK).Body("this body is larger than the buffer")
@@ -222,4 +225,100 @@ func TestMetricName(t *testing.T) {
 
 func TestEscapeDescription(t *testing.T) {
 	zhtest.AssertEqual(t, `a\"b\\c d`, escapeDescription("a\"b\\c\nd"))
+}
+
+func TestServerTiming_MaxBufferSizeConfig(t *testing.T) {
+	if got := (Config{}).withDefaults(); *got.MaxBufferSize != *DefaultConfig().MaxBufferSize {
+		t.Fatalf("unset MaxBufferSize = %d, want default %d", *got.MaxBufferSize, *DefaultConfig().MaxBufferSize)
+	}
+	if got := (Config{MaxBufferSize: new(int64(0))}).withDefaults(); *got.MaxBufferSize != 0 {
+		t.Fatalf("zero MaxBufferSize = %d, want 0", *got.MaxBufferSize)
+	}
+}
+
+func TestNewNegativeMaxBufferSizePanics(t *testing.T) {
+	zhtest.AssertPanic(t, func() {
+		_ = New(Config{MaxBufferSize: new(int64(-1))})
+	})
+}
+
+func TestServerTiming_UnlimitedBuffer(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		AddDuration(r.Context(), "before", time.Millisecond)
+		_, _ = w.Write([]byte("a body larger than a tiny bound"))
+		AddDuration(r.Context(), "after", time.Millisecond)
+	})
+	req := zhtest.NewRequest(http.MethodGet, "/").Build()
+	w := zhtest.TestMiddlewareWithHandler(New(Config{MaxBufferSize: new(int64(0))}), handler, req)
+
+	value := w.Header().Get(httpx.HeaderServerTiming)
+	zhtest.AssertTrue(t, strings.Contains(value, "before;dur=1"))
+	zhtest.AssertTrue(t, strings.Contains(value, "after;dur=1"))
+}
+
+func TestServerTiming_ConcurrentWritesAreSerialized(t *testing.T) {
+	rec := httptest.NewRecorder()
+	tw := &timingWriter{
+		ResponseBuffer: rwutil.NewResponseBuffer(rec, 0),
+		col:            &collector{},
+	}
+
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			_, _ = tw.Write([]byte("x"))
+		})
+	}
+	wg.Wait()
+
+	tw.mu.Lock()
+	tw.finalizeLocked()
+	tw.Commit()
+	tw.mu.Unlock()
+
+	zhtest.AssertEqual(t, 20, rec.Body.Len())
+}
+
+func TestServerTiming_OptionalInterfaces(t *testing.T) {
+	var hasFlusher, hasHijacker, hasPusher, hasReaderFrom, hasUnwrap bool
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, hasFlusher = w.(http.Flusher)
+		_, hasHijacker = w.(http.Hijacker)
+		_, hasPusher = w.(http.Pusher)
+		_, hasReaderFrom = w.(io.ReaderFrom)
+		_, hasUnwrap = w.(interface{ Unwrap() http.ResponseWriter })
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := zhtest.NewRequest(http.MethodGet, "/").Build()
+	w := zhtest.TestMiddlewareWithHandler(New(), handler, req)
+
+	zhtest.AssertWith(t, w).Status(http.StatusOK)
+	zhtest.AssertTrue(t, hasFlusher)
+	zhtest.AssertTrue(t, hasHijacker)
+	zhtest.AssertTrue(t, hasPusher)
+	zhtest.AssertTrue(t, hasReaderFrom)
+	zhtest.AssertTrue(t, hasUnwrap)
+}
+
+func TestServerTiming_BufferReleasedAfterOverflow(t *testing.T) {
+	rec := httptest.NewRecorder()
+	tw := &timingWriter{
+		ResponseBuffer: rwutil.NewResponseBuffer(rec, 4),
+		col:            &collector{},
+	}
+
+	if _, err := tw.Write([]byte("0123456789")); err != nil {
+		t.Fatal(err)
+	}
+
+	// The overflow switches the buffer to pass-through mode and releases the
+	// buffered bytes, so later writes do not stack another buffer.
+	zhtest.AssertFalse(t, tw.Buffering)
+	zhtest.AssertEqual(t, 0, tw.Buf.Len())
+
+	if _, err := tw.Write([]byte("more")); err != nil {
+		t.Fatal(err)
+	}
+	zhtest.AssertEqual(t, "0123456789more", rec.Body.String())
 }

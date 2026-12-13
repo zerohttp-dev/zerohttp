@@ -2,8 +2,9 @@ package requestlogger
 
 import (
 	"net/http"
+	"slices"
 
-	"github.com/alexferl/zerohttp/log"
+	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 )
 
 // LogField represents a field to log.
@@ -36,8 +37,10 @@ type Config struct {
 	Enabled *bool
 
 	// LogErrors determines if errors should be logged.
+	// Use a pointer to distinguish between "not set" and explicitly false so a
+	// partial config does not disable the default.
 	// Default: true
-	LogErrors bool
+	LogErrors *bool
 
 	// Fields to include in logs.
 	// Default: all fields
@@ -66,74 +69,119 @@ type Config struct {
 	// Default: false
 	LogResponseBody bool
 
-	// MaxBodySize is the maximum number of bytes to log for request/response bodies.
-	// If 0, body logging is disabled.
-	// Must be a positive value to enable body logging.
+	// MaxBodySize is the maximum number of bytes to log for request/response
+	// bodies. Body logging is enabled only when this is positive. Nil uses the
+	// default; an explicit 0 disables body logging, so a body log buffer is
+	// never unbounded; a negative value panics.
 	// Use a pointer to distinguish between "not set" and an explicit 0.
 	// Default: 1024 (1KB)
 	MaxBodySize *int
 
-	// SensitiveFields contains field names (case-insensitive) whose values should be
-	// masked in request/response body logs (e.g., "password", "token", "secret").
+	// SensitiveFields contains field names (case-insensitive) whose values
+	// should be masked. Masking applies to request and response body logs and
+	// to query parameters in the uri and referer fields (for example
+	// "password", "token", "secret").
 	// Default: common sensitive field names
 	SensitiveFields []string
 
 	// CustomFields allows adding arbitrary fields to request logs.
 	// Called once per request after the handler completes.
 	// Return nil or empty slice if no custom fields needed.
-	CustomFields func(r *http.Request) []log.Field
+	CustomFields func(r *http.Request) []any
 }
 
-// DefaultSensitiveFields contains common sensitive field names that should be masked.
+// DefaultSensitiveFields returns common sensitive field names that should be masked.
 // These are case-insensitive matches.
-var DefaultSensitiveFields = []string{
-	"password",
-	"passwd",
-	"pwd",
-	"secret",
-	"token",
-	"api_key",
-	"apikey",
-	"access_token",
-	"refresh_token",
-	"id_token",
-	"authorization",
-	"auth",
-	"credential",
-	"credentials",
-	"private_key",
-	"privatekey",
-	"ssh_key",
-	"sshkey",
-	"credit_card",
-	"creditcard",
-	"cc_number",
-	"cvv",
-	"ssn",
-	"dob",
+func DefaultSensitiveFields() []string {
+	return []string{
+		"password",
+		"passwd",
+		"pwd",
+		"secret",
+		"token",
+		"api_key",
+		"apikey",
+		"access_token",
+		"refresh_token",
+		"id_token",
+		"authorization",
+		"auth",
+		"credential",
+		"credentials",
+		"private_key",
+		"privatekey",
+		"ssh_key",
+		"sshkey",
+		"credit_card",
+		"creditcard",
+		"cc_number",
+		"cvv",
+		"ssn",
+		"dob",
+	}
 }
 
-// DefaultConfig contains the default values for request logging configuration.
-var DefaultConfig = Config{
-	Enabled:   new(true),
-	LogErrors: true,
-	Fields: []LogField{
-		FieldMethod,
-		FieldURI,
-		FieldPath,
-		FieldHost,
-		FieldProtocol,
-		FieldReferer,
-		FieldUserAgent,
-		FieldStatus,
-		FieldDurationNS,
-		FieldDurationHuman,
-		FieldRemoteAddr,
-		FieldClientIP,
-		FieldRequestID,
-	},
-	ExcludedPaths:   []string{},
-	IncludedPaths:   []string{},
-	MaxBodySize:     new(1024), // 1KB default
-	SensitiveFields: DefaultSensitiveFields,
+// DefaultConfig returns the default values for request logging configuration.
+func DefaultConfig() Config {
+	return Config{
+		Enabled:   new(true),
+		LogErrors: new(true),
+		Fields: []LogField{
+			FieldMethod,
+			FieldURI,
+			FieldPath,
+			FieldHost,
+			FieldProtocol,
+			FieldReferer,
+			FieldUserAgent,
+			FieldStatus,
+			FieldDurationNS,
+			FieldDurationHuman,
+			FieldRemoteAddr,
+			FieldClientIP,
+			FieldRequestID,
+		},
+		ExcludedPaths:   []string{},
+		IncludedPaths:   []string{},
+		MaxBodySize:     new(1024), // 1KB default
+		SensitiveFields: DefaultSensitiveFields(),
+	}
+}
+
+// WithDefaults returns c with unset fields filled from the package defaults.
+// Non-nil slices and maps, including empty ones, are kept so they can clear a default.
+// Pointer fields keep an explicit zero value; nil pointers keep the default.
+func (c Config) WithDefaults() Config {
+	d := DefaultConfig()
+	if c.Enabled != nil {
+		d.Enabled = zconfig.ClonePtr(c.Enabled)
+	}
+	if c.LogErrors != nil {
+		d.LogErrors = zconfig.ClonePtr(c.LogErrors)
+	}
+	if c.Fields != nil {
+		d.Fields = slices.Clone(c.Fields)
+	}
+	if c.ExcludedPaths != nil {
+		d.ExcludedPaths = slices.Clone(c.ExcludedPaths)
+	}
+	if c.IncludedPaths != nil {
+		d.IncludedPaths = slices.Clone(c.IncludedPaths)
+	}
+	if c.LogRequestBody {
+		d.LogRequestBody = true
+	}
+	if c.LogResponseBody {
+		d.LogResponseBody = true
+	}
+	if c.MaxBodySize != nil {
+		d.MaxBodySize = zconfig.ClonePtr(c.MaxBodySize)
+	}
+	if c.SensitiveFields != nil {
+		d.SensitiveFields = slices.Clone(c.SensitiveFields)
+	}
+	if c.CustomFields != nil {
+		d.CustomFields = c.CustomFields
+	}
+	return d
 }
