@@ -74,7 +74,7 @@ func TestCSRFConfig_CustomValues(t *testing.T) {
 	})
 
 	t.Run("custom token lookup", func(t *testing.T) {
-		cfg := Config{
+		cfg := Config{ //nolint:gosec // lookup expression, not a credential
 			TokenLookup: "form:csrf_token",
 		}
 		zhtest.AssertEqual(t, "form:csrf_token", cfg.TokenLookup)

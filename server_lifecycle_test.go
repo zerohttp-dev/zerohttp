@@ -66,7 +66,7 @@ func TestServer_RegisterPostShutdownHook(t *testing.T) {
 }
 
 func TestServer_Shutdown_WithPreShutdownHooks(t *testing.T) {
-	server, _ := testServerWithListener(t, Config{})
+	server := testServerWithListener(t)
 
 	var order []string
 	server.RegisterPreShutdownHook("hook-1", func(ctx context.Context) error {
@@ -89,7 +89,7 @@ func TestServer_Shutdown_WithPreShutdownHooks(t *testing.T) {
 }
 
 func TestServer_Shutdown_WithPostShutdownHooks(t *testing.T) {
-	server, _ := testServerWithListener(t, Config{})
+	server := testServerWithListener(t)
 
 	var order []string
 	server.RegisterPostShutdownHook("hook-1", func(ctx context.Context) error {
@@ -112,7 +112,7 @@ func TestServer_Shutdown_WithPostShutdownHooks(t *testing.T) {
 }
 
 func TestServer_Shutdown_WithShutdownHooks(t *testing.T) {
-	server, _ := testServerWithListener(t, Config{})
+	server := testServerWithListener(t)
 
 	var mu sync.Mutex
 	var calls []string
@@ -141,7 +141,7 @@ func TestServer_Shutdown_WithShutdownHooks(t *testing.T) {
 }
 
 func TestServer_Shutdown_HooksContinueOnError(t *testing.T) {
-	server, _ := testServerWithListener(t, Config{})
+	server := testServerWithListener(t)
 
 	var calls []string
 	server.RegisterPreShutdownHook("failing-hook", func(ctx context.Context) error {
@@ -167,7 +167,7 @@ func TestServer_Shutdown_HooksContinueOnError(t *testing.T) {
 }
 
 func TestServer_Shutdown_HooksRespectContextCancellation(t *testing.T) {
-	server, _ := testServerWithListener(t, Config{})
+	server := testServerWithListener(t)
 
 	// Create a context that's already cancelled
 	ctx, cancel := context.WithCancel(context.Background())
@@ -480,7 +480,7 @@ func TestServer_StartupHook_ViaRegisterMethod(t *testing.T) {
 	var order []string
 	var mu sync.Mutex
 	hooksDone := make(chan struct{})
-	server, _ := testServerWithListener(t, Config{})
+	server := testServerWithListener(t)
 
 	server.RegisterStartupHook("hook-a", func(ctx context.Context) error {
 		mu.Lock()
@@ -783,7 +783,10 @@ func TestServer_Shutdown_CanceledContextStopsServers(t *testing.T) {
 	}
 
 	// The listener is closed, so new requests are refused.
-	_, err := http.Get("http://" + addr.String() + "/ping")
+	resp, err := http.Get("http://" + addr.String() + "/ping")
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	zhtest.AssertError(t, err)
 }
 

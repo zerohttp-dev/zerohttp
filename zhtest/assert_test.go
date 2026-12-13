@@ -346,7 +346,7 @@ func TestAssert_JSONPathNotExists(t *testing.T) {
 
 func TestAssert_Cookie(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc123"})
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc123"}) //nolint:gosec // test cookie, security attributes are irrelevant
 		w.WriteHeader(http.StatusOK)
 	})
 	req := NewRequest(http.MethodGet, "/").Build()
@@ -358,7 +358,7 @@ func TestAssert_Cookie(t *testing.T) {
 
 func TestAssert_CookieExists(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc123"})
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc123"}) //nolint:gosec // test cookie, security attributes are irrelevant
 		w.WriteHeader(http.StatusOK)
 	})
 	req := NewRequest(http.MethodGet, "/").Build()
@@ -702,7 +702,7 @@ func TestAssert_FailurePaths(t *testing.T) {
 
 	t.Run("Cookie wrong value", func(t *testing.T) {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.SetCookie(w, &http.Cookie{Name: "session", Value: "wrong"})
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "wrong"}) //nolint:gosec // test cookie, security attributes are irrelevant
 			w.WriteHeader(http.StatusOK)
 		})
 		req := NewRequest(http.MethodGet, "/").Build()
@@ -731,7 +731,7 @@ func TestAssert_FailurePaths(t *testing.T) {
 
 	t.Run("CookieNotExists failure", func(t *testing.T) {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc"})
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc"}) //nolint:gosec // test cookie, security attributes are irrelevant
 			w.WriteHeader(http.StatusOK)
 		})
 		req := NewRequest(http.MethodGet, "/").Build()

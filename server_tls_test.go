@@ -28,7 +28,7 @@ func TestServer_ListenerTLSAddr(t *testing.T) {
 	server = New(Config{
 		TLS: TLSConfig{
 			Listener: listener,
-			Server:   &http.Server{Addr: listener.Addr().String()},
+			Server:   &http.Server{Addr: listener.Addr().String(), ReadHeaderTimeout: time.Second},
 		},
 	})
 	addr := server.ListenerTLSAddr()
@@ -208,7 +208,7 @@ func TestStart_AutoTLS_WarmUpAfterStart(t *testing.T) {
 
 	// Trigger cert by connecting to HTTPS
 	conn, err := tls.Dial("tcp", waitForTLSAddr(t, server), &tls.Config{
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: true, //nolint:gosec // test client
 	})
 	if err == nil {
 		_ = conn.Close()
@@ -510,7 +510,7 @@ func TestStart_AutoTLS_NoHTTPServer(t *testing.T) {
 
 	// HTTP/3 should still start via TLS handshake path
 	conn, err := tls.Dial("tcp", waitForTLSAddr(t, server), &tls.Config{
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: true, //nolint:gosec // test client
 	})
 	if err == nil {
 		_ = conn.Close()
@@ -526,7 +526,7 @@ func TestServer_ListenAndServeTLS(t *testing.T) {
 	server := New()
 	// Set up a TLS server but no listener - it should try to create one
 	// but fail since we don't have real certs
-	server.tlsServer = &http.Server{Addr: "127.0.0.1:0"}
+	server.tlsServer = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
 
 	// Run in goroutine since it blocks
 	go func() {
@@ -542,8 +542,9 @@ func TestServer_ListenAndServeTLS_NoTLSConfig(t *testing.T) {
 	// Test the path where TLSConfig is nil initially
 	server := New()
 	server.tlsServer = &http.Server{
-		Addr:      "127.0.0.1:0",
-		TLSConfig: nil, // Explicitly nil to test the path
+		Addr:              "127.0.0.1:0",
+		ReadHeaderTimeout: time.Second,
+		TLSConfig:         nil, // Explicitly nil to test the path
 	}
 
 	// Run in goroutine since it blocks
@@ -577,7 +578,7 @@ func TestServer_Shutdown_WithTLSServer(t *testing.T) {
 		},
 		TLS: TLSConfig{
 			Listener: tlsListener,
-			Server:   &http.Server{Addr: tlsListener.Addr().String()},
+			Server:   &http.Server{Addr: tlsListener.Addr().String(), ReadHeaderTimeout: time.Second},
 		},
 	})
 
@@ -648,9 +649,9 @@ func TestECDSAOnlyHello(t *testing.T) {
 		zhtest.AssertTrue(t, got != hello)
 		zhtest.AssertTrue(t, hasECDSACipherSuite(got.CipherSuites))
 		// The client's own TLS 1.3 suites are preserved.
-		zhtest.AssertContains(t, got.CipherSuites, uint16(tls.TLS_AES_128_GCM_SHA256))
-		zhtest.AssertContains(t, got.CipherSuites, uint16(tls.TLS_AES_256_GCM_SHA384))
-		zhtest.AssertContains(t, got.CipherSuites, uint16(tls.TLS_CHACHA20_POLY1305_SHA256))
+		zhtest.AssertContains(t, got.CipherSuites, tls.TLS_AES_128_GCM_SHA256)
+		zhtest.AssertContains(t, got.CipherSuites, tls.TLS_AES_256_GCM_SHA384)
+		zhtest.AssertContains(t, got.CipherSuites, tls.TLS_CHACHA20_POLY1305_SHA256)
 	})
 
 	t.Run("hello offering TLS 1.2 ECDSA is unchanged", func(t *testing.T) {
@@ -823,7 +824,7 @@ func TestStart_AutoTLS_CompletesTLSALPNChallenge(t *testing.T) {
 	for range 100 {
 		conn, dialErr := tls.Dial("tcp", "127.0.0.1:18444", &tls.Config{
 			ServerName:         "example.com",
-			InsecureSkipVerify: true,
+			InsecureSkipVerify: true, //nolint:gosec // test client
 			MinVersion:         tls.VersionTLS13,
 			NextProtos:         []string{"acme-tls/1"},
 		})
@@ -862,7 +863,7 @@ func TestStart_AutoTLS_PreservesCustomNextProtos(t *testing.T) {
 		},
 		TLS: TLSConfig{
 			Addr:   "127.0.0.1:18445",
-			Server: &http.Server{Addr: "127.0.0.1:18445", TLSConfig: tlsCfg},
+			Server: &http.Server{Addr: "127.0.0.1:18445", ReadHeaderTimeout: time.Second, TLSConfig: tlsCfg},
 		},
 		Extensions: ExtensionsConfig{AutocertManager: mgr},
 	})
@@ -877,7 +878,7 @@ func TestStart_AutoTLS_PreservesCustomNextProtos(t *testing.T) {
 	for range 100 {
 		conn, dialErr := tls.Dial("tcp", "127.0.0.1:18445", &tls.Config{
 			ServerName:         "example.com",
-			InsecureSkipVerify: true,
+			InsecureSkipVerify: true, //nolint:gosec // test client
 			MinVersion:         tls.VersionTLS13,
 			NextProtos:         []string{"acme-tls/1"},
 		})

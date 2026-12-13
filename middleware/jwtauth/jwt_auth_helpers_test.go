@@ -12,7 +12,7 @@ func slicesEqual(a, b []string) bool {
 		return false
 	}
 	for i, v := range a {
-		if v != b[i] {
+		if v != b[i] { //nolint:gosec // the lengths are checked above
 			return false
 		}
 	}

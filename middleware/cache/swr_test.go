@@ -14,6 +14,7 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
+//nolint:unparam // timeout is part of the helper contract even though every current caller uses 2s
 func waitFor(t *testing.T, timeout time.Duration, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

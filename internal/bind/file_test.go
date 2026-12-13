@@ -14,9 +14,9 @@ import (
 
 // parseTestFile parses a single-file multipart form and returns the upstream
 // file header.
-func parseTestFile(t *testing.T, field, filename, content string) *multipart.FileHeader {
+func parseTestFile(t *testing.T, content string) *multipart.FileHeader {
 	t.Helper()
-	return parseTestFileWithMemory(t, field, filename, content, 32<<20)
+	return parseTestFileWithMemory(t, "test", "hello.txt", content, 32<<20)
 }
 
 func parseTestFileWithMemory(t *testing.T, field, filename, content string, maxMemory int64) *multipart.FileHeader {
@@ -41,7 +41,7 @@ func parseTestFileWithMemory(t *testing.T, field, filename, content string, maxM
 }
 
 func TestFileHeader_Open(t *testing.T) {
-	src := parseTestFile(t, "test", "hello.txt", "Hello")
+	src := parseTestFile(t, "Hello")
 	fh := NewFileHeader(src)
 
 	file, err := fh.Open()
@@ -54,7 +54,7 @@ func TestFileHeader_Open(t *testing.T) {
 }
 
 func TestFileHeader_ReadAll(t *testing.T) {
-	src := parseTestFile(t, "test", "hello.txt", "Hello, World!")
+	src := parseTestFile(t, "Hello, World!")
 	fh := NewFileHeader(src)
 
 	content, err := fh.ReadAll()
@@ -63,7 +63,7 @@ func TestFileHeader_ReadAll(t *testing.T) {
 }
 
 func TestFileHeader_ReadAll_DoesNotClose(t *testing.T) {
-	src := parseTestFile(t, "test", "hello.txt", "Hello")
+	src := parseTestFile(t, "Hello")
 	fh := NewFileHeader(src)
 
 	first, err := fh.ReadAll()
@@ -75,7 +75,7 @@ func TestFileHeader_ReadAll_DoesNotClose(t *testing.T) {
 }
 
 func TestFileHeader_ReadAll_SizeOverflow(t *testing.T) {
-	src := parseTestFile(t, "test", "hello.txt", "Hello, World!")
+	src := parseTestFile(t, "Hello, World!")
 	// Declare a smaller size than the content to simulate a forged or
 	// mismatched size.
 	src.Size = 5
@@ -95,7 +95,7 @@ func TestFileHeader_ReadAll_InvalidSize(t *testing.T) {
 }
 
 func TestFileHeader_Close(t *testing.T) {
-	src := parseTestFile(t, "test", "hello.txt", "Hello")
+	src := parseTestFile(t, "Hello")
 	fh := NewFileHeader(src)
 
 	zhtest.AssertNoError(t, fh.Close())
@@ -126,7 +126,7 @@ func TestFileHeader_CloseClosesOpenedFiles(t *testing.T) {
 }
 
 func TestFileHeader_CallerCloseThenFileHeaderClose(t *testing.T) {
-	src := parseTestFile(t, "test", "hello.txt", "Hello")
+	src := parseTestFile(t, "Hello")
 	fh := NewFileHeader(src)
 
 	file, err := fh.Open()

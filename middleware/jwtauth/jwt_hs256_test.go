@@ -135,7 +135,7 @@ func TestHS256Validator_InvalidAlgorithm(t *testing.T) {
 
 	// Token with unsupported algorithm (this is a manually crafted token header)
 	// Header: {"alg":"RS256","typ":"JWT"}
-	invalidToken := "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyMTIzIn0.invalid"
+	invalidToken := "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyMTIzIn0.invalid" //nolint:gosec // crafted test fixture, not a credential
 
 	_, err := validator(invalidToken)
 	zhtest.AssertError(t, err)

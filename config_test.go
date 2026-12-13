@@ -108,7 +108,7 @@ func TestNew_AppliesAddrToCustomServers(t *testing.T) {
 	app := New(Config{
 		HTTP: HTTPConfig{
 			Addr:   ":9090",
-			Server: &http.Server{},
+			Server: &http.Server{ReadHeaderTimeout: time.Second},
 		},
 	})
 	if app.server == nil {
@@ -123,7 +123,7 @@ func TestNew_AppliesAddrToCustomServers(t *testing.T) {
 		t.Fatalf("default custom server address = %q, want localhost:8080", app.server.Addr)
 	}
 
-	app = New(Config{TLS: TLSConfig{Server: &http.Server{}}})
+	app = New(Config{TLS: TLSConfig{Server: &http.Server{ReadHeaderTimeout: time.Second}}})
 	if app.tlsServer == nil {
 		t.Fatal("TLS server is nil")
 	}
@@ -137,7 +137,7 @@ func TestNew_RejectsConflictingServerAddrs(t *testing.T) {
 		New(Config{
 			HTTP: HTTPConfig{
 				Addr:   ":8080",
-				Server: &http.Server{Addr: ":9090"},
+				Server: &http.Server{Addr: ":9090", ReadHeaderTimeout: time.Second},
 			},
 		})
 	}, "HTTP.Addr \":8080\" conflicts with HTTP.Server.Addr \":9090\"")
@@ -146,7 +146,7 @@ func TestNew_RejectsConflictingServerAddrs(t *testing.T) {
 		New(Config{
 			TLS: TLSConfig{
 				Addr:   ":8443",
-				Server: &http.Server{Addr: ":9443"},
+				Server: &http.Server{Addr: ":9443", ReadHeaderTimeout: time.Second},
 			},
 		})
 	}, "TLS.Addr \":8443\" conflicts with TLS.Server.Addr \":9443\"")
@@ -154,7 +154,7 @@ func TestNew_RejectsConflictingServerAddrs(t *testing.T) {
 	if app := New(Config{
 		HTTP: HTTPConfig{
 			Addr:   ":8080",
-			Server: &http.Server{Addr: ":8080"},
+			Server: &http.Server{Addr: ":8080", ReadHeaderTimeout: time.Second},
 		},
 	}); app.server.Addr != ":8080" {
 		t.Fatalf("matching addresses produced %q, want :8080", app.server.Addr)
@@ -195,7 +195,7 @@ func TestNew_HTTPDisabled(t *testing.T) {
 	}
 
 	zhtest.AssertPanicContains(t, func() {
-		New(Config{HTTP: HTTPConfig{Enabled: new(false), Server: &http.Server{}}})
+		New(Config{HTTP: HTTPConfig{Enabled: new(false), Server: &http.Server{ReadHeaderTimeout: time.Second}}})
 	}, "HTTP.Enabled is false but HTTP.Server is set")
 
 	zhtest.AssertPanicContains(t, func() {
@@ -217,7 +217,7 @@ func TestNew_TLSDisabled(t *testing.T) {
 	}
 
 	zhtest.AssertPanicContains(t, func() {
-		New(Config{TLS: TLSConfig{Enabled: new(false), Server: &http.Server{}}})
+		New(Config{TLS: TLSConfig{Enabled: new(false), Server: &http.Server{ReadHeaderTimeout: time.Second}}})
 	}, "TLS.Enabled is false but TLS.Server is set")
 
 	zhtest.AssertPanicContains(t, func() {
@@ -372,7 +372,7 @@ func TestApplyTLSOptions_ClientAuth(t *testing.T) {
 }
 
 func TestApplyTLSConfig_ClientAuthCreatesConfig(t *testing.T) {
-	srv := &http.Server{}
+	srv := &http.Server{ReadHeaderTimeout: time.Second}
 
 	applyTLSConfig(TLSConfig{ClientAuth: tls.RequireAnyClientCert}, srv)
 
@@ -382,7 +382,7 @@ func TestApplyTLSConfig_ClientAuthCreatesConfig(t *testing.T) {
 
 func TestApplyTLSConfig_ClientCAsCreatesConfig(t *testing.T) {
 	pool := x509.NewCertPool()
-	srv := &http.Server{}
+	srv := &http.Server{ReadHeaderTimeout: time.Second}
 
 	applyTLSConfig(TLSConfig{ClientCAs: pool}, srv)
 
@@ -391,7 +391,7 @@ func TestApplyTLSConfig_ClientCAsCreatesConfig(t *testing.T) {
 }
 
 func TestApplyTLSConfig_NoOptions(t *testing.T) {
-	srv := &http.Server{}
+	srv := &http.Server{ReadHeaderTimeout: time.Second}
 
 	applyTLSConfig(TLSConfig{}, srv)
 

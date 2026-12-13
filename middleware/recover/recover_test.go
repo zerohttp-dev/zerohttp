@@ -15,14 +15,14 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
-func newCaptureLogger() (*slogtest.Handler, *slog.Logger) {
+func newCaptureLogger() *slogtest.Handler {
 	handler := slogtest.New()
 	logger := handler.Logger()
 	// The middleware reads the request-scoped logger, falling back to
 	// slog.Default when the request carries none. Tests set the default so
 	// they can assert log output without wrapping every request.
 	slog.SetDefault(logger)
-	return handler, logger
+	return handler
 }
 
 func panicHandler(panicValue any) http.Handler {
@@ -39,7 +39,7 @@ func normalHandler() http.Handler {
 }
 
 func TestRecover_NoPanic(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := New()(normalHandler())
 	req := zhtest.NewRequest(http.MethodGet, "/").Build()
 	w := zhtest.Serve(handler, req)
@@ -49,7 +49,7 @@ func TestRecover_NoPanic(t *testing.T) {
 }
 
 func TestRecover_WithPanic(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	panicMsg := "test panic"
 	handler := New()(panicHandler(panicMsg))
 	req := zhtest.NewRequest(http.MethodGet, "/").WithHeader("X-Request-Id", "test-req-123").Build()
@@ -79,7 +79,7 @@ func TestRecover_HTTPAbortHandler(t *testing.T) {
 }
 
 func TestRecover_UpgradeConnection(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := New()(panicHandler("websocket panic"))
 	req := zhtest.NewRequest(http.MethodGet, "/").
 		WithHeader("Connection", "keep-alive, Upgrade").
@@ -129,7 +129,7 @@ func TestRecover_NegativeStackSizePanics(t *testing.T) {
 }
 
 func TestRecover_UsesRequestIDFromContext(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	recoverMw := New(Config{
 		EnableStackTrace: new(false),
 	})(panicHandler("boom"))
@@ -154,7 +154,7 @@ func TestRecover_UsesRequestIDFromContext(t *testing.T) {
 }
 
 func TestRecover_CustomConfig(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := New(Config{
 		StackSize:        1024,
 		EnableStackTrace: new(true),
@@ -170,7 +170,7 @@ func TestRecover_CustomConfig(t *testing.T) {
 }
 
 func TestRecover_DisabledStackTrace(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := New(Config{
 		StackSize:        4096,
 		EnableStackTrace: new(false),
@@ -185,7 +185,7 @@ func TestRecover_DisabledStackTrace(t *testing.T) {
 }
 
 func TestRecover_InvalidStackSize(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := New(Config{
 		StackSize:        0,
 		EnableStackTrace: new(true),
@@ -201,7 +201,7 @@ func TestRecover_InvalidStackSize(t *testing.T) {
 }
 
 func TestRecover_ErrorValue(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	testError := errors.New("test error panic")
 	handler := New()(panicHandler(testError))
 	req := zhtest.NewRequest(http.MethodGet, "/").Build()
@@ -214,7 +214,7 @@ func TestRecover_ErrorValue(t *testing.T) {
 }
 
 func TestRecover_StringPanic(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	panicMsg := "string panic message"
 	handler := New()(panicHandler(panicMsg))
 	req := zhtest.NewRequest(http.MethodGet, "/").Build()
@@ -234,7 +234,7 @@ func TestDefaultRecoverConfig(t *testing.T) {
 }
 
 func TestRecover_MultipleOptions(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := New(Config{
 		StackSize:        1024,
 		EnableStackTrace: new(true),
@@ -250,7 +250,7 @@ func TestRecover_MultipleOptions(t *testing.T) {
 }
 
 func TestRecover_PanicFieldLogging(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	panicValue := "test panic for field check"
 	handler := New()(panicHandler(panicValue))
 	req := zhtest.NewRequest(http.MethodGet, "/").Build()
@@ -263,7 +263,7 @@ func TestRecover_PanicFieldLogging(t *testing.T) {
 }
 
 func TestRecover_NonHandlerError(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	// Regular panic (not a handler error wrapper)
 	handler := New()(panicHandler("random panic"))
 
@@ -328,7 +328,7 @@ func TestRecover_Metrics(t *testing.T) {
 }
 
 func TestRecover_CustomRequestIDHeader(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	customHeader := "X-Custom-Request-ID"
 
 	cfg := Config{
@@ -402,8 +402,8 @@ func TestRecover_DoesNotAppendAfterFlush(t *testing.T) {
 
 func TestRecover_ClearsFramingHeaders(t *testing.T) {
 	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set(httpx.HeaderContentLength, "999")
-		w.Header().Set(httpx.HeaderTransferEncoding, "chunked")
+		w.Header().Set(httpx.HeaderContentLength, "999")        //nolint:gosec // both headers are set so the test can assert they are cleared
+		w.Header().Set(httpx.HeaderTransferEncoding, "chunked") //nolint:gosec // see above
 		w.Header().Set(httpx.HeaderTrailer, "X-Trailer")
 		panic("boom")
 	}))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"reflect"
@@ -153,7 +154,11 @@ func closeCodeFromValue(err error) (CloseCode, bool) {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		code = CloseCode(f.Int())
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		code = CloseCode(f.Uint())
+		u := f.Uint()
+		if u > uint64(math.MaxInt) {
+			return 0, false
+		}
+		code = CloseCode(int(u))
 	default:
 		return 0, false
 	}

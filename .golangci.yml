@@ -1,4 +1,26 @@
 version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errorlint
+    - gosec
+    - misspell
+    - nilerr
+    - unconvert
+    - unparam
+  exclusions:
+    # Test fixtures intentionally use insecure cookies, echo request input,
+    # and hold credential-looking constants. Production findings are triaged
+    # inline instead.
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+        text: "G101|G124|G705"
+
 formatters:
   enable:
     - gofumpt

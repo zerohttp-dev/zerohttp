@@ -319,7 +319,7 @@ func setCSRFCookie(w http.ResponseWriter, cfg Config, token string) {
 		secure = *cfg.CookieSecure
 	}
 
-	cookie := &http.Cookie{
+	cookie := &http.Cookie{ //nolint:gosec // Secure defaults to true; explicit opt-out is supported
 		Name:     cfg.CookieName,
 		Value:    token,
 		MaxAge:   zconfig.OrDefault(cfg.CookieMaxAge, 86400),

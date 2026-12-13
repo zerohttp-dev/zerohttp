@@ -199,6 +199,7 @@ func RenderAndValidate(w http.ResponseWriter, status int, data any) error {
 	if err := validateResponseData(data); err != nil {
 		// Log error for developers - this is a server-side bug
 		// Use %v (not %w) to prevent errors.As from matching ValidationErrorer
+		//nolint:errorlint // intentional: %w would make errors.As match this wrapper
 		return fmt.Errorf("invalid response data: %v", err)
 	}
 	return Render.JSON(w, status, data)

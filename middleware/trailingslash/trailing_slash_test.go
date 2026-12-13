@@ -12,7 +12,7 @@ import (
 func TestTrailingSlash_PreferTrailingSlash(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path to assert canonicalization
 	})
 	middleware := New(Config{
 		PreferTrailingSlash: true,
@@ -44,7 +44,7 @@ func TestTrailingSlash_PreferTrailingSlash(t *testing.T) {
 func TestTrailingSlash_StripAction(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path to assert canonicalization
 	})
 	middleware := New(Config{
 		Action:              StripAction,
@@ -71,7 +71,7 @@ func TestTrailingSlash_StripAction(t *testing.T) {
 func TestTrailingSlash_AppendAction(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path to assert canonicalization
 	})
 	middleware := New(Config{
 		Action:              AppendAction,
@@ -166,7 +166,7 @@ func TestTrailingSlash_ConfigEdgeCases(t *testing.T) {
 func TestTrailingSlash_MultipleOptions(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path to assert canonicalization
 	})
 	middleware := New(Config{
 		Action:              AppendAction,
@@ -198,7 +198,7 @@ func TestTrailingSlash_DifferentHTTPMethods(t *testing.T) {
 func TestTrailingSlash_ComplexPaths(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path to assert canonicalization
 	})
 	middleware := New(Config{
 		Action:              StripAction,
@@ -282,7 +282,7 @@ func TestTrailingSlash_RedirectMaintainsRawPath(t *testing.T) {
 
 func TestTrailingSlash_PathFilters(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path to assert canonicalization
 	})
 
 	t.Run("excluded paths are unchanged", func(t *testing.T) {

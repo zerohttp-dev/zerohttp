@@ -108,7 +108,7 @@ func parseSeconds(value string) (time.Duration, bool) {
 	if seconds < 0 {
 		seconds = 0
 	}
-	if maxSeconds := int64(math.MaxInt64 / int64(time.Second)); seconds > maxSeconds {
+	if maxSeconds := math.MaxInt64 / int64(time.Second); seconds > maxSeconds {
 		seconds = maxSeconds
 	}
 	return time.Duration(seconds) * time.Second, true

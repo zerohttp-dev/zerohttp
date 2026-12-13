@@ -793,7 +793,7 @@ func TestGroup_StaticServesAtRoot(t *testing.T) {
 
 func TestGroup_StaticDirServesAtRoot(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("dir-index"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("dir-index"), 0o600); err != nil {
 		t.Fatalf("write index.html: %v", err)
 	}
 

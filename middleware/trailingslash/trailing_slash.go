@@ -64,6 +64,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				// encoded characters such as %2F keep their spelling.
 				newURL := *r.URL
 				newURL.Path, newURL.RawPath = canonicalPath(r.URL.Path, r.URL.RawPath, c.PreferTrailingSlash)
+				//nolint:gosec // canonicalPath preserves the request host and only fixes the path
 				http.Redirect(w, r, newURL.String(), c.RedirectCode)
 				return
 

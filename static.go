@@ -59,7 +59,7 @@ func (r *defaultRouter) FilesFS(prefix string, fsys fs.FS, dir string) {
 	})
 
 	chain := r.fullChain()
-	r.trackRoute(http.MethodGet, prefix+"{path...}", chain, handler)
+	r.trackRoute(prefix+"{path...}", chain, handler)
 	r.match.add("GET "+prefix, prefix+"{path...}")
 	r.mux.Handle("GET "+prefix, applyMiddleware(handler, chain))
 }
@@ -85,7 +85,7 @@ func (r *defaultRouter) FilesDir(prefix, dir string) {
 	})
 
 	chain := r.fullChain()
-	r.trackRoute(http.MethodGet, prefix+"{path...}", chain, handler)
+	r.trackRoute(prefix+"{path...}", chain, handler)
 	r.match.add("GET "+prefix, prefix+"{path...}")
 	r.mux.Handle("GET "+prefix, applyMiddleware(handler, chain))
 }
@@ -116,7 +116,7 @@ func (r *defaultRouter) StaticFS(fsys fs.FS, dir string, cfg StaticConfig) {
 	r.checkAndMarkRoot("StaticFS()", handler)
 
 	chain := r.fullChain()
-	r.trackRoute(http.MethodGet, "/{path...}", chain, handler)
+	r.trackRoute("/{path...}", chain, handler)
 	r.match.add("GET /{$}", "/")
 	r.mux.Handle("GET /{$}", applyMiddleware(handler, chain))
 	r.match.add("GET /{path...}", "/{path...}")
@@ -141,7 +141,7 @@ func (r *defaultRouter) StaticDir(dir string, cfg StaticConfig) {
 	r.checkAndMarkRoot("StaticDir()", handler)
 
 	chain := r.fullChain()
-	r.trackRoute(http.MethodGet, "/{path...}", chain, handler)
+	r.trackRoute("/{path...}", chain, handler)
 	r.match.add("GET /{$}", "/")
 	r.mux.Handle("GET /{$}", applyMiddleware(handler, chain))
 	r.match.add("GET /{path...}", "/{path...}")
@@ -451,6 +451,7 @@ func staticRedirect(w http.ResponseWriter, r *http.Request, location string) {
 	if r.URL.RawQuery != "" {
 		location += "?" + r.URL.RawQuery
 	}
+	//nolint:gosec // location passed the same-host path check above
 	http.Redirect(w, r, location, http.StatusMovedPermanently)
 }
 

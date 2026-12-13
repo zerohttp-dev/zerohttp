@@ -131,7 +131,7 @@ func TestServerDefaultsRunForNotFound(t *testing.T) {
 }
 
 func TestServerStart_AppliesServerDefaults(t *testing.T) {
-	app, _ := testServerWithListener(t, Config{})
+	app := testServerWithListener(t)
 
 	go func() {
 		_ = app.Start(context.Background())

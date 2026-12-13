@@ -153,7 +153,7 @@ func (b *Breaker) Handler(next http.Handler) http.Handler {
 				return
 			}
 			p := recover()
-			if p == http.ErrAbortHandler {
+			if p == http.ErrAbortHandler { //nolint:errorlint // panic sentinel, not a wrapped error
 				// A client abort carries no verdict about the backend, so
 				// it is not a failure. It still releases the probe slot it
 				// was admitted into.

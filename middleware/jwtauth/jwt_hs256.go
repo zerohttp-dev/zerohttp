@@ -112,7 +112,7 @@ func (s *HS256Store) Generate(_ context.Context, claims JWTClaims, tokenType Tok
 		claims = addExpirationToClaims(claims, ttl)
 	}
 	if tokenType == RefreshToken {
-		claims = addTypeToClaims(claims, TokenTypeRefresh)
+		claims = addTypeToClaims(claims)
 	}
 	return generateHS256Token(claims, s.secret, s.opts)
 }

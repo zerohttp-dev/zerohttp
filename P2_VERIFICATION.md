@@ -550,3 +550,19 @@ differing store APIs.
 Race runs: `go test -race ./...` in core, `go test -race ./...` in config, and
 `go test -race ./middleware/cache/redis ./middleware/idempotency/redis
 ./sse/redis ./extensions/http3 ./extensions/webtransport` in contrib all pass.
+
+## P2-14 quality gate evidence
+
+| Gate | Status | Evidence |
+| --- | --- | --- |
+| `go mod tidy -diff` | CI | Core `test.yaml` has a `tidy` job for `.`, `examples`, and `benchmarks`; config `test.yaml` has a `tidy` job. Both pass locally. |
+| Module graph | CI test | `module_graph_test.go` fails when core `go.mod` gains a `require` directive. Core still has no dependencies. |
+| Stricter lint set | CI | Core, config, and contrib `.golangci.yml` enable `bodyclose`, `copyloopvar`, `errorlint`, `gosec`, `misspell`, `nilerr`, `unconvert`, and `unparam` on top of the standard set. All modules pass. Triage is inline: gosec test-client and intentional-path warnings use `//nolint` with a reason, and the response-validation `%v` is marked as intentional. |
+| govulncheck | CI | Core runs it for the core module, `examples`, and `benchmarks`; config runs it for config; contrib has a module-matrix `govulncheck.yaml`. |
+| Benchmark allocation gates | CI test | `perf_gate_test.go` covers route introspection, the data plane, and now `Router.ServeHTTP`. The benchmark suite was re-run at 6 counts and the README table was refreshed. |
+| slog handler tests | tests | `TestHandlerRecords` covers records, levels, fields, and grouped attrs; `TestFromContextLoggerHandlesAttrs`, `TestServer_DefaultMiddlewaresUseConfiguredLogger`, and `TestServer_LoggerIsolation` cover request-context propagation and per-server isolation. |
+| apidiff against the previous v2 release | Release gate | Owner: maintainer. Run on the second v2 release, when a previous v2 tag exists. |
+| Consumer migration through the public proxy | Release gate | Owner: maintainer. Requires published v2.0.0 tags for core, config, and one contrib leaf, so it cannot pass before the release. |
+| Clean external security review | Release gate | Owner: maintainer. Re-check encoded-slash path filtering, HMAC canonicalization, and JWT handling before v2.0.0. |
+| Contrib `go mod tidy -diff` | Release gate | Owner: maintainer. Fails before v2.0.0 because the module requirements resolve through the proxy at a tag that does not exist yet. |
+| Full matrix with `GOWORK=off` | Release gate | Owner: maintainer. Run every core, config, contrib, example, and app module from a clean clone after v2.0.0 is published. |

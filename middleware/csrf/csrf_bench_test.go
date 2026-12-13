@@ -273,7 +273,7 @@ func BenchmarkCSRF_SetCookie(b *testing.B) {
 		CookieSecure:   new(true),
 		CookieSameSite: http.SameSiteStrictMode,
 	}
-	token := "test-csrf-token-value"
+	token := "test-csrf-token-value" //nolint:gosec // benchmark fixture, not a credential
 
 	b.ReportAllocs()
 	b.ResetTimer()

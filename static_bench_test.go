@@ -274,7 +274,7 @@ func BenchmarkStatic_FileTypes(b *testing.B) {
 
 	for name, file := range files {
 		path := filepath.Join(tmpDir, file.name)
-		if err := os.WriteFile(path, file.content, 0o644); err != nil {
+		if err := os.WriteFile(path, file.content, 0o600); err != nil {
 			b.Fatalf("failed to create test file: %v", err)
 		}
 

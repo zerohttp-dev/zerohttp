@@ -11,11 +11,11 @@ import (
 func newCookieTestHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc123", Path: "/"})
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc123", Path: "/"}) //nolint:gosec // test cookie, security attributes are irrelevant
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/logout", func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "session", Value: "", Path: "/", MaxAge: -1})
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "", Path: "/", MaxAge: -1}) //nolint:gosec // test cookie, security attributes are irrelevant
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/me", func(w http.ResponseWriter, r *http.Request) {
@@ -24,7 +24,7 @@ func newCookieTestHandler() http.Handler {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_, _ = fmt.Fprint(w, cookie.Value)
+		_, _ = fmt.Fprint(w, cookie.Value) //nolint:gosec // test handler echoes its own cookie value
 	})
 	return mux
 }
@@ -47,7 +47,7 @@ func TestClientPersistsCookies(t *testing.T) {
 func TestClientReplaysSecureCookiesForRelativeRequests(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{
+		http.SetCookie(w, &http.Cookie{ //nolint:gosec // test cookie, security attributes are irrelevant
 			Name: "session", Value: "secure", Path: "/", Secure: true,
 		})
 		w.WriteHeader(http.StatusNoContent)
@@ -58,7 +58,7 @@ func TestClientReplaysSecureCookiesForRelativeRequests(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_, _ = fmt.Fprint(w, cookie.Value)
+		_, _ = fmt.Fprint(w, cookie.Value) //nolint:gosec // test handler echoes its own cookie value
 	})
 
 	client := NewClient(mux)

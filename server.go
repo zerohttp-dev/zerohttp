@@ -846,6 +846,7 @@ func (s *Server) Start(ctx context.Context) error {
 	if started > 0 {
 		watchDone = make(chan struct{})
 		ctxShutdownErr = make(chan error, 1)
+		//nolint:gosec // shutdown gets its own bounded context, not the canceled caller's
 		go func() {
 			select {
 			case <-ctx.Done():

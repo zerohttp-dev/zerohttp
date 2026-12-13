@@ -224,7 +224,7 @@ func (s *Server) warmUpAutoTLSCertificateUntil(state *autoTLSState, timeout time
 // inherits the configured HTTP server timeouts and error log, falling back to
 // the framework defaults when they are unset.
 func (s *Server) newACMEServer() *http.Server {
-	handler := http.Handler(s.createHTTPSRedirectHandler())
+	handler := s.createHTTPSRedirectHandler()
 	if !s.redirectHTTP {
 		handler = s.Handler()
 	}
@@ -496,6 +496,7 @@ func (s *Server) createHTTPSRedirectHandler() http.Handler {
 		s.logger.Debug("Redirecting HTTP to HTTPS",
 			"from", r.URL.String(),
 			"to", httpsURL)
+		//nolint:gosec // the target is the same host and request path with the TLS scheme
 		http.Redirect(w, r, httpsURL, http.StatusMovedPermanently)
 	})
 }

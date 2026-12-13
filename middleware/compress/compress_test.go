@@ -731,7 +731,7 @@ func TestCompressor(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			resp, respString := testRequestWithAcceptedEncodings(t, ts, http.MethodGet, tc.path, tc.acceptedEncodings...)
+			resp, respString := testRequestWithAcceptedEncodings(t, ts, http.MethodGet, tc.path, tc.acceptedEncodings...) //nolint:bodyclose // the helper closes the body
 			zhtest.AssertEqual(t, "textstring", respString)
 			zhtest.AssertEqual(t, tc.expectedEncoding, resp.Header.Get(httpx.HeaderContentEncoding))
 		})

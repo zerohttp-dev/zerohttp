@@ -1,7 +1,7 @@
 package etag
 
 import (
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // MD5 ETags are an explicit opt-in algorithm
 	"encoding/hex"
 	"fmt"
 	"hash"
@@ -28,7 +28,7 @@ var (
 
 	md5HashPool = sync.Pool{
 		New: func() any {
-			return md5.New()
+			return md5.New() //nolint:gosec // MD5 ETags are an explicit opt-in algorithm
 		},
 	}
 )

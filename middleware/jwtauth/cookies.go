@@ -20,7 +20,7 @@ func SetCookie(w http.ResponseWriter, token string, cfg Config) {
 		maxAge = int(ttl.Seconds())
 	}
 
-	cookie := &http.Cookie{
+	cookie := &http.Cookie{ //nolint:gosec // Secure defaults to true; explicit opt-out is supported
 		Name:     cookieCfg.Name,
 		Value:    token,
 		Path:     cookieCfg.Path,
@@ -40,7 +40,7 @@ func SetCookie(w http.ResponseWriter, token string, cfg Config) {
 func DeleteCookie(w http.ResponseWriter, cfg Config) {
 	cookieCfg := cfg.Cookie.withDefaults()
 
-	cookie := &http.Cookie{
+	cookie := &http.Cookie{ //nolint:gosec // Secure defaults to true; explicit opt-out is supported
 		Name:     cookieCfg.Name,
 		Value:    "",
 		Path:     cookieCfg.Path,
@@ -61,7 +61,7 @@ func DeleteCookie(w http.ResponseWriter, cfg Config) {
 func DeleteRefreshCookie(w http.ResponseWriter, cfg Config) {
 	cookieCfg := cfg.Cookie.withDefaults()
 
-	cookie := &http.Cookie{
+	cookie := &http.Cookie{ //nolint:gosec // Secure defaults to true; explicit opt-out is supported
 		Name:     cookieCfg.RefreshName,
 		Value:    "",
 		Path:     cookieCfg.RefreshPath,
@@ -91,7 +91,7 @@ func SetRefreshCookie(w http.ResponseWriter, token string, cfg Config) {
 		maxAge = int(ttl.Seconds())
 	}
 
-	cookie := &http.Cookie{
+	cookie := &http.Cookie{ //nolint:gosec // Secure defaults to true; explicit opt-out is supported
 		Name:     cookieCfg.RefreshName,
 		Value:    token,
 		Path:     cookieCfg.RefreshPath,

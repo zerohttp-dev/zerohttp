@@ -307,16 +307,16 @@ A ready-made Redis implementation is available in
 
 In-process comparison against `net/http`, Echo, Fiber, Gin, and Chi on the
 same routes and handlers. Median of 6 runs at `GOMAXPROCS=12` on an Apple M2
-Pro with Go 1.27.4. There is no network involved.
+Pro with Go 1.27.5. There is no network involved.
 
 | Framework | GET `/users/{id}` | GET + 3 middleware | POST JSON decode | Allocs (GET) |
 |---|---:|---:|---:|---:|
-| zerohttp | 127 ns | 133 ns | 404 ns | 2 |
-| `net/http` | 123 ns | 130 ns | 398 ns | 2 |
-| Echo | **55 ns** | **81 ns** | 358 ns | **0** |
-| Fiber | 90 ns | 107 ns | **241 ns** | **0** |
-| Gin | 162 ns | 173 ns | 473 ns | 3 |
-| Chi | 277 ns | 285 ns | 476 ns | 5 |
+| zerohttp | 135 ns | 143 ns | 428 ns | 2 |
+| `net/http` | 131 ns | 138 ns | 430 ns | 2 |
+| Echo | **58 ns** | **88 ns** | 392 ns | **0** |
+| Fiber | 102 ns | 118 ns | **257 ns** | **0** |
+| Gin | 174 ns | 186 ns | 508 ns | 3 |
+| Chi | 310 ns | 320 ns | 519 ns | 5 |
 
 zerohttp routes through `net/http`'s `ServeMux`, so it tracks the standard
 library within noise and adds no allocations of its own. The two allocations

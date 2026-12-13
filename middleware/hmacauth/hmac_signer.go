@@ -26,7 +26,7 @@ const defaultSignerMaxBodySize int64 = 10 << 20
 // them.
 const (
 	QueryAlgorithm     = "X-HMAC-Algorithm"
-	QueryCredential    = "X-HMAC-Credential"
+	QueryCredential    = "X-HMAC-Credential" //nolint:gosec // query parameter name, not a credential
 	QuerySignedHeaders = "X-HMAC-SignedHeaders"
 	QuerySignature     = "X-HMAC-Signature"
 )

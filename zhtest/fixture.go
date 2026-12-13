@@ -79,11 +79,11 @@ func (f Fixture) Save(path string) error {
 	data = append(data, '\n')
 
 	if dir := filepath.Dir(path); dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return fmt.Errorf("zhtest: create fixture directory %s: %w", dir, err)
 		}
 	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return fmt.Errorf("zhtest: write fixture %s: %w", path, err)
 	}
 	return nil
@@ -91,7 +91,7 @@ func (f Fixture) Save(path string) error {
 
 // LoadFixture reads a fixture from path.
 func LoadFixture(path string) (*Fixture, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // the caller chooses the fixture path
 	if err != nil {
 		return nil, fmt.Errorf("zhtest: read fixture %s: %w", path, err)
 	}

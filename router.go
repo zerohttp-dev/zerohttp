@@ -841,7 +841,13 @@ func (r *defaultRouter) serveNotFound(w http.ResponseWriter, req *http.Request) 
 // ServeHTTP implements the http.Handler interface, making the router compatible
 // with Go's standard HTTP server. This is the entry point for all HTTP requests.
 func (r *defaultRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	req = req.WithContext(log.WithLogger(req.Context(), r.logger))
+	// Only attach a logger when it differs from the package default.
+	// log.FromContext falls back to slog.Default(), so attaching the default
+	// would add a context value and a request copy to every request for no
+	// behavioral change.
+	if r.logger != slog.Default() {
+		req = req.WithContext(log.WithLogger(req.Context(), r.logger))
+	}
 	// Report the pattern matched by ServeMux, including auto-generated
 	// OPTIONS and 405 responses, to outer middleware. The request passed to
 	// the mux is a copy, so a context-carried state is used instead of
@@ -919,7 +925,8 @@ func (r *defaultRouter) handle(method, path string, fn http.Handler, mw []Middle
 // trackRoute records a route, its middleware chain, and its handler for
 // introspection and 404/405 determination. Static file handlers use it because
 // they register directly with the ServeMux instead of going through handle.
-func (r *defaultRouter) trackRoute(method, pattern string, chain []MiddlewareFunc, h http.Handler) {
+func (r *defaultRouter) trackRoute(pattern string, chain []MiddlewareFunc, h http.Handler) {
+	method := http.MethodGet
 	r.routesMu.Lock()
 	defer r.routesMu.Unlock()
 

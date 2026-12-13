@@ -41,7 +41,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			defer func() {
 				if rvr := recover(); rvr != nil {
-					if rvr == http.ErrAbortHandler {
+					if rvr == http.ErrAbortHandler { //nolint:errorlint // panic sentinel, not a wrapped error
 						panic(rvr)
 					}
 

@@ -106,7 +106,7 @@ type Config struct {
 
 // DefaultConfig returns the default values for CSRF configuration
 func DefaultConfig() Config {
-	return Config{
+	return Config{ //nolint:gosec // defaults include header and cookie names, not credentials
 		CookieName:          "csrf_token",
 		CookieMaxAge:        new(86400), // 24 hours
 		CookieDomain:        "",

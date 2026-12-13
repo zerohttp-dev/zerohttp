@@ -186,7 +186,7 @@ func TestRenderer_File(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			filePath := filepath.Join(tempDir, tt.filename)
-			zhtest.AssertNoError(t, os.WriteFile(filePath, []byte(tt.content), 0o644))
+			zhtest.AssertNoError(t, os.WriteFile(filePath, []byte(tt.content), 0o600))
 
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "/test", nil)
@@ -214,7 +214,7 @@ func TestRenderer_File_Range(t *testing.T) {
 	content := "0123456789ABCDEF"
 	filePath := filepath.Join(tempDir, "test.txt")
 
-	zhtest.AssertNoError(t, os.WriteFile(filePath, []byte(content), 0o644))
+	zhtest.AssertNoError(t, os.WriteFile(filePath, []byte(content), 0o600))
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/test", nil)

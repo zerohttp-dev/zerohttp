@@ -57,7 +57,7 @@ func BenchmarkHMAC_VerifySignature(b *testing.B) {
 			_ = signer.SignRequest(req)
 
 			authHeader := req.Header.Get(httpx.HeaderAuthorization)
-			parsed, _ := parseAuthorizationHeader(authHeader, "X-Timestamp")
+			parsed, _ := parseAuthorizationHeader(authHeader)
 			headers := canonicalHeaders(req, parsed.Headers, "X-Timestamp", time.Time{})
 			credential := credentialString(parsed.AccessKeyID, parsed.Timestamp)
 			canonical := buildCanonicalRequest(req, req.URL.Query(), credential, headers, "UNSIGNED-PAYLOAD")
@@ -296,6 +296,6 @@ func BenchmarkHMAC_ParseAuthorizationHeader(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		_, _ = parseAuthorizationHeader(header, "X-Timestamp")
+		_, _ = parseAuthorizationHeader(header)
 	}
 }

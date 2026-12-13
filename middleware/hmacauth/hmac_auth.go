@@ -187,7 +187,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					return
 				}
 			} else {
-				parsed, err = parseAuthorizationHeader(authHeader, c.TimestampHeader)
+				parsed, err = parseAuthorizationHeader(authHeader)
 			}
 			if err != nil {
 				if auditLogger != nil {
@@ -342,7 +342,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 // parseAuthorizationHeader parses the Authorization header
 // Format: HMAC-<ALGORITHM> Credential=<access-key-id>/<timestamp>, SignedHeaders=<headers>, Signature=<base64>
-func parseAuthorizationHeader(header, timestampHeader string) (*parsedAuth, error) {
+func parseAuthorizationHeader(header string) (*parsedAuth, error) {
 	parts := strings.SplitN(header, " ", 2)
 	if len(parts) != 2 {
 		return nil, errors.New("invalid format: missing algorithm")
