@@ -469,7 +469,7 @@ Counts: 94 fixed, 0 partial, 5 reclassified, 0 open.
 | F121 | FIXED | The adapter stores `*autocert.Manager` in a private field, so `Cache` and `HostPolicy` cannot be mutated after construction. |
 | F122 | FIXED | The http3 docs now say quic-go's server does not implement `ServerWithAutocert` and that AutoTLS requires an adapter. |
 | F123 | FIXED | `NewWithAutocert` no longer claims to receive an existing TLS config, and its example uses the v2 `Extensions.HTTP3Server` and `Start` API. Only `ListenAndServeTLSWithAutocert` documents the existing-config case, which it can receive. |
-| F124 | FIXED | The http3 and WebTransport tests generate a real certificate, start the server, complete an HTTP/3 handshake, assert the certificate and ALPN behavior, then shut down and wait for the listener to return. Missing certificate files are asserted as errors instead of discarded. |
+| F124 | FIXED | The contrib `extensions/http3` and `extensions/webtransport` tests generate a real certificate, start the server, complete an HTTP/3 handshake through `http3.Transport`, assert the certificate and ALPN (`NextProtos: h3`) behavior, then shut down and wait for the listener to return. `TestListenAndServeTLS_HandshakeAndShutdown` covers HTTP/3, and WebTransport runs the same client in its TLS and autocert paths. Missing certificate files are asserted as errors instead of discarded. |
 | F125 | FIXED | `.gitignore` is now a standard deny list and `examples/config` no longer exists. |
 | F126 | FIXED | The `examples` job in `test.yaml` builds and runs the examples module. |
 | F127 | FIXED | The repositories no longer reference `alexferl/zerohttp` or `alexferl.github.io`; install paths, badges, and the release module check use the new org and paths. |
@@ -510,3 +510,43 @@ immediately, so it is intentionally not a delaying recorder. Tests:
 `TestResponseBuffer_BeforeCommit`, `_BeforeCommitInformational`, and
 `_ResetClearsBeforeCommit`; the ETag, digest, Server-Timing, timeout,
 idempotency, cache, and request logger packages pass `go test -race`.
+
+## P2-13 test gap evidence
+
+The nine underspecified areas from `V2_PLAN.md` section 6.3 are covered by
+tests that pass under `go test -race`:
+
+| Area | Covering tests |
+| --- | --- |
+| Metrics concurrency | `TestCounterVec_Concurrent`, `TestGaugeVec_Concurrent`, `TestHistogramVec_Concurrent`, `TestMiddleware_CustomLabels_ConcurrentFirstRequests` |
+| SSE failure paths | core: `TestHub_OnUnregister_FailedBroadcast`, `TestHub_BroadcastRaceCondition`, `TestEventStream_Send_WriteError`, `TestEventStream_SendComment_WriteError`, `TestSSE_GoroutineCleanup`; contrib: `TestReconcile_RetriesFailedSubscribe`, `TestSubscriptionErrorsAreReported`, `TestOnErrorPanicIsRecovered`, `TestBroadcast_ReportsPublishError`, `TestHubFailure_CleansTopicSubscriptions`, `TestClose_FromErrorCallback`, `TestReplayer_ReplayStopsOnSendError`, `TestReplayer_OnErrorPanicIsRecovered` |
+| pprof bypass | `TestDisabledProfilesUnreachableThroughIndex`, `TestIPAllowlistTrustProxy`, `TestPrefixNormalization`, `TestDisabledAuth`, `TestNewWithPartialAuthConfigPanics`, `TestNewHandler` |
+| Reverse proxy health checks | `TestReverseProxy_HealthCheck`, `TestReverseProxy_HealthCheckDefaultTimeout`, `TestHealthCheckURLPreservesTargetPrefix` |
+| Cache invalidation | `TestInvalidate_RemovesVariants`, `TestInvalidate_RootPath`, `TestInvalidate_UncachedURLIsNoop`, `TestCache_InvalidationDeletesEveryVariant` |
+| Conditional requests | `TestCache_ConditionalRequests`, `TestETag_IfMatch_Matches`, `TestETag_IfMatch_DoesNotMatch`, `TestETag_IfRange_MatchingETag`, `TestETag_Range_DateIfRange` |
+| Body-size interactions | `TestDefaultStack_OversizedBodyIsRejected`, `TestDefaultStack_RequestLoggerDoesNotTruncateBody`, `TestDefaultStack_IdempotencyOversizedBody`, `TestCache_BodyOverflow`, `TestTimeoutWriter_BoundsBuffer` |
+| Tracing propagation | `TestTrace_IncomingTraceContextIsParent`, `TestTrace_RemoteTraceContextReachesTracer` |
+| Cross-schema storage adapters | `TestStore_CrossSchemaWithCoreCodec` in `middleware/cache/redis` and `middleware/idempotency/redis` |
+
+Every other `TEST` candidate is fixed or reclassified by the ledger:
+`R-05` (`TestRouter_MethodAllowDeterministic`), `X-04` (the default workflow
+runs `gotestsum ... -race`), `M16`, `H4` (`TestDisabledProbes`,
+`TestDuplicateEndpointsPanic`, `TestHeadRequests`,
+`TestProbeMetricsExcluded`), `P10` in compress
+(`TestCompressor_SetEncoderAfterHandler`,
+`TestCompressor_SetEncoderConcurrentWithHandler`) and in pprof, `S14`
+(zero-value hubs, payload cloning, framing, preflight commit), `T6`, `L11`,
+`Z17` (`TestNewServerSupportsHijack`), `E4` (`TestSendAfterCommit`,
+`TestSendThroughMiddleware`), `X16` (compile-time interface contracts plus
+WebSocket behavior), `F15` (config options tests), `F48`
+(`TestStore_TokenBucket_ResetAndTTLWithRealScript`), `F67` (the failover test
+creates the broadcaster, subscriber, and replayer before shutdown, and
+`TestIntegration_ReplayerGap` covers trimmed history), `F108` (compress level
+tests), `F124` (contrib `TestListenAndServeTLS_HandshakeAndShutdown` and the
+WebTransport handshake paths), and `F126` (the `examples` CI job). `V5` is
+reclassified because the proposed single contract runner does not fit the
+differing store APIs.
+
+Race runs: `go test -race ./...` in core, `go test -race ./...` in config, and
+`go test -race ./middleware/cache/redis ./middleware/idempotency/redis
+./sse/redis ./extensions/http3 ./extensions/webtransport` in contrib all pass.
