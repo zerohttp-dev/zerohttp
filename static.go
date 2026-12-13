@@ -229,13 +229,14 @@ func (h *staticHandler) requestPath(r *http.Request) string {
 	if h.stripPrefix != "" {
 		p = strings.TrimPrefix(p, h.stripPrefix)
 	}
-	if p == "" {
-		return "/"
-	}
-	if !strings.HasPrefix(p, "/") {
-		return "/" + p
-	}
-	return p
+	return rootedPath(p)
+}
+
+// rootedPath returns p as a same-host absolute path. Leading slashes and
+// backslashes are collapsed because browsers read "//host" and "/\\host" as an
+// absolute URL on another origin.
+func rootedPath(p string) string {
+	return "/" + strings.TrimLeft(p, "/\\")
 }
 
 func (h *staticHandler) serveFS(w http.ResponseWriter, r *http.Request, fsys fs.FS) {
@@ -274,7 +275,7 @@ func (h *staticHandler) serveFS(w http.ResponseWriter, r *http.Request, fsys fs.
 // prefer the directory's index.html, and otherwise apply listings or fallback.
 func (h *staticHandler) serveDir(w http.ResponseWriter, r *http.Request, fsys fs.FS, name string) {
 	if !strings.HasSuffix(r.URL.Path, "/") {
-		staticRedirect(w, r, r.URL.Path+"/")
+		staticRedirect(w, r, rootedPath(r.URL.Path)+"/")
 		return
 	}
 
@@ -441,6 +442,12 @@ func (h *staticHandler) hasAPIPrefix(requestPath string) bool {
 
 // staticRedirect redirects to location, preserving the query string.
 func staticRedirect(w http.ResponseWriter, r *http.Request, location string) {
+	// Only same-host absolute paths are redirected. Browsers read a location
+	// beginning with "//" or "/\\" as an absolute URL on another origin. The
+	// explicit "./" index redirect is the one safe relative target.
+	if location != "./" && (len(location) <= 1 || location[0] != '/' || location[1] == '/' || location[1] == '\\') {
+		location = "/"
+	}
 	if r.URL.RawQuery != "" {
 		location += "?" + r.URL.RawQuery
 	}

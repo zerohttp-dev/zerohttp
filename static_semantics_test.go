@@ -47,6 +47,7 @@ func TestRouter_StaticIndexAndFallback(t *testing.T) {
 	writeStaticFile(t, dir, "api/data.txt", "api data")
 	writeStaticFile(t, dir, "foo..bar.txt", "dots")
 	zhtest.AssertNoError(t, os.MkdirAll(filepath.Join(dir, "empty"), 0o755))
+	zhtest.AssertNoError(t, os.MkdirAll(filepath.Join(dir, "evil.com"), 0o755))
 
 	tests := []struct {
 		name       string
@@ -79,6 +80,18 @@ func TestRouter_StaticIndexAndFallback(t *testing.T) {
 		{
 			name: "nested directory redirect with fallback", cfg: StaticConfig{Fallback: true}, target: "/docs",
 			wantStatus: http.StatusMovedPermanently, wantLoc: "/docs/",
+		},
+		{
+			name: "scheme-relative path is canonicalized by the mux", target: "//evil.com",
+			wantStatus: http.StatusTemporaryRedirect, wantLoc: "/evil.com",
+		},
+		{
+			name: "encoded scheme-relative directory redirect is rooted", target: "/%2fevil.com",
+			wantStatus: http.StatusMovedPermanently, wantLoc: "/evil.com/",
+		},
+		{
+			name: "backslash authority redirect is rooted", target: "/\\evil.com",
+			wantStatus: http.StatusMovedPermanently, wantLoc: "/evil.com/",
 		},
 		{
 			name: "fallback for client route", cfg: StaticConfig{Fallback: true}, target: "/client/route",
@@ -130,6 +143,21 @@ func TestRouter_StaticIndexAndFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStaticRedirect_RejectsOffHostLocations(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/start", nil)
+
+	for _, location := range []string{"//evil.com", "/\\evil.com", "https://evil.com"} {
+		rec := httptest.NewRecorder()
+		staticRedirect(rec, req, location)
+		zhtest.AssertEqual(t, http.StatusMovedPermanently, rec.Code)
+		zhtest.AssertEqual(t, "/", rec.Header().Get("Location"))
+	}
+
+	rec := httptest.NewRecorder()
+	staticRedirect(rec, req, "/same-host/")
+	zhtest.AssertEqual(t, "/same-host/", rec.Header().Get("Location"))
 }
 
 func TestRouter_FilesMissingUsesNotFound(t *testing.T) {
