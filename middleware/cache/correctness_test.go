@@ -15,7 +15,7 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
-func TestCache_InvalidationDeletesEveryVariant(t *testing.T) {
+func TestCache_InvalidationMakesEveryVariantUnreachable(t *testing.T) {
 	store := NewMemoryStore(10)
 	var calls atomic.Int32
 
@@ -61,18 +61,14 @@ func TestCache_InvalidationDeletesEveryVariant(t *testing.T) {
 	post := httptest.NewRequest(http.MethodPost, "/variants", nil)
 	zhtest.AssertEqual(t, http.StatusOK, serve(post).Code)
 
-	// The metadata and both variant records are gone.
+	// The metadata record is gone. Variant records may remain until their TTL
+	// or store eviction, but the namespace in the metadata record is what
+	// makes them reachable, so none can be served.
 	base := baseCacheKey(en)
 	metaKey := metaCacheKey(base)
 	_, found, err := store.Get(context.Background(), metaKey)
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertFalse(t, found)
-
-	for _, req := range []*http.Request{en, fr} {
-		_, found, err := store.Get(context.Background(), variantCacheKey(base, DefaultConfig().Vary, req))
-		zhtest.AssertNoError(t, err)
-		zhtest.AssertFalse(t, found)
-	}
 
 	// Neither variant can be served after invalidation.
 	zhtest.AssertEqual(t, "en:3", serve(request("en")).Body.String())
@@ -80,7 +76,7 @@ func TestCache_InvalidationDeletesEveryVariant(t *testing.T) {
 	zhtest.AssertEqual(t, int32(4), calls.Load())
 }
 
-func TestCache_PublicInvalidateDeletesVariants(t *testing.T) {
+func TestCache_PublicInvalidateMakesVariantsUnreachable(t *testing.T) {
 	store := NewMemoryStore(10)
 	var calls atomic.Int32
 
@@ -95,20 +91,64 @@ func TestCache_PublicInvalidateDeletesVariants(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	zhtest.AssertEqual(t, int32(1), calls.Load())
 
-	key := variantCacheKey(baseCacheKey(req), DefaultConfig().Vary, req)
 	u := &url.URL{Scheme: "http", Host: req.Host, Path: req.URL.Path}
 	zhtest.AssertNoError(t, Invalidate(context.Background(), store, u))
 
-	_, found, err := store.Get(context.Background(), key)
-	zhtest.AssertNoError(t, err)
-	zhtest.AssertFalse(t, found)
-	_, found, err = store.Get(context.Background(), metaCacheKey(baseCacheKey(req)))
+	_, found, err := store.Get(context.Background(), metaCacheKey(baseCacheKey(req)))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertFalse(t, found)
 
 	// The next request repopulates the cache from the origin.
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/public-invalidate", nil))
 	zhtest.AssertEqual(t, int32(2), calls.Load())
+}
+
+func TestCache_MetaRecordDoesNotGrowWithVariants(t *testing.T) {
+	store := NewMemoryStore(4)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(httpx.HeaderCacheControl, "public, max-age=60")
+		_, _ = w.Write([]byte("x"))
+	})
+	h := New(Config{DefaultTTL: time.Minute, Store: store})(handler)
+
+	req := httptest.NewRequest(http.MethodGet, "/meta-growth", nil)
+	base := baseCacheKey(req)
+
+	// Unique attacker-controlled Vary values must not grow the metadata
+	// record. It holds only the Vary fields and a fixed-size namespace.
+	for i := range 300 {
+		r := httptest.NewRequest(http.MethodGet, "/meta-growth", nil)
+		r.Header.Set(httpx.HeaderAcceptLanguage, fmt.Sprintf("lang-%d", i))
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+
+	meta, found, err := store.Get(context.Background(), metaCacheKey(base))
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertTrue(t, found)
+
+	// The old layout stored every variant key in this record. It must not be
+	// present, and the record must stay fixed-size regardless of request count.
+	if _, ok := meta.Headers[http.CanonicalHeaderKey("X-Zerohttp-Cache-Variants")]; ok {
+		t.Fatal("metadata record must not store a variant list")
+	}
+	metaSize := 0
+	for name, values := range meta.Headers {
+		metaSize += len(name)
+		for _, value := range values {
+			metaSize += len(value)
+		}
+	}
+	if metaSize > 256 {
+		t.Fatalf("metadata record grew to %d bytes", metaSize)
+	}
+
+	namespace, ok := metaNamespace(meta)
+	zhtest.AssertTrue(t, ok)
+	zhtest.AssertNotEmpty(t, namespace)
+
+	if len(store.entries) > 4 {
+		t.Fatalf("store exceeded MaxEntries: %d", len(store.entries))
+	}
 }
 
 func TestCache_RefreshStartedBeforeInvalidationIsDiscarded(t *testing.T) {
@@ -152,7 +192,7 @@ func TestCache_RefreshStartedBeforeInvalidationIsDiscarded(t *testing.T) {
 		StoredAt: time.Now().Add(-90 * time.Second),
 		ETag:     `"v1"`,
 	}
-	key := seedCache(t, store, req, DefaultConfig().Vary, record, 2*time.Minute)
+	seedCache(t, store, req, DefaultConfig().Vary, record, 2*time.Minute)
 
 	// Start a forced revalidation that will be in flight across the
 	// invalidation.
@@ -182,10 +222,7 @@ func TestCache_RefreshStartedBeforeInvalidationIsDiscarded(t *testing.T) {
 	}
 
 	// The refresh must not have restored the invalidated entry.
-	_, found, err := store.Get(context.Background(), key)
-	zhtest.AssertNoError(t, err)
-	zhtest.AssertFalse(t, found)
-	_, found, err = store.Get(context.Background(), metaCacheKey(baseCacheKey(req)))
+	_, found, err := store.Get(context.Background(), metaCacheKey(baseCacheKey(req)))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertFalse(t, found)
 

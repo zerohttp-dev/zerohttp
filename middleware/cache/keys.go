@@ -1,10 +1,10 @@
 package cache
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -15,7 +15,7 @@ import (
 const (
 	// cacheKeyFormat is the storage layout identifier. Bump it when the key or
 	// record layout changes so old entries cannot be read as new records.
-	cacheKeyFormat = "zhc:1:"
+	cacheKeyFormat = "zhc:2:"
 
 	metaSuffix    = "|meta"
 	variantSuffix = "|vary="
@@ -23,9 +23,10 @@ const (
 	// metaVaryHeader is an internal field stored in the Vary metadata record.
 	metaVaryHeader = "X-Zerohttp-Cache-Vary"
 
-	// metaVariantsHeader stores the variant keys belonging to the base key so
-	// invalidation can delete every representation, not just the metadata.
-	metaVariantsHeader = "X-Zerohttp-Cache-Variants"
+	// metaNamespaceHeader stores the namespace used to build variant keys.
+	// Removing the metadata record makes every variant unreachable without
+	// enumerating them.
+	metaNamespaceHeader = "X-Zerohttp-Cache-Namespace"
 )
 
 // baseCacheKey returns the URL-level key shared by all Vary variants.
@@ -72,11 +73,13 @@ func metaCacheKey(base string) string {
 	return base + metaSuffix
 }
 
-// variantCacheKey returns the key for a specific set of Vary header values. The
-// field names and values are length-prefixed so a value containing a separator
-// cannot collide with another variant.
-func variantCacheKey(base string, vary []string, r *http.Request) string {
-	return base + variantSuffix + varyHash(vary, r)
+// variantCacheKey returns the key for a specific set of Vary header values.
+// The namespace partitions variants written against different metadata
+// generations, so removing the metadata record makes old variants unreachable.
+// The field names and values are length-prefixed so a value containing a
+// separator cannot collide with another variant.
+func variantCacheKey(base, namespace string, vary []string, r *http.Request) string {
+	return base + variantSuffix + namespace + "|" + varyHash(vary, r)
 }
 
 func varyHash(vary []string, r *http.Request) string {
@@ -135,27 +138,45 @@ func identityCacheSuffix(r *http.Request) string {
 	return "|id=" + hex.EncodeToString(h.Sum(nil)[:16])
 }
 
-// variantKey returns the storage key for the request's Vary values. When
-// authenticated caching is enabled the key also includes a hash of the
-// request credentials, so responses are never shared across identities.
-func (m *cacheMiddleware) variantKey(base string, vary []string, r *http.Request) string {
-	key := variantCacheKey(base, vary, r)
+// variantKey returns the storage key for the request's Vary values under the
+// given metadata namespace. When authenticated caching is enabled the key also
+// includes a hash of the request credentials, so responses are never shared
+// across identities.
+func (m *cacheMiddleware) variantKey(base, namespace string, vary []string, r *http.Request) string {
+	key := variantCacheKey(base, namespace, vary, r)
 	if m.cacheAuthenticated {
 		key += identityCacheSuffix(r)
 	}
 	return key
 }
 
-// newMetaRecord stores the Vary fields used to build variant keys and, when
-// provided, the variant keys themselves so invalidation can delete them all.
-func newMetaRecord(vary []string, variants ...string) Record {
-	headers := map[string][]string{
-		http.CanonicalHeaderKey(metaVaryHeader): {strings.Join(vary, ", ")},
+// variantFingerprint returns the namespace-independent identity of a variant:
+// the Vary values and, when enabled, the request credentials. It is used to
+// decide whether a coalesced response may be replayed to a waiter.
+func (m *cacheMiddleware) variantFingerprint(vary []string, r *http.Request) string {
+	fingerprint := varyHash(vary, r)
+	if m.cacheAuthenticated {
+		fingerprint += identityCacheSuffix(r)
 	}
-	if len(variants) > 0 {
-		if encoded, err := json.Marshal(variants); err == nil {
-			headers[http.CanonicalHeaderKey(metaVariantsHeader)] = []string{string(encoded)}
-		}
+	return fingerprint
+}
+
+// newCacheNamespace returns a random namespace for a metadata record. Removing
+// the metadata record invalidates every variant written under its namespace.
+func newCacheNamespace() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// newMetaRecord stores the Vary fields used to build variant keys and the
+// namespace those variant keys use.
+func newMetaRecord(vary []string, namespace string) Record {
+	headers := map[string][]string{
+		http.CanonicalHeaderKey(metaVaryHeader):      {strings.Join(vary, ", ")},
+		http.CanonicalHeaderKey(metaNamespaceHeader): {namespace},
 	}
 	return Record{
 		Headers:  headers,
@@ -163,16 +184,13 @@ func newMetaRecord(vary []string, variants ...string) Record {
 	}
 }
 
-// metaVariants returns the variant keys recorded in a metadata record.
-func metaVariants(record Record) []string {
-	var keys []string
-	for _, value := range http.Header(record.Headers).Values(metaVariantsHeader) {
-		var list []string
-		if err := json.Unmarshal([]byte(value), &list); err == nil {
-			keys = append(keys, list...)
-		}
+// metaNamespace returns the namespace recorded in a metadata record.
+func metaNamespace(record Record) (string, bool) {
+	values := http.Header(record.Headers).Values(metaNamespaceHeader)
+	if len(values) == 0 || values[0] == "" {
+		return "", false
 	}
-	return keys
+	return values[0], true
 }
 
 // metaVary returns the Vary fields from a metadata record.

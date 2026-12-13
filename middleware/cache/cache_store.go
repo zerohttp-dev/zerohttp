@@ -20,6 +20,7 @@ type storedResponse struct {
 	stored       bool
 	key          string
 	vary         []string
+	fingerprint  string
 	etag         string
 	lastModified time.Time
 }
@@ -97,28 +98,44 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, base string, recorder *
 		ttl = d.StorableTTL(fresh, hasValidators(record), m.cfg.DefaultTTL)
 	}
 
-	variantKey := m.variantKey(base, vary, r)
+	variantKey := ""
+	fingerprint := m.variantFingerprint(vary, r)
 	gen := requestGeneration(r)
 	stored := false
 	if persist && ttl > 0 && m.generation(base) == gen {
-		ctx := context.WithoutCancel(r.Context())
-		metaErr := m.storeMeta(ctx, base, vary, variantKey, max(ttl, time.Hour))
-		varErr := m.store.Set(ctx, variantKey, record, ttl)
-		if metaErr != nil {
-			log.FromContext(r.Context()).Error("Cache meta store set failed", "error", metaErr, "method", r.Method, "path", r.URL.Path)
-		}
-		if varErr != nil {
-			log.FromContext(r.Context()).Error("Cache store set failed", "error", varErr, "method", r.Method, "path", r.URL.Path)
-		}
-		stored = metaErr == nil && varErr == nil
+		namespace, writeMeta, err := m.namespaceForStore(r, vary)
+		if err != nil {
+			log.FromContext(r.Context()).Error("Cache namespace generation failed", "error", err, "method", r.Method, "path", r.URL.Path)
+		} else {
+			variantKey = m.variantKey(base, namespace, vary, r)
+			ctx := context.WithoutCancel(r.Context())
 
-		// An invalidation may have raced with this store. Remove the entry so
-		// content prepared before the invalidation cannot be served.
-		if stored && m.generation(base) != gen {
-			if delErr := m.store.Delete(ctx, variantKey); delErr != nil {
-				log.FromContext(r.Context()).Error("Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+			var metaErr error
+			if writeMeta {
+				metaErr = m.store.Set(ctx, metaCacheKey(base), newMetaRecord(vary, namespace), max(ttl, time.Hour))
 			}
-			stored = false
+			varErr := m.store.Set(ctx, variantKey, record, ttl)
+			if metaErr != nil {
+				log.FromContext(r.Context()).Error("Cache meta store set failed", "error", metaErr, "method", r.Method, "path", r.URL.Path)
+			}
+			if varErr != nil {
+				log.FromContext(r.Context()).Error("Cache store set failed", "error", varErr, "method", r.Method, "path", r.URL.Path)
+			}
+			stored = varErr == nil && (!writeMeta || metaErr == nil)
+
+			// An invalidation may have raced with this store. Remove the entry so
+			// content prepared before the invalidation cannot be served.
+			if stored && m.generation(base) != gen {
+				if delErr := m.store.Delete(ctx, variantKey); delErr != nil {
+					log.FromContext(r.Context()).Error("Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+				}
+				if writeMeta {
+					if delErr := m.store.Delete(ctx, metaCacheKey(base)); delErr != nil {
+						log.FromContext(r.Context()).Error("Cache meta store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+					}
+				}
+				stored = false
+			}
 		}
 	}
 
@@ -127,29 +144,24 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, base string, recorder *
 		stored:       stored,
 		key:          variantKey,
 		vary:         vary,
+		fingerprint:  fingerprint,
 		etag:         eTag,
 		lastModified: lastModified,
 	}
 }
 
-// storeMeta records the Vary fields and variant keys for base. Tracking the
-// variant keys lets invalidation delete every representation instead of only
-// the metadata record.
-func (m *cacheMiddleware) storeMeta(ctx context.Context, base string, vary []string, variantKey string, ttl time.Duration) error {
-	m.metaMu.Lock()
-	defer m.metaMu.Unlock()
-
-	metaKey := metaCacheKey(base)
-	var variants []string
-	meta, found, err := m.store.Get(ctx, metaKey)
+// namespaceForStore returns the metadata namespace to use for a variant and
+// whether the metadata record must be written. A request that read metadata
+// with the same Vary fields reuses its namespace. A new or changed Vary set
+// rotates the namespace so variants written under the previous metadata
+// generation become unreachable.
+func (m *cacheMiddleware) namespaceForStore(r *http.Request, vary []string) (string, bool, error) {
+	if state, ok := requestCacheMetaState(r); ok && state.namespace != "" && slices.Equal(state.vary, vary) {
+		return state.namespace, false, nil
+	}
+	namespace, err := newCacheNamespace()
 	if err != nil {
-		return err
+		return "", false, err
 	}
-	if found {
-		variants = metaVariants(meta)
-	}
-	if !slices.Contains(variants, variantKey) {
-		variants = append(variants, variantKey)
-	}
-	return m.store.Set(ctx, metaKey, newMetaRecord(vary, variants...), ttl)
+	return namespace, true, nil
 }
