@@ -31,11 +31,6 @@ updates:
           - "go.zerohttp.dev/**"
         group-by: dependency-name
 
-  - package-ecosystem: gomod
-    directory: /docs
-    schedule:
-      interval: weekly
-
   - package-ecosystem: github-actions
     directory: /
     schedule:
