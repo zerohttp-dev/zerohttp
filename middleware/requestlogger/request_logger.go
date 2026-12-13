@@ -221,6 +221,10 @@ func Log(logger *slog.Logger, cfg Config, fieldMap map[LogField]bool, r *http.Re
 }
 
 // bodyCapturingResponseWriter wraps ResponseWriter to capture response body for logging.
+// It is a capture-only prefix tee: writes are forwarded immediately and only the
+// first maxSize bytes are copied into the log buffer, so the response is never
+// delayed or held back. rwutil.ResponseBuffer is therefore not needed here; it
+// is reserved for middleware that must be able to replace a buffered response.
 type bodyCapturingResponseWriter struct {
 	*rwutil.ResponseWriter
 	body      *bytes.Buffer

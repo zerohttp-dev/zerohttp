@@ -2,7 +2,6 @@ package timeout
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -74,13 +73,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			stop := make(chan struct{})
 			defer close(stop)
 
-			tw := &timeoutWriter{
-				w:             w,
-				h:             make(http.Header),
-				req:           r,
-				timer:         timer,
-				maxBufferSize: *c.MaxBufferSize,
-			}
+			tw := newTimeoutWriter(w, r, timer, *c.MaxBufferSize)
 
 			go func() {
 				defer func() {
@@ -112,7 +105,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				tw.mu.Lock()
 				defer tw.mu.Unlock()
 
-				if tw.hijacked {
+				if tw.Hijacked {
 					return
 				}
 
@@ -130,7 +123,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				tw.mu.Lock()
 				defer tw.mu.Unlock()
 
-				if tw.hijacked {
+				if tw.Hijacked {
 					return
 				}
 
@@ -157,7 +150,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 				// A response that already reached the client cannot be
 				// replaced, and appending a 504 would corrupt the stream.
-				if tw.wroteUnderlying {
+				if tw.HeaderWritten {
 					return
 				}
 
@@ -172,19 +165,26 @@ func renderTimeout(w http.ResponseWriter, r *http.Request, c Config) {
 }
 
 type timeoutWriter struct {
-	w             http.ResponseWriter
-	h             http.Header
-	wbuf          bytes.Buffer
-	req           *http.Request
-	timer         *time.Timer
-	maxBufferSize int64
+	*rwutil.ResponseBuffer
+	h     http.Header
+	req   *http.Request
+	timer *time.Timer
 
-	mu              sync.Mutex
-	err             error
-	wroteHeader     bool
-	wroteUnderlying bool
-	hijacked        bool
-	code            int
+	mu  sync.Mutex
+	err error
+}
+
+func newTimeoutWriter(w http.ResponseWriter, r *http.Request, timer *time.Timer, maxBufferSize int64) *timeoutWriter {
+	tw := &timeoutWriter{
+		ResponseBuffer: rwutil.NewResponseBuffer(w, maxBufferSize),
+		h:              make(http.Header),
+		req:            r,
+		timer:          timer,
+	}
+	tw.BeforeCommit = func() {
+		maps.Copy(tw.ResponseWriter.Header(), tw.h)
+	}
+	return tw
 }
 
 var (
@@ -207,158 +207,36 @@ func (tw *timeoutWriter) Write(p []byte) (int, error) {
 	if tw.err != nil {
 		return 0, tw.err
 	}
-
-	if !tw.wroteHeader {
-		tw.writeHeaderLocked(http.StatusOK)
-	}
-
-	// Once the response is committed, buffer no more: a timeout can no longer
-	// replace it, and direct writes keep memory bounded.
-	if tw.wroteUnderlying {
-		return tw.writeThroughLocked(p)
-	}
-
-	if tw.maxBufferSize <= 0 {
-		return tw.wbuf.Write(p)
-	}
-
-	total := 0
-	for len(p) > 0 {
-		if tw.wroteUnderlying {
-			n, err := tw.writeThroughLocked(p)
-			return total + n, err
-		}
-
-		remaining := tw.maxBufferSize - int64(tw.wbuf.Len())
-		if remaining <= 0 {
-			tw.flushBufferedLocked()
-			if tw.err != nil {
-				return total, tw.err
-			}
-			continue
-		}
-
-		chunk := p
-		if int64(len(chunk)) > remaining {
-			chunk = chunk[:remaining]
-		}
-
-		n, err := tw.wbuf.Write(chunk)
-		total += n
-		p = p[n:]
-		if err != nil {
-			return total, err
-		}
-		if int64(tw.wbuf.Len()) >= tw.maxBufferSize {
-			tw.flushBufferedLocked()
-			if tw.err != nil {
-				return total, tw.err
-			}
-		}
-	}
-
-	return total, nil
+	return tw.ResponseBuffer.Write(p)
 }
 
-// writeThroughLocked copies p through the buffer in bounded chunks and writes
-// it to the wrapped writer. The buffer is the single write path, so response
-// bytes are not handed to the underlying writer directly. The caller must hold
-// tw.mu.
-func (tw *timeoutWriter) writeThroughLocked(p []byte) (int, error) {
-	const chunkSize = 32 * 1024
-
-	total := 0
-	for len(p) > 0 {
-		chunk := p
-		if len(chunk) > chunkSize {
-			chunk = chunk[:chunkSize]
-		}
-
-		_, _ = tw.wbuf.Write(chunk)
-		n, err := tw.w.Write(tw.wbuf.Bytes())
-		tw.wbuf.Reset()
-		total += n
-		if err != nil {
-			return total, err
-		}
-		if n != len(chunk) {
-			return total, io.ErrShortWrite
-		}
-		p = p[len(chunk):]
-	}
-	return total, nil
-}
-
-// flushBufferedLocked commits the status and headers and writes any buffered
-// body data to the wrapped writer. The caller must hold tw.mu.
+// flushBufferedLocked commits the status, headers, and buffered body. The
+// caller must hold tw.mu.
 func (tw *timeoutWriter) flushBufferedLocked() {
-	tw.writeHeaderToUnderlyingLocked()
-	if tw.wbuf.Len() == 0 {
-		return
-	}
-	_, err := tw.w.Write(tw.wbuf.Bytes())
-	tw.wbuf.Reset()
-	if err != nil {
-		tw.err = err
-	}
+	tw.Commit()
 }
 
 // hasResponseLocked reports whether the handler produced any part of a
 // response. The caller must hold tw.mu.
 func (tw *timeoutWriter) hasResponseLocked() bool {
-	return tw.wroteUnderlying || tw.wroteHeader || tw.wbuf.Len() > 0
+	return tw.HasWritten || tw.Buf.Len() > 0
 }
 
 func (tw *timeoutWriter) WriteHeader(code int) {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
 
-	if rwutil.IsInformational(code) {
-		tw.writeInformationalLocked(code)
-		return
-	}
-	tw.writeHeaderLocked(code)
-}
-
-// writeInformationalLocked forwards a 1xx response immediately. Informational
-// responses never commit the final status; per RFC 8297 their headers stay in
-// the map and are sent again with the final response.
-func (tw *timeoutWriter) writeInformationalLocked(code int) {
-	if tw.err != nil || tw.wroteHeader || tw.wroteUnderlying || tw.hijacked {
-		return
-	}
-	maps.Copy(tw.w.Header(), tw.h)
-	tw.w.WriteHeader(code)
-}
-
-func (tw *timeoutWriter) writeHeaderLocked(code int) {
 	if tw.err != nil {
 		return
 	}
-
-	if tw.wroteHeader {
-		return
+	if rwutil.IsInformational(code) {
+		// Informational responses never commit the final status, but a final
+		// status that was already captured has priority over a late 1xx.
+		if tw.HasWritten || tw.HeaderWritten || tw.Hijacked {
+			return
+		}
 	}
-
-	tw.wroteHeader = true
-	tw.code = code
-}
-
-// writeHeaderToUnderlyingLocked commits the status line and headers to the
-// wrapped writer exactly once, so later flushes or the final write do not
-// emit a superfluous WriteHeader call.
-func (tw *timeoutWriter) writeHeaderToUnderlyingLocked() {
-	if tw.wroteUnderlying {
-		return
-	}
-	if !tw.wroteHeader {
-		tw.wroteHeader = true
-		tw.code = http.StatusOK
-	}
-	// The handler sets headers on tw.h; commit them before the status line.
-	maps.Copy(tw.w.Header(), tw.h)
-	tw.w.WriteHeader(tw.code)
-	tw.wroteUnderlying = true
+	tw.ResponseBuffer.WriteHeader(code)
 }
 
 // Flush implements http.Flusher. Flushes buffered content to the underlying writer.
@@ -366,19 +244,19 @@ func (tw *timeoutWriter) Flush() {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
 
-	if tw.err != nil || tw.hijacked {
+	if tw.err != nil || tw.Hijacked {
 		return
 	}
 
 	tw.flushBufferedLocked()
-	if f, ok := tw.w.(http.Flusher); ok {
+	if f, ok := tw.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
 // Unwrap returns the underlying ResponseWriter for http.ResponseController.
 func (tw *timeoutWriter) Unwrap() http.ResponseWriter {
-	return tw.w
+	return tw.ResponseWriter
 }
 
 // Hijack flushes the buffered response and hands the connection to the
@@ -390,36 +268,28 @@ func (tw *timeoutWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if tw.err != nil {
 		return nil, nil, tw.err
 	}
-	hj, ok := tw.w.(http.Hijacker)
-	if !ok {
-		return nil, nil, errors.New("timeout: underlying ResponseWriter does not support hijacking")
-	}
 
 	// Commit a response the handler already produced. A bare hijack, such as
 	// a WebSocket upgrade, must not get a status line written before the
 	// handler sends its own handshake.
-	if tw.wroteHeader || tw.wbuf.Len() > 0 {
+	if tw.HasWritten || tw.Buf.Len() > 0 {
 		tw.flushBufferedLocked()
-		if tw.err != nil {
-			return nil, nil, tw.err
-		}
 	}
 
-	conn, rw, err := hj.Hijack()
+	conn, rw, err := tw.ResponseBuffer.Hijack()
 	if err != nil {
 		return nil, nil, err
 	}
 	if tw.timer != nil {
 		tw.timer.Stop()
 	}
-	tw.hijacked = true
 	tw.err = ErrTimeoutWrite
 	return conn, rw, nil
 }
 
 // Push implements http.Pusher.
 func (tw *timeoutWriter) Push(target string, opts *http.PushOptions) error {
-	if ps, ok := tw.w.(http.Pusher); ok {
+	if ps, ok := tw.ResponseWriter.(http.Pusher); ok {
 		return ps.Push(target, opts)
 	}
 	return errors.New("timeout: underlying ResponseWriter does not support push")

@@ -302,11 +302,7 @@ func TestTimeout_Flush(t *testing.T) {
 			}
 
 			// Create timeoutWriter
-			tw := &timeoutWriter{
-				w:   base,
-				req: httptest.NewRequest(http.MethodGet, "/", nil),
-				h:   make(http.Header),
-			}
+			tw := newTimeoutWriter(base, httptest.NewRequest(http.MethodGet, "/", nil), nil, 0)
 
 			// Call Flush
 			tw.Flush()
@@ -320,11 +316,7 @@ func TestTimeout_Flush_WritesBufferedData(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	// Create timeoutWriter
-	tw := &timeoutWriter{
-		w:   rec,
-		req: httptest.NewRequest(http.MethodGet, "/", nil),
-		h:   make(http.Header),
-	}
+	tw := newTimeoutWriter(rec, httptest.NewRequest(http.MethodGet, "/", nil), nil, 0)
 
 	// Write some data (buffered)
 	_, _ = tw.Write([]byte("hello"))
@@ -414,18 +406,18 @@ func TestTimeout_ReadFrom(t *testing.T) {
 
 func TestTimeout_Unwrap(t *testing.T) {
 	rec := httptest.NewRecorder()
-	tw := &timeoutWriter{w: rec, h: make(http.Header)}
+	tw := newTimeoutWriter(rec, nil, nil, 0)
 
 	zhtest.AssertTrue(t, tw.Unwrap() == rec)
 }
 
 func TestTimeout_PushUnsupported(t *testing.T) {
-	tw := &timeoutWriter{w: httptest.NewRecorder(), h: make(http.Header)}
+	tw := newTimeoutWriter(httptest.NewRecorder(), nil, nil, 0)
 	zhtest.AssertError(t, tw.Push("/style.css", nil))
 }
 
 func TestTimeout_HijackUnsupported(t *testing.T) {
-	tw := &timeoutWriter{w: httptest.NewRecorder(), h: make(http.Header)}
+	tw := newTimeoutWriter(httptest.NewRecorder(), nil, nil, 0)
 	_, _, err := tw.Hijack()
 	zhtest.AssertError(t, err)
 }
@@ -705,17 +697,13 @@ func TestTimeout_BoundsResponseBuffer(t *testing.T) {
 
 func TestTimeoutWriter_BoundsBuffer(t *testing.T) {
 	rec := httptest.NewRecorder()
-	tw := &timeoutWriter{
-		w:             rec,
-		h:             make(http.Header),
-		maxBufferSize: 4,
-	}
+	tw := newTimeoutWriter(rec, nil, nil, 4)
 
 	n, err := tw.Write([]byte("0123456789"))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertEqual(t, 10, n)
 	zhtest.AssertEqual(t, "0123456789", rec.Body.String())
-	zhtest.AssertEqual(t, 0, tw.wbuf.Len())
+	zhtest.AssertEqual(t, 0, tw.Buf.Len())
 }
 
 func TestTimeout_GoroutinesReturnToBaseline(t *testing.T) {
