@@ -30,8 +30,10 @@ func main() {
 	}
 
 	wtServer := &webtransport.Server{
-		H3:          h3,
-		CheckOrigin: func(r *http.Request) bool { return true },
+		H3: h3,
+		// CheckOrigin is left nil so webtransport-go keeps its same-origin
+		// default. Browsers send cookies on the handshake; an always-true
+		// check would let any site open sessions on the user's behalf.
 	}
 
 	webtransport.ConfigureHTTP3Server(h3)

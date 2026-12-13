@@ -82,6 +82,9 @@ func main() {
 			HTTP: zh.HTTPConfig{Addr: ":80"},
 			TLS: zh.TLSConfig{
 				Addr: ":443",
+				// The x/crypto manager does not report its hostnames, so list
+				// them here. The HTTP to HTTPS redirect rejects any other Host.
+				RedirectHosts: []string{*domain},
 			},
 			Extensions: zh.ExtensionsConfig{
 				AutocertManager: manager,

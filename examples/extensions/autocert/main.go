@@ -32,6 +32,10 @@ func main() {
 			HTTP: zh.HTTPConfig{Addr: ":80"}, // HTTP port for ACME challenges
 			TLS: zh.TLSConfig{
 				Addr: ":443", // HTTPS port
+				// The x/crypto manager does not report its hostnames, so list
+				// them here. The HTTP to HTTPS redirect rejects any other Host
+				// instead of redirecting to an attacker-controlled host.
+				RedirectHosts: hosts,
 			},
 			Extensions: zh.ExtensionsConfig{
 				AutocertManager: manager, // Enable auto TLS

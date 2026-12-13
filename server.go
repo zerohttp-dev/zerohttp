@@ -38,6 +38,11 @@ const (
 	// defaultShutdownTimeout bounds the shutdown triggered by a failed start
 	// or a fatal server error.
 	defaultShutdownTimeout = 5 * time.Second
+
+	// defaultQUICCloseTimeout bounds a QUIC server's context-less Close call.
+	// quic-go's Close waits for connection handlers to return, so a handler
+	// that ignores cancellation can otherwise block shutdown indefinitely.
+	defaultQUICCloseTimeout = time.Second
 )
 
 // serverState tracks the lifecycle of a [Server].
@@ -209,6 +214,11 @@ type Server struct {
 	// HTTPS servers are configured and running.
 	redirectHTTP bool
 
+	// redirectHosts lists the hostnames accepted by the automatic HTTP to
+	// HTTPS redirect. Empty means derive them from the autocert manager or the
+	// configured certificates.
+	redirectHosts []string
+
 	// logger is the structured logger used by the server and its middleware
 	// for recording HTTP requests, errors, and server lifecycle events.
 	logger *slog.Logger
@@ -377,6 +387,7 @@ func New(cfg ...Config) *Server {
 		certFile:        c.TLS.CertFile,
 		keyFile:         c.TLS.KeyFile,
 		redirectHTTP:    zconfig.OrDefault(c.TLS.RedirectHTTP, true),
+		redirectHosts:   slices.Clone(c.TLS.RedirectHosts),
 		autocertManager: c.Extensions.AutocertManager,
 		autocertRSALegacyFallback: zconfig.OrDefault(
 			c.Extensions.AutocertRSALegacyFallback, false),
@@ -542,6 +553,16 @@ func (s *Server) Start(ctx context.Context) error {
 			(s.tlsServer.TLSConfig != nil &&
 				(len(s.tlsServer.TLSConfig.Certificates) > 0 || s.tlsServer.TLSConfig.GetCertificate != nil)) ||
 			(s.certFile != "" && s.keyFile != ""))
+
+	if shouldStartTLS {
+		// Fail before binding listeners when a QUIC server cannot receive the
+		// configured TLS options or AutoTLS certificates. Applying them
+		// silently would be worse: HTTPS could require client certificates
+		// while HTTP/3 did not.
+		if err := s.validateQUICTLSConfig(autoTLS); err != nil {
+			return s.failStartup(err)
+		}
+	}
 
 	var autoTLSState *autoTLSState
 	if autoTLS {
@@ -1098,14 +1119,14 @@ func (s *Server) shutdown(ctx context.Context) error {
 
 			var err error
 			if forceClose {
-				err = webTransportServer.Close()
+				err = s.closeQUICServer("WebTransport server", webTransportServer.Close)
 			} else if graceful, ok := webTransportServer.(extensions.ServerWithShutdown); ok {
 				err = graceful.Shutdown(ctx)
 				if err != nil && ctx.Err() != nil {
-					_ = webTransportServer.Close()
+					_ = s.closeQUICServer("WebTransport server", webTransportServer.Close)
 				}
 			} else {
-				err = webTransportServer.Close()
+				err = s.closeQUICServer("WebTransport server", webTransportServer.Close)
 			}
 
 			if err != nil {
@@ -1123,11 +1144,11 @@ func (s *Server) shutdown(ctx context.Context) error {
 
 			var err error
 			if forceClose {
-				err = http3Server.Close()
+				err = s.closeQUICServer("HTTP/3 server", http3Server.Close)
 			} else {
 				err = http3Server.Shutdown(ctx)
 				if err != nil && ctx.Err() != nil {
-					_ = http3Server.Close()
+					_ = s.closeQUICServer("HTTP/3 server", http3Server.Close)
 				}
 			}
 
@@ -1191,58 +1212,68 @@ func (s *Server) shutdown(ctx context.Context) error {
 // This method is thread-safe and can be called multiple times safely.
 // Returns the last error encountered while closing listeners, or nil if successful.
 func (s *Server) Close() error {
+	// Snapshot the servers under the lock, then release it before closing.
+	// A QUIC Close can wait for connection handlers, and holding the lock
+	// across it would block other lifecycle operations or Shutdown.
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	httpServer := s.server
+	tlsServer := s.tlsServer
+	http3Server := s.http3Server
+	webTransportServer := s.webTransportServer
+	metricsServer := s.metricsServer
+	acmeServer := s.acmeServer
+	sharedHTTP3 := s.sharesHTTP3Server()
+	s.mu.Unlock()
 
 	s.logger.Debug("Closing server listeners...")
 	var lastErr error
 
 	// Close HTTP server directly - works for both ListenAndServe() and Start()
-	if s.server != nil {
+	if httpServer != nil {
 		s.logger.Debug("Closing HTTP server")
-		if err := s.server.Close(); err != nil {
+		if err := httpServer.Close(); err != nil {
 			s.logger.Error("Error closing HTTP server", "error", err)
 			lastErr = err
 		}
 	}
 
 	// Close HTTPS server directly - works for both ListenAndServe() and Start()
-	if s.tlsServer != nil {
+	if tlsServer != nil {
 		s.logger.Debug("Closing HTTPS server")
-		if err := s.tlsServer.Close(); err != nil {
+		if err := tlsServer.Close(); err != nil {
 			s.logger.Error("Error closing HTTPS server", "error", err)
 			lastErr = err
 		}
 	}
 
-	if s.http3Server != nil && !s.sharesHTTP3Server() {
+	if http3Server != nil && !sharedHTTP3 {
 		s.logger.Debug("Closing HTTP/3 server")
-		if err := s.http3Server.Close(); err != nil {
+		if err := s.closeQUICServer("HTTP/3 server", http3Server.Close); err != nil {
 			s.logger.Error("Error closing HTTP/3 server", "error", err)
 			lastErr = err
 		}
 	}
 
-	if s.webTransportServer != nil {
+	if webTransportServer != nil {
 		s.logger.Debug("Closing WebTransport server")
-		if err := s.webTransportServer.Close(); err != nil {
+		if err := s.closeQUICServer("WebTransport server", webTransportServer.Close); err != nil {
 			s.logger.Error("Error closing WebTransport server", "error", err)
 			lastErr = err
 		}
 	}
 
 	// Close metrics server directly - works for both ListenAndServe() and Start()
-	if s.metricsServer != nil {
+	if metricsServer != nil {
 		s.logger.Debug("Closing metrics server")
-		if err := s.metricsServer.Close(); err != nil {
+		if err := metricsServer.Close(); err != nil {
 			s.logger.Error("Error closing metrics server", "error", err)
 			lastErr = err
 		}
 	}
 
-	if s.acmeServer != nil {
+	if acmeServer != nil {
 		s.logger.Debug("Closing ACME HTTP server")
-		if err := s.acmeServer.Close(); err != nil {
+		if err := acmeServer.Close(); err != nil {
 			s.logger.Error("Error closing ACME HTTP server", "error", err)
 			lastErr = err
 		}
@@ -1262,6 +1293,26 @@ func (s *Server) Close() error {
 	}
 
 	return lastErr
+}
+
+// closeQUICServer calls a context-less QUIC Close with a bound. quic-go's Close
+// waits for connection handlers to return, so a handler that ignores request
+// cancellation can otherwise block shutdown indefinitely.
+func (s *Server) closeQUICServer(name string, closeFn func() error) error {
+	done := make(chan error, 1)
+	go func() {
+		done <- closeFn()
+	}()
+
+	timer := time.NewTimer(defaultQUICCloseTimeout)
+	defer timer.Stop()
+
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		return fmt.Errorf("%s close did not finish within %s", name, defaultQUICCloseTimeout)
+	}
 }
 
 // mergeConfig merges user config with defaults.
@@ -1566,6 +1617,7 @@ func createMetricsServer(c Config, registry metrics.Registry, logger *slog.Logge
 		ReadHeaderTimeout: DefaultReadHeaderTimeout,
 		WriteTimeout:      DefaultWriteTimeout,
 		IdleTimeout:       DefaultIdleTimeout,
+		MaxHeaderBytes:    DefaultMaxHeaderBytes,
 		Handler:           handler,
 		ErrorLog:          log.StdLogger(logger),
 	}
