@@ -161,7 +161,8 @@ type Config struct {
 
 	// Store provides validation, generation, revocation, and atomic
 	// consumption through one value. The narrower Validator, Generator, and
-	// Revoker fields take precedence when set.
+	// Revoker fields take precedence when set. A validation-only
+	// implementation should be set as Validator instead.
 	Store Store
 
 	// AllowMissingExpiration allows tokens without an exp claim. Tokens with a

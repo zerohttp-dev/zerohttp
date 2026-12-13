@@ -1053,7 +1053,8 @@ memory.
 `jwtauth.Store` is now the composition of `Validator`, `Generator`, `Revoker`,
 and `Consumer`, and it no longer includes `Close`. Implement the smaller
 interfaces when an application needs only one capability, and close underlying
-resources yourself when the application shuts down.
+resources yourself when the application shuts down. A validation-only store
+must be passed as `Config.Validator` rather than `Config.Store`.
 
 `ConsumingStore` is replaced by `Consumer`, which has a single `Consume`
 method. `RefreshTokenHandler` requires a `Consumer` and panics at construction
