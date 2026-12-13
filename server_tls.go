@@ -150,11 +150,21 @@ func (s *Server) configureAutoTLS() *autoTLSState {
 	return state
 }
 
+// autocertWarmUpTimeout bounds how long Start waits for the first certificate
+// before letting the QUIC servers start and fetch one on the first handshake.
+const autocertWarmUpTimeout = 5 * time.Minute
+
 // warmUpAutoTLSCertificate fetches a certificate for the first configured
 // hostname so the QUIC servers can start. Autocert managers that do not
 // provide hostnames skip the warm-up; those servers then fetch a certificate
 // on the first handshake.
 func (s *Server) warmUpAutoTLSCertificate(state *autoTLSState) {
+	s.warmUpAutoTLSCertificateUntil(state, autocertWarmUpTimeout)
+}
+
+// warmUpAutoTLSCertificateUntil is warmUpAutoTLSCertificate with an explicit
+// timeout, so the timeout path can be tested without waiting five minutes.
+func (s *Server) warmUpAutoTLSCertificateUntil(state *autoTLSState, timeout time.Duration) {
 	var hostnames []string
 	if provider, ok := s.autocertManager.(autocert.HostnamesProvider); ok {
 		hostnames = provider.Hostnames()
@@ -181,7 +191,7 @@ func (s *Server) warmUpAutoTLSCertificate(state *autoTLSState) {
 
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
-	timeout := time.After(5 * time.Minute)
+	deadline := time.After(timeout)
 
 	for {
 		select {
@@ -199,8 +209,12 @@ func (s *Server) warmUpAutoTLSCertificate(state *autoTLSState) {
 			}
 		case <-s.lifecycleCtx.Done():
 			return
-		case <-timeout:
-			s.logger.Error("Timed out waiting for AutoTLS certificate")
+		case <-deadline:
+			// Let the QUIC servers start and fetch a certificate on the first
+			// handshake instead of leaving them blocked until shutdown.
+			if state.signalCertReady() {
+				s.logger.Warn("Timed out waiting for AutoTLS certificate; QUIC servers will fetch certificates on first handshake")
+			}
 			return
 		}
 	}
