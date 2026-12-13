@@ -632,23 +632,32 @@ func TestCache_CacheStatusNotStored(t *testing.T) {
 
 func storedVariantKey(t *testing.T, store Store, r *http.Request, vary []string) string {
 	t.Helper()
-	meta, found, err := store.Get(context.Background(), metaCacheKey(baseCacheKey(r)))
+	base := testKeyBase(t, store, baseCacheKey(r))
+	meta, found, err := store.Get(context.Background(), metaCacheKey(base))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertTrue(t, found)
 	namespace, ok := metaNamespace(meta)
 	zhtest.AssertTrue(t, ok)
-	return variantCacheKey(baseCacheKey(r), namespace, vary, r)
+	return variantCacheKey(base, namespace, vary, r)
 }
 
 func seedCache(t *testing.T, store Store, r *http.Request, vary []string, record Record, ttl time.Duration) string {
 	t.Helper()
-	base := baseCacheKey(r)
+	base := testKeyBase(t, store, baseCacheKey(r))
 	namespace, err := newCacheNamespace()
 	zhtest.AssertNoError(t, err)
 	key := variantCacheKey(base, namespace, vary, r)
 	zhtest.AssertNoError(t, store.Set(context.Background(), metaCacheKey(base), newMetaRecord(vary, namespace), max(ttl, time.Hour)))
 	zhtest.AssertNoError(t, store.Set(context.Background(), key, record, ttl))
 	return key
+}
+
+// testKeyBase returns the epoch-scoped base a request would use right now.
+func testKeyBase(t *testing.T, store Store, base string) string {
+	t.Helper()
+	epoch, err := readEpoch(context.Background(), store, base)
+	zhtest.AssertNoError(t, err)
+	return epochScopedBase(base, epoch)
 }
 
 // assertCacheStatus checks that the Cache-Status header contains every given

@@ -15,10 +15,17 @@ import (
 const (
 	// cacheKeyFormat is the storage layout identifier. Bump it when the key or
 	// record layout changes so old entries cannot be read as new records.
-	cacheKeyFormat = "zhc:2:"
+	cacheKeyFormat = "zhc:3:"
 
 	metaSuffix    = "|meta"
 	variantSuffix = "|vary="
+	epochSuffix   = "|epoch"
+	epochScope    = "|e="
+
+	// defaultCacheEpoch is the epoch used before any invalidation has written
+	// one. Invalidation always writes a random token, so entries stored under
+	// the default become unreachable.
+	defaultCacheEpoch = "0"
 
 	// metaVaryHeader is an internal field stored in the Vary metadata record.
 	metaVaryHeader = "X-Zerohttp-Cache-Vary"
@@ -27,6 +34,9 @@ const (
 	// Removing the metadata record makes every variant unreachable without
 	// enumerating them.
 	metaNamespaceHeader = "X-Zerohttp-Cache-Namespace"
+
+	// metaEpochHeader stores the shared invalidation token in an epoch record.
+	metaEpochHeader = "X-Zerohttp-Cache-Epoch"
 )
 
 // baseCacheKey returns the URL-level key shared by all Vary variants.
@@ -71,6 +81,38 @@ func getBaseCacheKey(r *http.Request) string {
 
 func metaCacheKey(base string) string {
 	return base + metaSuffix
+}
+
+// epochCacheKey is the shared invalidation record for a URL-level base key.
+// The record holds the token that every metadata and variant key is scoped by.
+func epochCacheKey(base string) string {
+	return base + epochSuffix
+}
+
+// epochScopedBase partitions a base key by the shared invalidation epoch. When
+// an invalidation writes a new token, every key written under the previous
+// token becomes unreachable without enumerating them.
+func epochScopedBase(base, epoch string) string {
+	return base + epochScope + epoch
+}
+
+// newEpochRecord stores the shared invalidation token.
+func newEpochRecord(token string) Record {
+	return Record{
+		Headers: map[string][]string{
+			http.CanonicalHeaderKey(metaEpochHeader): {token},
+		},
+		StoredAt: time.Now(),
+	}
+}
+
+// recordEpoch returns the invalidation token stored in an epoch record.
+func recordEpoch(record Record) (string, bool) {
+	values := http.Header(record.Headers).Values(metaEpochHeader)
+	if len(values) == 0 || values[0] == "" {
+		return "", false
+	}
+	return values[0], true
 }
 
 // variantCacheKey returns the key for a specific set of Vary header values.
