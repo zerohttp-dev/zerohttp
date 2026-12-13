@@ -19,7 +19,7 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/etag"
 )
 
-// StaticConfig configures Static and StaticDir.
+// StaticConfig configures StaticFS and StaticDir.
 type StaticConfig struct {
 	// Fallback serves index.html for requests that do not resolve to a file,
 	// which is useful for a single-page application. Existing files are still
@@ -35,14 +35,14 @@ type StaticConfig struct {
 	APIPrefixes []string
 }
 
-// Files serves files from fsys at the specified prefix. dir selects a
+// FilesFS serves files from fsys at the specified prefix. dir selects a
 // subdirectory within fsys; an empty dir or "." serves the filesystem root.
 // Files are served with file-based ETags and range support.
 //
 // Directory listings are disabled unless Config.StaticDirectoryListings is
 // enabled. A directory request without an index.html returns the router's
 // NotFound handler.
-func (r *defaultRouter) Files(prefix string, fsys fs.FS, dir string) {
+func (r *defaultRouter) FilesFS(prefix string, fsys fs.FS, dir string) {
 	sub, err := subFS(fsys, dir)
 	if err != nil {
 		panic(fmt.Errorf("failed to create sub-filesystem: %w", err))
@@ -90,7 +90,7 @@ func (r *defaultRouter) FilesDir(prefix, dir string) {
 	r.mux.Handle("GET "+prefix, applyMiddleware(handler, chain))
 }
 
-// Static serves a single-page application from fsys at the root. dir selects
+// StaticFS serves a single-page application from fsys at the root. dir selects
 // a subdirectory within fsys; an empty dir or "." serves the filesystem root.
 //
 // Existing files are served first, including files under an APIPrefix. For a
@@ -98,10 +98,10 @@ func (r *defaultRouter) FilesDir(prefix, dir string) {
 // matches, a path under an APIPrefix returns the NotFound handler, and other
 // paths serve index.html when Fallback is true.
 //
-// Directory listings are never served by Static. Files are served with
+// Directory listings are never served by StaticFS. Files are served with
 // file-based ETags and range support. The Cache-Control header for responses
 // served by the static handler can be set with Config.StaticCacheControl.
-func (r *defaultRouter) Static(fsys fs.FS, dir string, cfg StaticConfig) {
+func (r *defaultRouter) StaticFS(fsys fs.FS, dir string, cfg StaticConfig) {
 	sub, err := subFS(fsys, dir)
 	if err != nil {
 		panic(fmt.Errorf("failed to create sub-filesystem: %w", err))
@@ -113,7 +113,7 @@ func (r *defaultRouter) Static(fsys fs.FS, dir string, cfg StaticConfig) {
 		apiPrefixes: slices.Clone(cfg.APIPrefixes),
 	})
 
-	r.checkAndMarkRoot("Static()", handler)
+	r.checkAndMarkRoot("StaticFS()", handler)
 
 	chain := r.fullChain()
 	r.trackRoute(http.MethodGet, "/{path...}", chain, handler)

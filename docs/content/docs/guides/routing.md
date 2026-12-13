@@ -107,7 +107,7 @@ The router serves embedded and on-disk files with ETags and range support:
 var public embed.FS
 
 // Serve the "public" directory from the embedded FS under /static/.
-app.Files("/static/", public, "public")
+app.FilesFS("/static/", public, "public")
 
 // Serve an on-disk directory under /assets/.
 app.FilesDir("/assets/", "./assets")
@@ -122,7 +122,7 @@ app.StaticDir("./dist", zh.StaticConfig{
 })
 ```
 
-`Files` and `Static` accept any `fs.FS`. Use `fs.Sub` when the filesystem
+`FilesFS` and `StaticFS` accept any `fs.FS`. Use `fs.Sub` when the filesystem
 contains a subdirectory, or pass the subdirectory as the `dir` argument:
 
 ```go
@@ -130,7 +130,7 @@ dist, err := fs.Sub(public, "dist")
 if err != nil {
     log.Fatal(err)
 }
-app.Static(dist, "", zh.StaticConfig{Fallback: true})
+app.StaticFS(dist, "", zh.StaticConfig{Fallback: true})
 ```
 
 Set a cache policy for successful static responses with
@@ -151,17 +151,17 @@ app := zh.New(zh.Config{
 })
 ```
 
-By default, `Files` and `FilesDir` do not expose directory listings: a request
+By default, `FilesFS` and `FilesDir` do not expose directory listings: a request
 for a directory without `index.html` returns the NotFound handler. Enable
-listings explicitly with `Config.StaticDirectoryListings`. `Static` and
+listings explicitly with `Config.StaticDirectoryListings`. `StaticFS` and
 `StaticDir` never list directories; they serve the directory's `index.html`,
 the SPA fallback, or the NotFound handler instead.
 
 `FilesDir` and `StaticDir` open on-disk directories with `os.Root`, so
 symbolic links that resolve outside the served directory are not followed.
-`Files` and `Static` accept any `fs.FS`; when passing `os.DirFS` yourself,
+`FilesFS` and `StaticFS` accept any `fs.FS`; when passing `os.DirFS` yourself,
 symbolic links inside that filesystem are followed, so prefer the `Dir`
 variants for serving a disk directory.
 
 See the [API reference](https://pkg.go.dev/go.zerohttp.dev/zerohttp/v2) for
-`Files`, `FilesDir`, `Static`, and `StaticDir`.
+`FilesFS`, `FilesDir`, `StaticFS`, and `StaticDir`.

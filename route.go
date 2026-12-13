@@ -14,15 +14,15 @@ type Route struct {
 	// Pattern is the registered path pattern, e.g. "/users/{id}".
 	Pattern string
 
-	// Middleware is the number of middleware applied to the route, including
+	// MiddlewareCount is the number of middleware applied to the route, including
 	// server-level default middleware and the router's global middleware chain
 	// at registration time.
-	Middleware int
+	MiddlewareCount int
 
 	// Implicit reports whether the route is served without an explicit
 	// registration. The only implicit routes are HEAD entries for GET routes,
 	// which ServeMux dispatches to the GET handler. Their Method is HEAD,
-	// their Middleware is the GET route's count, and RouteHandler and
+	// their MiddlewareCount is the GET route's count, and RouteHandler and
 	// RouteMiddleware resolve them to the GET handler and chain.
 	Implicit bool
 }
@@ -49,17 +49,17 @@ func (r *defaultRouter) Routes() []Route {
 	for pattern, methods := range r.registeredRoutes {
 		for method := range methods {
 			routes = append(routes, Route{
-				Method:     method,
-				Pattern:    pattern,
-				Middleware: defaults + len(r.routeChain[pattern][method]),
+				Method:          method,
+				Pattern:         pattern,
+				MiddlewareCount: defaults + len(r.routeChain[pattern][method]),
 			})
 		}
 		if methods[http.MethodGet] && !methods[http.MethodHead] {
 			routes = append(routes, Route{
-				Method:     http.MethodHead,
-				Pattern:    pattern,
-				Middleware: defaults + len(r.routeChain[pattern][http.MethodGet]),
-				Implicit:   true,
+				Method:          http.MethodHead,
+				Pattern:         pattern,
+				MiddlewareCount: defaults + len(r.routeChain[pattern][http.MethodGet]),
+				Implicit:        true,
 			})
 		}
 	}

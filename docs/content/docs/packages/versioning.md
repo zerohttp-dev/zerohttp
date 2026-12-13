@@ -69,7 +69,7 @@ All three use a Problem Details body by default, or `Config.ErrorHandler` when s
 
 ## Static files
 
-`Static` and `StaticDir` serve at the root and are not scoped to the version prefix. Register them once, and include their paths in `ExcludedPaths` when version negotiation should not rewrite them. `Files` and `FilesDir` do honor the version prefix.
+`StaticFS` and `StaticDir` serve at the root and are not scoped to the version prefix. Register them once, and include their paths in `ExcludedPaths` when version negotiation should not rewrite them. `FilesFS` and `FilesDir` do honor the version prefix.
 
 ## Deprecation and retirement
 

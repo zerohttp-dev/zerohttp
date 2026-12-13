@@ -732,30 +732,38 @@ func (g *group) CONNECT(path string, h http.Handler, mw ...zerohttp.MiddlewareFu
 	g.Router.CONNECT(g.path(path), h, mw...)
 }
 
+func (g *group) TRACE(path string, h http.Handler, mw ...zerohttp.MiddlewareFunc) {
+	g.Router.TRACE(g.path(path), h, mw...)
+}
+
+func (g *group) Handle(method, path string, h http.Handler, mw ...zerohttp.MiddlewareFunc) {
+	g.Router.Handle(method, g.path(path), h, mw...)
+}
+
 func (g *group) Group(fn func(zerohttp.Router)) {
 	g.Router.Group(func(inner zerohttp.Router) {
 		fn(&group{Router: inner, prefix: g.prefix})
 	})
 }
 
-func (g *group) Files(prefix string, fsys fs.FS, dir string) {
-	g.Router.Files(g.path(prefix), fsys, dir)
+func (g *group) FilesFS(prefix string, fsys fs.FS, dir string) {
+	g.Router.FilesFS(g.path(prefix), fsys, dir)
 }
 
 func (g *group) FilesDir(prefix, dir string) {
 	g.Router.FilesDir(g.path(prefix), dir)
 }
 
-// Static registers a single-page application on the underlying router. Static
-// serving is not version-scoped: the application is served at the root, not
-// under the version prefix. Register it once, and add its paths to
+// StaticFS registers a single-page application on the underlying router.
+// Static serving is not version-scoped: the application is served at the root,
+// not under the version prefix. Register it once, and add its paths to
 // Config.ExcludedPaths when version negotiation should not rewrite them.
-func (g *group) Static(fsys fs.FS, dir string, cfg zerohttp.StaticConfig) {
-	g.Router.Static(fsys, dir, cfg)
+func (g *group) StaticFS(fsys fs.FS, dir string, cfg zerohttp.StaticConfig) {
+	g.Router.StaticFS(fsys, dir, cfg)
 }
 
 // StaticDir registers a single-page application from dir on the underlying
-// router. Like Static, it serves at the root and is not version-scoped.
+// router. Like StaticFS, it serves at the root and is not version-scoped.
 func (g *group) StaticDir(dir string, cfg zerohttp.StaticConfig) {
 	g.Router.StaticDir(dir, cfg)
 }

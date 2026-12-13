@@ -20,7 +20,7 @@ var testFilesFS embed.FS
 func TestRouter_StaticFiles(t *testing.T) {
 	t.Run("Files - embedded FS", func(t *testing.T) {
 		router := NewRouter()
-		router.Files("/static/", testFilesFS, "testdata/files")
+		router.FilesFS("/static/", testFilesFS, "testdata/files")
 
 		// Test serving a file
 		req := httptest.NewRequest(http.MethodGet, "/static/test.txt", nil)
@@ -41,7 +41,7 @@ func TestRouter_StaticFiles(t *testing.T) {
 
 	t.Run("Files - with trailing slash", func(t *testing.T) {
 		router := NewRouter()
-		router.Files("/assets", testFilesFS, "testdata/files") // No trailing slash
+		router.FilesFS("/assets", testFilesFS, "testdata/files") // No trailing slash
 
 		req := httptest.NewRequest(http.MethodGet, "/assets/test.txt", nil)
 		w := httptest.NewRecorder()
@@ -86,7 +86,7 @@ func TestRouter_StaticFiles(t *testing.T) {
 func TestRouter_StaticDirectoryListings(t *testing.T) {
 	t.Run("Files - disabled by default", func(t *testing.T) {
 		router := NewRouter()
-		router.Files("/static/", testFilesFS, "testdata/files")
+		router.FilesFS("/static/", testFilesFS, "testdata/files")
 
 		req := httptest.NewRequest(http.MethodGet, "/static/listing/", nil)
 		w := httptest.NewRecorder()
@@ -101,7 +101,7 @@ func TestRouter_StaticDirectoryListings(t *testing.T) {
 		cfg := DefaultConfig()
 		cfg.StaticDirectoryListings = true
 		router := newRouterWithConfig(slog.Default(), cfg)
-		router.Files("/static/", testFilesFS, "testdata/files")
+		router.FilesFS("/static/", testFilesFS, "testdata/files")
 
 		req := httptest.NewRequest(http.MethodGet, "/static/listing/", nil)
 		w := httptest.NewRecorder()
@@ -114,7 +114,7 @@ func TestRouter_StaticDirectoryListings(t *testing.T) {
 
 	t.Run("Files - directory index still served", func(t *testing.T) {
 		router := NewRouter()
-		router.Files("/static/", testFilesFS, "testdata/files")
+		router.FilesFS("/static/", testFilesFS, "testdata/files")
 
 		req := httptest.NewRequest(http.MethodGet, "/static/docs/", nil)
 		w := httptest.NewRecorder()
@@ -262,7 +262,7 @@ var testStaticFS embed.FS
 func TestRouter_Static(t *testing.T) {
 	t.Run("Static - with fallback and custom API prefix", func(t *testing.T) {
 		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", StaticConfig{Fallback: true, APIPrefixes: []string{"/v1/", "/v2/"}})
+		router.StaticFS(testStaticFS, "testdata/static", StaticConfig{Fallback: true, APIPrefixes: []string{"/v1/", "/v2/"}})
 
 		// Test custom API prefix exclusion
 		req := httptest.NewRequest(http.MethodGet, "/v1/users", nil)
@@ -288,7 +288,7 @@ func TestRouter_Static(t *testing.T) {
 
 	t.Run("Static - without fallback", func(t *testing.T) {
 		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", StaticConfig{})
+		router.StaticFS(testStaticFS, "testdata/static", StaticConfig{})
 
 		// Set custom 404 handler
 		router.NotFound(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -384,7 +384,7 @@ func TestRouter_Static(t *testing.T) {
 
 	t.Run("Static - path traversal blocked", func(t *testing.T) {
 		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", StaticConfig{})
+		router.StaticFS(testStaticFS, "testdata/static", StaticConfig{})
 
 		// URL-encoded traversal - should be blocked (decoded to .. before check)
 		req := httptest.NewRequest(http.MethodGet, "/..%2f..%2f..%2fetc/passwd", nil)
@@ -400,7 +400,7 @@ func TestRouter_Static(t *testing.T) {
 		router.GET("/", testHandler("root"))
 
 		zhtest.AssertPanic(t, func() {
-			router.Static(testStaticFS, "testdata/static", StaticConfig{})
+			router.StaticFS(testStaticFS, "testdata/static", StaticConfig{})
 		})
 	})
 
@@ -415,10 +415,10 @@ func TestRouter_Static(t *testing.T) {
 
 	t.Run("Static - panics on double Static() call", func(t *testing.T) {
 		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", StaticConfig{})
+		router.StaticFS(testStaticFS, "testdata/static", StaticConfig{})
 
 		zhtest.AssertPanic(t, func() {
-			router.Static(testStaticFS, "testdata/static", StaticConfig{})
+			router.StaticFS(testStaticFS, "testdata/static", StaticConfig{})
 		})
 	})
 
@@ -484,7 +484,7 @@ func TestRouter_StaticETag(t *testing.T) {
 
 	t.Run("Files - embedded FS", func(t *testing.T) {
 		router := NewRouter()
-		router.Files("/static/", testFilesFS, "testdata/files")
+		router.FilesFS("/static/", testFilesFS, "testdata/files")
 
 		etag := getETag(t, router, "/static/test.txt")
 		w := requestWithETag(t, router, "/static/test.txt", etag)
@@ -503,7 +503,7 @@ func TestRouter_StaticETag(t *testing.T) {
 
 	t.Run("Static - embedded FS", func(t *testing.T) {
 		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", StaticConfig{})
+		router.StaticFS(testStaticFS, "testdata/static", StaticConfig{})
 
 		etag := getETag(t, router, "/app.js")
 		w := requestWithETag(t, router, "/app.js", etag)
@@ -512,7 +512,7 @@ func TestRouter_StaticETag(t *testing.T) {
 
 	t.Run("Static - SPA fallback", func(t *testing.T) {
 		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", StaticConfig{Fallback: true})
+		router.StaticFS(testStaticFS, "testdata/static", StaticConfig{Fallback: true})
 
 		etag := getETag(t, router, "/dashboard")
 		w := requestWithETag(t, router, "/dashboard", etag)
@@ -530,7 +530,7 @@ func TestRouter_StaticETag(t *testing.T) {
 
 	t.Run("Range requests", func(t *testing.T) {
 		router := NewRouter()
-		router.Static(testStaticFS, "testdata/static", StaticConfig{})
+		router.StaticFS(testStaticFS, "testdata/static", StaticConfig{})
 		etag := getETag(t, router, "/app.js")
 
 		req := httptest.NewRequest(http.MethodGet, "/app.js", nil)
@@ -563,7 +563,7 @@ func TestRouter_StaticCacheControl(t *testing.T) {
 			return "public, max-age=31536000, immutable"
 		},
 	})
-	router.Static(testStaticFS, "testdata/static", StaticConfig{Fallback: true})
+	router.StaticFS(testStaticFS, "testdata/static", StaticConfig{Fallback: true})
 
 	req := httptest.NewRequest(http.MethodGet, "/app.js", nil)
 	w := httptest.NewRecorder()
@@ -588,7 +588,7 @@ func TestRouter_FilesCacheControl(t *testing.T) {
 			return "public, max-age=60"
 		},
 	})
-	router.Files("/static/", testFilesFS, "testdata/files")
+	router.FilesFS("/static/", testFilesFS, "testdata/files")
 
 	req := httptest.NewRequest(http.MethodGet, "/static/test.txt", nil)
 	w := httptest.NewRecorder()
@@ -599,7 +599,7 @@ func TestRouter_FilesCacheControl(t *testing.T) {
 
 func TestRouter_StaticAPIPrefixSegments(t *testing.T) {
 	router := NewRouter()
-	router.Static(testStaticFS, "testdata/static", StaticConfig{Fallback: true, APIPrefixes: []string{"/api/"}})
+	router.StaticFS(testStaticFS, "testdata/static", StaticConfig{Fallback: true, APIPrefixes: []string{"/api/"}})
 
 	// The bare prefix and paths below it are excluded from the SPA fallback.
 	for _, path := range []string{"/api", "/api/", "/api/users"} {
@@ -618,7 +618,7 @@ func TestRouter_StaticAPIPrefixSegments(t *testing.T) {
 
 func TestRouter_StaticPrefixServesExistingFiles(t *testing.T) {
 	router := NewRouter()
-	router.Static(testStaticFS, "testdata/static", StaticConfig{Fallback: true, APIPrefixes: []string{"/api/", "/assets/"}})
+	router.StaticFS(testStaticFS, "testdata/static", StaticConfig{Fallback: true, APIPrefixes: []string{"/api/", "/assets/"}})
 
 	// Existing files under a prefix are still served.
 	req := httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
@@ -644,7 +644,7 @@ func TestRouter_StaticCacheControlBeforeGroupRegistration(t *testing.T) {
 		StaticCacheControl: func(string, bool) string { return "max-age=60" },
 	})
 	router.Group(func(g Router) {
-		g.Static(testStaticFS, "testdata/static", StaticConfig{Fallback: true})
+		g.StaticFS(testStaticFS, "testdata/static", StaticConfig{Fallback: true})
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/app.js", nil)
@@ -714,14 +714,14 @@ func TestStaticInvalidEmbedDirPanics(t *testing.T) {
 		defer func() {
 			zhtest.AssertNotNil(t, recover())
 		}()
-		NewRouter().Files("/static/", testFilesFS, "../invalid")
+		NewRouter().FilesFS("/static/", testFilesFS, "../invalid")
 	})
 
 	t.Run("Static", func(t *testing.T) {
 		defer func() {
 			zhtest.AssertNotNil(t, recover())
 		}()
-		NewRouter().Static(testStaticFS, "../invalid", StaticConfig{Fallback: true})
+		NewRouter().StaticFS(testStaticFS, "../invalid", StaticConfig{Fallback: true})
 	})
 }
 

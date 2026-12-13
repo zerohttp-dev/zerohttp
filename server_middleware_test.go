@@ -218,7 +218,7 @@ func TestRoutes_MiddlewareCountIncludesServerDefaults(t *testing.T) {
 	for _, route := range app.Routes() {
 		if route.Method == http.MethodGet && route.Pattern == "/hello" {
 			found = true
-			zhtest.AssertEqual(t, want, route.Middleware)
+			zhtest.AssertEqual(t, want, route.MiddlewareCount)
 		}
 	}
 	zhtest.AssertTrue(t, found)

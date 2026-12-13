@@ -296,6 +296,15 @@ type RouteRegisterer interface {
 	// CONNECT is typically used for WebSocket and WebTransport upgrades.
 	CONNECT(path string, h http.Handler, mw ...MiddlewareFunc)
 
+	// TRACE registers a handler for HTTP TRACE requests to the specified path.
+	// Additional middleware can be provided that will be applied only to this route.
+	TRACE(path string, h http.Handler, mw ...MiddlewareFunc)
+
+	// Handle registers a handler for any HTTP method and path. It is useful for
+	// methods the per-method helpers do not cover. Additional middleware can be
+	// provided that will be applied only to this route.
+	Handle(method, path string, h http.Handler, mw ...MiddlewareFunc)
+
 	// Use adds middleware to the router's middleware chain.
 	//
 	// Middleware applies to routes registered after the call, in the order it
@@ -332,14 +341,14 @@ type ErrorHandlerRegisterer interface {
 
 // StaticRegisterer registers static file and single-page application handlers.
 type StaticRegisterer interface {
-	// Files serves files from fsys at the specified prefix. dir selects a
+	// FilesFS serves files from fsys at the specified prefix. dir selects a
 	// subdirectory within fsys; an empty dir or "." serves the root.
 	// Files are served with file-based ETags and range support.
 	//
 	// Directory listings are disabled unless Config.StaticDirectoryListings
 	// is enabled. A directory request without an index.html returns the
 	// NotFound handler.
-	Files(prefix string, fsys fs.FS, dir string)
+	FilesFS(prefix string, fsys fs.FS, dir string)
 
 	// FilesDir serves static files from a directory at the specified prefix.
 	// The prefix is stripped from URLs before looking up files in the directory.
@@ -353,7 +362,7 @@ type StaticRegisterer interface {
 	// outside dir are not followed.
 	FilesDir(prefix, dir string)
 
-	// Static serves a single-page application from fsys at the root. dir
+	// StaticFS serves a single-page application from fsys at the root. dir
 	// selects a subdirectory within fsys; an empty dir or "." serves the root.
 	// Existing files and directory indexes are served first. If cfg.Fallback
 	// is true, other paths serve index.html. Paths under cfg.APIPrefixes never
@@ -362,7 +371,7 @@ type StaticRegisterer interface {
 	// Files are served with file-based ETags and range support. The
 	// Cache-Control header for successful responses can be set with
 	// Config.StaticCacheControl.
-	Static(fsys fs.FS, dir string, cfg StaticConfig)
+	StaticFS(fsys fs.FS, dir string, cfg StaticConfig)
 
 	// StaticDir serves a single-page application from a directory at the root.
 	// Existing files and directory indexes are served first. If cfg.Fallback
@@ -403,7 +412,7 @@ type RouteInspector interface {
 
 	// RouteHandler returns the handler registered for the given method and
 	// registered path pattern, e.g. "/users/{id}". Static file routes
-	// registered by Files, FilesDir, Static, and StaticDir are included.
+	// registered by FilesFS, FilesDir, StaticFS, and StaticDir are included.
 	//
 	// The handler is the one passed at registration, before any middleware
 	// is applied. HEAD resolves to the GET handler when no HEAD route was
@@ -733,6 +742,19 @@ func (r *defaultRouter) CONNECT(path string, h http.Handler, mw ...MiddlewareFun
 	r.handle(http.MethodConnect, path, h, mw)
 }
 
+// TRACE registers a handler for HTTP TRACE requests to the specified path.
+// Additional route-specific middleware can be provided.
+func (r *defaultRouter) TRACE(path string, h http.Handler, mw ...MiddlewareFunc) {
+	r.handle(http.MethodTrace, path, h, mw)
+}
+
+// Handle registers a handler for any HTTP method and path. It is useful for
+// methods the per-method helpers do not cover. Additional route-specific
+// middleware can be provided.
+func (r *defaultRouter) Handle(method, path string, h http.Handler, mw ...MiddlewareFunc) {
+	r.handle(method, path, h, mw)
+}
+
 // NotFound sets a custom handler for 404 Not Found responses.
 // This handler will be called when no registered route matches the request path.
 //
@@ -778,7 +800,7 @@ func (r *defaultRouter) MethodNotAllowed(h http.Handler) {
 }
 
 // checkAndMarkRoot atomically verifies that GET / is not yet claimed
-// and claims it for Static/StaticDir. Panics with the caller's name on conflict.
+// and claims it for StaticFS/StaticDir. Panics with the caller's name on conflict.
 func (r *defaultRouter) checkAndMarkRoot(caller string, h http.Handler) {
 	r.routesMu.Lock()
 	defer r.routesMu.Unlock()

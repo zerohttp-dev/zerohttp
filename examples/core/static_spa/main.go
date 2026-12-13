@@ -24,7 +24,7 @@ func main() {
 	// Existing files under /assets/ are served. Missing paths under /api/ or
 	// /assets/ return 404 instead of falling back to index.html, so unknown
 	// API routes and missing assets are not masked.
-	app.Static(spaFiles, "dist", zh.StaticConfig{
+	app.StaticFS(spaFiles, "dist", zh.StaticConfig{
 		Fallback:    true,
 		APIPrefixes: []string{"/api/", "/assets/"},
 	})

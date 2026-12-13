@@ -36,14 +36,14 @@ func TestRouter_Routes(t *testing.T) {
 	})
 
 	want := []Route{
-		{Method: http.MethodGet, Pattern: "/", Middleware: 1},
-		{Method: http.MethodHead, Pattern: "/", Middleware: 1, Implicit: true},
-		{Method: http.MethodGet, Pattern: "/files/{path...}", Middleware: 1},
-		{Method: http.MethodHead, Pattern: "/files/{path...}", Middleware: 1, Implicit: true},
-		{Method: http.MethodPost, Pattern: "/users", Middleware: 2},
-		{Method: http.MethodDelete, Pattern: "/users/{id}", Middleware: 2},
-		{Method: http.MethodGet, Pattern: "/users/{id}", Middleware: 1},
-		{Method: http.MethodHead, Pattern: "/users/{id}", Middleware: 1, Implicit: true},
+		{Method: http.MethodGet, Pattern: "/", MiddlewareCount: 1},
+		{Method: http.MethodHead, Pattern: "/", MiddlewareCount: 1, Implicit: true},
+		{Method: http.MethodGet, Pattern: "/files/{path...}", MiddlewareCount: 1},
+		{Method: http.MethodHead, Pattern: "/files/{path...}", MiddlewareCount: 1, Implicit: true},
+		{Method: http.MethodPost, Pattern: "/users", MiddlewareCount: 2},
+		{Method: http.MethodDelete, Pattern: "/users/{id}", MiddlewareCount: 2},
+		{Method: http.MethodGet, Pattern: "/users/{id}", MiddlewareCount: 1},
+		{Method: http.MethodHead, Pattern: "/users/{id}", MiddlewareCount: 1, Implicit: true},
 	}
 
 	got := router.Routes()
@@ -125,12 +125,12 @@ func TestRouter_Routes_Static(t *testing.T) {
 	router.StaticDir(dir, StaticConfig{Fallback: true})
 
 	want := []Route{
-		{Method: http.MethodGet, Pattern: "/", Middleware: 0},
-		{Method: http.MethodHead, Pattern: "/", Middleware: 0, Implicit: true},
-		{Method: http.MethodGet, Pattern: "/static/{path...}", Middleware: 0},
-		{Method: http.MethodHead, Pattern: "/static/{path...}", Middleware: 0, Implicit: true},
-		{Method: http.MethodGet, Pattern: "/{path...}", Middleware: 0},
-		{Method: http.MethodHead, Pattern: "/{path...}", Middleware: 0, Implicit: true},
+		{Method: http.MethodGet, Pattern: "/", MiddlewareCount: 0},
+		{Method: http.MethodHead, Pattern: "/", MiddlewareCount: 0, Implicit: true},
+		{Method: http.MethodGet, Pattern: "/static/{path...}", MiddlewareCount: 0},
+		{Method: http.MethodHead, Pattern: "/static/{path...}", MiddlewareCount: 0, Implicit: true},
+		{Method: http.MethodGet, Pattern: "/{path...}", MiddlewareCount: 0},
+		{Method: http.MethodHead, Pattern: "/{path...}", MiddlewareCount: 0, Implicit: true},
 	}
 
 	got := router.Routes()
