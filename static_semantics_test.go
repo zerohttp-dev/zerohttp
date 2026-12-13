@@ -138,7 +138,7 @@ func TestRouter_FilesMissingUsesNotFound(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte("files-404:" + r.URL.Path))
 	}))
-	router.Files("/static/", testFilesFS, "testdata/files")
+	router.FilesFS("/static/", testFilesFS, "testdata/files")
 	router.FilesDir("/files/", "testdata/files")
 
 	for _, target := range []string{
@@ -168,7 +168,7 @@ func TestRouter_StaticConfigPrefixesCloned(t *testing.T) {
 
 func TestRouter_FilesIndexResolution(t *testing.T) {
 	router := NewRouter()
-	router.Files("/static/", testFilesFS, "testdata/files")
+	router.FilesFS("/static/", testFilesFS, "testdata/files")
 
 	rec := getStatic(t, router, "/static/")
 	zhtest.AssertWith(t, rec).Status(http.StatusOK).BodyContains("files index")
@@ -223,7 +223,7 @@ func TestRouter_StaticOpensFileOnce(t *testing.T) {
 	}}
 
 	router := NewRouter()
-	router.Static(filesystem, "", StaticConfig{})
+	router.StaticFS(filesystem, "", StaticConfig{})
 
 	rec := getStatic(t, router, "/app.js")
 	zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("console.log('app')")

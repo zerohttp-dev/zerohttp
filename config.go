@@ -168,7 +168,7 @@ type Config struct {
 	SecurityHeaders securityheaders.Config
 
 	// StaticCacheControl configures the Cache-Control header for files served
-	// by Files, FilesDir, Static, and StaticDir. name is the file path relative
+	// by FilesFS, FilesDir, StaticFS, and StaticDir. name is the file path relative
 	// to the served directory; fallback reports whether index.html is being
 	// served as the SPA fallback. For a directory index, name is the resolved
 	// index path (for example "docs/index.html"). Return "" to leave the header
@@ -179,11 +179,11 @@ type Config struct {
 	StaticCacheControl func(name string, fallback bool) string
 
 	// StaticDirectoryListings enables directory listings for on-disk and
-	// embedded directories served by Files and FilesDir when the directory
+	// embedded directories served by FilesFS and FilesDir when the directory
 	// has no index.html. When false, such requests use the router's NotFound
 	// handler.
 	//
-	// Static and StaticDir never list directories: they serve index.html, the
+	// StaticFS and StaticDir never list directories: they serve index.html, the
 	// SPA fallback, or the NotFound handler.
 	// Default: false
 	StaticDirectoryListings bool
@@ -361,9 +361,9 @@ type LifecycleConfig struct {
 	PostShutdownHooks []ShutdownHookConfig
 }
 
-// HTTP3AltSvcConfig configures the automatic Alt-Svc header that advertises
+// AltSvcConfig configures the automatic Alt-Svc header that advertises
 // an HTTP/3 server on HTTPS responses.
-type HTTP3AltSvcConfig struct {
+type AltSvcConfig struct {
 	// Enabled controls whether the Alt-Svc header is added. It only has an
 	// effect when Extensions.HTTP3Server or Extensions.WebTransportServer is
 	// configured. Use a pointer to distinguish between "not set" and
@@ -417,7 +417,7 @@ type ExtensionsConfig struct {
 	// Extensions.HTTP3Server or Extensions.WebTransportServer on HTTPS
 	// responses.
 	// Default: enabled with a 24h max age
-	HTTP3AltSvc HTTP3AltSvcConfig
+	HTTP3AltSvc AltSvcConfig
 
 	// SSEProvider is an optional handler for Server-Sent Events connections.
 	// Users can set their own provider (e.g., wrapping a custom SSE library).
@@ -472,7 +472,7 @@ func DefaultConfig() Config {
 		Tracer:                    tracer.DefaultConfig(),
 		Logger:                    nil, // means use slog.Default()
 		Extensions: ExtensionsConfig{
-			HTTP3AltSvc: HTTP3AltSvcConfig{
+			HTTP3AltSvc: AltSvcConfig{
 				Enabled: new(true),
 				MaxAge:  defaultAltSvcMaxAge,
 			},
@@ -614,7 +614,7 @@ func (c LifecycleConfig) withDefaults(base LifecycleConfig) LifecycleConfig {
 }
 
 // withDefaults returns c with unset fields filled from base.
-func (c HTTP3AltSvcConfig) withDefaults(base HTTP3AltSvcConfig) HTTP3AltSvcConfig {
+func (c AltSvcConfig) withDefaults(base AltSvcConfig) AltSvcConfig {
 	d := base
 	if c.Enabled != nil {
 		d.Enabled = zconfig.ClonePtr(c.Enabled)

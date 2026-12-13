@@ -277,7 +277,7 @@ type Server struct {
 	http3Server http3.Server
 
 	// altSvc holds the Alt-Svc configuration for HTTP/3.
-	altSvc HTTP3AltSvcConfig
+	altSvc AltSvcConfig
 
 	// altSvcHeader is the Alt-Svc header value sent on HTTPS responses.
 	// It is empty when advertising is disabled or no HTTP/3 server is set.

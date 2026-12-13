@@ -18,7 +18,7 @@ const defaultAltSvcMaxAge = 24 * time.Hour
 // buildAltSvcHeader returns the Alt-Svc header value advertising HTTP/3, or an
 // empty string when advertising is disabled or neither HTTP/3 nor WebTransport
 // is configured.
-func buildAltSvcHeader(configured bool, cfg HTTP3AltSvcConfig, tlsAddr string) string {
+func buildAltSvcHeader(configured bool, cfg AltSvcConfig, tlsAddr string) string {
 	if !configured || !zconfig.OrDefault(cfg.Enabled, true) {
 		return ""
 	}

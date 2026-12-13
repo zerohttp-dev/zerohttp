@@ -17,7 +17,7 @@ func TestBuildAltSvcHeader(t *testing.T) {
 	tests := []struct {
 		name       string
 		configured bool
-		cfg        HTTP3AltSvcConfig
+		cfg        AltSvcConfig
 		addr       string
 		want       string
 	}{
@@ -28,7 +28,7 @@ func TestBuildAltSvcHeader(t *testing.T) {
 		{
 			name:       "disabled",
 			configured: true,
-			cfg:        HTTP3AltSvcConfig{Enabled: new(false)},
+			cfg:        AltSvcConfig{Enabled: new(false)},
 			addr:       "localhost:8443",
 		},
 		{
@@ -51,35 +51,35 @@ func TestBuildAltSvcHeader(t *testing.T) {
 		{
 			name:       "explicit port",
 			configured: true,
-			cfg:        HTTP3AltSvcConfig{Port: "9443"},
+			cfg:        AltSvcConfig{Port: "9443"},
 			addr:       "localhost:8443",
 			want:       `h3=":9443"; ma=86400`,
 		},
 		{
 			name:       "explicit port with colon",
 			configured: true,
-			cfg:        HTTP3AltSvcConfig{Port: ":9443"},
+			cfg:        AltSvcConfig{Port: ":9443"},
 			addr:       "localhost:8443",
 			want:       `h3=":9443"; ma=86400`,
 		},
 		{
 			name:       "custom max age",
 			configured: true,
-			cfg:        HTTP3AltSvcConfig{MaxAge: time.Hour},
+			cfg:        AltSvcConfig{MaxAge: time.Hour},
 			addr:       "localhost:8443",
 			want:       `h3=":8443"; ma=3600`,
 		},
 		{
 			name:       "sub second max age",
 			configured: true,
-			cfg:        HTTP3AltSvcConfig{MaxAge: 500 * time.Millisecond},
+			cfg:        AltSvcConfig{MaxAge: 500 * time.Millisecond},
 			addr:       "localhost:8443",
 			want:       `h3=":8443"; ma=1`,
 		},
 		{
 			name:       "negative max age",
 			configured: true,
-			cfg:        HTTP3AltSvcConfig{MaxAge: -time.Hour},
+			cfg:        AltSvcConfig{MaxAge: -time.Hour},
 			addr:       "localhost:8443",
 			want:       `h3=":8443"; ma=86400`,
 		},
@@ -123,7 +123,7 @@ func TestServer_AltSvcDisabled(t *testing.T) {
 		},
 		Extensions: ExtensionsConfig{
 			HTTP3Server: &mockHTTP3Server{},
-			HTTP3AltSvc: HTTP3AltSvcConfig{Enabled: new(false)},
+			HTTP3AltSvc: AltSvcConfig{Enabled: new(false)},
 		},
 	})
 
@@ -141,7 +141,7 @@ func TestServer_AltSvcCustomConfig(t *testing.T) {
 		},
 		Extensions: ExtensionsConfig{
 			HTTP3Server: &mockHTTP3Server{},
-			HTTP3AltSvc: HTTP3AltSvcConfig{
+			HTTP3AltSvc: AltSvcConfig{
 				Port:   "9443",
 				MaxAge: time.Hour,
 			},

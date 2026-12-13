@@ -21,7 +21,7 @@ func main() {
 	}))
 
 	// Serve embedded files
-	app.Files("/static/", staticFiles, "static")
+	app.FilesFS("/static/", staticFiles, "static")
 
 	// Serve directory files
 	app.FilesDir("/uploads/", "./upload_dir")

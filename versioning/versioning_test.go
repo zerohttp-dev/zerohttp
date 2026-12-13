@@ -776,7 +776,7 @@ func TestGroup_StaticServesAtRoot(t *testing.T) {
 		"index.html": &fstest.MapFile{Data: []byte("index")},
 		"app.js":     &fstest.MapFile{Data: []byte("js")},
 	}
-	v1.Static(fsys, "", zerohttp.StaticConfig{Fallback: true})
+	v1.StaticFS(fsys, "", zerohttp.StaticConfig{Fallback: true})
 
 	tests := map[string]string{
 		"/":           "index",

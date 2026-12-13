@@ -33,7 +33,7 @@ func TestConfigurationReference(t *testing.T) {
 		"TLSConfig",
 		"LifecycleConfig",
 		"ExtensionsConfig",
-		"HTTP3AltSvcConfig",
+		"AltSvcConfig",
 	}
 	structs := make(map[string]*ast.StructType, len(wanted))
 	for _, decl := range file.Decls {

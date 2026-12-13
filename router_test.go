@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1219,4 +1220,46 @@ func TestDefaultMethodNotAllowedHandler_PlainText(t *testing.T) {
 func TestConfigHolderNil(t *testing.T) {
 	var h *configHolder
 	zhtest.AssertEqual(t, "", h.get().HTTP.Addr)
+}
+
+func TestRouter_TRACE(t *testing.T) {
+	router := NewRouter()
+
+	handlerCalled := false
+	router.TRACE("/trace", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodTrace, "/trace", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	zhtest.AssertTrue(t, handlerCalled)
+	zhtest.AssertWith(t, w).Status(http.StatusOK)
+
+	zhtest.AssertTrue(t, slices.ContainsFunc(router.Routes(), func(route Route) bool {
+		return route.Method == http.MethodTrace && route.Pattern == "/trace"
+	}))
+}
+
+func TestRouter_Handle(t *testing.T) {
+	router := NewRouter()
+
+	handlerCalled := false
+	router.Handle("PROPFIND", "/dav", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest("PROPFIND", "/dav", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	zhtest.AssertTrue(t, handlerCalled)
+	zhtest.AssertWith(t, w).Status(http.StatusOK)
+
+	zhtest.AssertTrue(t, slices.ContainsFunc(router.Routes(), func(route Route) bool {
+		return route.Method == "PROPFIND" && route.Pattern == "/dav"
+	}))
 }
