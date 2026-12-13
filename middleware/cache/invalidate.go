@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // Invalidate makes every stored Vary variant for u unreachable by writing a new
@@ -14,8 +15,8 @@ import (
 // until their TTL or store eviction removes them.
 //
 // The URL must be absolute and its host, path, and query must match the
-// incoming request. Invalidating a URL that was never cached writes a new epoch
-// and is otherwise harmless.
+// incoming request. Invalidating a URL that was never cached writes an epoch
+// record that expires after an hour.
 func Invalidate(ctx context.Context, store Store, u *url.URL) error {
 	if store == nil {
 		return errors.New("cache: invalidate requires a store")
@@ -34,7 +35,7 @@ func Invalidate(ctx context.Context, store Store, u *url.URL) error {
 		Host:   target.Host,
 		URL:    &target,
 	}
-	if _, err := rotateEpoch(ctx, store, getBaseCacheKey(r)); err != nil {
+	if _, err := rotateEpoch(ctx, store, getBaseCacheKey(r), time.Hour); err != nil {
 		return fmt.Errorf("cache: invalidate %s: %w", target.Redacted(), err)
 	}
 	return nil

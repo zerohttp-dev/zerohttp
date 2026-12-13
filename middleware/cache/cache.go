@@ -380,7 +380,7 @@ func invalidates(method string) bool {
 func (m *cacheMiddleware) invalidate(r *http.Request) {
 	base := getBaseCacheKey(r)
 	ctx := context.WithoutCancel(r.Context())
-	if _, err := rotateEpoch(ctx, m.store, base); err != nil {
+	if _, err := rotateEpoch(ctx, m.store, base, max(m.cfg.DefaultTTL, time.Hour)); err != nil {
 		log.FromContext(r.Context()).Error("Cache invalidate failed", "error", err, "method", r.Method, "path", r.URL.Path)
 		return
 	}

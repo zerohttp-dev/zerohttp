@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // errInvalidEpochRecord reports a stored epoch record that cannot be decoded.
@@ -27,17 +28,21 @@ func readEpoch(ctx context.Context, store Store, base string) (string, error) {
 	return token, nil
 }
 
-// rotateEpoch writes a new shared invalidation token for base and removes the
-// metadata record written under the previous token. Entries written under the
-// previous token are unreachable even if they remain in storage; deleting the
-// metadata record lets the store reclaim it sooner.
-func rotateEpoch(ctx context.Context, store Store, base string) (string, error) {
+// rotateEpoch writes a new shared invalidation token for base with the given
+// TTL and removes the metadata record written under the previous token.
+// Entries written under the previous token are unreachable even if they remain
+// in storage; deleting the metadata record lets the store reclaim it sooner.
+// The TTL bounds markers written for URLs that have nothing cached. It only
+// needs to outlive an in-flight fill: when the marker expires, entries under
+// it become unreachable and are refetched, which is safe because their
+// metadata record was deleted when the marker was written.
+func rotateEpoch(ctx context.Context, store Store, base string, ttl time.Duration) (string, error) {
 	old, readErr := readEpoch(ctx, store, base)
 	token, err := newCacheNamespace()
 	if err != nil {
 		return "", err
 	}
-	if err := store.Set(ctx, epochCacheKey(base), newEpochRecord(token), 0); err != nil {
+	if err := store.Set(ctx, epochCacheKey(base), newEpochRecord(token), ttl); err != nil {
 		return "", err
 	}
 	// Best effort. An in-flight fill that recreates this metadata record after
