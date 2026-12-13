@@ -729,8 +729,16 @@ func (s *Server) Start(ctx context.Context) error {
 		go s.warmUpAutoTLSCertificate(autoTLSState)
 	}
 
+	// A WebTransport server runs on an HTTP/3 server. When both extensions
+	// wrap the same server, start it once through WebTransport, which serves
+	// HTTP/3 requests and WebTransport sessions.
+	sharedHTTP3 := s.sharesHTTP3Server()
+	if sharedHTTP3 {
+		s.logger.Info("HTTP/3 server is shared with WebTransport; starting it through the WebTransport extension")
+	}
+
 	// Start HTTP/3 server if configured and we have TLS
-	if s.http3Server != nil && shouldStartTLS {
+	if s.http3Server != nil && shouldStartTLS && !sharedHTTP3 {
 		wg.Go(func() {
 			if autoTLS {
 				s.logger.Info("Waiting for AutoTLS certificate before starting HTTP/3...")
@@ -1054,7 +1062,9 @@ func (s *Server) shutdown(ctx context.Context) error {
 		shutdownHTTP("ACME HTTP server", s.acmeServer)
 	}
 
-	// Shutdown WebTransport and HTTP/3 concurrently.
+	// Shutdown WebTransport and HTTP/3 concurrently. A shared HTTP/3 server is
+	// shut down once, through WebTransport.
+	sharedHTTP3 := s.sharesHTTP3Server()
 	if s.webTransportServer != nil {
 		wg.Go(func() {
 			s.logger.Info("Shutting down WebTransport server")
@@ -1080,7 +1090,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 		})
 	}
 
-	if s.http3Server != nil {
+	if s.http3Server != nil && !sharedHTTP3 {
 		wg.Go(func() {
 			s.logger.Info("Shutting down HTTP/3 server")
 
@@ -1178,7 +1188,7 @@ func (s *Server) Close() error {
 		}
 	}
 
-	if s.http3Server != nil {
+	if s.http3Server != nil && !s.sharesHTTP3Server() {
 		s.logger.Debug("Closing HTTP/3 server")
 		if err := s.http3Server.Close(); err != nil {
 			s.logger.Error("Error closing HTTP/3 server", "error", err)

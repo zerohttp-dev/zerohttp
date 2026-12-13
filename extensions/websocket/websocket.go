@@ -26,6 +26,15 @@ type Connection interface {
 	// connection fails.
 	WriteMessage(ctx context.Context, messageType MessageType, data []byte) error
 
+	// SetReadLimit sets the maximum size in bytes of a message read from the
+	// peer. ReadMessage rejects a larger message, closes the connection with
+	// CloseMessageTooBig, and returns the close error. A zero or negative
+	// limit disables the check, which is the default.
+	//
+	// Set a positive limit before serving untrusted peers so a single frame
+	// cannot exhaust memory.
+	SetReadLimit(limit int64)
+
 	// Close sends a close frame when the implementation supports it and then
 	// closes the connection.
 	Close() error

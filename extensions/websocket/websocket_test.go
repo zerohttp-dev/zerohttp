@@ -235,6 +235,7 @@ func (testConn) ReadMessage(context.Context) (MessageType, []byte, error) {
 }
 
 func (testConn) WriteMessage(context.Context, MessageType, []byte) error { return nil }
+func (testConn) SetReadLimit(int64)                                      {}
 func (testConn) Close() error                                            { return nil }
 func (testConn) RemoteAddr() net.Addr                                    { return nil }
 

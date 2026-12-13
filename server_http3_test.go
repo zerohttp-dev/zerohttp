@@ -11,6 +11,7 @@ import (
 
 	"go.zerohttp.dev/zerohttp/v2/extensions/autocert"
 	"go.zerohttp.dev/zerohttp/v2/extensions/http3"
+	"go.zerohttp.dev/zerohttp/v2/extensions/webtransport"
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
@@ -503,4 +504,145 @@ func TestServer_Start_HTTP3ErrorIsTracked(t *testing.T) {
 	zhtest.AssertError(t, err)
 	zhtest.AssertErrorContains(t, err, "HTTP/3 server error")
 	zhtest.AssertErrorContains(t, err, "h3 boom")
+}
+
+var (
+	_ http3.ServerWithUnderlying   = (*sharedHTTP3Adapter)(nil)
+	_ webtransport.ServerWithHTTP3 = (*sharedWebTransportAdapter)(nil)
+)
+
+// sharedHTTP3Adapter wraps a blocking HTTP/3 server and exposes it through
+// http3.ServerWithUnderlying, as the contrib adapter does.
+type sharedHTTP3Adapter struct {
+	underlying   *blockingHTTP3Server
+	mu           sync.Mutex
+	listenCalled bool
+}
+
+func (a *sharedHTTP3Adapter) ListenAndServe() error {
+	a.mu.Lock()
+	a.listenCalled = true
+	a.mu.Unlock()
+	return a.underlying.ListenAndServe()
+}
+
+func (a *sharedHTTP3Adapter) ListenAndServeTLS(string, string) error {
+	a.mu.Lock()
+	a.listenCalled = true
+	a.mu.Unlock()
+	return a.underlying.ListenAndServeTLS("", "")
+}
+
+func (a *sharedHTTP3Adapter) Shutdown(ctx context.Context) error {
+	return a.underlying.Shutdown(ctx)
+}
+
+func (a *sharedHTTP3Adapter) Close() error {
+	return a.underlying.Close()
+}
+
+func (a *sharedHTTP3Adapter) UnderlyingServer() http3.Server {
+	return a.underlying
+}
+
+func (a *sharedHTTP3Adapter) wasListenCalled() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.listenCalled
+}
+
+// sharedWebTransportAdapter wraps a blocking HTTP/3 server and exposes it
+// through webtransport.ServerWithHTTP3, as the contrib adapter does.
+type sharedWebTransportAdapter struct {
+	h3           *blockingHTTP3Server
+	mu           sync.Mutex
+	listenCalled bool
+}
+
+func (a *sharedWebTransportAdapter) ListenAndServe() error {
+	a.mu.Lock()
+	a.listenCalled = true
+	a.mu.Unlock()
+	return a.h3.ListenAndServe()
+}
+
+func (a *sharedWebTransportAdapter) ListenAndServeTLS(certFile, keyFile string) error {
+	a.mu.Lock()
+	a.listenCalled = true
+	a.mu.Unlock()
+	return a.h3.ListenAndServeTLS(certFile, keyFile)
+}
+
+func (a *sharedWebTransportAdapter) Close() error {
+	return a.h3.Close()
+}
+
+func (a *sharedWebTransportAdapter) HTTP3Server() http3.Server {
+	return a.h3
+}
+
+func (a *sharedWebTransportAdapter) wasListenCalled() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.listenCalled
+}
+
+func TestServer_SharesHTTP3Server(t *testing.T) {
+	underlying := newBlockingHTTP3Server()
+	shared := New(Config{Extensions: ExtensionsConfig{
+		HTTP3Server:        &sharedHTTP3Adapter{underlying: underlying},
+		WebTransportServer: &sharedWebTransportAdapter{h3: underlying},
+	}})
+	zhtest.AssertTrue(t, shared.sharesHTTP3Server())
+
+	distinct := New(Config{Extensions: ExtensionsConfig{
+		HTTP3Server:        &sharedHTTP3Adapter{underlying: newBlockingHTTP3Server()},
+		WebTransportServer: &sharedWebTransportAdapter{h3: newBlockingHTTP3Server()},
+	}})
+	zhtest.AssertFalse(t, distinct.sharesHTTP3Server())
+
+	// Servers without the optional interfaces cannot be compared.
+	unknown := New(Config{Extensions: ExtensionsConfig{
+		HTTP3Server:        &mockHTTP3Server{},
+		WebTransportServer: &mockWebTransportServer{},
+	}})
+	zhtest.AssertFalse(t, unknown.sharesHTTP3Server())
+}
+
+func TestServer_SharedHTTP3ServerStartsOnce(t *testing.T) {
+	certFile, keyFile := writeTestCertFiles(t)
+	underlying := newBlockingHTTP3Server()
+	h3 := &sharedHTTP3Adapter{underlying: underlying}
+	wt := &sharedWebTransportAdapter{h3: underlying}
+
+	app := New(Config{
+		HTTP: HTTPConfig{Addr: "127.0.0.1:0"},
+		TLS: TLSConfig{
+			Addr:     "127.0.0.1:0",
+			CertFile: certFile,
+			KeyFile:  keyFile,
+		},
+		Extensions: ExtensionsConfig{
+			HTTP3Server:        h3,
+			WebTransportServer: wt,
+		},
+	})
+
+	done := make(chan error, 1)
+	go func() { done <- app.Start(context.Background()) }()
+
+	waitUntil(t, wt.wasListenCalled)
+	zhtest.AssertFalse(t, h3.wasListenCalled())
+	zhtest.AssertTrue(t, underlying.wasStarted())
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	zhtest.AssertNoError(t, app.Shutdown(ctx))
+
+	select {
+	case err := <-done:
+		zhtest.AssertNoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for Start to return")
+	}
 }

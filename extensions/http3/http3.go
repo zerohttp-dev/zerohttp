@@ -25,6 +25,15 @@ type Server interface {
 	Close() error
 }
 
+// ServerWithUnderlying is an optional interface for HTTP/3 adapters that wrap
+// another server object. zerohttp compares the returned server with a
+// WebTransport server's HTTP/3 server so that a server shared by both
+// extensions starts once.
+type ServerWithUnderlying interface {
+	// UnderlyingServer returns the wrapped HTTP/3 server.
+	UnderlyingServer() Server
+}
+
 // ServerWithAutocert is an optional interface for HTTP/3 servers that support
 // automatic certificate management via autocert.Manager. It composes the
 // shared [autocert.ServerWithAutocert] capability with [Server].

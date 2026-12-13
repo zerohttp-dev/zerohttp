@@ -365,8 +365,9 @@ type LifecycleConfig struct {
 // an HTTP/3 server on HTTPS responses.
 type HTTP3AltSvcConfig struct {
 	// Enabled controls whether the Alt-Svc header is added. It only has an
-	// effect when Extensions.HTTP3Server is configured. Use a pointer to
-	// distinguish between "not set" and "explicitly false".
+	// effect when Extensions.HTTP3Server or Extensions.WebTransportServer is
+	// configured. Use a pointer to distinguish between "not set" and
+	// "explicitly false".
 	// Default: true
 	Enabled *bool
 
@@ -413,7 +414,8 @@ type ExtensionsConfig struct {
 	HTTP3Server http3.Server
 
 	// HTTP3AltSvc configures the automatic Alt-Svc header that advertises
-	// Extensions.HTTP3Server on HTTPS responses.
+	// Extensions.HTTP3Server or Extensions.WebTransportServer on HTTPS
+	// responses.
 	// Default: enabled with a 24h max age
 	HTTP3AltSvc HTTP3AltSvcConfig
 
@@ -436,8 +438,12 @@ type ExtensionsConfig struct {
 	// ListenAndServe method and its own TLS config supplies the certificate.
 	// If the server implements webtransport.ServerWithShutdown, a graceful
 	// shutdown drains open sessions before closing.
-	// Do not set both HTTP3Server and WebTransportServer when they wrap the
-	// same underlying HTTP/3 server; configure only the WebTransport extension.
+	// When HTTP3Server and WebTransportServer wrap the same underlying HTTP/3
+	// server and expose it through the optional http3.ServerWithUnderlying and
+	// webtransport.ServerWithHTTP3 interfaces, zerohttp starts and shuts down
+	// that server once through the WebTransport extension. Without those
+	// interfaces zerohttp cannot tell the servers apart; configure only the
+	// WebTransport extension in that case.
 	// If nil, WebTransport support will not be enabled.
 	// The server starts automatically when Start is called.
 	// Default: nil
