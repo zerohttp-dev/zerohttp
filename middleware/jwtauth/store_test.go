@@ -1,9 +1,7 @@
 package jwtauth
 
 import (
-	"context"
 	"testing"
-	"time"
 
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
@@ -37,20 +35,3 @@ func TestGetJTI(t *testing.T) {
 		zhtest.AssertEqual(t, "", jti)
 	})
 }
-
-// Verify RevocationStore interface can be implemented
-type testRevocationStore struct{}
-
-func (t *testRevocationStore) Revoke(ctx context.Context, jti string, ttl time.Duration) error {
-	return nil
-}
-
-func (t *testRevocationStore) IsRevoked(ctx context.Context, jti string) (bool, error) {
-	return false, nil
-}
-
-func (t *testRevocationStore) Close() error {
-	return nil
-}
-
-var _ RevocationStore = (*testRevocationStore)(nil)

@@ -56,6 +56,14 @@
 // Lock and Unlock must be safe for concurrent use, and Lock must be atomic: at
 // most one caller acquires a key at a time.
 //
+// Backends that support atomic conditional writes also implement Claimer.
+// Claim stores a value only when the key does not already exist and reports
+// whether this caller created it. Unlike Locker, a claim is not released: the
+// key remains claimed until its TTL expires. Claim is the primitive behind
+// single-use token consumption. Redis implements it with SET NX, SQL with an
+// insert-if-absent, and document stores with a conditional or unique-key
+// insert.
+//
 // Inspector implementations return the remaining TTL for an existing key with
 // an expiry, and zero for a missing key or one without an expiry.
 package storage

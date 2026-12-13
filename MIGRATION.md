@@ -1050,16 +1050,21 @@ memory.
 
 ### JWT authentication
 
-`jwtauth.Store` is now the composition of `Validator`, `Generator`, and
-`Revoker`, and it no longer includes `Close`. Implement the smaller interfaces
-when an application needs only one capability, and close underlying resources
-yourself when the application shuts down.
+`jwtauth.Store` is now the composition of `Validator`, `Generator`, `Revoker`,
+and `Consumer`, and it no longer includes `Close`. Implement the smaller
+interfaces when an application needs only one capability, and close underlying
+resources yourself when the application shuts down.
 
-`ConsumingStore` is now an optional extension to `Revoker` instead of a full
-`Store`. Refresh uses `Consume` when the configured revoker implements it, so
-concurrent refreshes cannot reuse a token. Wrappers around a consuming store
-must forward `Consume` explicitly; embedding only `Revoker` silently selects
-the non-atomic fallback.
+`ConsumingStore` is replaced by `Consumer`, which has a single `Consume`
+method. `RefreshTokenHandler` requires a `Consumer` and panics at construction
+when the configured revoker does not implement it. The non-atomic
+`IsRevoked`/`Revoke` fallback for refresh is removed. `LogoutTokenHandler`
+still uses `Revoke` and also uses `Consume` when available.
+
+`StorageAdapter` is now claims-based and requires the backend to implement
+`storage.Claimer`. It implements `Revoker` and `Consumer`; embed it in a
+store. `NewConsumingStorageAdapter`, `ConsumingStoreAdapter`, and
+`NewConsumingStoreAdapter` are removed.
 
 Tokens must carry an `exp` claim unless `AllowMissingExpiration` is enabled,
 and the built-in HS256 store always requires one.

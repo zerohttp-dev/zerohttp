@@ -166,51 +166,30 @@ func tokenHandlerRequest(w http.ResponseWriter, r *http.Request, cfg Config) (ma
 }
 
 // consumeRefreshToken atomically consumes the presented refresh token.
-// Revokers that implement ConsumingStore use one atomic operation; others fall
-// back to IsRevoked followed by Revoke.
+// RefreshTokenHandler requires a Consumer.
 func consumeRefreshToken(w http.ResponseWriter, r *http.Request, cfg Config, claims map[string]any) bool {
-	revoker := cfg.revoker()
-	if revoker == nil {
+	consumer, ok := cfg.revoker().(Consumer)
+	if !ok {
+		// Unreachable when the handler was built with RefreshTokenHandler.
 		handleTokenError(w, r, cfg, errTokenRevokerNotConfigured)
 		return false
 	}
-	if consumer, ok := revoker.(ConsumingStore); ok {
-		consumed, err := consumer.Consume(r.Context(), claims)
-		if err != nil {
-			if errors.Is(err, ErrTokenNotConsumable) {
-				handleTokenError(w, r, cfg, &AuthError{
-					Title:  "Invalid Refresh Token",
-					Status: http.StatusUnprocessableEntity,
-					Detail: "refresh token cannot be consumed",
-				})
-				return false
-			}
-			if errors.Is(err, ErrConsumeInProgress) {
-				handleTokenError(w, r, cfg, errConsumeInProgress)
-				return false
-			}
-			log.FromContext(r.Context()).Error("JWT token consumption failed", "error", err)
-			handleTokenError(w, r, cfg, errConsumptionFailed)
-			return false
-		}
-		if !consumed {
+
+	consumed, err := consumer.Consume(r.Context(), claims)
+	if err != nil {
+		if errors.Is(err, ErrTokenNotConsumable) {
 			handleTokenError(w, r, cfg, &AuthError{
-				Title:  "Token Revoked",
-				Status: http.StatusUnauthorized,
-				Detail: "token has been revoked",
+				Title:  "Invalid Refresh Token",
+				Status: http.StatusUnprocessableEntity,
+				Detail: "refresh token cannot be consumed",
 			})
 			return false
 		}
-		return true
-	}
-
-	revoked, err := revoker.IsRevoked(r.Context(), deepCopyMap(claims))
-	if err != nil {
-		log.FromContext(r.Context()).Error("JWT revocation check failed", "error", err)
-		handleTokenError(w, r, cfg, errRevocationCheckFailed)
+		log.FromContext(r.Context()).Error("JWT token consumption failed", "error", err)
+		handleTokenError(w, r, cfg, errConsumptionFailed)
 		return false
 	}
-	if revoked {
+	if !consumed {
 		handleTokenError(w, r, cfg, &AuthError{
 			Title:  "Token Revoked",
 			Status: http.StatusUnauthorized,
@@ -218,13 +197,6 @@ func consumeRefreshToken(w http.ResponseWriter, r *http.Request, cfg Config, cla
 		})
 		return false
 	}
-
-	if err := revoker.Revoke(r.Context(), claims); err != nil {
-		log.FromContext(r.Context()).Error("JWT token revocation failed", "error", err)
-		handleTokenError(w, r, cfg, errRevocationFailed)
-		return false
-	}
-
 	return true
 }
 
@@ -273,6 +245,13 @@ func buildRefreshClaims(w http.ResponseWriter, r *http.Request, cfg Config, clai
 // Users mount this at their chosen path: app.POST("/auth/refresh", jwtauth.RefreshTokenHandler(cfg))
 func RefreshTokenHandler(cfg Config) http.HandlerFunc {
 	validateTokenTTLs(cfg)
+	revoker := cfg.revoker()
+	if revoker == nil {
+		panic("jwtauth: RefreshTokenHandler requires a Revoker")
+	}
+	if _, ok := revoker.(Consumer); !ok {
+		panic("jwtauth: RefreshTokenHandler requires a Revoker that implements Consumer")
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := tokenHandlerRequest(w, r, cfg)
 		if !ok {
@@ -285,22 +264,13 @@ func RefreshTokenHandler(cfg Config) http.HandlerFunc {
 			return
 		}
 		revoker := cfg.revoker()
-		if revoker == nil {
-			handleTokenError(w, r, cfg, errTokenRevokerNotConfigured)
-			return
-		}
 
 		// Advisory check: reject tokens already known to be revoked before
 		// spending signing work on them. Consume after minting remains the
 		// authoritative single-use check, so a failed read must not block
-		// rotation for atomic stores.
+		// rotation.
 		revoked, err := revoker.IsRevoked(r.Context(), deepCopyMap(claims))
 		if err != nil {
-			if _, atomic := revoker.(ConsumingStore); !atomic {
-				log.FromContext(r.Context()).Error("JWT revocation check failed", "error", err)
-				handleTokenError(w, r, cfg, errRevocationCheckFailed)
-				return
-			}
 			log.FromContext(r.Context()).Warn("JWT revocation pre-check failed", "error", err)
 		} else if revoked {
 			handleTokenError(w, r, cfg, &AuthError{
@@ -435,7 +405,7 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 
 		// Atomic stores consume the token, which also covers the
 		// already-revoked case. Either result clears the cookies.
-		if consumer, ok := revoker.(ConsumingStore); ok {
+		if consumer, ok := revoker.(Consumer); ok {
 			if _, err := consumer.Consume(r.Context(), normalizedClaims); err != nil {
 				if errors.Is(err, ErrTokenNotConsumable) {
 					// The token cannot be consumed, but Revoke may still be
@@ -447,10 +417,6 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 					}
 					clearAuthCookies(w, cfg)
 					w.WriteHeader(http.StatusNoContent)
-					return
-				}
-				if errors.Is(err, ErrConsumeInProgress) {
-					handleTokenError(w, r, cfg, errConsumeInProgress)
 					return
 				}
 				log.FromContext(r.Context()).Error("JWT token consumption failed", "error", err)

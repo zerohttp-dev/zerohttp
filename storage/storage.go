@@ -14,6 +14,10 @@ var ErrLockNotSupported = errors.New("storage: locking not supported by backend"
 // is nil.
 var ErrNilStorage = errors.New("storage: nil storage backend")
 
+// ErrClaimNotSupported is returned by adapters that require Claimer when the
+// provided storage backend does not implement atomic claims.
+var ErrClaimNotSupported = errors.New("storage: atomic claims not supported by backend")
+
 // ErrLockNotHeld is returned by Locker.Unlock when the lease token does not
 // match the current holder. This happens when the lease expired and another
 // caller acquired the lock, or when the caller passes a token it did not
@@ -99,6 +103,21 @@ type Locker interface {
 	// ErrLockNotHeld when the token is stale, for example after the TTL expired
 	// and another caller acquired the lock.
 	Unlock(ctx context.Context, key string, token LockToken) error
+}
+
+// Claimer is an optional interface for Storage implementations that can
+// atomically claim a key. A claim succeeds only when the key does not already
+// exist, so concurrent callers cannot both claim the same key.
+//
+// Claim is the primitive behind single-use token consumption: the first caller
+// to claim a token identifier wins, and later callers observe false.
+type Claimer interface {
+	// Claim stores val under key with the given TTL only when key does not
+	// exist. It returns true when this caller created the key and false when
+	// the key already existed. The operation must be atomic across concurrent
+	// callers and processes. A zero TTL stores the value without expiry;
+	// negative TTLs are invalid.
+	Claim(ctx context.Context, key string, val []byte, ttl time.Duration) (bool, error)
 }
 
 // Inspector is an optional interface for Storage implementations that support
