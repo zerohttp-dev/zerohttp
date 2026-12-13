@@ -52,6 +52,12 @@ type Binder interface {
 	// JSON decodes a JSON request body into the destination struct.
 	// It uses json.NewDecoder with DisallowUnknownFields enabled by default
 	// for safer JSON parsing that rejects unknown fields.
+	//
+	// Non-whitespace data after the first JSON value is rejected. A reader that
+	// reports its remaining length, such as bytes.Reader or strings.Reader, is
+	// checked to EOF. BindAndValidate and the OpenAPI typed handler wrap
+	// http.Request bodies, including chunked bodies, so the whole request body
+	// is checked there.
 	JSON(r io.Reader, dst any, opts ...BindOption) error
 
 	// Form parses form data from the request body (application/x-www-form-urlencoded)
@@ -125,6 +131,21 @@ func (b *defaultBinder) JSON(r io.Reader, dst any, opts ...BindOption) error {
 				if !ok {
 					return errUnexpectedTrailingData
 				}
+			}
+		}
+
+		// A request body with an unknown length (a chunked body) has no Len to
+		// drain. Read it to EOF so trailing data beyond the decoder's read-ahead
+		// window is rejected. The request body limit middleware bounds oversized
+		// bodies with http.MaxBytesReader, and the server read timeout bounds a
+		// client that stalls before ending the body.
+		if body, ok := r.(*bind.RequestBody); ok && body.UnknownLength() {
+			ok, err := onlyJSONWhitespace(body)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errUnexpectedTrailingData
 			}
 		}
 		return nil

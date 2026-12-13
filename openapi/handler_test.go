@@ -417,3 +417,54 @@ func TestHandler_UsesConfiguredValidator(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 }
+
+type testOverrideReq struct {
+	ID int `path:"id" query:"id" json:"id"`
+}
+
+func TestHandler_PathParameterTakesPrecedence(t *testing.T) {
+	router := zh.NewRouter()
+	router.POST("/users/{id}", Handler[testOverrideReq, testUserResp](
+		Endpoint{},
+		func(w http.ResponseWriter, r *http.Request, req *testOverrideReq) (*testUserResp, error) {
+			return &testUserResp{ID: req.ID}, nil
+		},
+	))
+
+	// The query string and body both carry an id that differs from the path.
+	req := httptest.NewRequest(http.MethodPost, "/users/1?id=2", strings.NewReader(`{"id":3}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got testUserResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if got.ID != 1 {
+		t.Fatalf("path parameter was overridden: id = %d, want 1", got.ID)
+	}
+}
+
+func TestHandler_BodySizeErrorIs413(t *testing.T) {
+	router := zh.NewRouter()
+	router.POST("/users/{id}", Handler[testUserReq, testUserResp](
+		Endpoint{},
+		func(w http.ResponseWriter, r *http.Request, req *testUserReq) (*testUserResp, error) {
+			return &testUserResp{ID: req.ID, Name: req.Name}, nil
+		},
+	))
+
+	req := httptest.NewRequest(http.MethodPost, "/users/1", strings.NewReader(`{"name":"alex"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	req.Body = http.MaxBytesReader(rec, req.Body, 5)
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}

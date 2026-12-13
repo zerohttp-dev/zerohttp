@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/internal/bind"
 	"go.zerohttp.dev/zerohttp/v2/validator"
 )
 
@@ -47,8 +48,10 @@ type HandlerFunc[Req, Resp any] func(w http.ResponseWriter, r *http.Request, req
 // JSON using the endpoint's status code, and converts returned errors into
 // RFC 9457 Problem Details responses.
 //
-// The returned handler carries its operation metadata, which [Collect] uses
-// to build the OpenAPI document.
+// Path parameters are bound last, so a path parameter always takes precedence
+// over a query parameter or JSON body value for the same field. The returned
+// handler carries its operation metadata, which [Collect] uses to build the
+// OpenAPI document.
 //
 // Example:
 //
@@ -154,19 +157,23 @@ func (h *typedHandler[Req, Resp]) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		var req Req
 		if reqType != noBodyType {
 			if reqType.Kind() == reflect.Struct {
-				if err := bindError(zh.Bind.Path(r, &req)); err != nil {
-					return err
-				}
+				// Query and body values are bound first. Path parameters are
+				// bound last because the URL path is authoritative: a query or
+				// body value must not override the path a route was matched on.
 				if err := bindError(zh.Bind.Query(r, &req, zh.WithTaggedOnly())); err != nil {
 					return err
 				}
 			}
 			if hasRequestBody(r.Method, reqType) && r.Body != nil && r.ContentLength != 0 {
-				if err := zh.Bind.JSON(r.Body, &req); err != nil && !errors.Is(err, io.EOF) {
+				body := bind.NewRequestBody(r.Body, r.ContentLength)
+				if err := zh.Bind.JSON(body, &req); err != nil && !errors.Is(err, io.EOF) {
 					return bindError(err)
 				}
 			}
 			if reqType.Kind() == reflect.Struct {
+				if err := bindError(zh.Bind.Path(r, &req)); err != nil {
+					return err
+				}
 				if err := zh.ValidatorForRequest(r).Struct(&req); err != nil {
 					return err
 				}
@@ -196,10 +203,14 @@ func (h *typedHandler[Req, Resp]) render(w http.ResponseWriter, resp *Resp) erro
 
 // bindError wraps binding failures so the framework renders them as 400 Bad
 // Request. Unknown-field errors are returned unchanged because they map to
-// 422 Unprocessable Entity.
+// 422 Unprocessable Entity, and body-size errors are returned unchanged so
+// they map to 413.
 func bindError(err error) error {
 	if err == nil {
 		return nil
+	}
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return err
 	}
 	if validator.IsUnknownFieldError(err) {
 		return err

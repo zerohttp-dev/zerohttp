@@ -32,3 +32,11 @@ func BodyAllowed(code int) bool {
 	}
 	return true
 }
+
+// Final reports whether code is a final HTTP status code that can complete a
+// response. Informational responses are not final: net/http finalizes a
+// response that wrote only a 1xx status as an empty 200, so an error rendered
+// with a 1xx status would appear as success.
+func Final(code int) bool {
+	return code >= 200 && code <= 599
+}

@@ -303,6 +303,26 @@ func TestBindAndValidate_EmptyJSONBodyUnknownLength(t *testing.T) {
 	zhtest.AssertNoError(t, err)
 }
 
+func TestBindAndValidate_OversizedBodyReturnsMaxBytesError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader(`{"name":"alexander"}`))
+	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+	req.ContentLength = -1
+	req.Body = http.MaxBytesReader(rec, req.Body, 8)
+
+	var dst struct {
+		Name string `json:"name"`
+	}
+	err := BindAndValidate(req, &dst)
+	zhtest.AssertError(t, err)
+
+	// The body-size error must stay recognizable as a 413 instead of being
+	// wrapped as a 400 binding failure.
+	_, ok := errors.AsType[*http.MaxBytesError](err)
+	zhtest.AssertTrue(t, ok)
+	zhtest.AssertFalse(t, IsBindError(err))
+}
+
 func TestBindAndValidate_UnsupportedMediaType(t *testing.T) {
 	// An unknown content-type is rejected with 415 instead of falling back to
 	// JSON parsing.

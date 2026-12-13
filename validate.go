@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/bind"
 	"go.zerohttp.dev/zerohttp/v2/validator"
 )
 
@@ -92,7 +93,7 @@ func BindAndValidate(r *http.Request, dst any, opts ...BindOption) error {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
 			bindErr = Bind.Query(r, dst, opts...)
 		} else if !requestBodyEmpty(r) {
-			bindErr = Bind.JSON(r.Body, dst, opts...)
+			bindErr = Bind.JSON(requestJSONBody(r), dst, opts...)
 		}
 	} else {
 		mediaType, _, err := mime.ParseMediaType(contentType)
@@ -105,7 +106,7 @@ func BindAndValidate(r *http.Request, dst any, opts ...BindOption) error {
 			// An empty body is an empty value, not a binding failure. This covers
 			// bodyless DELETE and GET requests that still send a JSON content type.
 			if !requestBodyEmpty(r) {
-				bindErr = Bind.JSON(r.Body, dst, opts...)
+				bindErr = Bind.JSON(requestJSONBody(r), dst, opts...)
 			}
 		case mediaType == httpx.MIMEApplicationFormURLEncoded:
 			bindErr = Bind.Form(r, dst, opts...)
@@ -123,6 +124,11 @@ func BindAndValidate(r *http.Request, dst any, opts ...BindOption) error {
 	}
 
 	if bindErr != nil {
+		// A body that exceeded the request body limit is a 413 even though the
+		// binder would otherwise wrap it as a 400 binding failure.
+		if _, ok := errors.AsType[*http.MaxBytesError](bindErr); ok {
+			return bindErr
+		}
 		// Unknown fields are returned as 422, not 400.
 		if validator.IsUnknownFieldError(bindErr) {
 			return bindErr
@@ -146,6 +152,14 @@ func BindAndValidate(r *http.Request, dst any, opts ...BindOption) error {
 // which treats io.EOF as an empty value.
 func requestBodyEmpty(r *http.Request) bool {
 	return r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0
+}
+
+// requestJSONBody wraps the request body so the JSON binder can verify that the
+// whole body was consumed. The wrapper reports a declared remaining length, and
+// marks chunked bodies as unknown so the binder reads them to EOF. The request
+// body limit middleware bounds oversized bodies.
+func requestJSONBody(r *http.Request) io.Reader {
+	return bind.NewRequestBody(r.Body, r.ContentLength)
 }
 
 // IsBindError checks if an error is a binding error (should return 400).

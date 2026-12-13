@@ -24,6 +24,7 @@ package zerohttp
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -121,6 +122,11 @@ func convertParamValue[T ParamType](val string) (T, error) {
 		n, err := strconv.ParseFloat(val, t.Bits())
 		if err != nil {
 			return zero, fmt.Errorf("invalid %s: %w", t.Kind(), err)
+		}
+		// NaN compares false against every bound and Inf defeats range checks,
+		// so neither is accepted from a parameter.
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return zero, fmt.Errorf("invalid %s: value is not finite", t.Kind())
 		}
 		v.SetFloat(n)
 	case reflect.Bool:

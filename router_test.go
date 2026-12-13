@@ -191,6 +191,23 @@ func TestHandlerFunc(t *testing.T) {
 			BodyContains("Payload Too Large").
 			BodyContains("413")
 	})
+
+	t.Run("informational problem detail returns 500", func(t *testing.T) {
+		router := NewRouter()
+		router.GET("/early", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+			// A 1xx status cannot render an error: it would have no body and
+			// net/http would finalize the response as an empty 200.
+			return NewProblemDetail(http.StatusEarlyHints, "not a final error status")
+		}))
+
+		req := httptest.NewRequest(http.MethodGet, "/early", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		zhtest.AssertWith(t, w).
+			Status(http.StatusInternalServerError).
+			BodyContains("Internal Server Error")
+	})
 }
 
 func TestJSONEncodingErrorLogged(t *testing.T) {
