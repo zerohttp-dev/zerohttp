@@ -46,8 +46,10 @@ type Config struct {
 	BindHost *bool
 
 	// BindScheme includes the URL scheme in the signed payload, so an https
-	// URL cannot be replayed over http. Disable it only when the public scheme
-	// cannot be determined reliably.
+	// URL cannot be replayed over http. The request scheme is taken from the
+	// TLS connection or a trusted X-Forwarded-Proto header; the scheme of an
+	// absolute-form request target is not trusted. Disable it only when the
+	// public scheme cannot be determined reliably.
 	// Use a pointer to distinguish between "not set" and explicitly false.
 	// Default: true
 	BindScheme *bool

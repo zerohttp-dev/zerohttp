@@ -1,10 +1,14 @@
 package signedurl
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -617,6 +621,73 @@ func TestMiddlewareSchemeBinding(t *testing.T) {
 	secure.Host = "example.com"
 	secure.TLS = &tls.ConnectionState{}
 	zhtest.AssertWith(t, zhtest.Serve(handler, secure)).Status(http.StatusOK)
+}
+
+func TestRequestSchemeIgnoresAbsoluteFormScheme(t *testing.T) {
+	tests := []struct {
+		name           string
+		urlScheme      string
+		tls            bool
+		forwarded      string
+		trustForwarded bool
+		want           string
+	}{
+		{"absolute form cannot claim https over plaintext", "https", false, "", false, "http"},
+		{"absolute form cannot claim http over TLS", "http", true, "", false, "https"},
+		{"TLS without URL scheme", "", true, "", false, "https"},
+		{"plaintext without URL scheme", "", false, "", false, "http"},
+		{"trusted forwarded proto", "", false, "https", true, "https"},
+		{"untrusted forwarded proto is ignored", "", false, "https", false, "http"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			signer := NewSigner(Config{Secret: testSecret, TrustForwardedProto: new(tt.trustForwarded)})
+			req := httptest.NewRequest(http.MethodGet, "/files", nil)
+			req.URL.Scheme = tt.urlScheme
+			if tt.tls {
+				req.TLS = &tls.ConnectionState{}
+			}
+			if tt.forwarded != "" {
+				req.Header.Set(httpx.HeaderXForwardedProto, tt.forwarded)
+			}
+			zhtest.AssertEqual(t, tt.want, signer.requestScheme(req))
+		})
+	}
+}
+
+func TestMiddlewareRejectsAbsoluteFormSchemeClaim(t *testing.T) {
+	now := time.Now()
+	signer := NewSigner(Config{Secret: testSecret, Now: func() time.Time { return now }})
+	handler := signer.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	signed, err := signer.Sign("https://"+host+"/files", http.MethodGet, now.Add(time.Hour))
+	zhtest.AssertNoError(t, err)
+	params := strings.SplitN(signed, "?", 2)[1]
+
+	// A normal origin-form request over plaintext is rejected.
+	resp, err := http.Get(srv.URL + "/files?" + params)
+	zhtest.AssertNoError(t, err)
+	_ = resp.Body.Close()
+	zhtest.AssertEqual(t, http.StatusForbidden, resp.StatusCode)
+
+	// An absolute-form request target claims https, but the request arrived
+	// over plaintext. r.URL.Scheme is client-controlled and must not influence
+	// verification.
+	conn, err := net.Dial("tcp", host)
+	zhtest.AssertNoError(t, err)
+	defer func() { _ = conn.Close() }()
+	_, err = fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", signed, host)
+	zhtest.AssertNoError(t, err)
+	statusLine, err := bufio.NewReader(conn).ReadString('\n')
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertTrue(t, strings.Contains(statusLine, "403"))
 }
 
 func TestMiddlewareTrustForwardedProto(t *testing.T) {

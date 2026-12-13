@@ -281,13 +281,14 @@ func normalizeHost(host string) string {
 	return strings.TrimSuffix(host, ".")
 }
 
-// requestScheme returns the scheme of the request. A forwarded protocol header
-// is honored only when trustForwardedProto is set, because any client can send
-// it.
+// requestScheme returns the scheme of the request. The scheme comes from the
+// transport or a trusted proxy, never from r.URL.Scheme: an HTTP client can
+// claim any scheme by sending an absolute-form request target, which would let
+// an https-signed URL be replayed over plaintext.
+//
+// A forwarded protocol header is honored only when trustForwardedProto is set,
+// because any client can send it.
 func (s *Signer) requestScheme(r *http.Request) string {
-	if r.URL.Scheme != "" {
-		return r.URL.Scheme
-	}
 	if s.trustForwardedProto {
 		if proto := r.Header.Get(httpx.HeaderXForwardedProto); proto != "" {
 			return proto
