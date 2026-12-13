@@ -1,7 +1,6 @@
 package jwtauth
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"time"
@@ -32,36 +31,6 @@ func expirationFromClaims(claims map[string]any) time.Time {
 		return exp
 	}
 	return time.Time{}
-}
-
-// RevocationStore defines the interface for JWT token revocation storage by
-// token identifier. It is a lower-level interface used by StorageAdapter;
-// Revoker is the claims-based interface consumed by the middleware and
-// handlers.
-type RevocationStore interface {
-	// Revoke invalidates a token by its JTI (JWT ID).
-	// The TTL should be set to the remaining token lifetime.
-	// Returns an error if the revocation operation fails.
-	Revoke(ctx context.Context, jti string, ttl time.Duration) error
-
-	// IsRevoked checks if a token has been revoked by its JTI.
-	// Returns (true, nil) if revoked, (false, nil) if not revoked.
-	// Returns error if the check fails.
-	IsRevoked(ctx context.Context, jti string) (bool, error)
-
-	// Close releases resources associated with the store.
-	// Returns an error if the close operation fails.
-	Close() error
-}
-
-// ConsumingRevocationStore is an optional extension to RevocationStore for
-// backends that can atomically check and revoke a token identifier.
-type ConsumingRevocationStore interface {
-	RevocationStore
-
-	// Consume atomically revokes jti and reports whether this caller performed
-	// the revocation. It returns false when jti was already revoked.
-	Consume(ctx context.Context, jti string, ttl time.Duration) (bool, error)
 }
 
 // GetJTI extracts the JWT ID (jti) claim from the claims map.

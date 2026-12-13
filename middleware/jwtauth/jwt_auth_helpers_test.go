@@ -26,6 +26,7 @@ type mockTokenStore struct {
 	revokeFunc    func(ctx context.Context, claims map[string]any) error
 	isRevoked     bool
 	isRevokedFunc func(ctx context.Context, claims map[string]any) (bool, error)
+	consumeFunc   func(ctx context.Context, claims map[string]any) (bool, error)
 
 	// skipExpirationInjection preserves mock claims without exp, so tests can
 	// exercise the middleware's expiration requirement.
@@ -73,25 +74,53 @@ func (m *mockTokenStore) IsRevoked(ctx context.Context, claims map[string]any) (
 	return m.isRevoked, nil
 }
 
+func (m *mockTokenStore) Consume(ctx context.Context, claims map[string]any) (bool, error) {
+	if m.consumeFunc != nil {
+		return m.consumeFunc(ctx, claims)
+	}
+	revoked, err := m.IsRevoked(ctx, claims)
+	if err != nil {
+		return false, err
+	}
+	if revoked {
+		return false, nil
+	}
+	if err := m.Revoke(ctx, claims); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (m *mockTokenStore) Close() error {
 	return nil
 }
 
-// mockConsumingTokenStore adds the optional atomic Consume capability. The
-// embedded mock keeps the non-consuming tests on the fallback path.
-type mockConsumingTokenStore struct {
+// mockTokenStoreWithConsume overrides Consume for tests that need to control
+// the consume result independently of IsRevoked and Revoke.
+type mockTokenStoreWithConsume struct {
 	*mockTokenStore
 	consumeFunc func(ctx context.Context, claims map[string]any) (bool, error)
 }
 
-func (m *mockConsumingTokenStore) Consume(ctx context.Context, claims map[string]any) (bool, error) {
+func (m *mockTokenStoreWithConsume) Consume(ctx context.Context, claims map[string]any) (bool, error) {
 	if m.consumeFunc != nil {
 		return m.consumeFunc(ctx, claims)
 	}
 	return false, errors.New("consume not configured")
 }
 
+// nonConsumingRevoker implements Revoker without Consume.
+type nonConsumingRevoker struct{}
+
+func (nonConsumingRevoker) Revoke(context.Context, map[string]any) error { return nil }
+
+func (nonConsumingRevoker) IsRevoked(context.Context, map[string]any) (bool, error) {
+	return false, nil
+}
+
 var (
-	_ Store          = (*mockTokenStore)(nil)
-	_ ConsumingStore = (*mockConsumingTokenStore)(nil)
+	_ Store    = (*mockTokenStore)(nil)
+	_ Consumer = (*mockTokenStore)(nil)
+	_ Consumer = (*mockTokenStoreWithConsume)(nil)
+	_ Revoker  = nonConsumingRevoker{}
 )

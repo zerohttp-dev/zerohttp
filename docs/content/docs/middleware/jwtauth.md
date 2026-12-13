@@ -16,10 +16,12 @@ app.Use(jwtauth.New(jwtauth.Config{
 ```
 
 `Validator` is the only interface the middleware needs. `Generator` is needed
-by the token helpers and refresh handler; `Revoker` is needed for revocation.
-`Store` remains available as a convenience when one value implements all three.
-Explicit `Validator`, `Generator`, and `Revoker` fields take precedence over
-`Store`.
+by the token helpers and refresh handler; `Revoker` is needed for revocation;
+`Consumer` is needed by `RefreshTokenHandler`. `Store` remains available as a
+convenience when one value implements all four. Explicit `Validator`,
+`Generator`, and `Revoker` fields take precedence over `Store`.
+`RefreshTokenHandler` panics unless the configured `Revoker` implements
+`Consumer`.
 
 Tokens must contain a valid `exp` claim. Set `AllowMissingExpiration: true`
 only when an external store enforces lifetime elsewhere. `HS256Store` always
@@ -34,8 +36,8 @@ requires `exp`.
 | `CookieOnly` | `false` | Deliver tokens only through cookies in the built-in token handlers. `RefreshTokenHandler` responds with 204 instead of a JSON body. Requires `Cookie.Enabled`. |
 | `Validator` | - | Validates tokens. Required for authentication. Falls back to `Store` when nil; `New` panics when neither is set. |
 | `Generator` | - | Issues tokens for the token helpers and refresh handler. Falls back to `Store` when nil. |
-| `Revoker` | - | Records and checks revocation. Optional for middleware-only authentication; required by the refresh and logout handlers. Falls back to `Store` when nil. |
-| `Store` | - | Convenience composite of `Validator`, `Generator`, and `Revoker` for implementations that support all three. |
+| `Revoker` | - | Records and checks revocation. Optional for middleware-only authentication; required by the logout handler. Falls back to `Store` when nil. `RefreshTokenHandler` additionally requires it to implement `Consumer`. |
+| `Store` | - | Convenience composite of `Validator`, `Generator`, `Revoker`, and `Consumer` for implementations that support all four. |
 | `AllowMissingExpiration` | `false` | Allow tokens without an `exp` claim. A present but malformed `exp` is still rejected. The built-in HS256 store always requires `exp`. |
 | `RequiredClaims` | none | RequiredClaims are claims that MUST be present in the token. Validation fails if any are missing. |
 | `ExcludedPaths` | [] | ExcludedPaths are paths that skip JWT validation. Supports exact matches, prefixes (ending with /), and wildcards (ending with *). Cannot be used with IncludedPaths - setting both will panic. |
@@ -60,43 +62,47 @@ hold any, including named types such as `jwt.MapClaims`.
 
 `RefreshTokenHandler` preserves the validated refresh token's application
 claims, including roles, scopes, tenant, audience, and issuer. It replaces
-`type`, `exp`, `iat`, and `jti`, revokes the presented refresh token, and mints
-a fresh pair with a new shared `jti`. `RefreshClaims` can replace the claims
+`type`, `exp`, `iat`, and `jti`, consumes the presented refresh token, and
+mints a fresh pair with a new shared `jti`. `RefreshClaims` can replace the claims
 from a database or authorization service; an error aborts the refresh before
 the old token is consumed. When `Cookie.Enabled` is true, both cookies are set.
 With `CookieOnly: true` the handler responds `204 No Content` and omits the
 tokens from the body. Protect the route with CSRF middleware like any other
 POST.
 
-A `Revoker` that implements `ConsumingStore` gets atomic refresh-token
-consumption. `Consume` must check and revoke in one operation and return true
-only for the caller that performed the revocation, for example with Redis
-`SET NX`. `HS256Store` implements this in memory; use a shared store for
-multiple instances. Revokers without `Consume` fall back to `IsRevoked` plus
-`Revoke`, which is not safe under concurrent refreshes.
+Refresh-token rotation requires atomic consumption. `Store` includes
+`Consumer`, and `RefreshTokenHandler` panics at construction unless the
+configured `Revoker` implements `Consumer`. `Consume` must claim the token in
+one operation and return true only for the caller that claimed it, for example
+with Redis `SET NX`. `HS256Store` implements this in memory; use a shared store
+for multiple instances.
 
 A jwx-based implementation with Redis revocation and atomic refresh-token
 rotation is available in
 [`zerohttp-contrib`](https://zerohttp-dev.github.io/contrib/docs/middleware/jwtauth/).
 
-`StorageAdapter` provides `Revoke` and `IsRevoked`. To combine a
-validation/generation `Store` with a `storage.Locker` backend:
+`StorageAdapter` implements `Revoker` and `Consumer` over a `storage.Storage`
+that implements `storage.Claimer`. Embed it in a store:
 
 ```go
-revocations, err := jwtauth.NewConsumingStorageAdapter(redisStorage)
+revocations, err := jwtauth.NewStorageAdapter(redisStorage)
 if err != nil {
     log.Fatal(err)
 }
-store := jwtauth.NewConsumingStoreAdapter(validationStore, revocations)
+
+type myStore struct {
+    *jwtauth.StorageAdapter
+    // validation and generation fields
+}
 ```
 
-`RefreshTokenHandler` requires `Validator`, `Generator`, and `Revoker`.
+`RefreshTokenHandler` requires `Validator`, `Generator`, and `Consumer`.
 `LogoutTokenHandler` requires `Validator` and `Revoker`. Both require
 `RefreshTokenTTL` to be at least `AccessTokenTTL` and panic otherwise. Wrappers
-around a `ConsumingStore` must forward `Consume` explicitly; embedding only
-`Revoker` hides it and selects the fallback. Tokens without `exp` are rejected.
-The middleware does not close stores; close backend resources during
-application shutdown.
+around a `Consumer` must forward `Consume` explicitly; embedding only
+`Revoker` hides it and makes `RefreshTokenHandler` panic. Tokens without `exp`
+are rejected. The middleware does not close stores; close backend resources
+during application shutdown.
 
 `LogoutTokenHandler` is idempotent for a presented token: an invalid, expired,
 or already revoked refresh token still deletes both cookies and returns 204.

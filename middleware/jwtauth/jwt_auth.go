@@ -112,11 +112,6 @@ var (
 		Status: http.StatusInternalServerError,
 		Detail: "token consumption failed",
 	}
-	errConsumeInProgress = &AuthError{
-		Title:  "Refresh In Progress",
-		Status: http.StatusConflict,
-		Detail: "another token refresh is in progress",
-	}
 )
 
 // New creates a JWT authentication middleware with the provided configuration

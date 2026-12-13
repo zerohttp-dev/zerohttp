@@ -40,7 +40,7 @@ func (h *hs256RevocationHeap) Pop() any {
 	return entry
 }
 
-// HS256Store implements Validator, Generator, Revoker, and ConsumingStore
+// HS256Store implements Validator, Generator, Revoker, and Consumer
 // using HMAC-SHA256.
 // This provides a zero-dependency JWT implementation using only the standard library.
 //
@@ -66,13 +66,13 @@ type HS256Store struct {
 }
 
 var (
-	_ Store          = (*HS256Store)(nil)
-	_ ConsumingStore = (*HS256Store)(nil)
+	_ Store    = (*HS256Store)(nil)
+	_ Consumer = (*HS256Store)(nil)
 )
 
 // NewHS256Store creates a new HS256Store.
 // This provides a zero-dependency JWT implementation that satisfies Validator,
-// Generator, Revoker, and ConsumingStore.
+// Generator, Revoker, and Consumer.
 //
 // Example:
 //

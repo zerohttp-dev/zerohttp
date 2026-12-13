@@ -379,7 +379,7 @@ func TestLogoutTokenHandler_WithCookieEnabled(t *testing.T) {
 
 func TestLogoutTokenHandler_UsesConsume(t *testing.T) {
 	consumed := false
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -389,11 +389,11 @@ func TestLogoutTokenHandler_UsesConsume(t *testing.T) {
 				}, nil
 			},
 			isRevokedFunc: func(context.Context, map[string]any) (bool, error) {
-				t.Error("IsRevoked called on a ConsumingStore")
+				t.Error("IsRevoked called on a Consumer")
 				return false, nil
 			},
 			revokeFunc: func(context.Context, map[string]any) error {
-				t.Error("Revoke called on a ConsumingStore")
+				t.Error("Revoke called on a Consumer")
 				return nil
 			},
 		},
@@ -414,7 +414,7 @@ func TestLogoutTokenHandler_UsesConsume(t *testing.T) {
 }
 
 func TestLogoutTokenHandler_ConsumeError(t *testing.T) {
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -439,8 +439,8 @@ func TestLogoutTokenHandler_ConsumeError(t *testing.T) {
 	zhtest.AssertEqual(t, 0, len(rr.Header().Values("Set-Cookie")))
 }
 
-func TestLogoutTokenHandler_ConsumeInProgress(t *testing.T) {
-	store := &mockConsumingTokenStore{
+func TestLogoutTokenHandler_ConsumeAlreadyConsumed(t *testing.T) {
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -451,7 +451,7 @@ func TestLogoutTokenHandler_ConsumeInProgress(t *testing.T) {
 			},
 		},
 		consumeFunc: func(context.Context, map[string]any) (bool, error) {
-			return false, ErrConsumeInProgress
+			return false, nil
 		},
 	}
 	handler := LogoutTokenHandler(Config{Store: store, Cookie: CookieConfig{Enabled: true}})
@@ -461,13 +461,14 @@ func TestLogoutTokenHandler_ConsumeInProgress(t *testing.T) {
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
-	zhtest.AssertEqual(t, http.StatusConflict, rr.Code)
-	zhtest.AssertEqual(t, 0, len(rr.Header().Values("Set-Cookie")))
+	// An already consumed token still ends the client session.
+	zhtest.AssertEqual(t, http.StatusNoContent, rr.Code)
+	zhtest.AssertEqual(t, 2, len(rr.Result().Cookies()))
 }
 
 func TestLogoutTokenHandler_ConsumeUnconsumable(t *testing.T) {
 	revoked := false
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -497,7 +498,7 @@ func TestLogoutTokenHandler_ConsumeUnconsumable(t *testing.T) {
 }
 
 func TestLogoutTokenHandler_ConsumeUnconsumableRevokeError(t *testing.T) {
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{

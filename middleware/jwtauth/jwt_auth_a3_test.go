@@ -245,10 +245,11 @@ func TestRefreshTokenHandler_SplitInterfaces(t *testing.T) {
 				return "new-refresh-token", nil
 			},
 		},
-		Revoker: &mockTokenStore{
-			revokeFunc: func(context.Context, map[string]any) error {
+		Revoker: &mockTokenStoreWithConsume{
+			mockTokenStore: &mockTokenStore{},
+			consumeFunc: func(context.Context, map[string]any) (bool, error) {
 				revoked = true
-				return nil
+				return true, nil
 			},
 		},
 	}

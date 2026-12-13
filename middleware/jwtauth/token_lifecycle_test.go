@@ -332,7 +332,7 @@ func TestLogoutTokenHandlerRevokesAccessToken(t *testing.T) {
 }
 
 func TestRefreshTokenHandlerConsumeFailureSetsNoCookies(t *testing.T) {
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(context.Context, string) (JWTClaims, error) {
 				return map[string]any{
@@ -370,7 +370,7 @@ func TestRefreshTokenHandlerConsumeFailureSetsNoCookies(t *testing.T) {
 func TestRefreshTokenHandler_ConsumeIsAtomic(t *testing.T) {
 	var mu sync.Mutex
 	consumed := false
-	store := &mockConsumingTokenStore{
+	store := &mockTokenStoreWithConsume{
 		mockTokenStore: &mockTokenStore{
 			validateFunc: func(_ context.Context, _ string) (JWTClaims, error) {
 				return map[string]any{

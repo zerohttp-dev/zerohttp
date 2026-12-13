@@ -68,8 +68,7 @@ type Generator interface {
 
 // Revoker records and checks token revocation.
 type Revoker interface {
-	// Revoke invalidates a token (called during logout and refresh for stores
-	// that do not implement ConsumingStore).
+	// Revoke invalidates a token (called during logout).
 	// Implement this to store revoked token identifiers (e.g., jti) in database/Redis.
 	// Return nil if revocation succeeds or if token doesn't need revocation.
 	// When access and refresh tokens share a jti, pass the longest-lived
@@ -81,47 +80,17 @@ type Revoker interface {
 	// IsRevoked checks if a token has been revoked by its JTI.
 	// Return (true, nil) if token was revoked, (false, nil) if not revoked.
 	// Return error if the check fails (e.g., database connection error).
-	// Called for every authenticated request, and during logout and refresh for
-	// stores that do not implement ConsumingStore.
+	// Called for every authenticated request and during logout.
 	//
 	// Note: claims is always passed as map[string]any for consistency.
 	IsRevoked(ctx context.Context, claims map[string]any) (bool, error)
 }
 
-// Store combines validation, generation, and revocation. It is a convenience
-// for implementations that support all three. Implement only Validator,
-// Generator, or Revoker when an application needs a subset.
-//
-// The middleware does not close stores. Close the underlying resources
-// yourself when the application shuts down.
-type Store interface {
-	Validator
-	Generator
-	Revoker
-}
-
-// ConsumingStore is an optional extension to Revoker for stores that can
-// atomically revoke a refresh token.
-//
-// RefreshTokenHandler uses Consume instead of IsRevoked followed by Revoke
-// when the configured Revoker implements this interface. Consume must check
-// and revoke in one atomic operation and return true only for the caller that
-// performed the revocation. This makes refresh token rotation single-use even
-// when concurrent requests present the same token.
-//
-// Revokers that cannot provide an atomic operation may omit this interface. The
-// handler then falls back to IsRevoked and Revoke, which is not safe when
-// concurrent refreshes or multiple instances share a refresh token.
-//
-// Wrappers and decorators around a ConsumingStore must forward Consume
-// explicitly. Embedding only Revoker hides the method and silently selects the
-// fallback.
-type ConsumingStore interface {
-	Revoker
-
-	// Consume atomically revokes the token identified by claims and reports
-	// whether this caller performed the revocation. It returns false when the
-	// token was already revoked.
+// Consumer atomically consumes a refresh token.
+type Consumer interface {
+	// Consume atomically claims the token identified by claims and reports
+	// whether this caller claimed it. It returns false when the token was
+	// already consumed or revoked.
 	//
 	// Return ErrTokenNotConsumable when the claims lack the identifier or
 	// expiration needed to enforce single-use. Do not use an empty identifier
@@ -129,6 +98,21 @@ type ConsumingStore interface {
 	//
 	// Note: claims is always passed as map[string]any for consistency.
 	Consume(ctx context.Context, claims map[string]any) (bool, error)
+}
+
+// Store combines validation, generation, revocation, and atomic consumption.
+// It is a convenience for implementations that support all four. Implement only
+// the narrower interfaces when an application needs a subset; Config accepts
+// Validator, Generator, and Revoker separately, and RefreshTokenHandler
+// requires the configured Revoker to implement Consumer.
+//
+// The middleware does not close stores. Close the underlying resources
+// yourself when the application shuts down.
+type Store interface {
+	Validator
+	Generator
+	Revoker
+	Consumer
 }
 
 // AppliesTo reports whether JWT validation runs for path, honoring
@@ -175,9 +159,10 @@ type Config struct {
 	// When nil, Store is used if set.
 	Revoker Revoker
 
-	// Store provides validation, generation, and revocation through one value.
-	// The narrower Validator, Generator, and Revoker fields take precedence
-	// when set.
+	// Store provides validation, generation, revocation, and atomic
+	// consumption through one value. The narrower Validator, Generator, and
+	// Revoker fields take precedence when set. A validation-only
+	// implementation should be set as Validator instead.
 	Store Store
 
 	// AllowMissingExpiration allows tokens without an exp claim. Tokens with a
