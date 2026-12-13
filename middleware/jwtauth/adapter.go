@@ -19,14 +19,18 @@ var ErrAtomicConsumeNotSupported = fmt.Errorf("jwtauth: %w", storage.ErrLockNotS
 // consume lock for a token.
 var ErrConsumeInProgress = errors.New("jwtauth: token consume already in progress")
 
-// consumeLockTTL bounds how long a consume lock can be held. It is intentionally
-// much shorter than a token lifetime so a crashed caller cannot block a jti
-// until the token expires.
-const (
-	consumeLockTTL       = 10 * time.Second
-	consumeTimeout       = 5 * time.Second
-	consumeUnlockTimeout = 2 * time.Second
-)
+// ConsumeLockTTL bounds how long a consume lock can be held. It is
+// intentionally much shorter than a token lifetime so a crashed caller cannot
+// block a jti until the token expires.
+const ConsumeLockTTL = 10 * time.Second
+
+// ConsumeTimeout bounds the storage operations performed while holding a
+// consume lock.
+const ConsumeTimeout = 5 * time.Second
+
+// ConsumeUnlockTimeout bounds the best-effort unlock after a consume
+// operation.
+const ConsumeUnlockTimeout = 2 * time.Second
 
 // StorageAdapter wraps a storage.Storage to implement RevocationStore.
 // This allows jwtauth to use any storage.Storage backend for token revocation.
@@ -150,11 +154,11 @@ func (a *StorageAdapter) Consume(ctx context.Context, jti string, ttl time.Durat
 
 	// Detach from request cancellation so a disconnected client cannot leave
 	// the consume lock held without completing the revocation.
-	opCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), consumeTimeout)
+	opCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ConsumeTimeout)
 	defer cancel()
 
 	lockKey := a.revokeKey(jti) + ":consume-lock"
-	lockToken, acquired, err := locker.Lock(opCtx, lockKey, consumeLockTTL)
+	lockToken, acquired, err := locker.Lock(opCtx, lockKey, ConsumeLockTTL)
 	if err != nil {
 		return false, fmt.Errorf("lock token for consumption: %w", err)
 	}
@@ -162,7 +166,7 @@ func (a *StorageAdapter) Consume(ctx context.Context, jti string, ttl time.Durat
 		return false, ErrConsumeInProgress
 	}
 	defer func() {
-		unlockCtx, unlockCancel := context.WithTimeout(context.WithoutCancel(ctx), consumeUnlockTimeout)
+		unlockCtx, unlockCancel := context.WithTimeout(context.WithoutCancel(ctx), ConsumeUnlockTimeout)
 		defer unlockCancel()
 		_ = locker.Unlock(unlockCtx, lockKey, lockToken)
 	}()
