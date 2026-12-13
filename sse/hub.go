@@ -11,6 +11,17 @@ import (
 // within this duration is treated as failed and unregistered.
 const DefaultWriteTimeout = 10 * time.Second
 
+// DefaultMaxHeldEvents is the default number of broadcasts buffered for one
+// connection while it catches up during replay. A connection that falls
+// further behind is unregistered and closed so it can reconnect instead of
+// growing the buffer without bound.
+const DefaultMaxHeldEvents = 256
+
+// DefaultMaxHeldBytes is the default number of event bytes buffered for one
+// connection during replay. It bounds the held buffer independently of the
+// event count.
+const DefaultMaxHeldBytes = 1 << 20
+
 // Broadcaster is the interface for SSE broadcast hubs.
 // The built-in Hub satisfies this interface, and users can provide
 // their own implementations (e.g. backed by Redis) for cross-instance broadcast.
@@ -55,15 +66,28 @@ type Hub struct {
 	// indefinitely. Connections from a custom Provider must bound their own
 	// Send. Zero disables the deadline; NewHub sets DefaultWriteTimeout.
 	WriteTimeout time.Duration
+
+	// MaxHeldEvents bounds the broadcasts buffered for one connection while
+	// it catches up during replay. A connection that exceeds the limit is
+	// unregistered and closed so it can reconnect. Zero uses
+	// DefaultMaxHeldEvents; a negative value disables the limit.
+	MaxHeldEvents int
+
+	// MaxHeldBytes bounds the buffered event bytes for one connection during
+	// replay. Zero uses DefaultMaxHeldBytes; a negative value disables the
+	// limit.
+	MaxHeldBytes int
 }
 
 // NewHub creates a new SSE broadcast hub.
 func NewHub() *Hub {
 	return &Hub{
-		connections:  make(map[Connection]struct{}),
-		topics:       make(map[string]map[Connection]struct{}),
-		held:         make(map[Connection][]Event),
-		WriteTimeout: DefaultWriteTimeout,
+		connections:   make(map[Connection]struct{}),
+		topics:        make(map[string]map[Connection]struct{}),
+		held:          make(map[Connection][]Event),
+		WriteTimeout:  DefaultWriteTimeout,
+		MaxHeldEvents: DefaultMaxHeldEvents,
+		MaxHeldBytes:  DefaultMaxHeldBytes,
 	}
 }
 
@@ -160,7 +184,9 @@ func (h *Hub) registerWithReplay(ctx context.Context, conn Connection, replayer 
 		if event.ID != "" {
 			replayed[event.ID] = struct{}{}
 		}
-		return conn.Send(cloneEvent(event))
+		// Bound replay writes with WriteTimeout too, so a slow client cannot
+		// stall the catch-up indefinitely.
+		return h.send(conn, cloneEvent(event))
 	})
 	if err != nil {
 		h.Unregister(ctx, conn)
@@ -290,17 +316,33 @@ func (h *Hub) deliver(ctx context.Context, connections []Connection, event Event
 	}
 
 	// Connections catching up during replay buffer broadcasts instead of
-	// receiving them, so replay and live delivery cannot interleave.
+	// receiving them, so replay and live delivery cannot interleave. Buffering
+	// is bounded: a connection that falls too far behind is unregistered and
+	// closed instead of growing the buffer without limit.
 	h.mu.Lock()
 	live := make([]Connection, 0, len(connections))
+	var overflow []Connection
+	maxEvents, maxBytes := h.heldLimits()
 	for _, conn := range connections {
-		if held, ok := h.held[conn]; ok {
-			h.held[conn] = append(held, cloneEvent(event))
+		held, ok := h.held[conn]
+		if !ok {
+			live = append(live, conn)
 			continue
 		}
-		live = append(live, conn)
+		if heldWouldExceed(held, event, maxEvents, maxBytes) {
+			delete(h.held, conn)
+			delete(h.connections, conn)
+			overflow = append(overflow, conn)
+			continue
+		}
+		h.held[conn] = append(held, cloneEvent(event))
 	}
 	h.mu.Unlock()
+
+	for _, conn := range overflow {
+		h.Unregister(ctx, conn)
+		_ = conn.Close()
+	}
 	connections = live
 	if len(connections) == 0 {
 		return
@@ -336,4 +378,41 @@ func (h *Hub) TopicCount(topic string) int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return len(h.topics[topic])
+}
+
+// heldLimits returns the effective replay buffering limits. A zero field uses
+// the package default; a negative field disables the limit.
+func (h *Hub) heldLimits() (maxEvents, maxBytes int) {
+	maxEvents = h.MaxHeldEvents
+	if maxEvents == 0 {
+		maxEvents = DefaultMaxHeldEvents
+	}
+	maxBytes = h.MaxHeldBytes
+	if maxBytes == 0 {
+		maxBytes = DefaultMaxHeldBytes
+	}
+	return maxEvents, maxBytes
+}
+
+// heldWouldExceed reports whether adding event to held would exceed the event
+// count or byte limit. Non-positive limits are disabled.
+func heldWouldExceed(held []Event, event Event, maxEvents, maxBytes int) bool {
+	if maxEvents > 0 && len(held) >= maxEvents {
+		return true
+	}
+	if maxBytes > 0 {
+		size := eventSize(event)
+		for _, e := range held {
+			size += eventSize(e)
+		}
+		if size > maxBytes {
+			return true
+		}
+	}
+	return false
+}
+
+// eventSize returns the buffered size of an event.
+func eventSize(event Event) int {
+	return len(event.ID) + len(event.Name) + len(event.Data)
 }

@@ -133,3 +133,40 @@ func requestPathLabels(reg Registry) map[string]bool {
 	}
 	return paths
 }
+
+func TestMiddleware_UnknownMethodsUseConstantLabel(t *testing.T) {
+	reg := NewRegistry(RegistryConfig{MaxCardinality: new(3)})
+	cfg := Config{
+		DurationBuckets: []float64{0.001},
+		SizeBuckets:     []float64{100},
+		PathLabelFunc:   func(string) string { return "/b" },
+	}
+
+	wrapped := newTestMiddleware(reg, cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	for _, method := range []string{"JUNK1", "JUNK2", "JUNK3"} {
+		wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, "/b", nil))
+	}
+	wrapped.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/b", nil))
+
+	methods := requestMethodLabels(reg)
+	zhtest.AssertTrue(t, methods[http.MethodGet])
+	zhtest.AssertTrue(t, methods[MethodOtherLabel])
+	zhtest.AssertFalse(t, methods["JUNK1"])
+	zhtest.AssertFalse(t, methods["JUNK2"])
+}
+
+func requestMethodLabels(reg Registry) map[string]bool {
+	methods := make(map[string]bool)
+	for _, f := range reg.Gather() {
+		if f.Name != "http_requests_total" {
+			continue
+		}
+		for _, m := range f.Metrics {
+			methods[m.Labels["method"]] = true
+		}
+	}
+	return methods
+}

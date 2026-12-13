@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -455,4 +456,76 @@ func TestSSE_GoroutineCleanup(t *testing.T) {
 
 		zhtest.AssertEqual(t, initial, final)
 	})
+}
+
+// blockingSSEWriter stalls in Write until released, simulating a client whose
+// socket no longer accepts data.
+type blockingSSEWriter struct {
+	header  http.Header
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newBlockingSSEWriter() *blockingSSEWriter {
+	return &blockingSSEWriter{
+		header:  make(http.Header),
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (w *blockingSSEWriter) Header() http.Header { return w.header }
+
+func (w *blockingSSEWriter) WriteHeader(int) {}
+
+func (w *blockingSSEWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.started) })
+	<-w.release
+	return len(p), nil
+}
+
+func (w *blockingSSEWriter) Flush() {}
+
+func TestSSE_CloseDoesNotWaitForBlockedSend(t *testing.T) {
+	w := newBlockingSSEWriter()
+	stream, err := New(w, httptest.NewRequest(http.MethodGet, "/sse", nil))
+	zhtest.AssertNoError(t, err)
+
+	sendDone := make(chan error, 1)
+	go func() {
+		sendDone <- stream.Send(Event{Data: []byte("blocked")})
+	}()
+
+	select {
+	case <-w.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Send did not reach Write")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- stream.Close()
+	}()
+
+	select {
+	case err := <-closeDone:
+		zhtest.AssertNoError(t, err)
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("Close blocked behind a stalled Send")
+	}
+
+	select {
+	case <-stream.Done():
+	case <-time.After(time.Second):
+		t.Fatal("Done was not closed by Close")
+	}
+
+	close(w.release)
+	select {
+	case err := <-sendDone:
+		zhtest.AssertNoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Send did not return after the writer was released")
+	}
 }

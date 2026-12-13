@@ -349,6 +349,11 @@ type StaticRegisterer interface {
 	// subdirectory within fsys; an empty dir or "." serves the root.
 	// Files are served with file-based ETags and range support.
 	//
+	// The caller owns the filesystem's confinement: pass a confined
+	// filesystem such as os.Root.FS() when serving disk-backed content.
+	// os.DirFS follows symbolic links outside its root and is not a sandbox;
+	// use FilesDir or StaticDir to serve a directory with os.Root confinement.
+	//
 	// Directory listings are disabled unless Config.StaticDirectoryListings
 	// is enabled. A directory request without an index.html returns the
 	// NotFound handler.
@@ -371,6 +376,11 @@ type StaticRegisterer interface {
 	// Existing files and directory indexes are served first. If cfg.Fallback
 	// is true, other paths serve index.html. Paths under cfg.APIPrefixes never
 	// receive the fallback. Missing paths use the NotFound handler.
+	//
+	// The caller owns the filesystem's confinement: pass a confined
+	// filesystem such as os.Root.FS() when serving disk-backed content.
+	// os.DirFS follows symbolic links outside its root and is not a sandbox;
+	// use StaticDir to serve a directory with os.Root confinement.
 	//
 	// Files are served with file-based ETags and range support. The
 	// Cache-Control header for successful responses can be set with

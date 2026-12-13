@@ -19,6 +19,24 @@ import (
 // request paths from creating unbounded metric cardinality.
 const UnmatchedPathLabel = "unmatched"
 
+// MethodOtherLabel is the method label used for request methods outside the
+// standard set. net/http accepts arbitrary method tokens, so collapsing unknown
+// methods into one label keeps them from creating unbounded cardinality.
+const MethodOtherLabel = "other"
+
+// methodLabel normalizes the request method to a standard method or
+// MethodOtherLabel.
+func methodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodConnect,
+		http.MethodOptions, http.MethodTrace:
+		return method
+	default:
+		return MethodOtherLabel
+	}
+}
+
 // responseWriter wraps http.ResponseWriter to capture status and size.
 // It embeds rwutil.ResponseWriter so optional interfaces (Hijacker, Pusher,
 // ReaderFrom, and Unwrap) remain available to handlers and libraries such as
@@ -157,7 +175,7 @@ func NewMiddleware(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			path := mm.pathLabel(r, requestPath)
-			method := r.Method
+			method := methodLabel(r.Method)
 
 			var customLabelValues []string
 			if mm.CustomLabels != nil {

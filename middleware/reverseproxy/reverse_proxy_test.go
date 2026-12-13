@@ -1,6 +1,7 @@
 package reverseproxy
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -602,8 +603,9 @@ func TestReverseProxy_HealthCheckDefaultTimeout(t *testing.T) {
 		},
 		HealthCheckInterval: 10 * time.Millisecond,
 		HealthCheckPath:     "/health",
-		// HealthCheckTimeout keeps its zero default, which must not create an
-		// already-expired context for the check.
+		// HealthCheckTimeout keeps its zero default, which resolves to
+		// DefaultHealthCheckTimeout and must not create an already-expired
+		// context for the check.
 		FallbackHandler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}),
@@ -648,6 +650,42 @@ func waitForHealthChecks(t *testing.T, checks *atomic.Int32, want int32) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("expected at least %d health checks, got %d", want, checks.Load())
+}
+
+func TestReverseProxy_HealthCheckTimeoutBoundsHungBackend(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Ignore the request context, simulating a hung health endpoint.
+		<-release
+	}))
+	defer func() {
+		close(release)
+		upstream.Close()
+	}()
+
+	proxy := NewProxy(Config{
+		Targets: []Backend{
+			{Target: upstream.URL, Healthy: new(true)},
+		},
+		HealthCheckInterval: time.Hour,
+		HealthCheckTimeout:  50 * time.Millisecond,
+		HealthCheckPath:     "/health",
+	})
+	defer func() { _ = proxy.Close() }()
+
+	start := time.Now()
+	proxy.checkHealth(context.Background())
+	zhtest.AssertTrue(t, time.Since(start) < 2*time.Second)
+	zhtest.AssertEqual(t, int32(0), proxy.backends[0].healthy.Load())
+}
+
+func TestReverseProxy_HealthCheckTimeoutDefaults(t *testing.T) {
+	cfg := DefaultConfig()
+	zhtest.AssertEqual(t, DefaultHealthCheckTimeout, cfg.HealthCheckTimeout)
+
+	// A zero value uses the default; a negative value disables the timeout.
+	zhtest.AssertEqual(t, DefaultHealthCheckTimeout, Config{}.withDefaults().HealthCheckTimeout)
+	zhtest.AssertEqual(t, -1*time.Second, Config{HealthCheckTimeout: -1 * time.Second}.withDefaults().HealthCheckTimeout)
 }
 
 func TestReverseProxy_FlushInterval(t *testing.T) {

@@ -832,3 +832,171 @@ func TestHub_BroadcastClonesEventData(t *testing.T) {
 	zhtest.AssertEqual(t, 1, len(events))
 	zhtest.AssertEqual(t, "original", string(events[0].Data))
 }
+
+// timeoutRecordingConnection records which send path the hub uses.
+type timeoutRecordingConnection struct {
+	mu           sync.Mutex
+	sends        int
+	timeoutSends int
+	closed       chan struct{}
+	once         sync.Once
+}
+
+func newTimeoutRecordingConnection() *timeoutRecordingConnection {
+	return &timeoutRecordingConnection{closed: make(chan struct{})}
+}
+
+func (c *timeoutRecordingConnection) Send(Event) error {
+	c.mu.Lock()
+	c.sends++
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *timeoutRecordingConnection) sendWithWriteTimeout(Event, time.Duration) error { //nolint:unparam // interface method
+	c.mu.Lock()
+	c.timeoutSends++
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *timeoutRecordingConnection) SendComment(string) error { return nil }
+
+func (c *timeoutRecordingConnection) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return nil
+}
+
+func (c *timeoutRecordingConnection) SetRetry(time.Duration) error { return nil }
+
+func (c *timeoutRecordingConnection) Done() <-chan struct{} { return c.closed }
+
+func TestHub_ReplayUsesWriteTimeout(t *testing.T) {
+	replayer := NewMemoryReplayer(10, 0)
+	replayer.Store(Event{Data: []byte("one")})
+	replayer.Store(Event{Data: []byte("two")})
+
+	hub := NewHub()
+	conn := newTimeoutRecordingConnection()
+	zhtest.AssertNoError(t, hub.RegisterWithReplay(context.Background(), conn, replayer, "0"))
+
+	conn.mu.Lock()
+	defer conn.mu.Unlock()
+	zhtest.AssertEqual(t, 2, conn.timeoutSends)
+	zhtest.AssertEqual(t, 0, conn.sends)
+}
+
+// heldOpenReplayer holds a replay open so broadcasts arrive while the
+// connection is still held.
+type heldOpenReplayer struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (r *heldOpenReplayer) Store(event Event) Event { return event }
+
+func (r *heldOpenReplayer) Replay(string, func(Event) error) (int, error) {
+	close(r.started)
+	<-r.release
+	return 0, nil
+}
+
+func (r *heldOpenReplayer) ValidateReplayID(string) error { return nil }
+
+// heldTestConnection records whether the hub closed it.
+type heldTestConnection struct {
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newHeldTestConnection() *heldTestConnection {
+	return &heldTestConnection{closed: make(chan struct{})}
+}
+
+func (c *heldTestConnection) Send(Event) error             { return nil }
+func (c *heldTestConnection) SendComment(string) error     { return nil }
+func (c *heldTestConnection) SetRetry(time.Duration) error { return nil }
+func (c *heldTestConnection) Done() <-chan struct{}        { return c.closed }
+
+func (c *heldTestConnection) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return nil
+}
+
+func waitForHubCount(t *testing.T, hub *Hub, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if hub.ConnectionCount() == want {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("connection count did not reach %d", want)
+}
+
+func TestHub_HeldBufferIsBounded(t *testing.T) {
+	t.Run("event count", func(t *testing.T) {
+		hub := NewHub()
+		hub.MaxHeldEvents = 2
+		hub.MaxHeldBytes = -1
+		conn := newHeldTestConnection()
+		replayer := &heldOpenReplayer{started: make(chan struct{}), release: make(chan struct{})}
+
+		done := make(chan error, 1)
+		go func() {
+			done <- hub.RegisterWithReplay(context.Background(), conn, replayer, "1")
+		}()
+		<-replayer.started
+
+		for range 3 {
+			hub.Broadcast(context.Background(), Event{Data: []byte("event")})
+		}
+		waitForHubCount(t, hub, 0)
+
+		select {
+		case <-conn.closed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("overflowing connection was not closed")
+		}
+
+		close(replayer.release)
+		select {
+		case err := <-done:
+			zhtest.AssertNoError(t, err)
+		case <-time.After(2 * time.Second):
+			t.Fatal("registration did not finish")
+		}
+	})
+
+	t.Run("byte size", func(t *testing.T) {
+		hub := NewHub()
+		hub.MaxHeldEvents = -1
+		hub.MaxHeldBytes = 8
+		conn := newHeldTestConnection()
+		replayer := &heldOpenReplayer{started: make(chan struct{}), release: make(chan struct{})}
+
+		done := make(chan error, 1)
+		go func() {
+			done <- hub.RegisterWithReplay(context.Background(), conn, replayer, "1")
+		}()
+		<-replayer.started
+
+		hub.Broadcast(context.Background(), Event{Data: []byte("0123456789")})
+		waitForHubCount(t, hub, 0)
+
+		select {
+		case <-conn.closed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("oversized held event did not close the connection")
+		}
+
+		close(replayer.release)
+		select {
+		case err := <-done:
+			zhtest.AssertNoError(t, err)
+		case <-time.After(2 * time.Second):
+			t.Fatal("registration did not finish")
+		}
+	})
+}

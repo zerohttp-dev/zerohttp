@@ -23,6 +23,11 @@ const (
 	LeastConnections LoadBalancerAlgorithm = "least_connections"
 )
 
+// DefaultHealthCheckTimeout bounds health check requests when
+// Config.HealthCheckTimeout is zero, so a hung health endpoint cannot stall
+// every backend health update until the proxy closes.
+const DefaultHealthCheckTimeout = 5 * time.Second
+
 // Backend represents a single upstream server
 type Backend struct {
 	// Target is the upstream URL (e.g., "http://localhost:8081")
@@ -76,9 +81,9 @@ type Config struct {
 	HealthCheckInterval time.Duration
 
 	// HealthCheckTimeout is the timeout for health check requests.
-	// A zero or negative value means no timeout; the check is bounded only by
-	// the proxy lifecycle context.
-	// Default: 0 (no timeout)
+	// A zero value uses DefaultHealthCheckTimeout; a negative value means no
+	// timeout, bounded only by the proxy lifecycle context.
+	// Default: DefaultHealthCheckTimeout (5s)
 	HealthCheckTimeout time.Duration
 
 	// HealthCheckPath is the path to use for health checks.
@@ -167,16 +172,17 @@ type Config struct {
 // DefaultConfig returns sensible defaults
 func DefaultConfig() Config {
 	return Config{
-		LoadBalancer:    RoundRobin,
-		HealthCheckPath: "/",
-		StripPrefix:     "",
-		AddPrefix:       "",
-		Rewrites:        []RewriteRule{},
-		SetHeaders:      map[string]string{},
-		RemoveHeaders:   []string{},
-		ForwardHeaders:  new(true),
-		ExcludedPaths:   []string{},
-		IncludedPaths:   []string{},
+		LoadBalancer:       RoundRobin,
+		HealthCheckTimeout: DefaultHealthCheckTimeout,
+		HealthCheckPath:    "/",
+		StripPrefix:        "",
+		AddPrefix:          "",
+		Rewrites:           []RewriteRule{},
+		SetHeaders:         map[string]string{},
+		RemoveHeaders:      []string{},
+		ForwardHeaders:     new(true),
+		ExcludedPaths:      []string{},
+		IncludedPaths:      []string{},
 	}
 }
 
