@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"testing"
+	"time"
 
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
@@ -106,7 +107,14 @@ func TestUniqueValidator(t *testing.T) {
 			{"duplicate slices", []any{[]int{1, 2}, []int{1, 2}}, true},
 			{"distinct slices", []any{[]int{1}, []int{2}}, false},
 			{"duplicate maps", []any{map[string]int{"a": 1}, map[string]int{"a": 1}}, true},
+			{"duplicate maps with different insertion order", []any{
+				map[string]int{"a": 1, "b": 2},
+				map[string]int{"b": 2, "a": 1},
+			}, true},
 			{"distinct maps", []any{map[string]int{"a": 1}, map[string]int{"b": 2}}, false},
+			{"duplicate maps with non-string keys", []any{map[int]string{1: "a"}, map[int]string{1: "a"}}, true},
+			{"duplicate nil interfaces", []any{nil, nil}, true},
+			{"nil interface and typed nil pointer", []any{nil, (*int)(nil)}, false},
 			{"mixed hashable and unhashable", []any{[]int{1}, "x", []int{2}}, false},
 		}
 		for _, tt := range tests {
@@ -120,6 +128,41 @@ func TestUniqueValidator(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	t.Run("unique on large unhashable slice is not quadratic", func(t *testing.T) {
+		type TestUnique struct {
+			Items []any `validate:"unique"`
+		}
+
+		const count = 20_000
+		items := make([]any, count)
+		for i := range count {
+			items[i] = map[string]int{"id": i}
+		}
+
+		start := time.Now()
+		err := New().Struct(&TestUnique{Items: items})
+		zhtest.AssertNoError(t, err)
+		if elapsed := time.Since(start); elapsed > 10*time.Second {
+			t.Fatalf("unique validation of %d distinct maps took %s", count, elapsed)
+		}
+	})
+
+	t.Run("unique fallback work is bounded", func(t *testing.T) {
+		type TestUnique struct {
+			Items []any `validate:"unique"`
+		}
+
+		// Functions are not comparable and cannot be fingerprinted. The
+		// pairwise fallback must stop at its comparison budget instead of
+		// running a quadratic number of DeepEqual calls.
+		items := make([]any, 500)
+		for i := range items {
+			items[i] = func() {}
+		}
+		err := New().Struct(&TestUnique{Items: items})
+		zhtest.AssertError(t, err)
 	})
 
 	t.Run("unique on structs containing slices", func(t *testing.T) {

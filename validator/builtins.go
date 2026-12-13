@@ -839,30 +839,7 @@ func (v *defaultValidator) registerBuiltins() {
 	validators["unique"] = func(value reflect.Value, tag string) error {
 		switch value.Kind() {
 		case reflect.Slice, reflect.Array:
-			// Hashable elements use a map for O(n) detection. Elements that
-			// are not comparable, such as structs containing slices or maps
-			// inside []any, fall back to reflect.DeepEqual instead of panicking
-			// when used as a map key.
-			seen := make(map[any]struct{}, value.Len())
-			var unhashable []reflect.Value
-			for i := 0; i < value.Len(); i++ {
-				elem := value.Index(i)
-				if elem.Comparable() {
-					key := elem.Interface()
-					if _, exists := seen[key]; exists {
-						return fmt.Errorf("must have unique elements")
-					}
-					seen[key] = struct{}{}
-					continue
-				}
-				for _, previous := range unhashable {
-					if reflect.DeepEqual(previous.Interface(), elem.Interface()) {
-						return fmt.Errorf("must have unique elements")
-					}
-				}
-				unhashable = append(unhashable, elem)
-			}
-			return nil
+			return validateUniqueElements(value)
 		case reflect.Map:
 			// Maps always have unique keys by definition
 			return nil
