@@ -52,7 +52,7 @@ func BenchmarkRoutePattern(b *testing.B) {
 	for _, routes := range []int{1, 100, 1000} {
 		router := NewRouter()
 		router.GET("/users/{id}", handler)
-		for i := 0; i < routes; i++ {
+		for i := range routes {
 			router.GET("/static/"+strconv.Itoa(i), handler)
 		}
 
@@ -83,7 +83,7 @@ func BenchmarkRoutes(b *testing.B) {
 
 	for _, routes := range []int{10, 100, 1000} {
 		router := NewRouter()
-		for i := 0; i < routes; i++ {
+		for i := range routes {
 			router.GET("/static/"+strconv.Itoa(i), handler)
 		}
 

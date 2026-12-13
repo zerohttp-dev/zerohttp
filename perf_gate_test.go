@@ -54,7 +54,7 @@ func TestAllocationGates_RouteIntrospection(t *testing.T) {
 	router.GET("/users/{id}", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}))
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		router.GET("/static/"+strings.Repeat("x", i), HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}))
