@@ -13,28 +13,26 @@ import (
 	"go.zerohttp.dev/zerohttp/v2"
 )
 
-// BrotliEncoder implements config.CompressionEncoder
+// BrotliEncoder implements compress.Encoder.
 type BrotliEncoder struct{}
 
 func (e BrotliEncoder) Encode(w io.Writer, level int) io.Writer {
-	// brotli levels are 0-11, map gzip 1-9 to brotli range
-	if level < 0 {
-		level = 4
-	} else if level > 11 {
-		level = 11
+	// Brotli levels are 0 (fastest) through 11 (best).
+	if level < brotli.BestSpeed || level > brotli.BestCompression {
+		return nil
 	}
 	return brotli.NewWriterLevel(w, level)
 }
 
 func (e BrotliEncoder) Encoding() string {
-	return "br"
+	return httpx.ContentEncodingBrotli
 }
 
-// BrotliProvider implements config.CompressionProvider
+// BrotliProvider implements compress.Provider.
 type BrotliProvider struct{}
 
 func (p BrotliProvider) GetEncoder(encoding string) compress.Encoder {
-	if encoding == "br" {
+	if encoding == httpx.ContentEncodingBrotli {
 		return BrotliEncoder{}
 	}
 	return nil

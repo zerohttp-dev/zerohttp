@@ -13,41 +13,30 @@ import (
 	"go.zerohttp.dev/zerohttp/v2"
 )
 
-// ZstdEncoder implements config.CompressionEncoder
+// ZstdEncoder implements compress.Encoder.
 type ZstdEncoder struct{}
 
 func (e ZstdEncoder) Encode(w io.Writer, level int) io.Writer {
-	// zstd levels are 1-22 (SpeedFastest to SpeedBest)
-	// Map standard 1-9 to zstd range
-	zstdLevel := zstd.SpeedDefault
-	switch {
-	case level <= 1:
-		zstdLevel = zstd.SpeedFastest
-	case level <= 3:
-		zstdLevel = zstd.SpeedDefault
-	case level <= 6:
-		zstdLevel = zstd.SpeedBetterCompression
-	default:
-		zstdLevel = zstd.SpeedBestCompression
+	// Zstd levels are 1 (fastest) through 22 (best).
+	if level < 1 || level > 22 {
+		return nil
 	}
-
-	encoder, err := zstd.NewWriter(w, zstd.WithEncoderLevel(zstdLevel))
+	encoder, err := zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.EncoderLevelFromZstd(level)))
 	if err != nil {
-		// Fall back to default on error
-		encoder, _ = zstd.NewWriter(w)
+		return nil
 	}
 	return encoder
 }
 
 func (e ZstdEncoder) Encoding() string {
-	return "zstd"
+	return httpx.ContentEncodingZstd
 }
 
-// ZstdProvider implements config.CompressionProvider
+// ZstdProvider implements compress.Provider.
 type ZstdProvider struct{}
 
 func (p ZstdProvider) GetEncoder(encoding string) compress.Encoder {
-	if encoding == "zstd" {
+	if encoding == httpx.ContentEncodingZstd {
 		return ZstdEncoder{}
 	}
 	return nil
