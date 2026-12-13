@@ -3,6 +3,8 @@ package idempotency
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -130,12 +132,14 @@ func (s *secondGetStore) Get(context.Context, string) (Record, bool, error) {
 }
 
 func TestIdempotency_RechecksAfterLock(t *testing.T) {
+	bodyHash := sha256.Sum256([]byte(`{"amount":100}`))
 	store := &secondGetStore{
 		MemoryStore: NewMemoryStore(10),
 		record: Record{
 			StatusCode: http.StatusCreated,
 			Headers:    []string{"X-Cached", "yes"},
 			Body:       []byte(`{"cached":true}`),
+			BodyHash:   hex.EncodeToString(bodyHash[:]),
 		},
 	}
 
@@ -1228,13 +1232,14 @@ func TestIdempotencyCacheKeyIncludesHostAndQuery(t *testing.T) {
 		return httptest.NewRequest(method, target, nil)
 	}
 
-	base := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/items?page=1"))
-	same := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/items?page=1"))
-	otherQuery := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/items?page=2"))
-	otherHost := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://other.example.com/items?page=1"))
-	otherPath := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/other?page=1"))
-	otherMethod := idempotencyCacheKey("key", newRequest(http.MethodPut, "https://api.example.com/items?page=1"))
-	otherKey := idempotencyCacheKey("other", newRequest(http.MethodPost, "https://api.example.com/items?page=1"))
+	base := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/items?page=1"), "alice")
+	same := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/items?page=1"), "alice")
+	otherQuery := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/items?page=2"), "alice")
+	otherHost := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://other.example.com/items?page=1"), "alice")
+	otherPath := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/other?page=1"), "alice")
+	otherMethod := idempotencyCacheKey("key", newRequest(http.MethodPut, "https://api.example.com/items?page=1"), "alice")
+	otherKey := idempotencyCacheKey("other", newRequest(http.MethodPost, "https://api.example.com/items?page=1"), "alice")
+	otherIdentity := idempotencyCacheKey("key", newRequest(http.MethodPost, "https://api.example.com/items?page=1"), "bob")
 
 	zhtest.AssertEqual(t, base, same)
 	zhtest.AssertNotEqual(t, base, otherQuery)
@@ -1242,6 +1247,7 @@ func TestIdempotencyCacheKeyIncludesHostAndQuery(t *testing.T) {
 	zhtest.AssertNotEqual(t, base, otherPath)
 	zhtest.AssertNotEqual(t, base, otherMethod)
 	zhtest.AssertNotEqual(t, base, otherKey)
+	zhtest.AssertNotEqual(t, base, otherIdentity)
 }
 
 func TestIdempotency_BodyMismatchReturns422(t *testing.T) {
@@ -1351,4 +1357,84 @@ func TestIdempotencyKeyIncludesQueryAndHost(t *testing.T) {
 
 		zhtest.AssertEqual(t, 2, calls)
 	})
+}
+
+func TestIdempotency_DifferentPrincipalsDoNotShareRecord(t *testing.T) {
+	calls := 0
+	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+
+	send := func(authorization string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/payments", strings.NewReader(`{"amount":100}`))
+		req.Header.Set(httpx.HeaderIdempotencyKey, "shared-key")
+		if authorization != "" {
+			req.Header.Set(httpx.HeaderAuthorization, authorization)
+		}
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+
+	alice := send("Bearer alice-token")
+	zhtest.AssertEqual(t, http.StatusCreated, alice.Code)
+	zhtest.AssertEmpty(t, alice.Header().Get(httpx.HeaderXIdempotencyReplay))
+
+	// The same idempotency key from another principal must not replay alice's
+	// response; the handler runs for the new principal.
+	bob := send("Bearer bob-token")
+	zhtest.AssertEqual(t, http.StatusCreated, bob.Code)
+	zhtest.AssertEmpty(t, bob.Header().Get(httpx.HeaderXIdempotencyReplay))
+	zhtest.AssertEqual(t, 2, calls)
+
+	// A retry by alice still replays her record.
+	retry := send("Bearer alice-token")
+	zhtest.AssertEqual(t, http.StatusCreated, retry.Code)
+	zhtest.AssertEqual(t, "true", retry.Header().Get(httpx.HeaderXIdempotencyReplay))
+	zhtest.AssertEqual(t, 2, calls)
+
+	// Cookies are part of the derived identity too.
+	cookieCall := func(cookie string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/payments", strings.NewReader(`{"amount":100}`))
+		req.Header.Set(httpx.HeaderIdempotencyKey, "shared-key")
+		req.Header.Set(httpx.HeaderCookie, cookie)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+	zhtest.AssertEqual(t, http.StatusCreated, cookieCall("session=alice").Code)
+	zhtest.AssertEqual(t, http.StatusCreated, cookieCall("session=bob").Code)
+	zhtest.AssertEqual(t, 4, calls)
+}
+
+func TestIdempotency_IdentityFuncScopesRecords(t *testing.T) {
+	calls := 0
+	handler := New(Config{
+		IdentityFunc: func(r *http.Request) string {
+			return r.Header.Get("X-Tenant-ID")
+		},
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+
+	send := func(tenant string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/payments", strings.NewReader("body"))
+		req.Header.Set(httpx.HeaderIdempotencyKey, "shared-key")
+		req.Header.Set("X-Tenant-ID", tenant)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+
+	zhtest.AssertEqual(t, http.StatusCreated, send("tenant-a").Code)
+	zhtest.AssertEqual(t, http.StatusCreated, send("tenant-b").Code)
+	zhtest.AssertEqual(t, 2, calls)
+
+	replay := send("tenant-a")
+	zhtest.AssertEqual(t, "true", replay.Header().Get(httpx.HeaderXIdempotencyReplay))
+	zhtest.AssertEqual(t, 2, calls)
 }

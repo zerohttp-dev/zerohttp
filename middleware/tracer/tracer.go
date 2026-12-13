@@ -3,6 +3,7 @@ package tracer
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
@@ -54,7 +55,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			ctx, span := tracer.Start(ctx, spanName,
 				trace.WithAttributes(
 					trace.String("http.method", r.Method),
-					trace.String("http.target", r.URL.RequestURI()),
+					trace.String("http.target", traceTarget(r)),
 					trace.String("http.scheme", scheme(r, trustForwarded)),
 					trace.String("http.host", r.Host),
 				),
@@ -92,8 +93,16 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			if c.SpanNameFormatter == nil {
+				// Prefer the pattern reported by the router. For middleware
+				// installed around the router, r.Pattern is set on an inner
+				// request copy and reported through patternState; for
+				// middleware installed on a route, it is already set on r.
+				pattern := requestPattern(r)
+				if matched := patternState.Pattern(); matched != "" {
+					pattern = stripMethodPrefix(matched, r.Method)
+				}
 				name := r.Method + " unmatched"
-				if pattern := patternState.Pattern(); pattern != "" {
+				if pattern != "" {
 					name = r.Method + " " + pattern
 				}
 				if namer, ok := span.(interface{ SetName(string) }); ok {
@@ -151,4 +160,49 @@ func scheme(r *http.Request, trustForwarded bool) string {
 		}
 	}
 	return "http"
+}
+
+// signatureQueryParameters are query parameter names that carry signed URL or
+// HMAC credentials. Their values must never reach a trace.
+var signatureQueryParameters = map[string]struct{}{
+	"access_token":         {},
+	"id_token":             {},
+	"refresh_token":        {},
+	"sig":                  {},
+	"signature":            {},
+	"x-amz-credential":     {},
+	"x-amz-security-token": {},
+	"x-amz-signature":      {},
+	"x-hmac-credential":    {},
+	"x-hmac-signature":     {},
+}
+
+// traceTarget returns the request target for the http.target attribute with
+// credential-carrying query parameter values redacted. A malformed query is
+// reduced to the path so a partially parsed signature cannot leak. Requests
+// without sensitive parameters keep their original request URI.
+func traceTarget(r *http.Request) string {
+	if r.URL.RawQuery == "" {
+		return r.URL.RequestURI()
+	}
+
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return r.URL.EscapedPath()
+	}
+
+	redacted := false
+	for name, values := range query {
+		if _, ok := signatureQueryParameters[strings.ToLower(name)]; !ok {
+			continue
+		}
+		for i := range values {
+			values[i] = "REDACTED"
+		}
+		redacted = true
+	}
+	if !redacted {
+		return r.URL.RequestURI()
+	}
+	return r.URL.EscapedPath() + "?" + query.Encode()
 }

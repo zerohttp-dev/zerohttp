@@ -2,6 +2,7 @@ package idempotency
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"time"
 
@@ -46,8 +47,9 @@ type Record struct {
 	Body    []byte
 	// BodyHash is the hex-encoded SHA-256 of the request body that produced
 	// this record. Reusing an idempotency key with a different body returns
-	// 422 Unprocessable Entity. An empty value means the record was written
-	// by an older version or a custom store and is replayed without the check.
+	// 422 Unprocessable Entity. Records without a BodyHash are rejected rather
+	// than replayed, so a store written by an older version must be flushed or
+	// migrated.
 	BodyHash  string
 	CreatedAt time.Time
 }
@@ -76,6 +78,18 @@ type Config struct {
 	// Use a pointer to distinguish between "not set" and an explicit 0.
 	// Default: 10MB
 	MaxResponseSize *int64
+
+	// IdentityFunc returns the authenticated identity of the request. It is
+	// hashed into the idempotency cache key, so two principals that send the
+	// same key cannot replay each other's responses. When nil, the identity is
+	// derived from the Authorization and Cookie headers, matching the cache
+	// middleware's shared-cache policy. Return an empty string for
+	// unauthenticated requests.
+	//
+	// The value is hashed, never stored in plain text. It should be stable for
+	// a principal across retries, for example a subject claim or tenant and
+	// user ID.
+	IdentityFunc func(*http.Request) string
 
 	// Store is a custom idempotency store implementation.
 	// If nil, an in-memory store is used.
@@ -167,6 +181,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Store != nil {
 		d.Store = c.Store
+	}
+	if c.IdentityFunc != nil {
+		d.IdentityFunc = c.IdentityFunc
 	}
 	if c.Required {
 		d.Required = true

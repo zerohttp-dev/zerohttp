@@ -3,6 +3,7 @@ package tracer
 import (
 	"net/http"
 	"slices"
+	"strings"
 
 	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 	"go.zerohttp.dev/zerohttp/v2/trace"
@@ -30,11 +31,20 @@ type Config struct {
 	IncludedPaths []string
 
 	// SpanNameFormatter is a custom function to generate span names.
-	// If nil, the middleware starts with "{method} {path}" and, after routing,
-	// renames the span to "{method} {route pattern}" (or "{method} unmatched")
-	// when the tracer supports renaming.
+	// If nil, the middleware starts with "{method} {route pattern}" when
+	// RoutePattern or the matched request pattern is available, and with only
+	// the method otherwise. After routing it renames the span to
+	// "{method} {route pattern}" (or "{method} unmatched") when the tracer
+	// supports renaming.
 	// Default: nil
 	SpanNameFormatter func(r *http.Request) string
+
+	// RoutePattern resolves the registered route pattern for a request, for
+	// example "/users/{id}". The server sets it automatically for the built-in
+	// tracer so the default span name does not use the raw, attacker-controlled
+	// path. It is ignored when SpanNameFormatter is set.
+	// Default: nil
+	RoutePattern func(r *http.Request) (string, bool)
 
 	// TrustIncomingTraceContext accepts a valid W3C traceparent header as the
 	// parent trace context. Disable it when clients can reach the server
@@ -77,6 +87,9 @@ func (c Config) WithDefaults() Config {
 	if c.SpanNameFormatter != nil {
 		d.SpanNameFormatter = c.SpanNameFormatter
 	}
+	if c.RoutePattern != nil {
+		d.RoutePattern = c.RoutePattern
+	}
 	if c.TrustIncomingTraceContext != nil {
 		d.TrustIncomingTraceContext = zconfig.ClonePtr(c.TrustIncomingTraceContext)
 	}
@@ -87,9 +100,37 @@ func (c Config) WithDefaults() Config {
 }
 
 // DefaultSpanNameFormatter returns the default span name for a request.
-// Format: "{method} {path}"
+// Format: "{method} {route pattern}" when the router has already matched the
+// request (for example, when the middleware is applied to a route). When no
+// pattern is available yet, only the method is used: the raw path is
+// attacker-controlled and would create unbounded span-name cardinality for
+// tracers that cannot rename spans. The middleware renames the span from the
+// matched route pattern after routing when the tracer supports renaming.
 func DefaultSpanNameFormatter(r *http.Request) string {
-	return r.Method + " " + r.URL.Path
+	if pattern := requestPattern(r); pattern != "" {
+		return r.Method + " " + pattern
+	}
+	return r.Method
+}
+
+// requestPattern returns the route pattern carried by the request with the
+// method prefix removed. ServeMux stores the matched pattern with its method
+// (for example "GET /users/{id}"), so naming a span with it directly would
+// duplicate the method.
+func requestPattern(r *http.Request) string {
+	return stripMethodPrefix(r.Pattern, r.Method)
+}
+
+// stripMethodPrefix removes a leading method from a ServeMux pattern when it
+// matches the request method.
+func stripMethodPrefix(pattern, method string) string {
+	if pattern == "" {
+		return ""
+	}
+	if prefix, rest, ok := strings.Cut(pattern, " "); ok && strings.EqualFold(prefix, method) {
+		return strings.TrimSpace(rest)
+	}
+	return pattern
 }
 
 // ConfigWrapper wraps Config to provide helper methods.
@@ -106,6 +147,11 @@ func (c Config) Wrap() *ConfigWrapper {
 func (w *ConfigWrapper) GetSpanName(r *http.Request) string {
 	if w.Config.SpanNameFormatter != nil {
 		return w.Config.SpanNameFormatter(r)
+	}
+	if w.Config.RoutePattern != nil {
+		if pattern, ok := w.Config.RoutePattern(r); ok && pattern != "" {
+			return r.Method + " " + pattern
+		}
 	}
 	return DefaultSpanNameFormatter(r)
 }

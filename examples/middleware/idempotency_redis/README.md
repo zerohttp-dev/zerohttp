@@ -110,11 +110,11 @@ Each request returns a different timestamp (not idempotent).
 ### 5. Inspect Redis directly
 
 ```bash
-# List all idempotency keys (key format is idempotencyKey:Method:Path:BodyHash)
+# List all idempotency keys (the key is the idempotency key plus a SHA-256 digest)
 redis-cli keys 'zerohttp:idempotency:*'
 
 # Get a specific cached response (use the full key from the keys command)
-redis-cli get 'zerohttp:idempotency:payment-123:POST:/api/payments:HASH'
+redis-cli get 'zerohttp:idempotency:payment-123:DIGEST'
 
 # Check for active locks (should be empty unless processing)
 redis-cli keys 'zerohttp:idempotency:*:lock'
@@ -143,9 +143,12 @@ type Store interface {
   request acquired.
 - Records are JSON-serialized before storage
 
-**Key Format**: The idempotency key combines the header value, HTTP method, request path, and body hash:
-`{prefix}:{idempotencyKey}:{Method}:{Path}:{BodyHash}`
-This ensures that requests with the same idempotency key but different bodies are treated as separate operations.
+**Key Format**: The idempotency key combines the header value with a SHA-256
+digest of the request host, method, escaped path, query string, and
+authenticated identity (the Authorization and Cookie headers by default, or
+`IdentityFunc`). The record also stores a hash of the request body: reusing the
+same key with a different body returns 422 Unprocessable Entity instead of
+silently running the handler again.
 
 ## Cleanup
 

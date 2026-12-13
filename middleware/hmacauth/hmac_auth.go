@@ -132,6 +132,15 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 	if c.MaxBodySize < 0 {
 		panic("HMACAuth: MaxBodySize must not be negative")
 	}
+	if c.PreAuthMaxBodySize < 0 {
+		panic("HMACAuth: PreAuthMaxBodySize must not be negative")
+	}
+
+	// The signature covers the body hash, so the body must be read before the
+	// signature can be verified. Cap that pre-auth buffering separately so a
+	// caller that knows a valid access key ID cannot force MaxBodySize bytes
+	// per request.
+	bodyHashLimit := min(c.MaxBodySize, c.PreAuthMaxBodySize)
 
 	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "hmacauth")
 
@@ -276,7 +285,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			if c.AllowUnsignedPayload {
 				bodyHash = "UNSIGNED-PAYLOAD"
 			} else {
-				bodyHash, err = computeBodyHash(r, c.Algorithm, c.MaxBodySize)
+				bodyHash, err = computeBodyHash(r, c.Algorithm, bodyHashLimit)
 				if err != nil {
 					if auditLogger != nil {
 						auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "body_too_large")

@@ -39,6 +39,7 @@ type recordData struct {
 	StatusCode int      `json:"status_code"`
 	Headers    []string `json:"headers"`
 	Body       []byte   `json:"body"`
+	BodyHash   string   `json:"body_hash"`
 	CreatedAt  int64    `json:"created_at"`
 }
 
@@ -83,6 +84,7 @@ func (s *RedisIdempotencyStore) Get(ctx context.Context, key string) (idempotenc
 		StatusCode: rd.StatusCode,
 		Headers:    rd.Headers,
 		Body:       rd.Body,
+		BodyHash:   rd.BodyHash,
 		CreatedAt:  time.Unix(rd.CreatedAt, 0),
 	}, true, nil
 }
@@ -93,6 +95,7 @@ func (s *RedisIdempotencyStore) Set(ctx context.Context, key string, record idem
 		StatusCode: record.StatusCode,
 		Headers:    record.Headers,
 		Body:       record.Body,
+		BodyHash:   record.BodyHash,
 		CreatedAt:  record.CreatedAt.Unix(),
 	}
 

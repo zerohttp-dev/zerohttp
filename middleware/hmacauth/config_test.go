@@ -19,6 +19,7 @@ func TestHMACAuthConfig_DefaultValues(t *testing.T) {
 	zhtest.AssertFalse(t, cfg.AllowUnsignedPayload)
 	zhtest.AssertNil(t, cfg.CredentialStore)
 	zhtest.AssertEqual(t, 0, len(cfg.IncludedPaths))
+	zhtest.AssertEqual(t, int64(1*1024*1024), cfg.PreAuthMaxBodySize)
 }
 
 func TestHMACHashAlgorithm_String(t *testing.T) {

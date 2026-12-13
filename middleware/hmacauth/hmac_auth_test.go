@@ -1574,6 +1574,56 @@ func TestHMACAuth_MaxBodySize(t *testing.T) {
 	zhtest.AssertEqual(t, http.StatusRequestEntityTooLarge, rr.Code)
 }
 
+func TestHMACAuth_PreAuthMaxBodySize(t *testing.T) {
+	const secret = "test-secret-key-that-is-32-bytes-long!"
+
+	newHandler := func(preAuthMaxBodySize int64) http.Handler {
+		return New(Config{
+			CredentialStore: func(id string) []string {
+				if id == "test-key" {
+					return []string{secret}
+				}
+				return nil
+			},
+			MaxBodySize:        10 * 1024 * 1024,
+			PreAuthMaxBodySize: preAuthMaxBodySize,
+		})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+	}
+
+	send := func(handler http.Handler, bodySize int) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/test", strings.NewReader(strings.Repeat("a", bodySize)))
+		req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+
+		signer := NewSigner("test-key", secret)
+		zhtest.AssertNoError(t, signer.SignRequest(req))
+
+		// SignRequest consumed the body to hash it; restore it for the handler.
+		body, err := io.ReadAll(req.Body)
+		zhtest.AssertNoError(t, err)
+		req.Body = io.NopCloser(bytes.NewReader(body))
+
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr.Code
+	}
+
+	// A correctly signed body that exceeds the pre-auth cap is rejected before
+	// the signature is verified, bounding unauthenticated buffering.
+	zhtest.AssertEqual(t, http.StatusRequestEntityTooLarge, send(newHandler(100), 200))
+
+	// Raising the pre-auth cap allows larger signed bodies again.
+	zhtest.AssertEqual(t, http.StatusOK, send(newHandler(10*1024*1024), 200))
+
+	zhtest.AssertPanic(t, func() {
+		New(Config{
+			CredentialStore:    func(string) []string { return []string{secret} },
+			PreAuthMaxBodySize: -1,
+		})
+	})
+}
+
 func TestHMACAuth_MaxBodySize_AllowedWithUnsignedPayload(t *testing.T) {
 	creds := map[string]string{"test-key": "test-secret-key-that-is-32-bytes-long!"}
 	mw := New(Config{
