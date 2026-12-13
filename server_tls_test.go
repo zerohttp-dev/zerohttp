@@ -302,6 +302,40 @@ func TestStart_AutoTLS_MultipleConsumersUnblock(t *testing.T) {
 	zhtest.AssertTrue(t, wtServer.wasListenAndServeTLSWithAutocertCalled())
 }
 
+// failingAutocertManager keeps failing GetCertificate, so the warm-up enters
+// its poll loop instead of signaling readiness immediately.
+type failingAutocertManager struct{}
+
+func (failingAutocertManager) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	return nil, fmt.Errorf("certificate not ready")
+}
+
+func (failingAutocertManager) HTTPHandler(fallback http.Handler) http.Handler {
+	return fallback
+}
+
+func (failingAutocertManager) Hostnames() []string {
+	return []string{"example.com"}
+}
+
+func TestWarmUpAutoTLSCertificate_TimeoutSignalsReady(t *testing.T) {
+	server := New(Config{Extensions: ExtensionsConfig{AutocertManager: failingAutocertManager{}}})
+	state := &autoTLSState{certReady: make(chan struct{})}
+
+	done := make(chan struct{})
+	go func() {
+		server.warmUpAutoTLSCertificateUntil(state, 20*time.Millisecond)
+		close(done)
+	}()
+
+	select {
+	case <-state.certReady:
+	case <-time.After(time.Second):
+		t.Fatal("certReady was not signaled after the warm-up timeout")
+	}
+	<-done
+}
+
 // neverReadyAutocertManager always returns error
 type neverReadyAutocertManager struct {
 	mockAutocertManager
