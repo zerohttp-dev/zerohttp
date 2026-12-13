@@ -82,12 +82,15 @@
 //
 // A successful POST, PUT, PATCH, or DELETE request invalidates every cached
 // variant for its URL, as required by RFC 9111 §4.4, and discards stores that
-// were already in flight. Range and protocol upgrade requests bypass the cache.
+// were already in flight. The invalidation epoch lives in the configured store,
+// so middleware instances that share a store see each other's invalidations.
+// Range and protocol upgrade requests bypass the cache.
 //
 // To invalidate a URL programmatically, call [Invalidate] with the configured
 // store. The URL must be absolute, and its host, path, and query must match the
-// incoming request. Invalidation deletes every stored Vary variant, not only
-// the metadata record:
+// incoming request. Invalidation writes a new epoch and removes the metadata
+// record for the previous epoch, so every stored Vary variant becomes
+// unreachable:
 //
 //	u, _ := url.Parse("https://example.com/assets/app.js")
 //	if err := cache.Invalidate(ctx, store, u); err != nil {

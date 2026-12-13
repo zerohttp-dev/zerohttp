@@ -31,7 +31,7 @@ type storedResponse struct {
 // storing a record whose body may have been suppressed. The recorder's live
 // header map is updated with the Vary fields and fallback Cache-Control that
 // must also be sent to the client.
-func (m *cacheMiddleware) storeBuffered(r *http.Request, base string, recorder *cacheResponseRecorder, now time.Time, persist bool) storedResponse {
+func (m *cacheMiddleware) storeBuffered(r *http.Request, keyBase string, recorder *cacheResponseRecorder, now time.Time, persist bool) storedResponse {
 	headers := http.Header(recorder.headers)
 	responseVary, varyStar := ParseVary(headers.Values(httpx.HeaderVary))
 	if varyStar {
@@ -100,19 +100,18 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, base string, recorder *
 
 	variantKey := ""
 	fingerprint := m.variantFingerprint(vary, r)
-	gen := requestGeneration(r)
 	stored := false
-	if persist && ttl > 0 && m.generation(base) == gen {
+	if persist && ttl > 0 {
 		namespace, writeMeta, err := m.namespaceForStore(r, vary)
 		if err != nil {
 			log.FromContext(r.Context()).Error("Cache namespace generation failed", "error", err, "method", r.Method, "path", r.URL.Path)
 		} else {
-			variantKey = m.variantKey(base, namespace, vary, r)
+			variantKey = m.variantKey(keyBase, namespace, vary, r)
 			ctx := context.WithoutCancel(r.Context())
 
 			var metaErr error
 			if writeMeta {
-				metaErr = m.store.Set(ctx, metaCacheKey(base), newMetaRecord(vary, namespace), max(ttl, time.Hour))
+				metaErr = m.store.Set(ctx, metaCacheKey(keyBase), newMetaRecord(vary, namespace), max(ttl, time.Hour))
 			}
 			varErr := m.store.Set(ctx, variantKey, record, ttl)
 			if metaErr != nil {
@@ -123,18 +122,27 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, base string, recorder *
 			}
 			stored = varErr == nil && (!writeMeta || metaErr == nil)
 
-			// An invalidation may have raced with this store. Remove the entry so
-			// content prepared before the invalidation cannot be served.
-			if stored && m.generation(base) != gen {
-				if delErr := m.store.Delete(ctx, variantKey); delErr != nil {
-					log.FromContext(r.Context()).Error("Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
-				}
-				if writeMeta {
-					if delErr := m.store.Delete(ctx, metaCacheKey(base)); delErr != nil {
-						log.FromContext(r.Context()).Error("Cache meta store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+			// An invalidation may have raced with this store. Re-read the shared
+			// epoch; if it changed, remove the entries written under the previous
+			// token so they cannot be served.
+			if stored {
+				if state, ok := requestCacheEpoch(r); ok {
+					current, epochErr := readEpoch(ctx, m.store, state.base)
+					if epochErr != nil {
+						log.FromContext(r.Context()).Error("Cache epoch recheck failed", "error", epochErr, "method", r.Method, "path", r.URL.Path)
+					}
+					if epochErr != nil || current != state.token {
+						if delErr := m.store.Delete(ctx, variantKey); delErr != nil {
+							log.FromContext(r.Context()).Error("Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+						}
+						if writeMeta {
+							if delErr := m.store.Delete(ctx, metaCacheKey(keyBase)); delErr != nil {
+								log.FromContext(r.Context()).Error("Cache meta store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+							}
+						}
+						stored = false
 					}
 				}
-				stored = false
 			}
 		}
 	}

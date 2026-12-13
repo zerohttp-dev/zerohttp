@@ -153,7 +153,7 @@ func TestCache_ResponseVary(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/vary", nil)
 	req.Header.Set(httpx.HeaderAccept, httpx.MIMEApplicationJSON)
 	req.Header.Set(httpx.HeaderAcceptLanguage, "en")
-	meta, found, err := store.Get(context.Background(), metaCacheKey(baseCacheKey(req)))
+	meta, found, err := store.Get(context.Background(), metaCacheKey(testKeyBase(t, store, baseCacheKey(req))))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertTrue(t, found)
 	fields, ok := metaVary(meta)
@@ -182,7 +182,7 @@ func TestCache_VaryStarNotStored(t *testing.T) {
 	}
 	zhtest.AssertEqual(t, int32(2), calls.Load())
 
-	_, found, err := store.Get(context.Background(), metaCacheKey(baseCacheKey(req)))
+	_, found, err := store.Get(context.Background(), metaCacheKey(testKeyBase(t, store, baseCacheKey(req))))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertFalse(t, found)
 }
@@ -455,7 +455,9 @@ func TestCache_KeyFormat(t *testing.T) {
 
 	base := baseCacheKey(req)
 	zhtest.AssertTrue(t, strings.HasPrefix(base, cacheKeyFormat))
-	_, found, err := store.Get(context.Background(), metaCacheKey(base))
+	scoped := testKeyBase(t, store, base)
+	zhtest.AssertTrue(t, strings.Contains(scoped, epochScope))
+	_, found, err := store.Get(context.Background(), metaCacheKey(scoped))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertTrue(t, found)
 	_, found, err = store.Get(context.Background(), storedVariantKey(t, store, req, DefaultConfig().Vary))
@@ -491,7 +493,7 @@ func TestBaseCacheKeyUnambiguous(t *testing.T) {
 
 func assertNoMeta(t *testing.T, store Store, req *http.Request) {
 	t.Helper()
-	_, found, err := store.Get(context.Background(), metaCacheKey(baseCacheKey(req)))
+	_, found, err := store.Get(context.Background(), metaCacheKey(testKeyBase(t, store, baseCacheKey(req))))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertFalse(t, found)
 }

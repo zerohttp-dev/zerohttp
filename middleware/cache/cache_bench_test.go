@@ -25,7 +25,7 @@ func BenchmarkCache_CacheHit(b *testing.B) {
 		ETag:       `"abc123"`,
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/data", nil)
-	base := baseCacheKey(req)
+	base := epochScopedBase(baseCacheKey(req), defaultCacheEpoch)
 	_ = store.Set(ctx, metaCacheKey(base), newMetaRecord(DefaultConfig().Vary, "bench"), time.Hour)
 	_ = store.Set(ctx, variantCacheKey(base, "bench", DefaultConfig().Vary, req), record, time.Hour)
 

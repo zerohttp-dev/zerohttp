@@ -57,6 +57,8 @@ func TestCache_InvalidationMakesEveryVariantUnreachable(t *testing.T) {
 	zhtest.AssertEqual(t, "fr:2", serve(request("fr")).Body.String())
 	zhtest.AssertEqual(t, int32(2), calls.Load())
 
+	oldBase := testKeyBase(t, store, baseCacheKey(en))
+
 	// Invalidate through the unsafe method path.
 	post := httptest.NewRequest(http.MethodPost, "/variants", nil)
 	zhtest.AssertEqual(t, http.StatusOK, serve(post).Code)
@@ -64,8 +66,7 @@ func TestCache_InvalidationMakesEveryVariantUnreachable(t *testing.T) {
 	// The metadata record is gone. Variant records may remain until their TTL
 	// or store eviction, but the namespace in the metadata record is what
 	// makes them reachable, so none can be served.
-	base := baseCacheKey(en)
-	metaKey := metaCacheKey(base)
+	metaKey := metaCacheKey(oldBase)
 	_, found, err := store.Get(context.Background(), metaKey)
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertFalse(t, found)
@@ -91,10 +92,11 @@ func TestCache_PublicInvalidateMakesVariantsUnreachable(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	zhtest.AssertEqual(t, int32(1), calls.Load())
 
+	oldBase := testKeyBase(t, store, baseCacheKey(req))
 	u := &url.URL{Scheme: "http", Host: req.Host, Path: req.URL.Path}
 	zhtest.AssertNoError(t, Invalidate(context.Background(), store, u))
 
-	_, found, err := store.Get(context.Background(), metaCacheKey(baseCacheKey(req)))
+	_, found, err := store.Get(context.Background(), metaCacheKey(oldBase))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertFalse(t, found)
 
@@ -112,7 +114,7 @@ func TestCache_MetaRecordDoesNotGrowWithVariants(t *testing.T) {
 	h := New(Config{DefaultTTL: time.Minute, Store: store})(handler)
 
 	req := httptest.NewRequest(http.MethodGet, "/meta-growth", nil)
-	base := baseCacheKey(req)
+	base := testKeyBase(t, store, baseCacheKey(req))
 
 	// Unique attacker-controlled Vary values must not grow the metadata
 	// record. It holds only the Vary fields and a fixed-size namespace.
@@ -210,6 +212,8 @@ func TestCache_RefreshStartedBeforeInvalidationIsDiscarded(t *testing.T) {
 		zhtest.AssertFail(t, "revalidation did not reach the handler")
 	}
 
+	oldBase := testKeyBase(t, store, baseCacheKey(req))
+
 	// Invalidate while the refresh is still running.
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/refresh-race", nil))
 
@@ -222,7 +226,7 @@ func TestCache_RefreshStartedBeforeInvalidationIsDiscarded(t *testing.T) {
 	}
 
 	// The refresh must not have restored the invalidated entry.
-	_, found, err := store.Get(context.Background(), metaCacheKey(baseCacheKey(req)))
+	_, found, err := store.Get(context.Background(), metaCacheKey(oldBase))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertFalse(t, found)
 

@@ -527,3 +527,94 @@ func TestCache_RevalidationVaryChange(t *testing.T) {
 	zhtest.AssertEqual(t, "fresh", w.Body.String())
 	zhtest.AssertEqual(t, int32(2), calls.Load())
 }
+
+func TestConditionalRequestStripsClientPreconditions(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/resource", nil)
+	req.Header.Set(httpx.HeaderIfMatch, `"client"`)
+	req.Header.Set(httpx.HeaderIfUnmodifiedSince, time.Now().Format(http.TimeFormat))
+	req.Header.Set(httpx.HeaderIfNoneMatch, `"client-none"`)
+
+	originReq := conditionalRequest(req, Record{ETag: `"stored"`})
+
+	zhtest.AssertEmpty(t, originReq.Header.Get(httpx.HeaderIfMatch))
+	zhtest.AssertEmpty(t, originReq.Header.Get(httpx.HeaderIfUnmodifiedSince))
+	zhtest.AssertEqual(t, `"stored"`, originReq.Header.Get(httpx.HeaderIfNoneMatch))
+}
+
+func TestCache_RevalidationDoesNotForwardClientPreconditions(t *testing.T) {
+	var calls atomic.Int32
+	var sawPrecondition atomic.Bool
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get(httpx.HeaderIfMatch) != "" || r.Header.Get(httpx.HeaderIfUnmodifiedSince) != "" {
+			sawPrecondition.Store(true)
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
+		if r.Header.Get(httpx.HeaderIfNoneMatch) == `"v1"` {
+			w.Header().Set(httpx.HeaderCacheControl, "public, max-age=60")
+			w.Header().Set(httpx.HeaderETag, `"v2"`)
+			_, _ = w.Write([]byte("fresh"))
+			return
+		}
+		w.Header().Set(httpx.HeaderCacheControl, "public, max-age=0")
+		w.Header().Set(httpx.HeaderETag, `"v1"`)
+		_, _ = w.Write([]byte("old"))
+	})
+
+	h := New(Config{DefaultTTL: time.Minute})(handler)
+
+	// Prime a stale entry.
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/client-preconditions", nil))
+	zhtest.AssertEqual(t, "old", w.Body.String())
+
+	// The client's If-Match is evaluated against the refreshed record, not
+	// forwarded to the origin, and it must not delete the cached variant.
+	req := httptest.NewRequest(http.MethodGet, "/client-preconditions", nil)
+	req.Header.Set(httpx.HeaderIfMatch, `"bogus"`)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	zhtest.AssertEqual(t, http.StatusPreconditionFailed, w.Code)
+	zhtest.AssertFalse(t, sawPrecondition.Load())
+
+	// The origin replaced the entry, so an unconditional request hits it.
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/client-preconditions", nil))
+	assertCacheStatus(t, w.Header(), "hit")
+	zhtest.AssertEqual(t, "fresh", w.Body.String())
+	zhtest.AssertEqual(t, int32(2), calls.Load())
+}
+
+func TestCache_OriginPreconditionFailureKeepsEntry(t *testing.T) {
+	store := NewMemoryStore(10)
+	var calls atomic.Int32
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get(httpx.HeaderIfNoneMatch) == `"v1"` {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
+		w.Header().Set(httpx.HeaderCacheControl, "public, max-age=0")
+		w.Header().Set(httpx.HeaderETag, `"v1"`)
+		_, _ = w.Write([]byte("stored"))
+	})
+	h := New(Config{DefaultTTL: time.Minute, Store: store})(handler)
+
+	req := httptest.NewRequest(http.MethodGet, "/origin-412", nil)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	variantKey := storedVariantKey(t, store, req, DefaultConfig().Vary)
+
+	// The origin rejects the conditional request with 412. The cached variant
+	// must remain instead of being deleted as if it were a cache failure.
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/origin-412", nil))
+	zhtest.AssertEqual(t, http.StatusPreconditionFailed, w.Code)
+
+	_, found, err := store.Get(context.Background(), variantKey)
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertTrue(t, found)
+	zhtest.AssertEqual(t, int32(2), calls.Load())
+}

@@ -107,7 +107,6 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			cacheSetCookie:     cacheSetCookie,
 			group:              &singleflight.Group[singleflightResult]{},
 			backgroundGroup:    &singleflight.Group[singleflightResult]{},
-			generations:        make(map[string]uint64),
 		}
 		return http.HandlerFunc(m.serveHTTP)
 	}
@@ -133,11 +132,6 @@ type cacheMiddleware struct {
 	group              *singleflight.Group[singleflightResult]
 	backgroundGroup    *singleflight.Group[singleflightResult]
 	refreshing         sync.Map
-
-	// genMu guards generations, which detects stores that started before an
-	// invalidation so they cannot repopulate the cache with stale data.
-	genMu       sync.Mutex
-	generations map[string]uint64
 }
 
 func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -224,8 +218,18 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	base := baseCacheKey(r)
-	r = m.withGeneration(r, base)
-	meta, metaFound, err := m.store.Get(r.Context(), metaCacheKey(base))
+	epoch, err := readEpoch(r.Context(), m.store, base)
+	if err != nil {
+		// Without a readable epoch the cache cannot tell which entries are
+		// current, so fail open and skip the cache for this request.
+		log.FromContext(r.Context()).Error("Cache epoch read failed", "error", err, "method", r.Method, "path", r.URL.Path)
+		m.setCacheStatus(w, CacheStatus{Fwd: "bypass"})
+		m.next.ServeHTTP(w, r)
+		return
+	}
+	keyBase := epochScopedBase(base, epoch)
+	r = r.WithContext(withCacheEpoch(r.Context(), base, epoch))
+	meta, metaFound, err := m.store.Get(r.Context(), metaCacheKey(keyBase))
 	if err != nil {
 		// Log error and continue to handler on cache fetch failure
 		// (fail open - better to serve fresh content than error)
@@ -253,7 +257,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	var found bool
 	var key string
 	if metaFound {
-		key = m.variantKey(base, namespace, vary, r)
+		key = m.variantKey(keyBase, namespace, vary, r)
 		record, found, err = m.store.Get(r.Context(), key)
 		if err != nil {
 			log.FromContext(r.Context()).Error("Cache store get failed", "error", err, "method", r.Method, "path", r.URL.Path)
@@ -313,7 +317,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 					TTL:    &ttl,
 					Detail: httpx.CacheControlStaleWhileRevalidate,
 				}, age)
-				m.refresh(r, base, key, record)
+				m.refresh(r, keyBase, key, record)
 				return
 			}
 			if m.respectOrigin && requestAllowsStale(reqCC, d, age, freshness) {
@@ -341,7 +345,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 				if forceRefresh {
 					reason = "request"
 				}
-				m.revalidate(w, r, base, key, record, reason, allowSIE)
+				m.revalidate(w, r, keyBase, key, record, reason, allowSIE)
 				return
 			}
 			if allowSIE {
@@ -357,7 +361,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	reg.Counter("cache_requests_total", "result").WithLabelValues("miss").Inc()
-	m.serveMiss(w, r, base, key, staleRecord)
+	m.serveMiss(w, r, keyBase, key, staleRecord)
 }
 
 // invalidates reports whether a method invalidates the target URI on success,
@@ -370,18 +374,13 @@ func invalidates(method string) bool {
 	return false
 }
 
-// invalidate makes every stored variant of the request's URL unreachable. The
-// metadata record is the entry point for every variant, so removing it forces
-// the next GET to fetch a new representation.
+// invalidate makes every stored variant of the request's URL unreachable. It
+// writes a new shared invalidation epoch, so instances sharing the same store
+// stop serving the previous entries immediately.
 func (m *cacheMiddleware) invalidate(r *http.Request) {
 	base := getBaseCacheKey(r)
-
-	// Bump first so stores that started before this invalidation are discarded
-	// when they try to write their result.
-	m.bumpGeneration(base)
-
 	ctx := context.WithoutCancel(r.Context())
-	if err := invalidateBase(ctx, m.store, base); err != nil {
+	if _, err := rotateEpoch(ctx, m.store, base); err != nil {
 		log.FromContext(r.Context()).Error("Cache invalidate failed", "error", err, "method", r.Method, "path", r.URL.Path)
 		return
 	}
@@ -619,7 +618,7 @@ type fetchOutcome struct {
 // serveMiss fetches the response from the origin, coalescing concurrent
 // misses for the same key when singleflight is enabled. fallback is set when a
 // stale response may replace a failed origin response.
-func (m *cacheMiddleware) serveMiss(w http.ResponseWriter, r *http.Request, base, key string, fallback *Record) {
+func (m *cacheMiddleware) serveMiss(w http.ResponseWriter, r *http.Request, keyBase, key string, fallback *Record) {
 	// Provisional status so responses that cannot be buffered (and therefore
 	// finalize before the outcome is known) still describe the outcome. It is
 	// replaced with fwd-status and stored once a buffered response completes.
@@ -627,17 +626,17 @@ func (m *cacheMiddleware) serveMiss(w http.ResponseWriter, r *http.Request, base
 
 	sfKey := key
 	if sfKey == "" {
-		sfKey = base
+		sfKey = keyBase
 	}
 
 	if !m.singleflight {
-		m.writeFetchOutcome(w, r, m.fetch(w, r, base, fallback))
+		m.writeFetchOutcome(w, r, m.fetch(w, r, keyBase, fallback))
 		return
 	}
 
 	var outcome fetchOutcome
 	v, err, leader := m.group.Do(r.Context(), sfKey, func() (singleflightResult, error) {
-		outcome = m.fetch(w, r, base, fallback)
+		outcome = m.fetch(w, r, keyBase, fallback)
 		return singleflightResult{
 			kind:  singleflightFetch,
 			fetch: outcome.result,
@@ -649,7 +648,7 @@ func (m *cacheMiddleware) serveMiss(w http.ResponseWriter, r *http.Request, base
 			return
 		}
 		// The leader panicked. Serve this request independently.
-		m.writeFetchOutcome(w, r, m.fetch(w, r, base, fallback))
+		m.writeFetchOutcome(w, r, m.fetch(w, r, keyBase, fallback))
 		return
 	}
 	if leader {
@@ -661,7 +660,7 @@ func (m *cacheMiddleware) serveMiss(w http.ResponseWriter, r *http.Request, base
 
 	if v.kind != singleflightFetch {
 		// The awaited call was a different operation. Serve independently.
-		m.writeFetchOutcome(w, r, m.fetch(w, r, base, fallback))
+		m.writeFetchOutcome(w, r, m.fetch(w, r, keyBase, fallback))
 		return
 	}
 	result := v.fetch
@@ -683,7 +682,7 @@ func (m *cacheMiddleware) serveMiss(w http.ResponseWriter, r *http.Request, base
 	}
 	// Non-cacheable responses cannot be replayed safely, so execute the
 	// handler independently.
-	m.writeFetchOutcome(w, r, m.fetch(w, r, base, fallback))
+	m.writeFetchOutcome(w, r, m.fetch(w, r, keyBase, fallback))
 }
 
 // writeFetchOutcome writes a buffered fetch result to the client. It runs after
@@ -751,7 +750,7 @@ func (m *cacheMiddleware) directivesStorable(d Directives, headers http.Header) 
 //
 // When fallback is set, the response is buffered so a 5xx can be replaced by
 // the stale record.
-func (m *cacheMiddleware) fetch(w http.ResponseWriter, r *http.Request, base string, fallback *Record) fetchOutcome {
+func (m *cacheMiddleware) fetch(w http.ResponseWriter, r *http.Request, keyBase string, fallback *Record) fetchOutcome {
 	recorder := &cacheResponseRecorder{
 		ResponseBuffer:     rwutil.NewResponseBuffer(w, *m.cfg.MaxBodySize),
 		statusCodeMap:      m.statusCodeMap,
@@ -795,7 +794,7 @@ func (m *cacheMiddleware) fetch(w http.ResponseWriter, r *http.Request, base str
 		// body to a later GET.
 		persist := r.Method != http.MethodHead
 		hadETag := recorder.Header().Get(httpx.HeaderETag) != ""
-		outcome = m.storeBuffered(r, base, recorder, time.Now(), persist)
+		outcome = m.storeBuffered(r, keyBase, recorder, time.Now(), persist)
 		stored = outcome.stored
 		if persist && outcome.record.StatusCode != 0 {
 			result = fetchResult{
@@ -844,10 +843,10 @@ func IsBackgroundRefresh(ctx context.Context) bool {
 }
 
 // refresh revalidates a stale entry in the background.
-func (m *cacheMiddleware) refresh(r *http.Request, base, key string, record Record) {
+func (m *cacheMiddleware) refresh(r *http.Request, keyBase, key string, record Record) {
 	sfKey := key
 	if sfKey == "" {
-		sfKey = base
+		sfKey = keyBase
 	}
 	if _, loaded := m.refreshing.LoadOrStore(sfKey, struct{}{}); loaded {
 		return
@@ -881,13 +880,13 @@ func (m *cacheMiddleware) refresh(r *http.Request, base, key string, record Reco
 		// result. The outcome is discarded: a refresh updates storage only.
 		if m.respectOrigin && hasValidators(record) {
 			_, _, _ = m.backgroundGroup.Do(ctx, sfKey, func() (singleflightResult, error) {
-				m.doRevalidate(&discardWriter{}, req, base, key, record, "stale", false)
+				m.doRevalidate(&discardWriter{}, req, keyBase, key, record, "stale", false)
 				return singleflightResult{}, nil
 			})
 			return
 		}
 		_, _, _ = m.backgroundGroup.Do(ctx, sfKey, func() (singleflightResult, error) {
-			m.fetch(&discardWriter{}, req, base, nil)
+			m.fetch(&discardWriter{}, req, keyBase, nil)
 			return singleflightResult{}, nil
 		})
 	}()
@@ -1185,34 +1184,24 @@ func requestCacheMetaState(r *http.Request) (cacheMetaState, bool) {
 	return state, ok
 }
 
-// generationKey carries the invalidation generation captured at request start.
-type generationKey struct{}
-
-// generation returns the current invalidation generation for base.
-func (m *cacheMiddleware) generation(base string) uint64 {
-	m.genMu.Lock()
-	defer m.genMu.Unlock()
-	return m.generations[base]
+// cacheEpochState carries the shared invalidation epoch captured when a
+// request starts, along with the URL-level base used to re-read it before a
+// store.
+type cacheEpochState struct {
+	base  string
+	token string
 }
 
-// bumpGeneration invalidates stores that started before the call.
-func (m *cacheMiddleware) bumpGeneration(base string) {
-	m.genMu.Lock()
-	defer m.genMu.Unlock()
-	m.generations[base]++
+type cacheEpochKey struct{}
+
+func withCacheEpoch(ctx context.Context, base, token string) context.Context {
+	return context.WithValue(ctx, cacheEpochKey{}, cacheEpochState{base: base, token: token})
 }
 
-// withGeneration captures the current invalidation generation in the request
-// context so later writes can tell whether an invalidation happened meanwhile.
-func (m *cacheMiddleware) withGeneration(r *http.Request, base string) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), generationKey{}, m.generation(base)))
-}
-
-// requestGeneration returns the invalidation generation captured when the
-// request began.
-func requestGeneration(r *http.Request) uint64 {
-	gen, _ := r.Context().Value(generationKey{}).(uint64)
-	return gen
+// requestCacheEpoch returns the epoch captured when the request began.
+func requestCacheEpoch(r *http.Request) (cacheEpochState, bool) {
+	state, ok := r.Context().Value(cacheEpochKey{}).(cacheEpochState)
+	return state, ok
 }
 
 // addVaryHeaders adds any missing Vary header values without duplicating them.
