@@ -482,11 +482,13 @@ type configHolder struct {
 	cfg Config
 }
 
-func (h *configHolder) get() Config {
+// get returns the shared configuration without copying it. The configuration
+// is fixed at construction, so callers must not mutate it.
+func (h *configHolder) get() *Config {
 	if h == nil {
-		return Config{}
+		return &Config{}
 	}
-	return h.cfg
+	return &h.cfg
 }
 
 // defaultRouter is the concrete implementation of the Router interface.
