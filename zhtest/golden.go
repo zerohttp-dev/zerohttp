@@ -114,17 +114,17 @@ func AssertGoldenBytes(t testing.TB, got []byte, name string, opts ...GoldenOpti
 func checkGolden(got []byte, path string, update bool) error {
 	if update {
 		if dir := filepath.Dir(path); dir != "." {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
+			if err := os.MkdirAll(dir, 0o750); err != nil {
 				return fmt.Errorf("zhtest: create golden directory %s: %w", dir, err)
 			}
 		}
-		if err := os.WriteFile(path, got, 0o644); err != nil {
+		if err := os.WriteFile(path, got, 0o600); err != nil {
 			return fmt.Errorf("zhtest: write golden file %s: %w", path, err)
 		}
 		return nil
 	}
 
-	want, err := os.ReadFile(path)
+	want, err := os.ReadFile(path) //nolint:gosec // the caller chooses the golden path
 	if err != nil {
 		if os.IsNotExist(err) {
 			return fmt.Errorf("zhtest: golden file %s does not exist; run go test -zhtest.update or set ZHTEST_UPDATE=1 to create it", path)

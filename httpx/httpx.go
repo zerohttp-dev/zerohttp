@@ -163,9 +163,9 @@ const (
 // Custom/Extension Headers
 const (
 	HeaderXAccelExpires       = "X-Accel-Expires"
-	HeaderXAPIKey             = "X-API-Key"
+	HeaderXAPIKey             = "X-API-Key" //nolint:gosec // header name, not a credential
 	HeaderXCache              = "X-Cache"
-	HeaderXCSRFToken          = "X-CSRF-Token"
+	HeaderXCSRFToken          = "X-CSRF-Token" //nolint:gosec // header name, not a credential
 	HeaderXForwarded          = "X-Forwarded"
 	HeaderXForwardedFor       = "X-Forwarded-For"
 	HeaderXForwardedHost      = "X-Forwarded-Host"

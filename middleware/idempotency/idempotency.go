@@ -418,7 +418,7 @@ func replayHeaders(w http.ResponseWriter, headers []string) {
 // Uses math/rand (not crypto/rand) since jitter doesn't need cryptographic randomness.
 func addJitter(base time.Duration) time.Duration {
 	// Random value between 0.5 and 1.5 (represents +/- 50% jitter)
-	jitter := 0.5 + rand.Float64()
+	jitter := 0.5 + rand.Float64() //nolint:gosec // jitter needs no cryptographic randomness
 	return time.Duration(float64(base) * jitter)
 }
 

@@ -127,8 +127,8 @@ func TestRouter_StaticDirectoryListings(t *testing.T) {
 
 	t.Run("FilesDir - disabled by default", func(t *testing.T) {
 		dir := t.TempDir()
-		zhtest.AssertNoError(t, os.Mkdir(filepath.Join(dir, "listing"), 0o755))
-		zhtest.AssertNoError(t, os.WriteFile(filepath.Join(dir, "listing", "child.txt"), []byte("child"), 0o644))
+		zhtest.AssertNoError(t, os.Mkdir(filepath.Join(dir, "listing"), 0o750))
+		zhtest.AssertNoError(t, os.WriteFile(filepath.Join(dir, "listing", "child.txt"), []byte("child"), 0o600))
 
 		router := NewRouter()
 		router.FilesDir("/files/", dir)
@@ -146,8 +146,8 @@ func TestRouter_StaticDirectoryListings(t *testing.T) {
 
 	t.Run("FilesDir - enabled with config", func(t *testing.T) {
 		dir := t.TempDir()
-		zhtest.AssertNoError(t, os.Mkdir(filepath.Join(dir, "listing"), 0o755))
-		zhtest.AssertNoError(t, os.WriteFile(filepath.Join(dir, "listing", "child.txt"), []byte("child"), 0o644))
+		zhtest.AssertNoError(t, os.Mkdir(filepath.Join(dir, "listing"), 0o750))
+		zhtest.AssertNoError(t, os.WriteFile(filepath.Join(dir, "listing", "child.txt"), []byte("child"), 0o600))
 
 		cfg := DefaultConfig()
 		cfg.StaticDirectoryListings = true
@@ -185,14 +185,14 @@ func TestRouter_StaticDirectoryListings(t *testing.T) {
 func TestRouter_StaticSymlinkEscape(t *testing.T) {
 	outside := t.TempDir()
 	secretPath := filepath.Join(outside, "secret.txt")
-	zhtest.AssertNoError(t, os.WriteFile(secretPath, []byte("TOP SECRET"), 0o644))
+	zhtest.AssertNoError(t, os.WriteFile(secretPath, []byte("TOP SECRET"), 0o600))
 	outsideDir := filepath.Join(outside, "private")
-	zhtest.AssertNoError(t, os.Mkdir(outsideDir, 0o755))
-	zhtest.AssertNoError(t, os.WriteFile(filepath.Join(outsideDir, "private.txt"), []byte("PRIVATE"), 0o644))
+	zhtest.AssertNoError(t, os.Mkdir(outsideDir, 0o750))
+	zhtest.AssertNoError(t, os.WriteFile(filepath.Join(outsideDir, "private.txt"), []byte("PRIVATE"), 0o600))
 
 	root := t.TempDir()
-	zhtest.AssertNoError(t, os.WriteFile(filepath.Join(root, "inside.txt"), []byte("inside"), 0o644))
-	zhtest.AssertNoError(t, os.WriteFile(filepath.Join(root, "index.html"), []byte("spa index"), 0o644))
+	zhtest.AssertNoError(t, os.WriteFile(filepath.Join(root, "inside.txt"), []byte("inside"), 0o600))
+	zhtest.AssertNoError(t, os.WriteFile(filepath.Join(root, "index.html"), []byte("spa index"), 0o600))
 
 	if err := os.Symlink(secretPath, filepath.Join(root, "leak.txt")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)

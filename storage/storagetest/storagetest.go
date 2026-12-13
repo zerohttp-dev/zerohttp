@@ -141,7 +141,7 @@ func Run(t *testing.T, newStore Factory) {
 		if got := mustGet(t, s, ctx, "expiring"); string(got) != "value" {
 			t.Fatalf("Get() before expiry = %q, want %q", got, "value")
 		}
-		advanced := advanceClock(t, s, 2*TestTTL)
+		advanced := advanceClock(t, s)
 		waitForMissing(t, s, ctx, "expiring", expiryTimeout(advanced))
 	})
 
@@ -150,7 +150,7 @@ func Run(t *testing.T, newStore Factory) {
 		ctx := context.Background()
 
 		mustSet(t, s, ctx, "persistent", []byte("value"), 0)
-		if !advanceClock(t, s, 2*TestTTL) {
+		if !advanceClock(t, s) {
 			time.Sleep(2 * TestTTL)
 		}
 		if got := mustGet(t, s, ctx, "persistent"); string(got) != "value" {
@@ -306,7 +306,7 @@ func RunLocker(t *testing.T, newStore Factory) {
 			t.Fatalf("Lock() = %q, %v, %v", oldToken, ok, err)
 		}
 
-		advanced := advanceClock(t, s, 2*TestTTL)
+		advanced := advanceClock(t, s)
 		wait := expiryTimeout(advanced)
 		var newToken storage.LockToken
 		deadline := time.Now().Add(wait)
@@ -430,7 +430,7 @@ func RunInspector(t *testing.T, newStore Factory) {
 		ctx := context.Background()
 
 		mustSet(t, s, ctx, "expiring", []byte("value"), TestTTL)
-		advanced := advanceClock(t, s, 2*TestTTL)
+		advanced := advanceClock(t, s)
 		waitForMissing(t, s, ctx, "expiring", expiryTimeout(advanced))
 		ttl, err := inspector.TTL(ctx, "expiring")
 		if err != nil {
@@ -532,10 +532,10 @@ func waitForMissing(t *testing.T, s storage.Storage, ctx context.Context, key st
 }
 
 // advanceClock advances a controllable backend clock, if the value has one.
-func advanceClock(t *testing.T, v any, d time.Duration) bool {
+func advanceClock(t *testing.T, v any) bool {
 	t.Helper()
 	if advancer, ok := v.(Advance); ok {
-		advancer.Advance(d)
+		advancer.Advance(2 * TestTTL)
 		return true
 	}
 	return false

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/http/httptrace"
 	"net/textproto"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +60,7 @@ func TestIdempotency_Basic(t *testing.T) {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			callCount++
 			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"` + string(rune('0'+callCount)) + `"}`))
+			_, _ = w.Write([]byte(`{"id":"` + strconv.Itoa(callCount) + `"}`))
 		})
 
 		idempotencyMiddleware := New(Config{

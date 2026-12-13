@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -335,7 +336,7 @@ func TestETag_ChangedContent(t *testing.T) {
 	counter := 0
 	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		counter++
-		_, _ = w.Write([]byte(string(rune('a' + counter))))
+		_, _ = w.Write([]byte(strconv.Itoa(counter)))
 	}))
 
 	req1 := httptest.NewRequest(http.MethodGet, "/", nil)

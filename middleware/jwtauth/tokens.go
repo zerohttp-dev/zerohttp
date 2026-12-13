@@ -87,7 +87,7 @@ func GenerateRefreshToken(r *http.Request, claims JWTClaims, cfg Config) (string
 		return "", err
 	}
 	claims = addExpirationToClaims(claims, ttl)
-	claims = addTypeToClaims(claims, TokenTypeRefresh)
+	claims = addTypeToClaims(claims)
 	if err := requireExpirationClaim(claims); err != nil {
 		return "", err
 	}
@@ -138,7 +138,7 @@ func GenerateTokenPair(r *http.Request, claims JWTClaims, cfg Config) (string, s
 	}
 
 	refreshClaims := addExpirationToClaims(prepared, refreshTTL)
-	refreshClaims = addTypeToClaims(refreshClaims, TokenTypeRefresh)
+	refreshClaims = addTypeToClaims(refreshClaims)
 	if err := requireExpirationClaim(refreshClaims); err != nil {
 		return "", "", err
 	}
@@ -247,8 +247,8 @@ func addExpirationToClaims(claims JWTClaims, ttl time.Duration) JWTClaims {
 }
 
 // addTypeToClaims adds type claim to map claims
-func addTypeToClaims(claims JWTClaims, tokenType string) JWTClaims {
-	return addClaim(claims, JWTClaimType, tokenType)
+func addTypeToClaims(claims JWTClaims) JWTClaims {
+	return addClaim(claims, JWTClaimType, TokenTypeRefresh)
 }
 
 // randRead is a test seam for simulating entropy failures.

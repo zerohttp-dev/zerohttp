@@ -84,7 +84,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 							// The middleware already returned, so there is no
 							// caller left to re-panic to. Report the panic
 							// instead of silently swallowing it.
-							if p != http.ErrAbortHandler {
+							if p != http.ErrAbortHandler { //nolint:errorlint // panic sentinel, not a wrapped error
 								log.FromContext(r.Context()).Error("timeout: handler panicked after the timeout response",
 									"panic", p,
 									"method", r.Method,

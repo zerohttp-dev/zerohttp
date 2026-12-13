@@ -231,7 +231,7 @@ func parseItem(item string) (name, value string, params []string) {
 }
 
 func splitNameValue(s string) (string, string) {
-	idx := indexOutsideQuotes(s, '=')
+	idx := indexOutsideQuotes(s)
 	if idx < 0 {
 		return strings.TrimSpace(s), ""
 	}
@@ -281,7 +281,7 @@ func splitOutsideQuotes(s string, sep byte) []string {
 	return append(parts, s[start:])
 }
 
-func indexOutsideQuotes(s string, target byte) int {
+func indexOutsideQuotes(s string) int {
 	inQuotes := false
 
 	for i := 0; i < len(s); i++ {
@@ -292,7 +292,7 @@ func indexOutsideQuotes(s string, target byte) int {
 			}
 		case '"':
 			inQuotes = !inQuotes
-		case target:
+		case '=':
 			if !inQuotes {
 				return i
 			}

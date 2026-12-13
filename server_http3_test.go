@@ -263,7 +263,7 @@ func TestServer_Start_AutoTLS_WithHTTP3Autocert(t *testing.T) {
 	// Trigger GetCertificate by making a TLS connection
 	// This signals the certReady channel so HTTP/3 can start
 	conn, err := tls.Dial("tcp", waitForTLSAddr(t, server), &tls.Config{
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: true, //nolint:gosec // test client
 	})
 	if err == nil {
 		_ = conn.Close()
@@ -319,7 +319,7 @@ func TestServer_Start_HTTP3UsesTLSConfigWithoutCertFiles(t *testing.T) {
 		HTTP: HTTPConfig{Addr: "127.0.0.1:0"},
 		TLS: TLSConfig{
 			Addr:   "127.0.0.1:0",
-			Server: &http.Server{TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}},
+			Server: &http.Server{ReadHeaderTimeout: time.Second, TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}},
 		},
 		Extensions: ExtensionsConfig{HTTP3Server: mockH3},
 	})

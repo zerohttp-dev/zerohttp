@@ -35,10 +35,8 @@ func TestRouter_ConcurrentRouteRegistration(t *testing.T) {
 
 		// Goroutines 2-N: Make requests to various paths
 		var wg sync.WaitGroup
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
+		for range numGoroutines {
+			wg.Go(func() {
 				for range iterations {
 					// Request existing route
 					req := httptest.NewRequest(http.MethodGet, "/existing", nil)
@@ -55,7 +53,7 @@ func TestRouter_ConcurrentRouteRegistration(t *testing.T) {
 					w = httptest.NewRecorder()
 					router.ServeHTTP(w, req)
 				}
-			}(i)
+			})
 		}
 
 		<-done
@@ -90,17 +88,15 @@ func TestRouter_ConcurrentRouteRegistration(t *testing.T) {
 		}
 
 		// Concurrently make requests to registered and non-existent paths
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
+		for range numGoroutines {
+			wg.Go(func() {
 				for range iterations {
 					// Request to non-existent path (triggers 404 handling)
 					req := httptest.NewRequest(http.MethodGet, "/nonexistent", nil)
 					w := httptest.NewRecorder()
 					router.ServeHTTP(w, req)
 				}
-			}(i)
+			})
 		}
 
 		wg.Wait()
@@ -132,16 +128,14 @@ func TestRouter_ConcurrentNotFoundChange(t *testing.T) {
 		}
 
 		// Goroutines that request non-existent paths
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
+		for range numGoroutines {
+			wg.Go(func() {
 				for range iterations {
 					req := httptest.NewRequest(http.MethodGet, "/nonexistent", nil)
 					w := httptest.NewRecorder()
 					router.ServeHTTP(w, req)
 				}
-			}(i)
+			})
 		}
 
 		wg.Wait()
@@ -172,16 +166,14 @@ func TestRouter_ConcurrentNotFoundChange(t *testing.T) {
 		}
 
 		// Goroutines that trigger 405 responses
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
+		for range numGoroutines {
+			wg.Go(func() {
 				for range iterations {
 					req := httptest.NewRequest(http.MethodPut, "/test", nil)
 					w := httptest.NewRecorder()
 					router.ServeHTTP(w, req)
 				}
-			}(i)
+			})
 		}
 
 		wg.Wait()
@@ -232,17 +224,15 @@ func TestRouter_ConcurrentGroupCreation(t *testing.T) {
 		}
 
 		// Goroutines that make requests
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
+		for range numGoroutines {
+			wg.Go(func() {
 				for range iterations {
 					// Request non-existent path (triggers NotFound handler)
 					req := httptest.NewRequest(http.MethodGet, "/nonexistent", nil)
 					w := httptest.NewRecorder()
 					router.ServeHTTP(w, req)
 				}
-			}(i)
+			})
 		}
 
 		wg.Wait()
@@ -276,10 +266,8 @@ func TestRouter_ConcurrentGroupCreation(t *testing.T) {
 		}
 
 		// Concurrently make requests to various paths
-		for i := range numGoroutines {
-			wg.Add(1)
-			go func(id int) {
-				defer wg.Done()
+		for range numGoroutines {
+			wg.Go(func() {
 				for range iterations {
 					// Request existing group route
 					req := httptest.NewRequest(http.MethodGet, "/api/v1/users", nil)
@@ -291,7 +279,7 @@ func TestRouter_ConcurrentGroupCreation(t *testing.T) {
 					w = httptest.NewRecorder()
 					router.ServeHTTP(w, req)
 				}
-			}(i)
+			})
 		}
 
 		wg.Wait()

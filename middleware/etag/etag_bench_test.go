@@ -2,7 +2,7 @@ package etag
 
 import (
 	"bytes"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // benchmarks cover the explicit MD5 ETag option
 	"fmt"
 	"hash"
 	"hash/fnv"
@@ -37,19 +37,19 @@ func BenchmarkETag_HashAlgorithms(b *testing.B) {
 
 			for b.Loop() {
 				h.Reset()
-				h.Write(data)
+				_, _ = h.Write(data)
 				_ = h.Sum64()
 			}
 		})
 
 		b.Run("MD5/"+s.name, func(b *testing.B) {
-			h := md5.New()
+			h := md5.New() //nolint:gosec // benchmarks cover the explicit MD5 ETag option
 			b.ReportAllocs()
 			b.ResetTimer()
 
 			for b.Loop() {
 				h.Reset()
-				h.Write(data)
+				_, _ = h.Write(data)
 				_ = h.Sum(nil)
 			}
 		})
@@ -265,7 +265,7 @@ func BenchmarkETag_PooledVsNew(b *testing.B) {
 		for b.Loop() {
 			h := md5HashPool.Get().(hash.Hash)
 			h.Reset()
-			h.Write(data)
+			_, _ = h.Write(data)
 			_ = h.Sum(nil)
 			md5HashPool.Put(h)
 		}
@@ -276,8 +276,8 @@ func BenchmarkETag_PooledVsNew(b *testing.B) {
 		b.ResetTimer()
 
 		for b.Loop() {
-			h := md5.New()
-			h.Write(data)
+			h := md5.New() //nolint:gosec // benchmarks cover the explicit MD5 ETag option
+			_, _ = h.Write(data)
 			_ = h.Sum(nil)
 		}
 	})

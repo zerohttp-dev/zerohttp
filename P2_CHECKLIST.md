@@ -115,11 +115,12 @@ fixed.
 
 ## Track C: §7 quality-plan gates
 
-- [ ] **P2-14. V2_PLAN §7 quality gates**
+- [x] **P2-14. V2_PLAN §7 quality gates**
   - Findings: `V2_PLAN.md` section 7 items 5, 6, 8, 9, 10, 11, 12, and 13
   - Scope: add the `go mod tidy -diff` module check, the core module-graph test, the stricter lint set (`bodyclose`, `gosec`, `errorlint`, `copyloopvar`, `unparam`), the apidiff CI check, benchmark allocation gates, the consumer migration test, and a clean security review; run govulncheck on every module with dependencies.
   - Depends on: P2-6.
   - Done when: every gate runs in CI or is recorded as an upstream release gate with an owner, and the full module matrix passes with `GOWORK=off` once v2.0.0 is published.
+  - Completed: core and config CI run `go mod tidy -diff`; `module_graph_test.go` guards the zero-dependency core; core, config, and contrib run the stricter lint set and pass; govulncheck covers core, examples, benchmarks, config, and every contrib module; benchmarks were re-run, the README was refreshed, and `Router.ServeHTTP` has an allocation gate. `P2_VERIFICATION.md` records the apidiff, public-proxy consumer, external security review, contrib tidy, and `GOWORK=off` matrix gates with the maintainer as owner.
 
 ## P2 completion gate
 

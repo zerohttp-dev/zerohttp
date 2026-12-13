@@ -170,7 +170,7 @@ func BenchmarkSSE_MemoryPerConnection(b *testing.B) {
 		}
 
 		// Report bytes per connection
-		bytesPerConn := int64(m2.TotalAlloc-m1.TotalAlloc) / 100
+		bytesPerConn := int64(m2.TotalAlloc-m1.TotalAlloc) / 100 //nolint:gosec // benchmark metric, not a security-sensitive conversion
 		b.ReportMetric(float64(bytesPerConn), "bytes/conn")
 	})
 }

@@ -28,3 +28,11 @@ jobs:
 
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: Run govulncheck (examples)
+        working-directory: examples
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: Run govulncheck (benchmarks)
+        working-directory: benchmarks
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

@@ -16,7 +16,7 @@ import (
 
 // setupPProf creates a test server with pprof endpoints and returns the server and pprof instance.
 // By default, auth is disabled for tests. Use setupPProfWithAuth to test auth scenarios.
-func setupPProf(t *testing.T, cfg *Config) (*zh.Server, *PProf) {
+func setupPProf(t *testing.T, cfg *Config) *zh.Server {
 	t.Helper()
 	app := zh.New()
 
@@ -32,8 +32,8 @@ func setupPProf(t *testing.T, cfg *Config) (*zh.Server, *PProf) {
 		c.Auth = &AuthConfig{} // disable auth by default for tests
 	}
 
-	pp := New(app, c)
-	return app, pp
+	New(app, c)
+	return app
 }
 
 // setupPProfWithAuth creates a test server with pprof endpoints and specific auth credentials.
@@ -66,9 +66,9 @@ func makeRequest(t *testing.T, app *zh.Server, method, path string, username, pa
 
 // makeRequestFromIP makes an HTTP request from a specific IP address.
 // For IPv6 addresses, use the bracket notation like "[::1]".
-func makeRequestFromIP(t *testing.T, app *zh.Server, method, path, clientIP, username, password string) *httptest.ResponseRecorder {
+func makeRequestFromIP(t *testing.T, app *zh.Server, clientIP, username, password string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(method, path, nil)
+	req := httptest.NewRequest(http.MethodGet, "/debug/pprof/", nil)
 	// Format RemoteAddr properly for IPv4 and IPv6
 	if strings.Contains(clientIP, ":") {
 		// IPv6 - needs brackets
@@ -133,7 +133,7 @@ func TestDefaultConfig(t *testing.T) {
 }
 
 func TestNewWithDefaultConfig(t *testing.T) {
-	app, _ := setupPProf(t, nil)
+	app := setupPProf(t, nil)
 
 	rec := makeRequest(t, app, http.MethodGet, "/debug/pprof/", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
@@ -142,7 +142,7 @@ func TestNewWithDefaultConfig(t *testing.T) {
 func TestNewWithCustomPrefix(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Prefix = "/admin/pprof"
-	app, _ := setupPProf(t, &cfg)
+	app := setupPProf(t, &cfg)
 
 	// Test index endpoint at custom prefix
 	rec := makeRequest(t, app, http.MethodGet, "/admin/pprof/", "", "")
@@ -173,7 +173,7 @@ func TestNewWithDisabledEndpoints(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.EnableIndex = new(false)
 	cfg.EnableCmdline = new(false)
-	app, _ := setupPProf(t, &cfg)
+	app := setupPProf(t, &cfg)
 
 	// Test disabled index endpoint
 	rec := makeRequest(t, app, http.MethodGet, "/debug/pprof/", "", "")
@@ -181,14 +181,14 @@ func TestNewWithDisabledEndpoints(t *testing.T) {
 }
 
 func TestCmdlineEndpoint(t *testing.T) {
-	app, _ := setupPProf(t, nil)
+	app := setupPProf(t, nil)
 
 	rec := makeRequest(t, app, http.MethodGet, "/debug/pprof/cmdline", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 }
 
 func TestSymbolEndpoint(t *testing.T) {
-	app, _ := setupPProf(t, nil)
+	app := setupPProf(t, nil)
 
 	// Test GET
 	rec := makeRequest(t, app, http.MethodGet, "/debug/pprof/symbol", "", "")
@@ -200,35 +200,35 @@ func TestSymbolEndpoint(t *testing.T) {
 }
 
 func TestHeapEndpoint(t *testing.T) {
-	app, _ := setupPProf(t, nil)
+	app := setupPProf(t, nil)
 
 	rec := makeRequest(t, app, http.MethodGet, "/debug/pprof/heap", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 }
 
 func TestGoroutineEndpoint(t *testing.T) {
-	app, _ := setupPProf(t, nil)
+	app := setupPProf(t, nil)
 
 	rec := makeRequest(t, app, http.MethodGet, "/debug/pprof/goroutine", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 }
 
 func TestThreadCreateEndpoint(t *testing.T) {
-	app, _ := setupPProf(t, nil)
+	app := setupPProf(t, nil)
 
 	rec := makeRequest(t, app, http.MethodGet, "/debug/pprof/threadcreate", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 }
 
 func TestBlockEndpoint(t *testing.T) {
-	app, _ := setupPProf(t, nil)
+	app := setupPProf(t, nil)
 
 	rec := makeRequest(t, app, http.MethodGet, "/debug/pprof/block", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 }
 
 func TestMutexEndpoint(t *testing.T) {
-	app, _ := setupPProf(t, nil)
+	app := setupPProf(t, nil)
 
 	rec := makeRequest(t, app, http.MethodGet, "/debug/pprof/mutex", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
@@ -302,11 +302,11 @@ func TestIPAllowlistDefault(t *testing.T) {
 	New(app, cfg)
 
 	// Request from localhost should succeed
-	rec := makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "127.0.0.1", "", "")
+	rec := makeRequestFromIP(t, app, "127.0.0.1", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 
 	// Request from external IP should be forbidden
-	rec = makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "192.168.1.100", "", "")
+	rec = makeRequestFromIP(t, app, "192.168.1.100", "", "")
 	zhtest.AssertEqual(t, http.StatusForbidden, rec.Code)
 }
 
@@ -318,15 +318,15 @@ func TestIPAllowlistCustom(t *testing.T) {
 	New(app, cfg)
 
 	// Request from allowed CIDR should succeed
-	rec := makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "192.168.1.50", "", "")
+	rec := makeRequestFromIP(t, app, "192.168.1.50", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 
 	// Request from allowed single IP should succeed
-	rec = makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "10.0.0.100", "", "")
+	rec = makeRequestFromIP(t, app, "10.0.0.100", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 
 	// Request from disallowed IP should be forbidden
-	rec = makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "192.168.2.1", "", "")
+	rec = makeRequestFromIP(t, app, "192.168.2.1", "", "")
 	zhtest.AssertEqual(t, http.StatusForbidden, rec.Code)
 }
 
@@ -339,7 +339,7 @@ func TestIPAllowlistDisabled(t *testing.T) {
 	New(app, cfg)
 
 	// Request from any IP should succeed
-	rec := makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "8.8.8.8", "", "")
+	rec := makeRequestFromIP(t, app, "8.8.8.8", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 }
 
@@ -352,15 +352,15 @@ func TestIPAllowlistWithAuth(t *testing.T) {
 	New(app, cfg)
 
 	// Request from disallowed IP should get 403 before auth check
-	rec := makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "192.168.1.1", "admin", "secret")
+	rec := makeRequestFromIP(t, app, "192.168.1.1", "admin", "secret")
 	zhtest.AssertEqual(t, http.StatusForbidden, rec.Code)
 
 	// Request from allowed IP with wrong auth should get 401
-	rec = makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "127.0.0.1", "wrong", "wrong")
+	rec = makeRequestFromIP(t, app, "127.0.0.1", "wrong", "wrong")
 	zhtest.AssertEqual(t, http.StatusUnauthorized, rec.Code)
 
 	// Request from allowed IP with correct auth should succeed
-	rec = makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "127.0.0.1", "admin", "secret")
+	rec = makeRequestFromIP(t, app, "127.0.0.1", "admin", "secret")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 }
 
@@ -372,15 +372,15 @@ func TestIPAllowlistIPv6(t *testing.T) {
 	New(app, cfg)
 
 	// Request from localhost IPv6 should succeed
-	rec := makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "::1", "", "")
+	rec := makeRequestFromIP(t, app, "::1", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 
 	// Request from allowed IPv6 CIDR should succeed
-	rec = makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "2001:db8::1", "", "")
+	rec = makeRequestFromIP(t, app, "2001:db8::1", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 
 	// Request from disallowed IPv6 should be forbidden
-	rec = makeRequestFromIP(t, app, http.MethodGet, "/debug/pprof/", "2001:db9::1", "", "")
+	rec = makeRequestFromIP(t, app, "2001:db9::1", "", "")
 	zhtest.AssertEqual(t, http.StatusForbidden, rec.Code)
 }
 
@@ -520,7 +520,7 @@ func TestDisabledProfilesUnreachableThroughIndex(t *testing.T) {
 	cfg.EnableProfile = new(false)
 	cfg.EnableSymbol = new(false)
 	cfg.EnableTrace = new(false)
-	app, _ := setupPProf(t, &cfg)
+	app := setupPProf(t, &cfg)
 
 	for _, path := range []string{
 		"/debug/pprof/heap",
@@ -544,13 +544,13 @@ func TestDisabledProfilesUnreachableThroughIndex(t *testing.T) {
 }
 
 func TestAllocsEndpoint(t *testing.T) {
-	app, _ := setupPProf(t, nil)
+	app := setupPProf(t, nil)
 	rec := makeRequest(t, app, http.MethodGet, "/debug/pprof/allocs", "", "")
 	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
 
 	cfg := DefaultConfig()
 	cfg.EnableAllocs = new(false)
-	app, _ = setupPProf(t, &cfg)
+	app = setupPProf(t, &cfg)
 	rec = makeRequest(t, app, http.MethodGet, "/debug/pprof/allocs", "", "")
 	zhtest.AssertEqual(t, http.StatusNotFound, rec.Code)
 }

@@ -25,7 +25,7 @@ func newTestMiddleware(cfg Config) (func(http.Handler) http.Handler, func()) {
 func TestReverseProxy_SingleTarget(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("upstream response: " + r.URL.Path))
+		_, _ = w.Write([]byte("upstream response: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
@@ -47,7 +47,7 @@ func TestReverseProxy_SingleTarget(t *testing.T) {
 
 func TestReverseProxy_StripPrefix(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
@@ -66,7 +66,7 @@ func TestReverseProxy_StripPrefix(t *testing.T) {
 
 func TestReverseProxy_StripPrefixRoot(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
@@ -85,7 +85,7 @@ func TestReverseProxy_StripPrefixRoot(t *testing.T) {
 
 func TestReverseProxy_AddPrefix(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
@@ -104,7 +104,7 @@ func TestReverseProxy_AddPrefix(t *testing.T) {
 
 func TestReverseProxy_StripAndAddPrefix(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
@@ -124,7 +124,7 @@ func TestReverseProxy_StripAndAddPrefix(t *testing.T) {
 
 func TestReverseProxy_Rewrite(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
@@ -145,7 +145,7 @@ func TestReverseProxy_Rewrite(t *testing.T) {
 
 func TestReverseProxy_RewriteCaptures(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
@@ -165,7 +165,7 @@ func TestReverseProxy_RewriteCaptures(t *testing.T) {
 
 func TestReverseProxy_RewriteCapturesAcrossSegments(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
@@ -185,7 +185,7 @@ func TestReverseProxy_RewriteCapturesAcrossSegments(t *testing.T) {
 
 func TestReverseProxy_RewriteNonASCIIPattern(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
@@ -205,7 +205,7 @@ func TestReverseProxy_RewriteNonASCIIPattern(t *testing.T) {
 
 func TestReverseProxy_RewriteCaptureWithSuffix(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("path: " + r.URL.Path))
+		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
@@ -234,7 +234,7 @@ func TestHealthCheckURLPreservesTargetPrefix(t *testing.T) {
 
 func TestReverseProxy_SetHeaders(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(r.Header.Get("X-Custom")))
+		_, _ = w.Write([]byte(r.Header.Get("X-Custom"))) //nolint:gosec // test handler echoes request headers
 	}))
 	defer upstream.Close()
 
@@ -340,7 +340,7 @@ func TestReverseProxy_ExcludedPaths(t *testing.T) {
 
 func TestReverseProxy_ModifyRequest(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(r.Header.Get("X-Modified")))
+		_, _ = w.Write([]byte(r.Header.Get("X-Modified"))) //nolint:gosec // test handler echoes request headers
 	}))
 	defer upstream.Close()
 
@@ -896,7 +896,7 @@ func TestReverseProxy_proxyResponseRecorder_Flush(t *testing.T) {
 func TestReverseProxy_IncludedPaths(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("upstream response: " + r.URL.Path))
+		_, _ = w.Write([]byte("upstream response: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path
 	}))
 	defer upstream.Close()
 
@@ -1005,7 +1005,7 @@ func TestReverseProxy_ForwardHeadersDoesNotDuplicateClientIP(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_, _ = w.Write([]byte(r.Header.Get(httpx.HeaderXForwardedFor)))
+				_, _ = w.Write([]byte(r.Header.Get(httpx.HeaderXForwardedFor))) //nolint:gosec // test handler echoes request headers
 			}))
 			defer upstream.Close()
 

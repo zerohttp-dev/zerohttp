@@ -80,7 +80,7 @@ func writeTestCertFiles(t *testing.T) (certFile, keyFile string) {
 	certFile = tmpDir + "/test.crt"
 	keyFile = tmpDir + "/test.key"
 
-	if err := os.WriteFile(certFile, []byte(testCertPEM), 0o644); err != nil {
+	if err := os.WriteFile(certFile, []byte(testCertPEM), 0o600); err != nil {
 		t.Fatalf("Failed to write cert file: %v", err)
 	}
 	if err := os.WriteFile(keyFile, []byte(testKeyPEM), 0o600); err != nil {
@@ -163,8 +163,8 @@ func TestServer_Close_WithServers(t *testing.T) {
 	server := New()
 
 	// Create http.Servers directly (simulating Start() path where listener is nil)
-	server.server = &http.Server{Addr: "127.0.0.1:0"}
-	server.tlsServer = &http.Server{Addr: "127.0.0.1:0"}
+	server.server = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
+	server.tlsServer = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
 
 	// Close should work even with nil listeners (uses server.Close() internally)
 	err := server.Close()
@@ -211,7 +211,7 @@ func TestServer_Shutdown_AfterStart(t *testing.T) {
 	// Test that Shutdown works when server was started via Start()
 	// (where listener fields are nil)
 	server := New()
-	server.server = &http.Server{Addr: "127.0.0.1:0"}
+	server.server = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
 	// Note: server.listener is nil - Start() creates its own listener
 
 	done := make(chan error, 1)
@@ -242,7 +242,7 @@ func TestServer_Close_AfterStart(t *testing.T) {
 	// Test that Close works when server was started via Start()
 	// (where listener fields are nil)
 	server := New()
-	server.server = &http.Server{Addr: "127.0.0.1:0"}
+	server.server = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
 	// Note: server.listener is nil - Start() creates its own listener
 
 	done := make(chan error, 1)
@@ -269,8 +269,8 @@ func TestServer_Close_AfterStart(t *testing.T) {
 func TestServer_Start_MultipleServers_CleanShutdown(t *testing.T) {
 	// Test Start() with multiple servers and verify clean shutdown returns nil
 	server := New()
-	server.server = &http.Server{Addr: "127.0.0.1:0"}
-	server.metricsServer = &http.Server{Addr: "127.0.0.1:0"}
+	server.server = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
+	server.metricsServer = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
 
 	done := make(chan error, 1)
 	go func() {
@@ -298,7 +298,7 @@ func TestServer_Start_MultipleServers_CleanShutdown(t *testing.T) {
 func TestServer_Shutdown_DrainsHookErrors(t *testing.T) {
 	// Test that Shutdown properly drains hookErrCh and logs errors
 	server := New()
-	server.server = &http.Server{Addr: "127.0.0.1:0"}
+	server.server = &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}
 
 	// Register shutdown hooks that return errors
 	hook1Called := false
@@ -398,7 +398,7 @@ func TestServer_ListenAndServe_CreatesListener(t *testing.T) {
 	// Test the path where ListenAndServe creates its own listener
 	server := New(Config{
 		HTTP: HTTPConfig{
-			Server: &http.Server{Addr: "127.0.0.1:0"},
+			Server: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second},
 		},
 	})
 
@@ -787,7 +787,7 @@ func TestCreateTLSServer_TLSVersionAndCiphers(t *testing.T) {
 
 	t.Run("applied to user supplied server", func(t *testing.T) {
 		logger := log.NewDefaultLogger()
-		userSrv := &http.Server{}
+		userSrv := &http.Server{ReadHeaderTimeout: time.Second}
 		srv := createTLSServer(Config{
 			TLS: TLSConfig{
 				Server:       userSrv,
@@ -804,7 +804,7 @@ func TestCreateTLSServer_TLSVersionAndCiphers(t *testing.T) {
 
 	t.Run("user supplied server without TLS fields untouched", func(t *testing.T) {
 		logger := log.NewDefaultLogger()
-		userSrv := &http.Server{}
+		userSrv := &http.Server{ReadHeaderTimeout: time.Second}
 		srv := createTLSServer(Config{
 			TLS: TLSConfig{Server: userSrv},
 		}, logger)
@@ -848,14 +848,14 @@ func TestServer_TLSVersionEnforced(t *testing.T) {
 
 	// A TLS 1.2 client must be rejected
 	_, err := tls.Dial("tcp", tlsAddr, &tls.Config{
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: true, //nolint:gosec // test client
 		MaxVersion:         tls.VersionTLS12,
 	})
 	zhtest.AssertError(t, err)
 
 	// A TLS 1.3 client must negotiate TLS 1.3
 	conn, err := tls.Dial("tcp", tlsAddr, &tls.Config{
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: true, //nolint:gosec // test client
 		MinVersion:         tls.VersionTLS13,
 	})
 	zhtest.AssertNoError(t, err)
@@ -902,7 +902,7 @@ func TestCreateTLSServer_ExtendedOptions(t *testing.T) {
 
 	t.Run("user supplied server without TLSConfig gets framework defaults", func(t *testing.T) {
 		logger := log.NewDefaultLogger()
-		userSrv := &http.Server{}
+		userSrv := &http.Server{ReadHeaderTimeout: time.Second}
 		srv := createTLSServer(Config{
 			TLS: TLSConfig{
 				Server:                 userSrv,
@@ -1088,18 +1088,18 @@ func configWithListener(t *testing.T, cfg Config) Config {
 
 	cfg.HTTP.Listener = ln
 	if cfg.HTTP.Server == nil {
-		cfg.HTTP.Server = &http.Server{Addr: ln.Addr().String()}
+		cfg.HTTP.Server = &http.Server{Addr: ln.Addr().String(), ReadHeaderTimeout: time.Second}
 	}
 	return cfg
 }
 
 // testServerWithListener creates a server configured with a bound HTTP
 // listener and returns the listener alongside it.
-func testServerWithListener(t *testing.T, cfg Config) (*Server, net.Listener) {
+func testServerWithListener(t *testing.T) *Server {
 	t.Helper()
 
-	cfg = configWithListener(t, cfg)
-	return New(cfg), cfg.HTTP.Listener
+	cfg := configWithListener(t, Config{})
+	return New(cfg)
 }
 
 func TestServer_Start_UsesConfiguredListener(t *testing.T) {
@@ -1193,7 +1193,7 @@ func getEventually(t *testing.T, url string) *http.Response {
 	deadline := time.Now().Add(2 * time.Second)
 	var lastErr error
 	for time.Now().Before(deadline) {
-		resp, err := http.Get(url)
+		resp, err := http.Get(url) //nolint:gosec // test helper with a caller-provided URL
 		if err == nil {
 			return resp
 		}

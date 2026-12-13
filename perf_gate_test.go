@@ -24,6 +24,7 @@ const (
 	gateOriginalPath = 1
 	gateBindJSON     = 32
 	gateRenderJSON   = 32
+	gateServeHTTP    = 2
 )
 
 type perfGateUser struct {
@@ -81,6 +82,20 @@ func TestAllocationGates_RouteIntrospection(t *testing.T) {
 	})
 	assertAllocs(t, "Routes", gateRoutes, func() {
 		_ = router.Routes()
+	})
+}
+
+func TestAllocationGates_RequestDispatch(t *testing.T) {
+	router := NewRouter()
+	router.GET("/users/{id}", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		return nil
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/users/42", nil)
+	writer := &perfGateWriter{}
+	assertAllocs(t, "Router.ServeHTTP", gateServeHTTP, func() {
+		writer.header = nil
+		router.ServeHTTP(writer, req)
 	})
 }
 

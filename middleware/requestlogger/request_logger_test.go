@@ -27,14 +27,14 @@ func (failingReader) Read([]byte) (int, error) {
 
 const requestCompletedMessage = "Request completed"
 
-func newCaptureLogger() (*slogtest.Handler, *slog.Logger) {
+func newCaptureLogger() *slogtest.Handler {
 	handler := slogtest.New()
 	logger := handler.Logger()
 	// The middleware reads the request-scoped logger, falling back to
 	// slog.Default when the request carries none. Tests set the default so
 	// they can assert log output without wrapping every request.
 	slog.SetDefault(logger)
-	return handler, logger
+	return handler
 }
 
 func findFieldValue(fields map[string]any, key string) (any, bool) {
@@ -59,15 +59,15 @@ func (h *statusTestHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // bodyReadingHandler consumes the request body before writing the status.
 // Request body logging only captures bytes the handler actually reads.
-func bodyReadingHandler(statusCode int) http.HandlerFunc {
+func bodyReadingHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
-		w.WriteHeader(statusCode)
+		w.WriteHeader(http.StatusOK)
 	}
 }
 
 func TestRequestLogger_LogLevels(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	middleware := New()
 
 	t.Run("client error", func(t *testing.T) {
@@ -93,7 +93,7 @@ func TestRequestLogger_LogLevels(t *testing.T) {
 	})
 
 	t.Run("logErrors disabled", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusInternalServerError}
 		middleware := New(Config{LogErrors: new(false)})
 
@@ -106,7 +106,7 @@ func TestRequestLogger_LogLevels(t *testing.T) {
 }
 
 func TestRequestLogger_LogErrorsDefaultWithPartialConfig(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusInternalServerError}
 	middleware := New(Config{Fields: []LogField{FieldMethod}})
 
@@ -118,7 +118,7 @@ func TestRequestLogger_LogErrorsDefaultWithPartialConfig(t *testing.T) {
 }
 
 func TestRequestLogger_FieldsAndDurations(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	delay := 10 * time.Millisecond
 	handler := &statusTestHandler{statusCode: http.StatusOK, delay: delay}
 	middleware := New()(handler)
@@ -147,7 +147,7 @@ func TestRequestLogger_FieldsAndDurations(t *testing.T) {
 }
 
 func TestRequestLogger_EmptyPath(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
 	middleware := New()(handler)
 
@@ -163,7 +163,7 @@ func TestRequestLogger_EmptyPath(t *testing.T) {
 }
 
 func TestRequestLogger_RequestIDField(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
 	middleware := New()(handler)
 
@@ -179,7 +179,7 @@ func TestRequestLogger_RequestIDField(t *testing.T) {
 }
 
 func TestRequestLogger_RequestIDFieldAlwaysPresent(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
 	middleware := New()(handler)
 
@@ -195,7 +195,7 @@ func TestRequestLogger_RequestIDFieldAlwaysPresent(t *testing.T) {
 }
 
 func TestRequestLogger_CustomFields(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
 	middleware := New(Config{
 		Fields: []LogField{
@@ -223,7 +223,7 @@ func TestRequestLogger_CustomFields(t *testing.T) {
 }
 
 func TestRequestLogger_ExcludedPaths(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
 	middleware := New(Config{ExcludedPaths: []string{"/health", "/metrics"}})(handler)
 
@@ -239,7 +239,7 @@ func TestRequestLogger_ExcludedPaths(t *testing.T) {
 }
 
 func TestRequestLogger_NilFields(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
 	middleware := New(Config{Fields: nil})(handler)
 
@@ -253,7 +253,7 @@ func TestRequestLogger_NilFields(t *testing.T) {
 }
 
 func TestRequestLogger_MultipleOptions(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := &statusTestHandler{statusCode: http.StatusOK}
 	middleware := New(Config{
 		Fields: []LogField{FieldPath},
@@ -288,8 +288,8 @@ func TestDefaultRequestLoggerConfig(t *testing.T) {
 
 func TestRequestLogger_RequestBodyLogging(t *testing.T) {
 	t.Run("enabled", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
-		handler := bodyReadingHandler(http.StatusOK)
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
 		middleware := New(Config{
 			Fields:         []LogField{FieldMethod, FieldRequestBody},
 			LogRequestBody: true,
@@ -309,7 +309,7 @@ func TestRequestLogger_RequestBodyLogging(t *testing.T) {
 	})
 
 	t.Run("disabled by default", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
 		middleware := New()(handler)
 
@@ -350,7 +350,7 @@ func TestRequestLogger_RequestBodyLogging(t *testing.T) {
 
 func TestRequestLogger_ResponseBodyLogging(t *testing.T) {
 	t.Run("enabled", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"status":"ok","id":123}`))
 		})
@@ -373,7 +373,7 @@ func TestRequestLogger_ResponseBodyLogging(t *testing.T) {
 	})
 
 	t.Run("disabled by default", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		})
@@ -407,8 +407,8 @@ func TestRequestLogger_ResponseBodyLogging(t *testing.T) {
 
 func TestRequestLogger_MaxBodySize(t *testing.T) {
 	t.Run("request body truncated", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
-		handler := bodyReadingHandler(http.StatusOK)
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
 		middleware := New(Config{
 			Fields:         []LogField{FieldRequestBody},
 			LogRequestBody: true,
@@ -428,7 +428,7 @@ func TestRequestLogger_MaxBodySize(t *testing.T) {
 	})
 
 	t.Run("response body truncated", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`this is a long response body`))
 		})
@@ -449,7 +449,7 @@ func TestRequestLogger_MaxBodySize(t *testing.T) {
 	})
 
 	t.Run("zero body size disables capture", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"secret":"value"}`))
 			_, _ = io.ReadAll(r.Body)
@@ -482,8 +482,8 @@ func TestRequestLogger_MaxBodySize(t *testing.T) {
 
 func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	t.Run("masks password field", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
-		handler := bodyReadingHandler(http.StatusOK)
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
 		middleware := New(Config{
 			Fields:         []LogField{FieldRequestBody},
 			LogRequestBody: true,
@@ -503,7 +503,7 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	})
 
 	t.Run("masks token field", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"access_token":"abc123","refresh_token":"xyz789"}`))
 		})
@@ -524,8 +524,8 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	})
 
 	t.Run("custom sensitive fields", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
-		handler := bodyReadingHandler(http.StatusOK)
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
 		middleware := New(Config{
 			Fields:          []LogField{FieldRequestBody},
 			LogRequestBody:  true,
@@ -547,8 +547,8 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	})
 
 	t.Run("nested object masking", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
-		handler := bodyReadingHandler(http.StatusOK)
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
 		middleware := New(Config{
 			Fields:         []LogField{FieldRequestBody},
 			LogRequestBody: true,
@@ -568,8 +568,8 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	})
 
 	t.Run("array of objects masking", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
-		handler := bodyReadingHandler(http.StatusOK)
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
 		middleware := New(Config{
 			Fields:         []LogField{FieldRequestBody},
 			LogRequestBody: true,
@@ -591,8 +591,8 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	})
 
 	t.Run("non-json body passthrough", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
-		handler := bodyReadingHandler(http.StatusOK)
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
 		middleware := New(Config{
 			Fields:         []LogField{FieldRequestBody},
 			LogRequestBody: true,
@@ -609,8 +609,8 @@ func TestRequestLogger_SensitiveFieldMasking(t *testing.T) {
 	})
 
 	t.Run("empty sensitive fields list", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
-		handler := bodyReadingHandler(http.StatusOK)
+		capture := newCaptureLogger()
+		handler := bodyReadingHandler()
 		middleware := New(Config{
 			Fields:          []LogField{FieldRequestBody},
 			LogRequestBody:  true,
@@ -677,7 +677,7 @@ func TestRequestLogger_ClientIP(t *testing.T) {
 
 	for remoteAddr, want := range tests {
 		t.Run(remoteAddr, func(t *testing.T) {
-			capture, _ := newCaptureLogger()
+			capture := newCaptureLogger()
 			middleware := New(Config{
 				Fields: []LogField{FieldClientIP},
 			})(&statusTestHandler{statusCode: http.StatusOK})
@@ -697,7 +697,7 @@ func TestLog_RedactsSensitiveQuery(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/users?username=alice&access_token=abc123&page=2", nil)
 	req.Header.Set("Referer", "https://example.com/page?token=xyz789&q=1")
 
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	Log(log.FromContext(req.Context()), Config{
 		Fields:          []LogField{FieldURI, FieldReferer},
 		SensitiveFields: []string{"access_token", "token"},
@@ -719,7 +719,7 @@ func TestLog_RedactsSensitiveQuery(t *testing.T) {
 }
 
 func TestRequestLogger_LogsPanics(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	middleware := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("boom")
 	}))
@@ -780,7 +780,7 @@ func TestRequestLogger_PanicLogUsesRequestContext(t *testing.T) {
 }
 
 func TestRequestLogger_ConfiguredFieldsAlwaysPresent(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	fields := []LogField{
 		FieldMethod, FieldURI, FieldPath, FieldHost, FieldProtocol, FieldReferer,
 		FieldUserAgent, FieldStatus, FieldDurationNS, FieldDurationHuman,
@@ -803,7 +803,7 @@ func TestRequestLogger_ConfiguredFieldsAlwaysPresent(t *testing.T) {
 }
 
 func TestRequestLogger_EmptyBodyFieldsPresent(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	middleware := New(Config{
 		Fields:          []LogField{FieldRequestBody, FieldResponseBody},
 		LogRequestBody:  true,
@@ -885,7 +885,7 @@ func TestBodyCapturingResponseWriter_Truncation(t *testing.T) {
 }
 
 func TestRequestLogger_BothBodies(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		_, _ = w.Write([]byte(`{"echo":` + string(body) + `}`))
@@ -924,7 +924,7 @@ func TestRequestLogger_ExcludedPathsAndIncludedPathsPanic(t *testing.T) {
 
 func TestRequestLogger_IncludedPaths(t *testing.T) {
 	t.Run("body logging only for included paths", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.ReadAll(r.Body)
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
@@ -949,7 +949,7 @@ func TestRequestLogger_IncludedPaths(t *testing.T) {
 		zhtest.AssertTrue(t, found)
 
 		// Request to non-allowed path - bodies should NOT be logged
-		capture2, _ := newCaptureLogger()
+		capture2 := newCaptureLogger()
 		middleware2 := New(Config{
 			Fields:          []LogField{FieldPath, FieldRequestBody, FieldResponseBody},
 			LogRequestBody:  true,
@@ -970,7 +970,7 @@ func TestRequestLogger_IncludedPaths(t *testing.T) {
 	})
 
 	t.Run("prefix matching for included paths", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.ReadAll(r.Body)
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
@@ -994,7 +994,7 @@ func TestRequestLogger_IncludedPaths(t *testing.T) {
 	})
 
 	t.Run("empty included paths allows all", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.ReadAll(r.Body)
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
@@ -1099,7 +1099,7 @@ func TestRequestLogger_Flush_SupportsSSE(t *testing.T) {
 
 func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 	t.Run("custom fields from header", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
 		middleware := New(Config{
 			Fields: []LogField{FieldMethod, FieldPath},
@@ -1127,7 +1127,7 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 
 	const userIDKey contextKey = "user_id"
 	t.Run("custom fields from context", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
 		middleware := New(Config{
 			Fields: []LogField{FieldMethod, FieldPath},
@@ -1152,7 +1152,7 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 	})
 
 	t.Run("nil custom fields callback", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
 		middleware := New(Config{
 			Fields:       []LogField{FieldMethod, FieldPath},
@@ -1173,7 +1173,7 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 	})
 
 	t.Run("empty custom fields returned", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
 		middleware := New(Config{
 			Fields: []LogField{FieldMethod, FieldPath},
@@ -1194,7 +1194,7 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 	})
 
 	t.Run("multiple custom fields", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
 		middleware := New(Config{
 			Fields: []LogField{FieldMethod},
@@ -1227,7 +1227,7 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 	})
 
 	t.Run("conditional custom fields", func(t *testing.T) {
-		capture, _ := newCaptureLogger()
+		capture := newCaptureLogger()
 		handler := &statusTestHandler{statusCode: http.StatusOK}
 		middleware := New(Config{
 			Fields: []LogField{FieldPath},
@@ -1258,7 +1258,7 @@ func TestRequestLogger_CustomFieldsCallback(t *testing.T) {
 		zhtest.AssertTrue(t, found)
 
 		// Request to non-admin path without internal header
-		capture2, _ := newCaptureLogger()
+		capture2 := newCaptureLogger()
 		middleware2 := New(Config{
 			Fields: []LogField{FieldPath},
 			CustomFields: func(r *http.Request) []any {
@@ -1290,7 +1290,7 @@ func TestLog_UsesOriginalPath(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v2/users", nil)
 	req = req.WithContext(mwutil.WithOriginalPath(req.Context(), "/users"))
 
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	Log(log.FromContext(req.Context()), Config{Fields: []LogField{FieldPath, FieldURI}}, nil, req, http.StatusOK, time.Millisecond, "", "")
 
 	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
@@ -1304,7 +1304,7 @@ func TestLog_UsesOriginalPath(t *testing.T) {
 }
 
 func TestRequestLogger_Disabled(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	called := false
 
 	handler := New(Config{Enabled: new(false)})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1325,7 +1325,7 @@ func TestLog_UsesOriginalPathAfterDownstreamRewrite(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/users?limit=10", nil)
 	req.URL.Path = "/v2/users"
 
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	Log(log.FromContext(req.Context()), Config{Fields: []LogField{FieldPath, FieldURI}}, nil, req, http.StatusOK, time.Millisecond, "", "")
 
 	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelInfo)))
@@ -1339,7 +1339,7 @@ func TestLog_UsesOriginalPathAfterDownstreamRewrite(t *testing.T) {
 }
 
 func TestRequestLogger_SkipsBackgroundRefresh(t *testing.T) {
-	capture, _ := newCaptureLogger()
+	capture := newCaptureLogger()
 	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))

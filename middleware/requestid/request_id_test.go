@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -74,7 +75,7 @@ func TestRequestID_CustomGenerator(t *testing.T) {
 	mw := New(Config{
 		Generator: func() string {
 			counter++
-			return customIDPrefix + string(rune('0'+counter))
+			return customIDPrefix + strconv.Itoa(counter)
 		},
 	})
 

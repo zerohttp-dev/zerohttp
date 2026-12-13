@@ -2,6 +2,7 @@ package validator
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
@@ -264,7 +265,7 @@ func TestEachValidator(t *testing.T) {
 					if tt.errIdx >= 0 {
 						var ve ValidationErrors
 						zhtest.AssertTrue(t, errors.As(err, &ve))
-						fieldName := "tags[" + string(rune('0'+tt.errIdx)) + "]"
+						fieldName := "tags[" + strconv.Itoa(tt.errIdx) + "]"
 						zhtest.AssertNotEqual(t, 0, len(ve.FieldErrors(fieldName)))
 					}
 				} else {
@@ -297,7 +298,7 @@ func TestEachValidator(t *testing.T) {
 					if tt.errIdx >= 0 {
 						var ve ValidationErrors
 						zhtest.AssertTrue(t, errors.As(err, &ve))
-						fieldName := "emails[" + string(rune('0'+tt.errIdx)) + "]"
+						fieldName := "emails[" + strconv.Itoa(tt.errIdx) + "]"
 						zhtest.AssertNotEqual(t, 0, len(ve.FieldErrors(fieldName)))
 					}
 				} else {
@@ -356,7 +357,7 @@ func TestEachValidator(t *testing.T) {
 					if tt.errIdx >= 0 {
 						var ve ValidationErrors
 						zhtest.AssertTrue(t, errors.As(err, &ve))
-						fieldName := "tags[" + string(rune('0'+tt.errIdx)) + "]"
+						fieldName := "tags[" + strconv.Itoa(tt.errIdx) + "]"
 						zhtest.AssertNotEqual(t, 0, len(ve.FieldErrors(fieldName)))
 					}
 				} else {

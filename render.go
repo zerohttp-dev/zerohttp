@@ -250,6 +250,7 @@ func (r *defaultRenderer) Stream(w http.ResponseWriter, statusCode int, contentT
 // It automatically sets the Content-Type header based on the file extension
 // and handles file opening/closing. Also sets ETag and Content-Length headers.
 func (r *defaultRenderer) File(w http.ResponseWriter, req *http.Request, filename string) (err error) {
+	//nolint:gosec // the caller chooses the path; this is the documented file API
 	file, err := os.Open(filename)
 	if err != nil {
 		return err

@@ -52,7 +52,7 @@ func TestRecorderRecordReplay(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("X-Echo", string(body))
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte("recorded:" + r.Method))
+		_, _ = w.Write([]byte("recorded:" + r.Method)) //nolint:gosec // test handler echoes the method, not user input
 	}))
 	defer srv.Close()
 
@@ -103,7 +103,10 @@ func TestRecorderNoMatch(t *testing.T) {
 	rec, err := NewFixtureRecorder(path, ReplayMode)
 	AssertNoError(t, err)
 
-	_, err = (&http.Client{Transport: rec}).Get("https://example.com/b")
+	resp, err := (&http.Client{Transport: rec}).Get("https://example.com/b")
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	AssertError(t, err)
 	AssertContains(t, err.Error(), "no fixture exchange matches")
 }
@@ -117,14 +120,20 @@ func TestRecorderRecordsError(t *testing.T) {
 	rec, err := NewFixtureRecorder(path, RecordMode, WithTransport(rt))
 	AssertNoError(t, err)
 
-	_, err = (&http.Client{Transport: rec}).Get("https://example.com/x")
+	resp, err := (&http.Client{Transport: rec}).Get("https://example.com/x")
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	AssertError(t, err)
 	AssertNoError(t, rec.Close())
 
 	replay, err := NewFixtureRecorder(path, ReplayMode)
 	AssertNoError(t, err)
 
-	_, err = (&http.Client{Transport: replay}).Get("https://example.com/x")
+	resp, err = (&http.Client{Transport: replay}).Get("https://example.com/x")
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	AssertError(t, err)
 	AssertContains(t, err.Error(), "boom")
 }
@@ -197,7 +206,7 @@ func TestRecordExchange(t *testing.T) {
 
 func TestRecordExchange_RedactsCredentials(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "session", Value: "secret"})
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "secret"}) //nolint:gosec // test cookie, security attributes are irrelevant
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -229,7 +238,10 @@ func TestRecorder_RedactsCredentials(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "https://example.com/", nil)
 	req.Header.Set("Authorization", "Bearer secret")
 	req.Header.Set("Cookie", "session=secret")
-	_, err = rec.RoundTrip(req)
+	resp, err := rec.RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	AssertNoError(t, err)
 	AssertNoError(t, rec.Save())
 
@@ -243,7 +255,7 @@ func TestRecorder_RedactsCredentials(t *testing.T) {
 
 func TestCompareResponse_RedactsSensitiveHeaders(t *testing.T) {
 	rec := httptest.NewRecorder()
-	http.SetCookie(rec, &http.Cookie{Name: "session", Value: "actual"})
+	http.SetCookie(rec, &http.Cookie{Name: "session", Value: "actual"}) //nolint:gosec // test cookie, security attributes are irrelevant
 	rec.WriteHeader(http.StatusOK)
 
 	err := compareResponse(RecordedResponse{
@@ -384,17 +396,17 @@ func TestFixtureSaveErrors(t *testing.T) {
 	dir := t.TempDir()
 
 	path := filepath.Join(dir, "asdir")
-	AssertNoError(t, os.Mkdir(path, 0o755))
+	AssertNoError(t, os.Mkdir(path, 0o750))
 	AssertError(t, (Fixture{}).Save(path))
 
 	file := filepath.Join(dir, "file")
-	AssertNoError(t, os.WriteFile(file, []byte("x"), 0o644))
+	AssertNoError(t, os.WriteFile(file, []byte("x"), 0o600))
 	AssertError(t, (Fixture{}).Save(filepath.Join(file, "child", "fixture.json")))
 }
 
 func TestLoadFixtureInvalid(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bad.json")
-	AssertNoError(t, os.WriteFile(path, []byte("{"), 0o644))
+	AssertNoError(t, os.WriteFile(path, []byte("{"), 0o600))
 
 	_, err := LoadFixture(path)
 	AssertError(t, err)
@@ -407,7 +419,10 @@ func TestRecorderBodyErrors(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "https://example.com/x", nil)
 	req.Body = io.NopCloser(errReader{})
-	_, err = rec.RoundTrip(req)
+	resp, err := rec.RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	AssertError(t, err)
 	AssertContains(t, err.Error(), "read request body")
 
@@ -417,7 +432,10 @@ func TestRecorderBodyErrors(t *testing.T) {
 	rec, err = NewFixtureRecorder(filepath.Join(t.TempDir(), "api2.json"), RecordMode, WithTransport(rt))
 	AssertNoError(t, err)
 
-	_, err = rec.RoundTrip(httptest.NewRequest(http.MethodGet, "https://example.com/x", nil))
+	resp, err = rec.RoundTrip(httptest.NewRequest(http.MethodGet, "https://example.com/x", nil))
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	AssertError(t, err)
 	AssertContains(t, err.Error(), "read response body")
 
@@ -427,7 +445,7 @@ func TestRecorderBodyErrors(t *testing.T) {
 	rec, err = NewFixtureRecorder(filepath.Join(t.TempDir(), "api3.json"), RecordMode, WithTransport(rt))
 	AssertNoError(t, err)
 
-	resp, err := rec.RoundTrip(httptest.NewRequest(http.MethodGet, "https://example.com/x", nil))
+	resp, err = rec.RoundTrip(httptest.NewRequest(http.MethodGet, "https://example.com/x", nil)) //nolint:bodyclose // the response body is nil by contract
 	AssertNoError(t, err)
 	AssertNotNil(t, resp)
 	AssertNil(t, resp.Body)
@@ -449,7 +467,10 @@ func TestRecorderReplayConsumesExchanges(t *testing.T) {
 	AssertNoError(t, err)
 	AssertNoError(t, resp.Body.Close())
 
-	_, err = client.Get("https://example.com/x")
+	resp, err = client.Get("https://example.com/x")
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	AssertError(t, err)
 	AssertContains(t, err.Error(), "no fixture exchange matches")
 }
@@ -463,7 +484,10 @@ func TestRecorderGetBody(t *testing.T) {
 	AssertNoError(t, err)
 
 	req := httptest.NewRequest(http.MethodPost, "https://example.com/x", strings.NewReader("body"))
-	_, err = rec.RoundTrip(req)
+	resp, err := rec.RoundTrip(req)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	AssertNoError(t, err)
 	AssertNotNil(t, req.GetBody)
 
@@ -506,8 +530,14 @@ func TestRecordedResponseDefaults(t *testing.T) {
 	AssertNoError(t, err)
 	AssertEqual(t, http.StatusOK, resp.StatusCode)
 	AssertNotNil(t, resp.Header)
+	if resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 
-	_, err = (RecordedResponse{Error: "boom"}).response(nil)
+	resp, err = (RecordedResponse{Error: "boom"}).response(nil)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	AssertError(t, err)
 	AssertContains(t, err.Error(), "boom")
 }

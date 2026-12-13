@@ -16,8 +16,8 @@ import (
 func writeStaticFile(t *testing.T, root, name, content string) {
 	t.Helper()
 	path := filepath.Join(root, name)
-	zhtest.AssertNoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	zhtest.AssertNoError(t, os.WriteFile(path, []byte(content), 0o644))
+	zhtest.AssertNoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	zhtest.AssertNoError(t, os.WriteFile(path, []byte(content), 0o600))
 }
 
 func staticTestRouter(t *testing.T, dir string, cfg StaticConfig) Router {
@@ -46,8 +46,8 @@ func TestRouter_StaticIndexAndFallback(t *testing.T) {
 	writeStaticFile(t, dir, "api/index.html", "api index")
 	writeStaticFile(t, dir, "api/data.txt", "api data")
 	writeStaticFile(t, dir, "foo..bar.txt", "dots")
-	zhtest.AssertNoError(t, os.MkdirAll(filepath.Join(dir, "empty"), 0o755))
-	zhtest.AssertNoError(t, os.MkdirAll(filepath.Join(dir, "evil.com"), 0o755))
+	zhtest.AssertNoError(t, os.MkdirAll(filepath.Join(dir, "empty"), 0o750))
+	zhtest.AssertNoError(t, os.MkdirAll(filepath.Join(dir, "evil.com"), 0o750))
 
 	tests := []struct {
 		name       string
@@ -164,7 +164,7 @@ func TestRouter_FilesMissingUsesNotFound(t *testing.T) {
 	router := NewRouter()
 	router.NotFound(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte("files-404:" + r.URL.Path))
+		_, _ = w.Write([]byte("files-404:" + r.URL.Path)) //nolint:gosec // asserts the path reachable in a 404 body
 	}))
 	router.FilesFS("/static/", testFilesFS, "testdata/files")
 	router.FilesDir("/files/", "testdata/files")
@@ -221,7 +221,7 @@ func TestRouter_StaticLegitimateDotsInFilesDir(t *testing.T) {
 
 func TestRouter_StaticDirectoryListingsIgnored(t *testing.T) {
 	dir := t.TempDir()
-	zhtest.AssertNoError(t, os.MkdirAll(filepath.Join(dir, "empty"), 0o755))
+	zhtest.AssertNoError(t, os.MkdirAll(filepath.Join(dir, "empty"), 0o750))
 	writeStaticFile(t, dir, "empty/child.txt", "child")
 
 	cfg := DefaultConfig()

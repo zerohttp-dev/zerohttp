@@ -84,7 +84,7 @@ func TestAssertGoldenUpdate(t *testing.T) {
 func TestCheckGoldenWriteError(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "asdir")
-	AssertNoError(t, os.Mkdir(path, 0o755))
+	AssertNoError(t, os.Mkdir(path, 0o750))
 
 	AssertError(t, checkGolden([]byte("x"), path, true))
 }
@@ -92,7 +92,7 @@ func TestCheckGoldenWriteError(t *testing.T) {
 func TestCheckGoldenDirectoryErrors(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "file")
-	AssertNoError(t, os.WriteFile(file, []byte("x"), 0o644))
+	AssertNoError(t, os.WriteFile(file, []byte("x"), 0o600))
 
 	AssertError(t, checkGolden([]byte("x"), filepath.Join(file, "child", "x.golden"), true))
 	AssertError(t, checkGolden([]byte("x"), dir, false))

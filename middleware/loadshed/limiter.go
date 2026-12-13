@@ -305,9 +305,9 @@ func (l *limiter) setLimitLocked(limit int) {
 // nextLimit computes the next limit from a sample snapshot and the limiter
 // state captured when the evaluation started.
 func (l *limiter) nextLimit(short, long windowStats, limit int, now time.Time, saturated bool) (int, float64) {
-	next, queue := l.candidateAt(short, now, limit, saturated)
+	next, queue := l.candidateAt(short, limit, saturated)
 	if long.count >= l.cfg.MinSamples {
-		longNext, longQueue := l.candidateAt(long, now, limit, saturated)
+		longNext, longQueue := l.candidateAt(long, limit, saturated)
 		next = max(next, longNext)
 		queue = longQueue
 	}
@@ -328,14 +328,14 @@ func (l *limiter) nextLimit(short, long windowStats, limit int, now time.Time, s
 // candidate computes the limit suggested by one window. It reads the current
 // limit and saturation state without locking and is used by tests.
 func (l *limiter) candidate(stats windowStats, now time.Time) int {
-	next, queue := l.candidateAt(stats, now, l.limit, l.wasSaturatedAt(now))
+	next, queue := l.candidateAt(stats, l.limit, l.wasSaturatedAt(now))
 	l.lastQueue = queue
 	return next
 }
 
 // candidateAt computes the limit suggested by one window against a snapshot of
 // the limit and saturation state.
-func (l *limiter) candidateAt(stats windowStats, now time.Time, limit int, saturated bool) (int, float64) {
+func (l *limiter) candidateAt(stats windowStats, limit int, saturated bool) (int, float64) {
 	if stats.count == 0 || stats.rttAvg <= 0 {
 		return limit, 0
 	}
@@ -391,7 +391,7 @@ func (l *limiter) wasSaturatedAt(now time.Time) bool {
 // it releases the slot without recording a sample or changing the limit.
 // observed reports whether the outcome says anything about the service.
 func (l *limiter) finish(latency time.Duration, record bool, adm admission, statusCode int, recovered any) (success, observed bool) {
-	if recovered == http.ErrAbortHandler {
+	if recovered == http.ErrAbortHandler { //nolint:errorlint // panic sentinel, not a wrapped error
 		l.release(latency, false, adm, false)
 		return false, false
 	}

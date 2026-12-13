@@ -276,7 +276,7 @@ func TestServer_Shutdown_DrainsRequestsBeforeCancel(t *testing.T) {
 	// Wait for the listener to accept connections, then start a request.
 	getResp := make(chan *http.Response, 1)
 	go func() {
-		resp, _ := http.Get("http://" + listener.Addr().String() + "/wait")
+		resp, _ := http.Get("http://" + listener.Addr().String() + "/wait") //nolint:bodyclose // closed by the test after Shutdown
 		getResp <- resp
 	}()
 

@@ -126,7 +126,7 @@ func TestResponse(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
 		w.Header().Set("X-Custom", "value")
-		http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc123"})
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc123"}) //nolint:gosec // test cookie, security attributes are irrelevant
 		w.WriteHeader(http.StatusOK)
 		_, err := w.Write([]byte(`{"message": "hello"}`))
 		AssertNoError(t, err)

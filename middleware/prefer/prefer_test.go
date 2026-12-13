@@ -238,7 +238,7 @@ func TestFromContext_Nil(t *testing.T) {
 }
 
 func TestIndexOutsideQuotes(t *testing.T) {
-	zhtest.AssertEqual(t, 5, indexOutsideQuotes(`"a=b"=c`, '='))
-	zhtest.AssertEqual(t, 7, indexOutsideQuotes(`"a\"=b"=c`, '='))
-	zhtest.AssertEqual(t, -1, indexOutsideQuotes(`"a=b"`, '='))
+	zhtest.AssertEqual(t, 5, indexOutsideQuotes(`"a=b"=c`))
+	zhtest.AssertEqual(t, 7, indexOutsideQuotes(`"a\"=b"=c`))
+	zhtest.AssertEqual(t, -1, indexOutsideQuotes(`"a=b"`))
 }

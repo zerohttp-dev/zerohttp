@@ -520,7 +520,7 @@ func TestParseAuthorizationHeader(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			parsed, err := parseAuthorizationHeader(tt.header, "X-Timestamp")
+			parsed, err := parseAuthorizationHeader(tt.header)
 			if tt.wantError {
 				zhtest.AssertError(t, err)
 			} else {
@@ -1471,7 +1471,7 @@ func TestParseAuthorizationHeader_InvalidCases(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseAuthorizationHeader(tt.header, "X-Timestamp")
+			_, err := parseAuthorizationHeader(tt.header)
 			zhtest.AssertError(t, err)
 		})
 	}
