@@ -144,3 +144,95 @@ func TestDefaultStack_IdempotencyOversizedBody(t *testing.T) {
 		zhtest.AssertFalse(t, called)
 	})
 }
+
+func TestDefaultStack_BindAndValidateRejectsTrailingJSON(t *testing.T) {
+	app := New(Config{
+		Logger:          slog.New(slog.DiscardHandler),
+		RequestBodySize: requestbodysize.Config{MaxBytes: 1 << 20},
+	})
+	app.POST("/bind", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := BindAndValidate(r, &req); err != nil {
+			return err
+		}
+		return Render.JSON(w, http.StatusOK, req)
+	}))
+
+	tests := []struct {
+		name          string
+		body          string
+		contentLength int64 // -1 forces an unknown, chunked-style length
+		wantStatus    int
+	}{
+		{
+			name:       "known length trailing value",
+			body:       `{"name":"a"}{"name":"b"}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:          "chunked trailing value",
+			body:          `{"name":"a"}{"name":"b"}`,
+			contentLength: -1,
+			wantStatus:    http.StatusBadRequest,
+		},
+		{
+			name:          "chunked trailing value past read-ahead",
+			body:          `{"name":"a"}` + strings.Repeat(" ", 4096) + `{"name":"b"}`,
+			contentLength: -1,
+			wantStatus:    http.StatusBadRequest,
+		},
+		{
+			name:          "chunked trailing whitespace",
+			body:          `{"name":"a"}` + strings.Repeat(" \t\r\n", 600),
+			contentLength: -1,
+			wantStatus:    http.StatusOK,
+		},
+		{
+			name:          "chunked valid body",
+			body:          `{"name":"a"}`,
+			contentLength: -1,
+			wantStatus:    http.StatusOK,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/bind", strings.NewReader(tt.body))
+			req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+			if tt.contentLength == -1 {
+				req.ContentLength = -1
+			}
+			rec := httptest.NewRecorder()
+			app.ServeHTTP(rec, req)
+			zhtest.AssertEqual(t, tt.wantStatus, rec.Code)
+		})
+	}
+}
+
+func TestDefaultStack_BindAndValidateOversizedBodyIs413(t *testing.T) {
+	app := New(Config{
+		Logger:          slog.New(slog.DiscardHandler),
+		RequestBodySize: requestbodysize.Config{MaxBytes: 8},
+	})
+	app.POST("/bind", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := BindAndValidate(r, &req); err != nil {
+			return err
+		}
+		return nil
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/bind", strings.NewReader(`{"name":"alexander"}`))
+	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+	// Force the limit to be enforced while the body is read instead of by the
+	// middleware's early rejection.
+	req.ContentLength = -1
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	zhtest.AssertEqual(t, http.StatusRequestEntityTooLarge, rec.Code)
+}

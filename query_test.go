@@ -352,6 +352,19 @@ func TestQueryParamAs_FloatTypes(t *testing.T) {
 	zhtest.AssertEqual(t, result64, 3.14)
 }
 
+func TestQueryParamAs_RejectsNonFiniteFloats(t *testing.T) {
+	for _, value := range []string{"NaN", "Inf", "-Inf", "Infinity"} {
+		t.Run(value, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/?v="+value, nil)
+			_, err := QueryParamAs[float64](req, "v")
+			zhtest.AssertError(t, err)
+
+			_, err = QueryParamAs[float32](req, "v")
+			zhtest.AssertError(t, err)
+		})
+	}
+}
+
 func TestQueryParamAs_Bool(t *testing.T) {
 	tests := []struct {
 		value    string

@@ -430,6 +430,34 @@ func TestDetail_Render_StatusWithoutBody(t *testing.T) {
 	}
 }
 
+func TestDetail_Render_RejectsInformationalStatus(t *testing.T) {
+	for _, code := range []int{100, http.StatusEarlyHints, 199} {
+		w := httptest.NewRecorder()
+		detail := NewDetail(code, "informational")
+
+		zhtest.AssertError(t, detail.Render(w))
+
+		// Nothing was written, so the recorder keeps its default status and
+		// no problem body or content type was committed.
+		zhtest.AssertEqual(t, http.StatusOK, w.Code)
+		zhtest.AssertEmpty(t, w.Body.String())
+		zhtest.AssertEmpty(t, w.Header().Get(httpx.HeaderContentType))
+	}
+}
+
+func TestDetail_RenderAuto_RejectsInformationalStatus(t *testing.T) {
+	for _, accept := range []string{httpx.MIMEApplicationJSON, httpx.MIMETextHTML} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set(httpx.HeaderAccept, accept)
+		detail := NewDetail(http.StatusEarlyHints, "informational")
+
+		zhtest.AssertError(t, detail.RenderAuto(w, r))
+		zhtest.AssertEmpty(t, w.Body.String())
+		zhtest.AssertEmpty(t, w.Header().Get(httpx.HeaderContentType))
+	}
+}
+
 func TestDetail_RenderAuto_InvalidStatus(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/", nil)

@@ -128,7 +128,10 @@ func handleHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 	// types implementing ProblemDetailer.
 	var pdErr ProblemDetailer
 	if errors.As(err, &pdErr) {
-		if pd := pdErr.ProblemDetail(); pd != nil && pd.Status >= 100 && pd.Status <= 599 {
+		// Only final statuses can render an error. A 1xx status would write no
+		// body and net/http would finalize it as an empty 200, turning an error
+		// into success, so informational statuses fall through to the 500 path.
+		if pd := pdErr.ProblemDetail(); pd != nil && pd.Status >= http.StatusOK && pd.Status <= 599 {
 			if pd.Status >= http.StatusInternalServerError {
 				log.FromContext(r.Context()).Error("Handler error", "error", err)
 			}
@@ -182,6 +185,22 @@ func handleHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 
+	// Check for request body too large errors (413) before binding errors,
+	// because a MaxBytesError can be wrapped in a binding error.
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON)
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		response := map[string]any{
+			"title":  "Payload Too Large",
+			"status": http.StatusRequestEntityTooLarge,
+			"detail": "Request body exceeds maximum allowed size",
+		}
+		if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
+			log.FromContext(r.Context()).Error("Failed to encode payload too large error response", "error", encErr)
+		}
+		return
+	}
+
 	// Check for binding errors (400)
 	if IsBindError(err) {
 		w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON)
@@ -199,21 +218,6 @@ func handleHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 		}
 		if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
 			log.FromContext(r.Context()).Error("Failed to encode binding error response", "error", encErr)
-		}
-		return
-	}
-
-	// Check for request body too large errors (413)
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON)
-		w.WriteHeader(http.StatusRequestEntityTooLarge)
-		response := map[string]any{
-			"title":  "Payload Too Large",
-			"status": http.StatusRequestEntityTooLarge,
-			"detail": "Request body exceeds maximum allowed size",
-		}
-		if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
-			log.FromContext(r.Context()).Error("Failed to encode payload too large error response", "error", encErr)
 		}
 		return
 	}

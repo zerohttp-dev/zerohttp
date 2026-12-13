@@ -102,9 +102,14 @@
 //	    Name  string `json:"name"`
 //	    Email string `json:"email"`
 //	}
-//	if err := zh.Bind.JSON(r.Body, &req); err != nil {
+//	if err := zh.BindAndValidate(r, &req); err != nil {
 //	    return err  // Returns 400 Bad Request
 //	}
+//
+// BindAndValidate checks the whole request body for trailing data, including
+// chunked bodies. Bind.JSON reads from any io.Reader; it verifies readers that
+// report their remaining length but cannot see past the decoder's buffer on a
+// plain stream.
 //
 // # Form Binding
 //

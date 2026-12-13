@@ -7,6 +7,7 @@ package problem
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -137,10 +138,15 @@ func (p *Detail) ProblemDetail() *Detail {
 
 // Render writes the Detail as an HTTP response. The status code is validated
 // and the body is encoded before any headers are written, so errors are
-// returned without committing a response.
+// returned without committing a response. Informational statuses are rejected:
+// a problem detail rendered as 1xx would have no body and would complete as an
+// empty 200.
 func (p *Detail) Render(w http.ResponseWriter) error {
 	if err := status.Validate(p.Status); err != nil {
 		return err
+	}
+	if !status.Final(p.Status) {
+		return fmt.Errorf("problem detail status %d is not final", p.Status)
 	}
 	if !status.BodyAllowed(p.Status) {
 		w.WriteHeader(p.Status)
@@ -169,6 +175,9 @@ func (p *Detail) RenderAuto(w http.ResponseWriter, r *http.Request) error {
 
 	if err := status.Validate(p.Status); err != nil {
 		return err
+	}
+	if !status.Final(p.Status) {
+		return fmt.Errorf("problem detail status %d is not final", p.Status)
 	}
 	if !status.BodyAllowed(p.Status) {
 		w.WriteHeader(p.Status)

@@ -733,3 +733,20 @@ func TestDefaultParamsExtractor(t *testing.T) {
 		zhtest.AssertEqual(t, got, "default")
 	})
 }
+
+func TestParamAs_RejectsNonFiniteFloats(t *testing.T) {
+	for _, value := range []string{"NaN", "Inf", "-Inf", "Infinity"} {
+		t.Run(value, func(t *testing.T) {
+			mux := http.NewServeMux()
+			var gotErr error
+			mux.HandleFunc("/p/{v}", func(w http.ResponseWriter, r *http.Request) {
+				_, gotErr = ParamAs[float64](r, "v")
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/p/"+value, nil)
+			mux.ServeHTTP(httptest.NewRecorder(), req)
+
+			zhtest.AssertError(t, gotErr)
+		})
+	}
+}
