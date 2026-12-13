@@ -458,7 +458,7 @@ func TestCache_KeyFormat(t *testing.T) {
 	_, found, err := store.Get(context.Background(), metaCacheKey(base))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertTrue(t, found)
-	_, found, err = store.Get(context.Background(), testCacheKey(req, DefaultConfig().Vary))
+	_, found, err = store.Get(context.Background(), storedVariantKey(t, store, req, DefaultConfig().Vary))
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertTrue(t, found)
 }
@@ -484,8 +484,8 @@ func TestBaseCacheKeyUnambiguous(t *testing.T) {
 	variantForged := request("/x", "q|vary=deadbeef")
 
 	zhtest.AssertNotEqual(t, baseCacheKey(metaForged), metaCacheKey(baseCacheKey(plain)))
-	zhtest.AssertNotEqual(t, baseCacheKey(metaForged), variantCacheKey(baseCacheKey(plain), nil, plain))
-	zhtest.AssertNotEqual(t, baseCacheKey(variantForged), variantCacheKey(baseCacheKey(plain), nil, plain))
+	zhtest.AssertNotEqual(t, baseCacheKey(metaForged), variantCacheKey(baseCacheKey(plain), "test-namespace", nil, plain))
+	zhtest.AssertNotEqual(t, baseCacheKey(variantForged), variantCacheKey(baseCacheKey(plain), "test-namespace", nil, plain))
 	zhtest.AssertNotEqual(t, baseCacheKey(variantForged), metaCacheKey(baseCacheKey(plain)))
 }
 

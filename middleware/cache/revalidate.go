@@ -432,29 +432,43 @@ func (m *cacheMiddleware) mergeRevalidated(r *http.Request, base, key string, re
 
 	stored := false
 	if storable && ttl > 0 {
-		newKey := m.variantKey(base, vary, r)
-		ctx := context.WithoutCancel(r.Context())
-		metaErr := m.storeMeta(ctx, base, vary, newKey, max(ttl, time.Hour))
-		varErr := m.store.Set(ctx, newKey, record, ttl)
-		if metaErr != nil {
-			log.FromContext(r.Context()).Error("Cache meta store set failed", "error", metaErr, "method", r.Method, "path", r.URL.Path)
-		}
-		if varErr != nil {
-			log.FromContext(r.Context()).Error("Cache store set failed", "error", varErr, "method", r.Method, "path", r.URL.Path)
-		}
-		stored = metaErr == nil && varErr == nil
+		namespace, writeMeta, nsErr := m.namespaceForStore(r, vary)
+		if nsErr != nil {
+			log.FromContext(r.Context()).Error("Cache namespace generation failed", "error", nsErr, "method", r.Method, "path", r.URL.Path)
+		} else {
+			newKey := m.variantKey(base, namespace, vary, r)
+			ctx := context.WithoutCancel(r.Context())
 
-		// An invalidation may have raced with this write. Remove the entry so
-		// the stale refresh cannot be served.
-		if stored && m.generation(base) != gen {
-			if delErr := m.store.Delete(ctx, newKey); delErr != nil {
-				log.FromContext(r.Context()).Error("Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+			var metaErr error
+			if writeMeta {
+				metaErr = m.store.Set(ctx, metaCacheKey(base), newMetaRecord(vary, namespace), max(ttl, time.Hour))
 			}
-			stored = false
-		}
+			varErr := m.store.Set(ctx, newKey, record, ttl)
+			if metaErr != nil {
+				log.FromContext(r.Context()).Error("Cache meta store set failed", "error", metaErr, "method", r.Method, "path", r.URL.Path)
+			}
+			if varErr != nil {
+				log.FromContext(r.Context()).Error("Cache store set failed", "error", varErr, "method", r.Method, "path", r.URL.Path)
+			}
+			stored = varErr == nil && (!writeMeta || metaErr == nil)
 
-		if stored && newKey != key {
-			m.deleteVariant(r, key)
+			// An invalidation may have raced with this write. Remove the entry
+			// so the stale refresh cannot be served.
+			if stored && m.generation(base) != gen {
+				if delErr := m.store.Delete(ctx, newKey); delErr != nil {
+					log.FromContext(r.Context()).Error("Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+				}
+				if writeMeta {
+					if delErr := m.store.Delete(ctx, metaCacheKey(base)); delErr != nil {
+						log.FromContext(r.Context()).Error("Cache meta store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+					}
+				}
+				stored = false
+			}
+
+			if stored && newKey != key {
+				m.deleteVariant(r, key)
+			}
 		}
 	} else {
 		m.deleteVariant(r, key)

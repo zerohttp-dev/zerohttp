@@ -138,10 +138,6 @@ type cacheMiddleware struct {
 	// invalidation so they cannot repopulate the cache with stale data.
 	genMu       sync.Mutex
 	generations map[string]uint64
-
-	// metaMu serializes read-modify-write updates to the variant list stored in
-	// the metadata record.
-	metaMu sync.Mutex
 }
 
 func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -238,9 +234,16 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var vary []string
+	var namespace string
 	if metaFound {
 		if fields, ok := metaVary(meta); ok {
-			vary = fields
+			if ns, ok := metaNamespace(meta); ok {
+				vary = fields
+				namespace = ns
+				r = r.WithContext(withCacheMetaState(r.Context(), ns, fields))
+			} else {
+				metaFound = false
+			}
 		} else {
 			metaFound = false
 		}
@@ -250,7 +253,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	var found bool
 	var key string
 	if metaFound {
-		key = m.variantKey(base, vary, r)
+		key = m.variantKey(base, namespace, vary, r)
 		record, found, err = m.store.Get(r.Context(), key)
 		if err != nil {
 			log.FromContext(r.Context()).Error("Cache store get failed", "error", err, "method", r.Method, "path", r.URL.Path)
@@ -378,7 +381,7 @@ func (m *cacheMiddleware) invalidate(r *http.Request) {
 	m.bumpGeneration(base)
 
 	ctx := context.WithoutCancel(r.Context())
-	if err := deleteVariants(ctx, m.store, base); err != nil {
+	if err := invalidateBase(ctx, m.store, base); err != nil {
 		log.FromContext(r.Context()).Error("Cache invalidate failed", "error", err, "method", r.Method, "path", r.URL.Path)
 		return
 	}
@@ -577,14 +580,13 @@ func (m *cacheMiddleware) writeRecord(w http.ResponseWriter, r *http.Request, re
 }
 
 type fetchResult struct {
-	record    Record
-	cacheable bool
-	stored    bool
-	base      string
-	key       string
-	vary      []string
-	stale     *Record
-	fwdStatus int
+	record      Record
+	cacheable   bool
+	stored      bool
+	fingerprint string
+	vary        []string
+	stale       *Record
+	fwdStatus   int
 }
 
 // singleflightKind tags the value returned by a coalesced call so a waiter
@@ -670,7 +672,7 @@ func (m *cacheMiddleware) serveMiss(w http.ResponseWriter, r *http.Request, base
 	if result.cacheable {
 		// When the group key was the base key, the leader may have stored a
 		// variant for different Vary values. Only replay a matching response.
-		if m.variantKey(result.base, result.vary, r) == result.key {
+		if m.variantFingerprint(result.vary, r) == result.fingerprint {
 			m.writeRecord(w, r, result.record, CacheStatus{
 				Fwd:       "miss",
 				FwdStatus: result.record.StatusCode,
@@ -797,12 +799,11 @@ func (m *cacheMiddleware) fetch(w http.ResponseWriter, r *http.Request, base str
 		stored = outcome.stored
 		if persist && outcome.record.StatusCode != 0 {
 			result = fetchResult{
-				record:    outcome.record,
-				cacheable: true,
-				stored:    stored,
-				base:      base,
-				key:       outcome.key,
-				vary:      outcome.vary,
+				record:      outcome.record,
+				cacheable:   true,
+				stored:      stored,
+				fingerprint: outcome.fingerprint,
+				vary:        outcome.vary,
 			}
 		}
 		if !persist && !hadETag && len(recorder.Buf.Bytes()) == 0 {
@@ -1163,6 +1164,25 @@ func mergeVaryHeaders(dst http.Header, values []string) {
 			}
 		}
 	}
+}
+
+// cacheMetaState carries the metadata namespace and Vary fields read at the
+// start of a cache request. Store paths reuse the namespace so variants stay
+// addressable, and rotate it when the Vary set changes.
+type cacheMetaState struct {
+	namespace string
+	vary      []string
+}
+
+type cacheMetaStateKey struct{}
+
+func withCacheMetaState(ctx context.Context, namespace string, vary []string) context.Context {
+	return context.WithValue(ctx, cacheMetaStateKey{}, cacheMetaState{namespace: namespace, vary: vary})
+}
+
+func requestCacheMetaState(r *http.Request) (cacheMetaState, bool) {
+	state, ok := r.Context().Value(cacheMetaStateKey{}).(cacheMetaState)
+	return state, ok
 }
 
 // generationKey carries the invalidation generation captured at request start.

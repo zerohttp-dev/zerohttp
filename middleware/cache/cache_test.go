@@ -618,7 +618,7 @@ func TestCache_CacheStatusNotStored(t *testing.T) {
 			w := httptest.NewRecorder()
 			cacheMiddleware(handler).ServeHTTP(w, req)
 
-			record, found, err := store.Get(context.Background(), testCacheKey(req, DefaultConfig().Vary))
+			record, found, err := store.Get(context.Background(), storedVariantKey(t, store, req, DefaultConfig().Vary))
 			zhtest.AssertNoError(t, err)
 			zhtest.AssertTrue(t, found)
 			for name := range record.Headers {
@@ -630,15 +630,23 @@ func TestCache_CacheStatusNotStored(t *testing.T) {
 	}
 }
 
-func testCacheKey(r *http.Request, vary []string) string {
-	return variantCacheKey(baseCacheKey(r), vary, r)
+func storedVariantKey(t *testing.T, store Store, r *http.Request, vary []string) string {
+	t.Helper()
+	meta, found, err := store.Get(context.Background(), metaCacheKey(baseCacheKey(r)))
+	zhtest.AssertNoError(t, err)
+	zhtest.AssertTrue(t, found)
+	namespace, ok := metaNamespace(meta)
+	zhtest.AssertTrue(t, ok)
+	return variantCacheKey(baseCacheKey(r), namespace, vary, r)
 }
 
 func seedCache(t *testing.T, store Store, r *http.Request, vary []string, record Record, ttl time.Duration) string {
 	t.Helper()
 	base := baseCacheKey(r)
-	key := variantCacheKey(base, vary, r)
-	zhtest.AssertNoError(t, store.Set(context.Background(), metaCacheKey(base), newMetaRecord(vary, key), max(ttl, time.Hour)))
+	namespace, err := newCacheNamespace()
+	zhtest.AssertNoError(t, err)
+	key := variantCacheKey(base, namespace, vary, r)
+	zhtest.AssertNoError(t, store.Set(context.Background(), metaCacheKey(base), newMetaRecord(vary, namespace), max(ttl, time.Hour)))
 	zhtest.AssertNoError(t, store.Set(context.Background(), key, record, ttl))
 	return key
 }
