@@ -116,7 +116,8 @@ func main() {
 		}
 		defer ws.Close()
 
-		// Bound the size of a single message. The library default is unlimited.
+		// Bound the size of a single message. This example uses 1 MiB; adjust
+		// it to the largest payload the handler accepts.
 		ws.SetReadLimit(1 << 20)
 
 		clientAddr := ws.RemoteAddr().String()

@@ -2240,7 +2240,7 @@ Contrib leaves and config both gain `/v2`; this is the uniform-major topology.
 | `Router.Config()`/`SetConfig()` | Remove | Server owns configuration |
 | `Router.Logger()`/`SetLogger()` | Remove from `Router` | Server owns logging |
 | `Group` `NotFound`/`MethodNotAllowed` | Fixed to apply to the group, or rejected | No silent no-op |
-| `Files(embed.FS)` | `Files(fs.FS)` | Also `Static`/`StaticDir` options |
+| `Files(embed.FS)` | `FilesFS(fs.FS)` | Also `StaticFS`/`StaticDir` options |
 | `ProblemDetail` alias to `internal/problem` | Public `problem` package | Root alias can remain |
 | `FileHeader` alias to `internal/bind` | Public package or root | Same |
 | `storage.Locker.Unlock` | `Unlock(ctx, key, token)` | Lock ownership required |
