@@ -108,6 +108,40 @@ func TestShouldProcessRequest(t *testing.T) {
 		req = httptest.NewRequest(http.MethodGet, "/other/users", nil)
 		zhtest.AssertFalse(t, ShouldProcessRequest(req, included, nil))
 	})
+
+	t.Run("included prefix matches routed path after rewrite", func(t *testing.T) {
+		included := []string{"/public/"}
+
+		req := httptest.NewRequest(http.MethodGet, "/v2/public/data", nil)
+		ctx := WithOriginalPath(req.Context(), "/v2/public/data")
+		ctx = WithEscapedPath(ctx, "/v2/public/data")
+		req = req.WithContext(ctx)
+
+		// Simulate an API version rewrite: the context preserves the public
+		// path while the router matches the rewritten URL.
+		req.URL.Path = "/public/data"
+		req.URL.RawPath = ""
+		zhtest.AssertTrue(t, ShouldProcessRequest(req, included, nil))
+
+		req.URL.Path = "/other/data"
+		zhtest.AssertFalse(t, ShouldProcessRequest(req, included, nil))
+	})
+
+	t.Run("included prefix matches path alias", func(t *testing.T) {
+		included := []string{"/public/"}
+
+		req := httptest.NewRequest(http.MethodGet, "/v2/public/data", nil)
+		req = req.WithContext(WithPathAlias(req.Context(), "/public/data"))
+		zhtest.AssertTrue(t, ShouldProcessRequest(req, included, nil))
+	})
+
+	t.Run("path alias does not widen exclusions", func(t *testing.T) {
+		excluded := []string{"/public/"}
+
+		req := httptest.NewRequest(http.MethodGet, "/v2/public/data", nil)
+		req = req.WithContext(WithPathAlias(req.Context(), "/public/data"))
+		zhtest.AssertTrue(t, ShouldProcessRequest(req, nil, excluded))
+	})
 }
 
 func TestValidatePathConfig(t *testing.T) {

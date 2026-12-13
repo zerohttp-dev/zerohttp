@@ -80,8 +80,25 @@ func ShouldProcessRequest(r *http.Request, includedPaths, excludedPaths []string
 	if len(includedPaths) > 0 {
 		escapedPath := EscapedPath(r)
 		decodedPath := OriginalPath(r)
+
+		// A middleware may rewrite r.URL.Path while preserving the public path
+		// in the context, for example during API version negotiation. The
+		// router matches the rewritten path, so inclusion must consider it too.
+		// Matching either form is conservative: a request is processed when
+		// any spelling of its path matches an included pattern.
+		var routedEscapedPath, routedDecodedPath string
+		if r.URL != nil {
+			routedEscapedPath = r.URL.EscapedPath()
+			routedDecodedPath = r.URL.Path
+		}
+		aliasPath, hasAlias := PathAlias(r)
+
 		for _, allowedPath := range includedPaths {
-			if PathMatches(escapedPath, allowedPath) || PathMatches(decodedPath, allowedPath) {
+			if PathMatches(escapedPath, allowedPath) ||
+				PathMatches(decodedPath, allowedPath) ||
+				PathMatches(routedEscapedPath, allowedPath) ||
+				PathMatches(routedDecodedPath, allowedPath) ||
+				(hasAlias && PathMatches(aliasPath, allowedPath)) {
 				return true
 			}
 		}

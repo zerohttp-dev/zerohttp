@@ -312,8 +312,18 @@ func (v *Versioning) Middleware() zerohttp.MiddlewareFunc {
 				// Accept non-canonical path versions (e.g. /V1 or /1) by
 				// rewriting them to the registered prefix before routing.
 				first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+				// Path filters configured on the application normally name the
+				// unversioned logical route, which is also what a header
+				// negotiated request exposes. Record the remainder as an alias
+				// so an inclusion filter cannot be skipped by using the
+				// explicit version prefix.
+				logicalPath := strings.TrimPrefix(path, "/"+first)
+				if logicalPath == "" {
+					logicalPath = "/"
+				}
+				ctx := mwutil.WithPathAlias(r.Context(), logicalPath)
 				if first != pathVersion {
-					ctx := mwutil.WithOriginalPath(r.Context(), path)
+					ctx = mwutil.WithOriginalPath(ctx, path)
 					ctx = mwutil.WithEscapedPath(ctx, escapedPath)
 					r = r.WithContext(ctx)
 					// Copy the URL before rewriting it. The middleware must not
@@ -328,6 +338,8 @@ func (v *Versioning) Middleware() zerohttp.MiddlewareFunc {
 						rawFirst, _, _ := strings.Cut(strings.TrimPrefix(r.URL.RawPath, "/"), "/")
 						r.URL.RawPath = versionPath(pathVersion, strings.TrimPrefix(r.URL.RawPath, "/"+rawFirst))
 					}
+				} else {
+					r = r.WithContext(ctx)
 				}
 
 				v.setVersionHeaders(w, pathVersion)
