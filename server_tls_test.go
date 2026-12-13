@@ -147,6 +147,22 @@ func (m *mockAutocertManager) HTTPHandler(fallback http.Handler) http.Handler {
 	return fallback
 }
 
+// blockingHTTPHandlerAutocertManager blocks inside HTTPHandler, which Start
+// calls while it builds the ACME server. It holds Start inside the startup
+// window after the HTTP listener is bound but before the ACME server is
+// published and served.
+type blockingHTTPHandlerAutocertManager struct {
+	mockAutocertManager
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (m *blockingHTTPHandlerAutocertManager) HTTPHandler(fallback http.Handler) http.Handler {
+	close(m.entered)
+	<-m.release
+	return m.mockAutocertManager.HTTPHandler(fallback)
+}
+
 func (m *mockAutocertManager) Hostnames() []string {
 	return []string{"example.com"}
 }
@@ -1083,6 +1099,68 @@ func TestServer_Start_AutoTLS_GracefulShutdown(t *testing.T) {
 		zhtest.AssertNoError(t, err)
 	case <-time.After(2 * time.Second):
 		zhtest.AssertFail(t, "Start did not return after shutdown")
+	}
+}
+
+// TestServer_Start_AutoTLS_ShutdownDuringACMEConstruction verifies that a
+// shutdown which starts while Start is still building the ACME server cannot
+// return while the ACME server is later served on the HTTP listener. The ACME
+// server must be published in the same critical section as the transition to
+// stateRunning, and Start must abort instead of serving when shutdown won.
+func TestServer_Start_AutoTLS_ShutdownDuringACMEConstruction(t *testing.T) {
+	mgr := &blockingHTTPHandlerAutocertManager{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	app := New(Config{
+		HTTP: HTTPConfig{
+			Addr: "127.0.0.1:0",
+		},
+		Extensions: ExtensionsConfig{AutocertManager: mgr},
+	})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = app.Shutdown(ctx)
+		_ = app.Close()
+	})
+
+	startDone := make(chan error, 1)
+	go func() {
+		startDone <- app.Start(context.Background())
+	}()
+
+	// Wait until Start is building the ACME server. The HTTP listener is
+	// already bound at this point.
+	select {
+	case <-mgr.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start did not reach ACME server construction")
+	}
+
+	addr := app.ListenerAddr()
+	zhtest.AssertNotNil(t, addr)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	zhtest.AssertNoError(t, app.Shutdown(ctx))
+
+	// Let Start finish building the ACME server. Shutdown has already
+	// completed, so Start must abandon the startup instead of serving the
+	// listener after shutdown returned.
+	close(mgr.release)
+
+	select {
+	case err := <-startDone:
+		zhtest.AssertNoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start still serving after Shutdown returned")
+	}
+
+	conn, err := net.DialTimeout("tcp", addr.String(), 200*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("HTTP listener still accepting connections after shutdown")
 	}
 }
 

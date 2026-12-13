@@ -631,13 +631,40 @@ func (s *Server) Start(ctx context.Context) error {
 		}
 	}
 
-	// Shutdown may have started while the listeners were being bound.
+	// Build the servers that are created at startup before publishing the
+	// running state. Shutdown stops the servers it sees when it starts, so a
+	// server created after that snapshot and served afterwards would outlive
+	// Shutdown and keep the listener open.
+	var acmeServer *http.Server
+	var httpHandler http.Handler
+	if s.server != nil {
+		if autoTLS {
+			acmeServer = s.newACMEServer()
+		} else {
+			// Use redirect handler if configured and TLS is enabled.
+			httpHandler = handler
+			if s.redirectHTTP && shouldStartTLS {
+				httpHandler = s.createHTTPSRedirectHandler()
+			}
+		}
+	}
+
+	// Publish the servers and move to stateRunning in one critical section.
+	// Shutdown may have started while the listeners were being bound; it sets
+	// stateShuttingDown under the same lock, so either it sees the servers
+	// published here or Start sees the shutdown and aborts without serving.
 	s.mu.Lock()
 	if s.state != stateStarting {
 		s.mu.Unlock()
 		closeCreatedListeners()
 		<-s.shutdownDone
 		return s.shutdownErr
+	}
+	if acmeServer != nil {
+		s.acmeServer = acmeServer
+	}
+	if httpHandler != nil {
+		s.server.Handler = httpHandler
 	}
 	s.state = stateRunning
 	s.mu.Unlock()
@@ -676,11 +703,6 @@ func (s *Server) Start(ctx context.Context) error {
 	// Start HTTP server
 	if s.server != nil {
 		if autoTLS {
-			acmeServer := s.newACMEServer()
-			s.mu.Lock()
-			s.acmeServer = acmeServer
-			s.mu.Unlock()
-
 			wg.Go(func() {
 				s.logger.Info("Starting HTTP server for ACME challenges and redirects",
 					"addr", fmtHTTPAddr(httpListener.Addr().String()))
@@ -689,16 +711,7 @@ func (s *Server) Start(ctx context.Context) error {
 				}
 			})
 		} else {
-			// Use redirect handler if configured and TLS is enabled
-			httpHandler := handler
-			redirect := s.redirectHTTP && shouldStartTLS
-			if redirect {
-				httpHandler = s.createHTTPSRedirectHandler()
-			}
-			s.mu.Lock()
-			s.server.Handler = httpHandler
-			s.mu.Unlock()
-			if redirect {
+			if s.redirectHTTP && shouldStartTLS {
 				s.logger.Info("HTTP to HTTPS redirect enabled", "https_addr", fmtHTTPSAddr(tlsListener.Addr().String()))
 			}
 			wg.Go(func() {
@@ -1022,6 +1035,19 @@ func (s *Server) shutdown(ctx context.Context) error {
 	var wg sync.WaitGroup
 	errCh := make(chan error, 5) // server, tlsServer, webTransport, http3, metrics
 
+	// Snapshot the servers under the lock. Start publishes the ACME server in
+	// the same critical section that moves the server to stateRunning, so once
+	// stateShuttingDown is set this snapshot contains every server that can be
+	// accepting traffic.
+	s.mu.RLock()
+	httpServer := s.server
+	tlsServer := s.tlsServer
+	metricsServer := s.metricsServer
+	acmeServer := s.acmeServer
+	webTransportServer := s.webTransportServer
+	http3Server := s.http3Server
+	s.mu.RUnlock()
+
 	shutdownHTTP := func(name string, srv *http.Server) {
 		wg.Go(func() {
 			s.logger.Info("Shutting down " + name)
@@ -1047,39 +1073,39 @@ func (s *Server) shutdown(ctx context.Context) error {
 		})
 	}
 
-	if s.server != nil {
-		shutdownHTTP("HTTP server", s.server)
+	if httpServer != nil {
+		shutdownHTTP("HTTP server", httpServer)
 	}
 
-	if s.tlsServer != nil {
-		shutdownHTTP("HTTPS server", s.tlsServer)
+	if tlsServer != nil {
+		shutdownHTTP("HTTPS server", tlsServer)
 	}
 
-	if s.metricsServer != nil {
-		shutdownHTTP("metrics server", s.metricsServer)
+	if metricsServer != nil {
+		shutdownHTTP("metrics server", metricsServer)
 	}
 
-	if s.acmeServer != nil {
-		shutdownHTTP("ACME HTTP server", s.acmeServer)
+	if acmeServer != nil {
+		shutdownHTTP("ACME HTTP server", acmeServer)
 	}
 
 	// Shutdown WebTransport and HTTP/3 concurrently. A shared HTTP/3 server is
 	// shut down once, through WebTransport.
 	sharedHTTP3 := s.sharesHTTP3Server()
-	if s.webTransportServer != nil {
+	if webTransportServer != nil {
 		wg.Go(func() {
 			s.logger.Info("Shutting down WebTransport server")
 
 			var err error
 			if forceClose {
-				err = s.webTransportServer.Close()
-			} else if graceful, ok := s.webTransportServer.(extensions.ServerWithShutdown); ok {
+				err = webTransportServer.Close()
+			} else if graceful, ok := webTransportServer.(extensions.ServerWithShutdown); ok {
 				err = graceful.Shutdown(ctx)
 				if err != nil && ctx.Err() != nil {
-					_ = s.webTransportServer.Close()
+					_ = webTransportServer.Close()
 				}
 			} else {
-				err = s.webTransportServer.Close()
+				err = webTransportServer.Close()
 			}
 
 			if err != nil {
@@ -1091,17 +1117,17 @@ func (s *Server) shutdown(ctx context.Context) error {
 		})
 	}
 
-	if s.http3Server != nil && !sharedHTTP3 {
+	if http3Server != nil && !sharedHTTP3 {
 		wg.Go(func() {
 			s.logger.Info("Shutting down HTTP/3 server")
 
 			var err error
 			if forceClose {
-				err = s.http3Server.Close()
+				err = http3Server.Close()
 			} else {
-				err = s.http3Server.Shutdown(ctx)
+				err = http3Server.Shutdown(ctx)
 				if err != nil && ctx.Err() != nil {
-					_ = s.http3Server.Close()
+					_ = http3Server.Close()
 				}
 			}
 
