@@ -92,11 +92,12 @@ fixed.
   - Completed in: #369
   - Decisions: `FilesFS`/`StaticFS` rename; `AltSvcConfig` rename; `Route.MiddlewareCount` rename; `TRACE` and `Handle` added; `StartTLS`/`StartAutoTLS` stay removed; `Config.Binder`/`Config.Renderer` and the structured pipeline are not added; route-prefix groups stay a versioning feature; the remaining RECLASSIFIED rows in B.1 to B.5 record the kept APIs and their rationale.
 
-- [ ] **P2-11. Performance**
+- [x] **P2-11. Performance**
   - Findings: `V2_PLAN.md` section 6.3, `PERF` tags in `P2_CATALOG.md`
   - Scope: remove the static double stat, per-request whole `Config` copies, `OriginalPath` reparsing of `RequestURI`, request logger body copying, metrics label cardinality growth, and every other `PERF` candidate.
   - Depends on: none.
   - Done when: each `PERF` candidate has a before and after measurement, and allocation gates cover the context-bound data plane and route introspection.
+  - Completed: `P2_PERF.md` records before and after evidence for every `PERF` candidate, `perf_gate_test.go` gates allocations for the data plane and route introspection, and `perf_bench_test.go` adds the missing microbenchmarks. `configHolder.get` now returns `*Config` instead of copying the whole configuration.
 
 - [x] **P2-12. Documentation correctness**
   - Findings: `V2_PLAN.md` section 6.3, `DOCS` tags in `P2_CATALOG.md`
