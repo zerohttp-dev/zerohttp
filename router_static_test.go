@@ -254,6 +254,44 @@ func TestRouter_StaticSymlinkEscape(t *testing.T) {
 			Status(http.StatusOK).
 			Body("spa index")
 	})
+
+	t.Run("FilesFS with os.DirFS follows escaping symlinks", func(t *testing.T) {
+		// Documented behavior: os.DirFS is not a sandbox. Callers serving disk
+		// content must pass a confined filesystem such as os.Root.FS().
+		router := NewRouter()
+		router.FilesFS("/files/", os.DirFS(root), "")
+
+		w := get(t, router, "/files/leak.txt")
+		zhtest.AssertWith(t, w).
+			Status(http.StatusOK).
+			Body("TOP SECRET")
+	})
+
+	t.Run("FilesFS with os.Root.FS rejects escaping symlinks", func(t *testing.T) {
+		rootHandle, err := os.OpenRoot(root)
+		zhtest.AssertNoError(t, err)
+		defer func() { _ = rootHandle.Close() }()
+
+		router := NewRouter()
+		router.FilesFS("/files/", rootHandle.FS(), "")
+
+		w := get(t, router, "/files/leak.txt")
+		zhtest.AssertEqual(t, http.StatusNotFound, w.Code)
+		zhtest.AssertNotContains(t, w.Body.String(), "TOP SECRET")
+	})
+
+	t.Run("StaticFS with os.Root.FS rejects escaping symlinks", func(t *testing.T) {
+		rootHandle, err := os.OpenRoot(root)
+		zhtest.AssertNoError(t, err)
+		defer func() { _ = rootHandle.Close() }()
+
+		router := NewRouter()
+		router.StaticFS(rootHandle.FS(), "", StaticConfig{})
+
+		w := get(t, router, "/leak.txt")
+		zhtest.AssertEqual(t, http.StatusNotFound, w.Code)
+		zhtest.AssertNotContains(t, w.Body.String(), "TOP SECRET")
+	})
 }
 
 //go:embed testdata/static

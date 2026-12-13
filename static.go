@@ -39,6 +39,12 @@ type StaticConfig struct {
 // subdirectory within fsys; an empty dir or "." serves the filesystem root.
 // Files are served with file-based ETags and range support.
 //
+// The caller owns the filesystem's confinement. fsys may be an embed.FS, a
+// testing filesystem, or a disk-backed filesystem. When it is disk-backed, pass
+// a confined filesystem such as os.Root.FS(); os.DirFS follows symbolic links
+// that resolve outside its root and is not a sandbox. FilesDir opens an os.Root
+// on every request and is the safer choice for serving a directory from disk.
+//
 // Directory listings are disabled unless Config.StaticDirectoryListings is
 // enabled. A directory request without an index.html returns the router's
 // NotFound handler.
@@ -92,6 +98,12 @@ func (r *defaultRouter) FilesDir(prefix, dir string) {
 
 // StaticFS serves a single-page application from fsys at the root. dir selects
 // a subdirectory within fsys; an empty dir or "." serves the filesystem root.
+//
+// The caller owns the filesystem's confinement. fsys may be an embed.FS, a
+// testing filesystem, or a disk-backed filesystem. When it is disk-backed, pass
+// a confined filesystem such as os.Root.FS(); os.DirFS follows symbolic links
+// that resolve outside its root and is not a sandbox. StaticDir opens an os.Root
+// on every request and is the safer choice for serving a directory from disk.
 //
 // Existing files are served first, including files under an APIPrefix. For a
 // directory, its index.html is served when present. If no file or index

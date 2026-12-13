@@ -52,14 +52,15 @@ var _ Connection = (*SSE)(nil)
 
 // SSE is the built-in SSE implementation using Go's standard library.
 type SSE struct {
-	w       http.ResponseWriter
-	flusher http.Flusher
-	ctx     context.Context
-	cancel  context.CancelFunc
-	closed  chan struct{}
-	done    chan struct{} // Closed when monitor goroutine exits
-	mu      sync.Mutex
-	retry   time.Duration
+	w         http.ResponseWriter
+	flusher   http.Flusher
+	ctx       context.Context
+	cancel    context.CancelFunc
+	closed    chan struct{}
+	done      chan struct{} // Closed when monitor goroutine exits
+	closeOnce sync.Once
+	mu        sync.Mutex
+	retry     time.Duration
 }
 
 // lineEndingReplacer normalizes CR, LF, and CRLF to LF for SSE spec compliance.
@@ -201,19 +202,15 @@ func (s *SSE) Done() <-chan struct{} {
 	return s.closed
 }
 
-// Close signals the SSE connection is done.
+// Close signals the SSE connection is done. It does not wait for an in-flight
+// Send, so a write blocked on a stalled client cannot prevent the connection
+// from being closed. Send calls should be bounded with the hub write timeout.
 func (s *SSE) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	select {
-	case <-s.closed:
-		return nil
-	default:
+	s.closeOnce.Do(func() {
 		close(s.closed)
 		s.cancel()
-		return nil
-	}
+	})
+	return nil
 }
 
 // WaitDone blocks until the monitor goroutine exits.

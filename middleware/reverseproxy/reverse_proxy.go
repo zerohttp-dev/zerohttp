@@ -565,9 +565,10 @@ func (p *Proxy) checkBackendHealth(ctx context.Context, b *backend) bool {
 }
 
 // healthCheckContext bounds a health check request by timeout when timeout is
-// positive. A zero or negative timeout means no deadline: the check is bounded
-// only by the parent context. Applying context.WithTimeout with a zero timeout
-// would create an already-expired context and mark every backend unhealthy.
+// positive. A non-positive timeout (after defaults, only an explicit negative
+// value) means no deadline: the check is bounded only by the parent context.
+// Applying context.WithTimeout with a zero timeout would create an
+// already-expired context and mark every backend unhealthy.
 func healthCheckContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	if timeout > 0 {
 		return context.WithTimeout(ctx, timeout)
