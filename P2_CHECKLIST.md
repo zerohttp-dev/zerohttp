@@ -106,11 +106,12 @@ fixed.
   - Done when: every `DOCS` candidate is fixed, the docs site builds, and a CI job compiles the documentation snippets.
   - Completed in: zerohttp-dev/docs #2, #3, #4 and zerohttp-dev/zerohttp #370. The docs site moved to its own repository, includes the recovered contrib and config pages, builds in CI, and checks both the Go snippets and the generated configuration reference against the core checkout.
 
-- [ ] **P2-13. Test gaps**
+- [x] **P2-13. Test gaps**
   - Findings: `V2_PLAN.md` section 6.3, `TEST` tags in `P2_CATALOG.md`
   - Scope: add the missing tests for metrics concurrency, SSE failure paths, pprof bypass, reverse proxy health checks, cache invalidation, conditional requests, body-size interactions, tracing propagation, cross-schema storage adapters, and every other `TEST` candidate.
   - Depends on: none.
   - Done when: every `TEST` candidate has a regression or conformance test, and the race suite covers the new tests.
+  - Completed: the ledger records every `TEST` candidate as fixed or reclassified; each named test is present and passes under `-race` in core, config, and the contrib Redis and extension modules. `P2_VERIFICATION.md` lists the covering tests for all nine underspecified areas and for each candidate.
 
 ## Track C: §7 quality-plan gates
 
