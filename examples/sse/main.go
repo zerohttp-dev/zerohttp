@@ -92,7 +92,7 @@ func main() {
 		defer func() { _ = stream.Close() }()
 
 		if lastEventID != "" {
-			count, err := replayer.Replay(lastEventID, func(event sse.Event) error {
+			count, err := replayer.ReplayTopics([]string{"notifications"}, lastEventID, func(event sse.Event) error {
 				return stream.Send(event)
 			})
 			if err != nil {
@@ -158,7 +158,7 @@ func main() {
 			Name: "notification",
 			Data: []byte(msg),
 		}
-		replayer.Store(event)
+		replayer.StoreTopic("notifications", event)
 
 		_, err := w.Write([]byte("Notification stored"))
 		return err
@@ -190,7 +190,7 @@ func main() {
 				Name: "auto",
 				Data: fmt.Appendf(nil, "Auto notification #%d", counter),
 			}
-			event = replayer.Store(event)
+			event = replayer.StoreTopic("notifications", event)
 			hub.BroadcastTo(context.Background(), "notifications", event)
 		}
 	}()

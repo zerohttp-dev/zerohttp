@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -14,12 +15,37 @@ import (
 
 // Replayer defines the interface for event replay storage.
 // Implementations can use in-memory storage, Redis, databases, etc.
+//
+// Replay is unscoped: it returns every event after afterID. When events are
+// partitioned by topic, implement TopicsReplayer or TopicReplayer so replay
+// can be restricted to the topics a connection subscribes to.
 type Replayer interface {
 	// Store saves an event to the replay buffer and returns the event with assigned ID.
 	Store(event Event) Event
 	// Replay sends all events after the given ID to the provided send function.
 	// Returns the number of events replayed and any error.
 	Replay(afterID string, send func(Event) error) (int, error)
+}
+
+// TopicReplayer is implemented by replayers scoped to a single topic.
+// WithReplay uses ReplayTopic to reject a scoped replayer whose topic is not
+// one of the topics declared with WithTopics, so replay and live delivery
+// cannot cover different event sets. An empty ReplayTopic means the replayer
+// replays every topic and is rejected for topic-scoped replay.
+type TopicReplayer interface {
+	// ReplayTopic returns the topic the replayer is scoped to, or "" when it
+	// replays every topic.
+	ReplayTopic() string
+}
+
+// TopicsReplayer is implemented by replayers that store events per topic and
+// can replay a subset. WithReplay calls ReplayTopics when topics are declared
+// with WithTopics, so a reconnecting client receives only the events for the
+// topics it subscribes to. MemoryReplayer implements it.
+type TopicsReplayer interface {
+	// ReplayTopics sends events after afterID whose topic is one of topics.
+	// Returns the number of events replayed and any error.
+	ReplayTopics(topics []string, afterID string, send func(Event) error) (int, error)
 }
 
 // ReplayIDValidator is an optional interface for Replayer implementations
@@ -30,10 +56,12 @@ type ReplayIDValidator interface {
 	ValidateReplayID(afterID string) error
 }
 
-// Ensure MemoryReplayer implements Replayer and ReplayIDValidator
+// Ensure MemoryReplayer implements Replayer, ReplayIDValidator, and
+// TopicsReplayer.
 var (
 	_ Replayer          = (*MemoryReplayer)(nil)
 	_ ReplayIDValidator = (*MemoryReplayer)(nil)
+	_ TopicsReplayer    = (*MemoryReplayer)(nil)
 )
 
 // validateReplayPrerequisites checks everything WithReplay needs before any
@@ -54,6 +82,13 @@ func validateReplayPrerequisites(replayer Replayer, afterID string) error {
 // MemoryReplayer stores events in memory with a circular buffer.
 // Events can be limited by max count and/or TTL. The TTL is enforced on both
 // Store and Replay, so expired events are never replayed.
+//
+// Events are stored with a topic. Store uses the empty topic, which is the
+// unscoped stream, and StoreTopic stores an event for a specific topic.
+// Replay returns every retained event, while ReplayTopics returns only the
+// requested topics. Use StoreTopic with topic-scoped replay (see WithTopics)
+// so a client reconnecting to one topic does not receive events retained for
+// another.
 type MemoryReplayer struct {
 	events    []storedEvent
 	maxEvents int
@@ -64,6 +99,7 @@ type MemoryReplayer struct {
 
 type storedEvent struct {
 	id        int64
+	topic     string
 	event     Event
 	timestamp time.Time
 }
@@ -83,8 +119,21 @@ func NewMemoryReplayer(maxEvents int, ttl time.Duration) *MemoryReplayer {
 }
 
 // Store saves an event to the replay buffer with an auto-generated ID.
-// Returns the event with the assigned ID so it can be used for broadcasting.
+// The event is stored in the empty topic, so only an unscoped Replay or a
+// ReplayTopics call that asks for the empty topic returns it. Returns the
+// event with the assigned ID so it can be used for broadcasting.
 func (r *MemoryReplayer) Store(event Event) Event {
+	return r.store("", event)
+}
+
+// StoreTopic saves an event to the replay buffer for topic, with an
+// auto-generated ID. ReplayTopics returns it only when topic is among the
+// requested topics.
+func (r *MemoryReplayer) StoreTopic(topic string, event Event) Event {
+	return r.store(topic, event)
+}
+
+func (r *MemoryReplayer) store(topic string, event Event) Event {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -96,6 +145,7 @@ func (r *MemoryReplayer) Store(event Event) Event {
 
 	r.events = append(r.events, storedEvent{
 		id:        r.lastID,
+		topic:     topic,
 		event:     cloneEvent(event),
 		timestamp: now,
 	})
@@ -135,9 +185,23 @@ func (r *MemoryReplayer) ValidateReplayID(afterID string) error {
 	return nil
 }
 
-// Replay sends all events after the given ID to the provided send function.
-// Events older than the TTL are pruned first, so they are never replayed.
+// Replay sends all events after the given ID to the provided send function,
+// regardless of topic. Events older than the TTL are pruned first, so they are
+// never replayed.
 func (r *MemoryReplayer) Replay(afterID string, send func(Event) error) (int, error) {
+	return r.replay(false, nil, afterID, send)
+}
+
+// ReplayTopics sends events after the given ID whose topic is one of topics.
+// Events stored with Store use the empty topic and are returned only when
+// topics contains the empty string. Events older than the TTL are pruned
+// first, so they are never replayed.
+func (r *MemoryReplayer) ReplayTopics(topics []string, afterID string, send func(Event) error) (int, error) {
+	return r.replay(true, topics, afterID, send)
+}
+
+// replay applies the optional topic filter.
+func (r *MemoryReplayer) replay(filterTopics bool, topics []string, afterID string, send func(Event) error) (int, error) {
 	if err := r.ValidateReplayID(afterID); err != nil {
 		return 0, err
 	}
@@ -151,9 +215,13 @@ func (r *MemoryReplayer) Replay(afterID string, send func(Event) error) (int, er
 	r.pruneExpiredLocked(time.Now())
 	var snapshot []Event
 	for _, se := range r.events {
-		if se.id > startID {
-			snapshot = append(snapshot, cloneEvent(se.event))
+		if se.id <= startID {
+			continue
 		}
+		if filterTopics && !slices.Contains(topics, se.topic) {
+			continue
+		}
+		snapshot = append(snapshot, cloneEvent(se.event))
 	}
 	r.mu.Unlock()
 
@@ -171,8 +239,14 @@ func (r *MemoryReplayer) Replay(afterID string, send func(Event) error) (int, er
 // atomic step, buffering broadcasts made during the replay. Hub implements it;
 // custom broadcasters can implement it to participate in [WithReplay] without
 // losing atomicity.
+//
+// The optional topics declare which topics conn will subscribe to. WithReplay
+// passes the topics declared with WithTopics and has already restricted the
+// replayer to them, so an implementation that replays the replayer it is given
+// does not have to apply the topics itself. A registrar that performs its own
+// scoping can apply them as well; the built-in Hub does, idempotently.
 type ReplayRegistrar interface {
-	RegisterWithReplay(ctx context.Context, conn Connection, replayer Replayer, afterID string) error
+	RegisterWithReplay(ctx context.Context, conn Connection, replayer Replayer, afterID string, topics ...string) error
 }
 
 // ReplayOption configures WithReplay.
@@ -180,6 +254,7 @@ type ReplayOption func(*replayOptions)
 
 type replayOptions struct {
 	registrar ReplayRegistrar
+	topics    []string
 }
 
 // WithHub registers the connection with h as part of WithReplay. Broadcasts
@@ -189,6 +264,71 @@ type replayOptions struct {
 // caller is responsible for registering the returned stream.
 func WithHub(h ReplayRegistrar) ReplayOption {
 	return func(o *replayOptions) { o.registrar = h }
+}
+
+// WithTopics declares the topics the connection will subscribe to. When the
+// request carries a Last-Event-ID, WithReplay scopes the replay to these
+// topics so retained events for other topics are never sent. A replayer that
+// cannot honor the restriction is rejected before any response bytes are
+// written.
+//
+// MemoryReplayer stores events for a topic with StoreTopic. Without
+// WithTopics, replay is unscoped and must only be used for a stream that is
+// not partitioned by topic.
+func WithTopics(topics ...string) ReplayOption {
+	topics = slices.Clone(topics)
+	return func(o *replayOptions) { o.topics = topics }
+}
+
+// topicScopedReplayer restricts Replay to topics. It embeds the original
+// Replayer, so Store and optional replay methods keep working through it.
+type topicScopedReplayer struct {
+	Replayer
+	topics  []string
+	topical TopicsReplayer
+}
+
+func (r topicScopedReplayer) Replay(afterID string, send func(Event) error) (int, error) {
+	return r.topical.ReplayTopics(r.topics, afterID, send)
+}
+
+// ValidateReplayID forwards the optional validation so a registrar that
+// validates the ID again accepts the scoped wrapper.
+func (r topicScopedReplayer) ValidateReplayID(afterID string) error {
+	if validator, ok := r.Replayer.(ReplayIDValidator); ok {
+		return validator.ValidateReplayID(afterID)
+	}
+	return nil
+}
+
+// scopeReplay restricts replay to topics. A TopicsReplayer replays the
+// requested subset directly. A replayer scoped to one topic is accepted only
+// when that topic was requested. A replayer that cannot filter by topic is
+// rejected instead of replaying its whole history, which could expose events
+// from topics the connection is not subscribed to.
+func scopeReplay(replayer Replayer, topics []string) (Replayer, error) {
+	// WithReplay scopes the replayer and then passes the topics on to the
+	// registrar, so the wrapper can already be scoped when it arrives here.
+	if scoped, ok := replayer.(topicScopedReplayer); ok {
+		return scoped, nil
+	}
+	if topical, ok := replayer.(TopicsReplayer); ok {
+		return topicScopedReplayer{Replayer: replayer, topics: topics, topical: topical}, nil
+	}
+	if scoped, ok := replayer.(TopicReplayer); ok {
+		topic := scoped.ReplayTopic()
+		if topic == "" {
+			return nil, fmt.Errorf("sse: replayer replays every topic and cannot be scoped to the requested topics")
+		}
+		if !slices.Contains(topics, topic) {
+			return nil, fmt.Errorf(
+				"sse: replayer is scoped to topic %q, which is not one of the requested topics",
+				topic,
+			)
+		}
+		return replayer, nil
+	}
+	return nil, fmt.Errorf("sse: replayer does not support topic-scoped replay")
 }
 
 // registrarIsNil reports whether r is nil, including a typed nil pointer. A
@@ -216,6 +356,11 @@ func registrarIsNil(r ReplayRegistrar) bool {
 // Use WithHub to register the connection before replaying. Broadcasts made
 // during replay are then buffered instead of interleaving with replayed
 // events.
+//
+// Use WithTopics when the connection subscribes to topics. The replay is then
+// restricted to those topics before any response bytes are written; a
+// replayer that cannot filter by topic is rejected instead of replaying
+// events retained for other topics.
 func WithReplay(w http.ResponseWriter, r *http.Request, replayer Replayer, opts ...ReplayOption) (*SSE, error) {
 	lastEventID := r.Header.Get(httpx.HeaderLastEventId)
 	if err := validateReplayPrerequisites(replayer, lastEventID); err != nil {
@@ -227,13 +372,21 @@ func WithReplay(w http.ResponseWriter, r *http.Request, replayer Replayer, opts 
 		opt(&options)
 	}
 
+	if lastEventID != "" && len(options.topics) > 0 {
+		scoped, err := scopeReplay(replayer, options.topics)
+		if err != nil {
+			return nil, err
+		}
+		replayer = scoped
+	}
+
 	stream, err := New(w, r)
 	if err != nil {
 		return nil, err
 	}
 
 	if !registrarIsNil(options.registrar) {
-		if err := options.registrar.RegisterWithReplay(r.Context(), stream, replayer, lastEventID); err != nil {
+		if err := options.registrar.RegisterWithReplay(r.Context(), stream, replayer, lastEventID, options.topics...); err != nil {
 			_ = stream.Close()
 			return nil, fmt.Errorf("sse: replay failed: %w", err)
 		}
