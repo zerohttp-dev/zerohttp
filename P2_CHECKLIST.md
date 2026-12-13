@@ -15,7 +15,7 @@ fixed.
 - `statusCapture`, `shouldLogRequest`, `jsonNotFoundHandler`, and `jsonMethodNotAllowedHandler` were defined in `router.go` and referenced only from tests. They are removed in #330.
 - The `finalize` assertion in `server.go` and `hmacauth.Config.OptionalHeaders` are live. They are reclassified as not dead.
 - `securityheaders.DefaultStrictTransportSecurity` was a mutable package global. It is a function returning a fresh copy in #330.
-- `internal/rwutil` is shared by most middleware. The ETag overflow delegation was tried in #330 but reverted because CodeQL flags the transparent body write. P2-8 remains open.
+- `internal/rwutil` is shared by most middleware. The ETag overflow delegation tried in #330 is now done through `rwutil.ResponseBuffer`: ETag, digest, Server-Timing, timeout, and idempotency share it, and the request logger keeps only a capture-only tee.
 
 ## Track A: Audit remainder by report
 
@@ -70,12 +70,12 @@ fixed.
   - Done when: the listed symbols and all `DEAD` candidates are removed or used, and lint no longer reports unused code.
   - Completed in: #330
 
-- [ ] **P2-8. Single bounded response recorder**
+- [x] **P2-8. Single bounded response recorder**
   - Findings: `V2_PLAN.md` section 6.3, buffering candidates in B.4 and B.5
   - Scope: consolidate the duplicated buffering in ETag, digest, Server-Timing, request logger, timeout, and idempotency onto the shared `internal/rwutil` recorder, with explicit bounds for each use.
   - Depends on: none.
   - Done when: no middleware owns a second response recorder, every buffer has an explicit limit, and the existing flush and 1xx tests pass.
-  - Progress: the ETag delegation attempt was reverted because CodeQL flags the transparent body write. The item is still open.
+  - Completed: ETag, digest, Server-Timing, timeout, and idempotency embed `rwutil.ResponseBuffer`; timeout and ETag keep only middleware-specific scheduling and validator state. Request logger is documented and tested as a capture-only prefix tee that never delays the response. Every use sets `MaxBufferSize`/`MaxBodySize`; flush, hijack, 1xx, overflow, and HEAD tests pass under `-race`.
 
 - [x] **P2-9. Mutable global defaults**
   - Findings: `V2_PLAN.md` section 6.3, config candidates in B.1 and B.4

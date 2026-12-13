@@ -21,6 +21,12 @@ type ResponseBuffer struct {
 	HeaderWritten bool  // underlying ResponseWriter.WriteHeader was called
 	Buffering     bool  // true while buffering, false when in pass-through mode
 	Hijacked      bool  // the connection was taken over by Hijack
+
+	// BeforeCommit runs before the status line is written to the underlying
+	// writer, including informational responses and pass-through commits. A
+	// middleware that keeps its own header map copies it to the underlying
+	// writer here.
+	BeforeCommit func()
 }
 
 // NewResponseBuffer creates a new ResponseBuffer. A maxBodySize of 0 means
@@ -46,6 +52,7 @@ func (b *ResponseBuffer) Reset(w http.ResponseWriter) {
 	b.HeaderWritten = false
 	b.Buffering = true
 	b.Hijacked = false
+	b.BeforeCommit = nil
 }
 
 // WriteHeader captures the status code.
@@ -54,6 +61,9 @@ func (b *ResponseBuffer) Reset(w http.ResponseWriter) {
 // final response.
 func (b *ResponseBuffer) WriteHeader(status int) {
 	if IsInformational(status) {
+		if b.BeforeCommit != nil {
+			b.BeforeCommit()
+		}
 		b.ResponseWriter.WriteHeader(status)
 		return
 	}
@@ -68,6 +78,9 @@ func (b *ResponseBuffer) WriteHeader(status int) {
 // Caller should set response headers before calling this.
 func (b *ResponseBuffer) CommitHeader() {
 	if !b.HeaderWritten {
+		if b.BeforeCommit != nil {
+			b.BeforeCommit()
+		}
 		b.ResponseWriter.WriteHeader(b.Status)
 		b.HeaderWritten = true
 	}

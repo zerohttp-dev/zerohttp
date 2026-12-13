@@ -327,39 +327,6 @@ func BenchmarkETag_ParseETag(b *testing.B) {
 	}
 }
 
-// BenchmarkETag_BufferPool measures buffer pooling efficiency
-func BenchmarkETag_BufferPool(b *testing.B) {
-	sizes := []int{100, 1024, 10240}
-
-	for _, size := range sizes {
-		data := make([]byte, size)
-
-		b.Run(fmt.Sprintf("Pooled_%dB", size), func(b *testing.B) {
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for b.Loop() {
-				buf := etagBufferPool.Get().(*bytes.Buffer)
-				buf.Write(data)
-				_ = buf.Len()
-				buf.Reset()
-				etagBufferPool.Put(buf)
-			}
-		})
-
-		b.Run(fmt.Sprintf("New_%dB", size), func(b *testing.B) {
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for b.Loop() {
-				buf := &bytes.Buffer{}
-				buf.Write(data)
-				_ = buf.Len()
-			}
-		})
-	}
-}
-
 // BenchmarkETag_Concurrent measures concurrent New generation
 func BenchmarkETag_Concurrent(b *testing.B) {
 	data := strings.Repeat("x", 1024)

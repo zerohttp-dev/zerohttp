@@ -1,7 +1,6 @@
 package etag
 
 import (
-	"bytes"
 	"crypto/md5"
 	"encoding/hex"
 	"fmt"
@@ -20,13 +19,6 @@ import (
 )
 
 var (
-	// etagBufferPool is used to pool response buffers for New generation
-	etagBufferPool = sync.Pool{
-		New: func() any {
-			return new(bytes.Buffer)
-		},
-	}
-
 	// hashPool pools hash instances to reduce allocations
 	fnvHashPool = sync.Pool{
 		New: func() any {
@@ -46,7 +38,6 @@ type etagResponseWriter struct {
 	*rwutil.ResponseBuffer
 	config          Config
 	hash            hash.Hash
-	written         int64
 	skipETag        bool
 	isHeadRequest   bool
 	ifNoneMatch     string
@@ -91,14 +82,13 @@ func (ew *etagResponseWriter) release() {
 // Caller must hold ew.mu.
 func (ew *etagResponseWriter) writeHeaderLocked(status int) {
 	if rwutil.IsInformational(status) {
-		ew.ResponseWriter.WriteHeader(status)
+		ew.ResponseBuffer.WriteHeader(status)
 		return
 	}
 	if ew.HasWritten {
 		return
 	}
-	ew.HasWritten = true
-	ew.Status = status
+	ew.ResponseBuffer.WriteHeader(status)
 
 	if _, skip := ew.config.SkipStatusCodes[status]; skip {
 		ew.skipETag = true
@@ -131,8 +121,8 @@ func (ew *etagResponseWriter) writeHeaderLocked(status int) {
 	ew.contentEncoding = ew.ResponseWriter.Header().Get(httpx.HeaderContentEncoding)
 
 	if ew.skipETag && !ew.HeaderWritten {
-		ew.ResponseWriter.WriteHeader(status)
-		ew.HeaderWritten = true
+		ew.CommitHeader()
+		ew.Buffering = false
 	}
 }
 
@@ -146,28 +136,16 @@ func (ew *etagResponseWriter) WriteHeader(status int) {
 // writeLocked captures the response body for New generation.
 // Caller must hold ew.mu.
 func (ew *etagResponseWriter) writeLocked(p []byte) (int, error) {
-	n := len(p)
-	ew.written += int64(n)
-
 	if ew.skipETag {
-		return ew.ResponseWriter.Write(p)
+		ew.Buffering = false
 	}
-
-	if *ew.config.MaxBufferSize > 0 && ew.written > *ew.config.MaxBufferSize {
-		// Flush buffered content first if any
+	n, err := ew.ResponseBuffer.Write(p)
+	if !ew.Buffering {
+		// ResponseBuffer switches to pass-through once MaxBufferSize is
+		// exceeded; the partial representation cannot produce a validator.
 		ew.skipETag = true
-		if !ew.HeaderWritten {
-			ew.ResponseWriter.WriteHeader(ew.Status)
-			ew.HeaderWritten = true
-		}
-		if ew.Buf.Len() > 0 {
-			_, _ = ew.ResponseWriter.Write(ew.Buf.Bytes())
-			ew.Buf.Reset()
-		}
-		return ew.ResponseWriter.Write(p)
 	}
-
-	return ew.Buf.Write(p)
+	return n, err
 }
 
 // Write captures the response body for New generation
@@ -306,20 +284,14 @@ func (ew *etagResponseWriter) Flush() {
 	ew.mu.Lock()
 	if !ew.HeaderWritten {
 		if !ew.HasWritten {
-			ew.HasWritten = true
-			ew.Status = http.StatusOK
+			ew.ResponseBuffer.WriteHeader(http.StatusOK)
 		}
 		ew.skipETag = true
 		ew.finalized = true
-		ew.Buffering = false
-		ew.ResponseWriter.WriteHeader(ew.Status)
-		ew.HeaderWritten = true
-		if ew.Buf.Len() > 0 {
-			if !ew.isHeadRequest {
-				_, _ = ew.ResponseWriter.Write(ew.Buf.Bytes())
-			}
+		if ew.isHeadRequest {
 			ew.Buf.Reset()
 		}
+		ew.Commit()
 	}
 	ew.mu.Unlock()
 
@@ -351,9 +323,10 @@ func (ew *etagResponseWriter) finalizeLocked() {
 			// The 412 response has no body, so a Content-Length describing the
 			// handler's buffered body must not survive.
 			ew.ResponseWriter.Header().Del(httpx.HeaderContentLength)
+			ew.Buf.Reset()
 			if !ew.HeaderWritten {
-				ew.ResponseWriter.WriteHeader(http.StatusPreconditionFailed)
-				ew.HeaderWritten = true
+				ew.Status = http.StatusPreconditionFailed
+				ew.CommitHeader()
 			}
 			ew.recordMetrics(http.StatusPreconditionFailed)
 			return
@@ -361,9 +334,10 @@ func (ew *etagResponseWriter) finalizeLocked() {
 
 		if ew.shouldReturn304(etag) {
 			ew.ResponseWriter.Header().Set(httpx.HeaderETag, etag)
+			ew.Buf.Reset()
 			if !ew.HeaderWritten {
-				ew.ResponseWriter.WriteHeader(http.StatusNotModified)
-				ew.HeaderWritten = true
+				ew.Status = http.StatusNotModified
+				ew.CommitHeader()
 			}
 			ew.recordMetrics(http.StatusNotModified)
 			return
@@ -381,13 +355,10 @@ func (ew *etagResponseWriter) finalizeLocked() {
 		}
 	}
 
-	if !ew.HeaderWritten {
-		ew.ResponseWriter.WriteHeader(ew.Status)
-		ew.HeaderWritten = true
+	if ew.isHeadRequest {
+		ew.Buf.Reset()
 	}
-	if ew.Buf.Len() > 0 && !ew.isHeadRequest {
-		_, _ = ew.ResponseWriter.Write(ew.Buf.Bytes())
-	}
+	ew.Commit()
 	ew.recordMetrics(ew.Status)
 }
 
@@ -444,9 +415,10 @@ func (ew *etagResponseWriter) applyRange(etag string) bool {
 	if !satisfiable {
 		ew.ResponseWriter.Header().Set(httpx.HeaderContentRange, fmt.Sprintf("bytes */%d", size))
 		ew.ResponseWriter.Header().Del(httpx.HeaderContentLength)
+		ew.Buf.Reset()
 		if !ew.HeaderWritten {
-			ew.ResponseWriter.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
-			ew.HeaderWritten = true
+			ew.Status = http.StatusRequestedRangeNotSatisfiable
+			ew.CommitHeader()
 		}
 		ew.recordMetrics(http.StatusRequestedRangeNotSatisfiable)
 		return true
@@ -454,13 +426,17 @@ func (ew *etagResponseWriter) applyRange(etag string) bool {
 
 	ew.ResponseWriter.Header().Set(httpx.HeaderContentRange, fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 	ew.ResponseWriter.Header().Set(httpx.HeaderContentLength, strconv.Itoa(end-start+1))
-	if !ew.HeaderWritten {
-		ew.ResponseWriter.WriteHeader(http.StatusPartialContent)
-		ew.HeaderWritten = true
-	}
 	if !ew.isHeadRequest {
-		_, _ = ew.ResponseWriter.Write(ew.Buf.Bytes()[start : end+1])
+		slice := ew.Buf.Bytes()[start : end+1]
+		ew.Buf.Reset()
+		_, _ = ew.Buf.Write(slice)
+	} else {
+		ew.Buf.Reset()
 	}
+	if !ew.HeaderWritten {
+		ew.Status = http.StatusPartialContent
+	}
+	ew.Commit()
 	ew.recordMetrics(http.StatusPartialContent)
 	return true
 }
