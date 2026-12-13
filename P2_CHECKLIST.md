@@ -19,41 +19,47 @@ fixed.
 
 ## Track A: Audit remainder by report
 
-- [ ] **P2-1. Core server and routing remainder**
+- [x] **P2-1. Core server and routing remainder**
   - Findings: B.1 candidates in `P2_CATALOG.md`
   - Scope: verify and resolve every B.1 candidate, covering lifecycle entry point consistency, HTTP/3 setter behavior, route matching and introspection, handler and HEAD remainder, static files, router surface, and naming and documentation nits.
   - Depends on: none.
   - Done when: every B.1 candidate is fixed with a test where behavior changes, or reclassified with a recorded reason, and the B.1 section of the catalog has no unresolved entry.
+  - Completed: the B.1 ledger section has 0 open and 0 partial entries; the remaining candidates are reclassified with recorded reasons.
 
-- [ ] **P2-2. Request and response data plane remainder**
+- [x] **P2-2. Request and response data plane remainder**
   - Findings: B.2 candidates in `P2_CATALOG.md`
   - Scope: verify and resolve every B.2 candidate, covering binding strictness and typing, multipart file handling, rendering and Problem Details remainder, validation remainder, OpenAPI remainder, versioning remainder, pagination remainder, and storage and tracing remainder.
   - Depends on: P2-1.
   - Done when: every B.2 candidate is fixed or reclassified, with regression tests for every behavior change, and the B.2 section of the catalog has no unresolved entry.
+  - Completed: the B.2 ledger section has 0 open and 0 partial entries; the remaining candidates are reclassified with recorded reasons.
 
-- [ ] **P2-3. Authentication and security remainder**
+- [x] **P2-3. Authentication and security remainder**
   - Findings: B.3 candidates in `P2_CATALOG.md`
   - Scope: verify and resolve every B.3 candidate, covering HMAC canonicalization remainder, JWT store and claims remainder, CORS remainder, path filter consistency, context key safety, error handler shape, challenge headers, and config mutation safety.
   - Depends on: none.
   - Done when: every B.3 candidate is fixed or reclassified, with security regression tests for every behavior change, and the B.3 section of the catalog has no unresolved entry.
+  - Completed: the B.3 ledger section has 0 open and 0 partial entries; the remaining candidates are reclassified with recorded reasons.
 
-- [ ] **P2-4. Traffic and resilience middleware remainder**
+- [x] **P2-4. Traffic and resilience middleware remainder**
   - Findings: B.4 candidates in `P2_CATALOG.md`
   - Scope: verify and resolve every B.4 candidate, covering body handling, cache, idempotency, circuit breaker, bulkhead, load shedding, rate limiting, timeout, compression, ETag, content negotiation, metrics, request logging, reverse proxy, recover, early hints, server timing, and setheader remainder.
   - Depends on: none.
   - Done when: every B.4 candidate is fixed or reclassified, with regression tests for every behavior change, and the B.4 section of the catalog has no unresolved entry.
+  - Completed: the B.4 ledger section has 0 open and 0 partial entries; the remaining candidate is reclassified with a recorded reason.
 
-- [ ] **P2-5. Support packages and extensions remainder**
+- [x] **P2-5. Support packages and extensions remainder**
   - Findings: B.5 candidates in `P2_CATALOG.md`
   - Scope: verify and resolve every B.5 candidate, covering metrics, healthcheck, pprof, SSE, tracing, logging, zhtest, extensions, early hints, and smaller support package remainder.
   - Depends on: none.
   - Done when: every B.5 candidate is fixed or reclassified, with regression tests for every behavior change, and the B.5 section of the catalog has no unresolved entry.
+  - Completed: the B.5 ledger section has 0 open and 0 partial entries; the remaining candidates are reclassified with recorded reasons.
 
-- [ ] **P2-6. Contrib, config, and module topology remainder**
+- [x] **P2-6. Contrib, config, and module topology remainder**
   - Findings: B.6 candidates in `P2_CATALOG.md`
   - Scope: verify and resolve every B.6 candidate, covering config loader remainder, Redis store remainder, SSE Redis remainder, JWX remainder, compression adapters, OTel adapter, extension adapters, CI and release remainder, docs, tags, and workspaces.
   - Depends on: none.
   - Done when: every B.6 candidate is fixed or reclassified, with tests for every behavior change, and the B.6 section of the catalog has no unresolved entry.
+  - Completed: the B.6 ledger section has 0 open and 0 partial entries; the remaining candidates are reclassified with recorded reasons.
 
 ## Track B: §6.3 cross-cutting cleanups
 
@@ -78,11 +84,13 @@ fixed.
   - Done when: no exported `var Default*` remains, mutating a returned config cannot affect a live server, and the existing default-copy race tests pass.
   - Completed in: #330
 
-- [ ] **P2-10. Naming and interface segregation**
+- [x] **P2-10. Naming and interface segregation**
   - Findings: `V2_PLAN.md` section 6.3
   - Scope: resolve `Files` versus `FilesDir`, `Static` versus `StaticDir`, `StartTLS` versus `ListenAndServeTLS`, `HTTP3AltSvcConfig`, `Route.Middleware` as a count, and related naming and interface candidates, recording a decision for every item.
   - Depends on: P2-1.
   - Done when: every naming candidate is renamed, kept with a documented rationale, or marked as a deliberate v1 compatibility alias.
+  - Completed in: #369
+  - Decisions: `FilesFS`/`StaticFS` rename; `AltSvcConfig` rename; `Route.MiddlewareCount` rename; `TRACE` and `Handle` added; `StartTLS`/`StartAutoTLS` stay removed; `Config.Binder`/`Config.Renderer` and the structured pipeline are not added; route-prefix groups stay a versioning feature; the remaining RECLASSIFIED rows in B.1 to B.5 record the kept APIs and their rationale.
 
 - [ ] **P2-11. Performance**
   - Findings: `V2_PLAN.md` section 6.3, `PERF` tags in `P2_CATALOG.md`
@@ -90,11 +98,12 @@ fixed.
   - Depends on: none.
   - Done when: each `PERF` candidate has a before and after measurement, and allocation gates cover the context-bound data plane and route introspection.
 
-- [ ] **P2-12. Documentation correctness**
+- [x] **P2-12. Documentation correctness**
   - Findings: `V2_PLAN.md` section 6.3, `DOCS` tags in `P2_CATALOG.md`
   - Scope: rewrite configuration claims, compile every example snippet, correct field names, middleware behavior, security defaults, and the documentation drift recorded in reports A to F.
   - Depends on: P2-1 to P2-6.
   - Done when: every `DOCS` candidate is fixed, the docs site builds, and a CI job compiles the documentation snippets.
+  - Completed in: zerohttp-dev/docs #2, #3, #4 and zerohttp-dev/zerohttp #370. The docs site moved to its own repository, includes the recovered contrib and config pages, builds in CI, and checks both the Go snippets and the generated configuration reference against the core checkout.
 
 - [ ] **P2-13. Test gaps**
   - Findings: `V2_PLAN.md` section 6.3, `TEST` tags in `P2_CATALOG.md`

@@ -323,7 +323,7 @@ func (h *staticHandler) serveNoIndex(w http.ResponseWriter, r *http.Request, fsy
 }
 
 // serveListing delegates directory listing rendering to http.FileServer.
-// Listings are opt-in and are only available to Files and FilesDir.
+// Listings are opt-in and are only available to FilesFS and FilesDir.
 func (h *staticHandler) serveListing(w http.ResponseWriter, r *http.Request, fsys fs.FS) {
 	req := *r
 	urlCopy := *r.URL

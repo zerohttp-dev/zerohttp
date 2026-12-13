@@ -29,7 +29,7 @@ type Connection interface {
 	// SetReadLimit sets the maximum size in bytes of a message read from the
 	// peer. ReadMessage rejects a larger message, closes the connection with
 	// CloseMessageTooBig, and returns the close error. A zero or negative
-	// limit disables the check, which is the default.
+	// limit disables the check. Implementations may set a default limit.
 	//
 	// Set a positive limit before serving untrusted peers so a single frame
 	// cannot exhaust memory.

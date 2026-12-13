@@ -105,8 +105,8 @@ func (r *defaultRouter) RoutePatternPath(method, path string) (string, bool) {
 
 // RouteHandler returns the handler registered for the given method and
 // registered path pattern. The handler is the one passed at registration,
-// before any middleware is applied. Static file routes registered by Files,
-// FilesDir, Static, and StaticDir are included.
+// before any middleware is applied. Static file routes registered by FilesFS,
+// FilesDir, StaticFS, and StaticDir are included.
 //
 // HEAD resolves to the GET handler when no HEAD route was registered, matching
 // ServeMux dispatch.
