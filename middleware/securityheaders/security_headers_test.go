@@ -2,6 +2,7 @@ package securityheaders
 
 import (
 	"crypto/tls"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -361,6 +362,35 @@ func TestSecurityHeaders_CSPNonceReportOnly(t *testing.T) {
 
 	csp := w.Header().Get(httpx.HeaderContentSecurityPolicyReportOnly)
 	zhtest.AssertTrue(t, strings.Contains(csp, "'nonce-"))
+}
+
+func TestSecurityHeaders_CSPNonceFailsClosed(t *testing.T) {
+	old := randRead
+	randRead = func([]byte) (int, error) { return 0, errors.New("entropy unavailable") }
+	t.Cleanup(func() { randRead = old })
+
+	if _, err := generateNonce(); err == nil {
+		t.Fatal("expected generateNonce to fail when entropy is unavailable")
+	}
+
+	handlerCalled := false
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handlerCalled = true
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := zhtest.NewRequest(http.MethodGet, "/").Build()
+	mw := New(Config{
+		ContentSecurityPolicy:             "script-src 'nonce-{{nonce}}'",
+		ContentSecurityPolicyNonceEnabled: true,
+	})
+	w := zhtest.TestMiddlewareWithHandler(mw, handler, req)
+
+	// A nonce that cannot be generated must not produce a CSP header with a
+	// predictable value; the request fails closed instead.
+	zhtest.AssertEqual(t, http.StatusInternalServerError, w.Code)
+	zhtest.AssertFalse(t, handlerCalled)
+	zhtest.AssertWith(t, w).HeaderNotExists(httpx.HeaderContentSecurityPolicy)
 }
 
 func TestSecurityHeaders_CSPNonceCustomContextKey(t *testing.T) {

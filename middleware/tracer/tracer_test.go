@@ -569,6 +569,109 @@ func TestTrace_HTTPAttributes(t *testing.T) {
 	zhtest.AssertEqual(t, http.StatusOK, attrs["http.status_code"])
 }
 
+func TestTrace_TargetRedactsSignatureParameters(t *testing.T) {
+	mock := &mockTracer{}
+	handler := newTracerMiddleware(mock)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet,
+		"http://example.com/files/report?page=2"+
+			"&X-HMAC-Credential=credential-value"+
+			"&X-HMAC-Signature=hmac-signature-value"+
+			"&Signature=generic-signature-value"+
+			"&sig=short-signature-value"+
+			"&X-Amz-Signature=amz-signature-value"+
+			"&access_token=oauth-token-value", nil)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	target, _ := attributesOf(mock.spans[0])["http.target"].(string)
+	zhtest.AssertTrue(t, strings.Contains(target, "page=2"))
+	zhtest.AssertTrue(t, strings.Contains(target, "X-HMAC-Signature=REDACTED"))
+	for _, secret := range []string{
+		"credential-value",
+		"hmac-signature-value",
+		"generic-signature-value",
+		"short-signature-value",
+		"amz-signature-value",
+		"oauth-token-value",
+	} {
+		zhtest.AssertFalse(t, strings.Contains(target, secret))
+	}
+}
+
+func TestTrace_TargetDropsMalformedQuery(t *testing.T) {
+	mock := &mockTracer{}
+	handler := newTracerMiddleware(mock)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/files?X-HMAC-Signature=abc;def", nil)
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	target, _ := attributesOf(mock.spans[0])["http.target"].(string)
+	zhtest.AssertEqual(t, "/files", target)
+}
+
+func TestTrace_DefaultSpanNameUsesRoutePattern(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/users/42", nil)
+	zhtest.AssertEqual(t, "GET", DefaultSpanNameFormatter(req))
+
+	req.Pattern = "GET /users/{id}"
+	zhtest.AssertEqual(t, "GET /users/{id}", DefaultSpanNameFormatter(req))
+}
+
+// noRenameTracer returns a span without a SetName method, like tracers that
+// cannot rename a span after routing.
+type noRenameTracer struct {
+	name string
+}
+
+func (t *noRenameTracer) Start(ctx context.Context, name string, _ ...trace.SpanOption) (context.Context, trace.Span) {
+	t.name = name
+	return ctx, noRenameSpan{}
+}
+
+type noRenameSpan struct{}
+
+func (noRenameSpan) End()                                    {}
+func (noRenameSpan) SetStatus(trace.Code, string)            {}
+func (noRenameSpan) SetAttributes(...trace.Attribute)        {}
+func (noRenameSpan) RecordError(error, ...trace.ErrorOption) {}
+
+func TestTrace_DefaultSpanNameDoesNotLeakRawPath(t *testing.T) {
+	newHandler := func(tr *noRenameTracer) http.Handler {
+		return newTracerMiddleware(tr)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+	}
+
+	tr := &noRenameTracer{}
+	newHandler(tr).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/users/42", nil))
+	// Without a route pattern the span name must not contain the raw path,
+	// which an attacker controls and could use to explode cardinality.
+	zhtest.AssertEqual(t, "GET", tr.name)
+
+	tr = &noRenameTracer{}
+	req := httptest.NewRequest(http.MethodGet, "/users/42", nil)
+	req.Pattern = "GET /users/{id}"
+	newHandler(tr).ServeHTTP(httptest.NewRecorder(), req)
+	zhtest.AssertEqual(t, "GET /users/{id}", tr.name)
+}
+
+func TestTrace_RenamesSpanFromRequestPattern(t *testing.T) {
+	mock := &mockTracer{}
+	handler := newTracerMiddleware(mock)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/users/42", nil)
+	req.Pattern = "GET /users/{id}"
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	zhtest.AssertEqual(t, "GET /users/{id}", mock.spans[0].name)
+}
+
 func TestTrace_TrustForwardedProto(t *testing.T) {
 	for _, trust := range []bool{false, true} {
 		mock := &mockTracer{}

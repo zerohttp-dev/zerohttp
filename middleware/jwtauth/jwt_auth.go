@@ -590,8 +590,8 @@ func deepCopySlice(s []any) []any {
 	return newSlice
 }
 
-// deepCopyValue copies maps, slices, and arrays, preserving their types.
-// Scalar values are returned unchanged.
+// deepCopyValue copies maps, slices, arrays, and pointers, preserving their
+// types. Scalar values are returned unchanged.
 func deepCopyValue(v any) any {
 	switch val := v.(type) {
 	case map[string]any:
@@ -647,6 +647,13 @@ func deepCopyReflect(rv reflect.Value) reflect.Value {
 		for i := 0; i < rv.Len(); i++ {
 			out.Index(i).Set(deepCopyReflect(rv.Index(i)))
 		}
+		return out
+	case reflect.Pointer:
+		if rv.IsNil() {
+			return rv
+		}
+		out := reflect.New(rv.Type().Elem())
+		out.Elem().Set(deepCopyReflect(rv.Elem()))
 		return out
 	default:
 		return rv

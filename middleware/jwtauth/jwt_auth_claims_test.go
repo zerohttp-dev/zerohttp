@@ -777,6 +777,34 @@ func TestDeepCopyMap_Nil(t *testing.T) {
 	zhtest.AssertNil(t, result)
 }
 
+func TestDeepCopyMap_PointerValues(t *testing.T) {
+	type profile struct {
+		Name string
+	}
+
+	original := map[string]any{
+		"profile": &profile{Name: "alice"},
+		"profiles": []any{
+			&profile{Name: "bob"},
+		},
+	}
+
+	copied := deepCopyMap(original)
+
+	// Pointers must be copied, not aliased, so mutating the original claim
+	// cannot change the copy seen by another consumer.
+	original["profile"].(*profile).Name = "mallory"
+	original["profiles"].([]any)[0].(*profile).Name = "eve"
+
+	copiedProfile := copied["profile"].(*profile)
+	zhtest.AssertEqual(t, "alice", copiedProfile.Name)
+	zhtest.AssertFalse(t, original["profile"].(*profile) == copiedProfile)
+
+	copiedNested := copied["profiles"].([]any)[0].(*profile)
+	zhtest.AssertEqual(t, "bob", copiedNested.Name)
+	zhtest.AssertFalse(t, original["profiles"].([]any)[0].(*profile) == copiedNested)
+}
+
 func TestDeepCopyMap_Nested(t *testing.T) {
 	original := map[string]any{
 		"user": map[string]any{

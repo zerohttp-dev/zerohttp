@@ -60,7 +60,7 @@ func (s *malformedRecordStore) Unlock(context.Context, string, storage.LockToken
 
 func (s *malformedRecordStore) Close() error { return nil }
 
-func TestIdempotency_LegacyRecordWithoutBodyHashIsReplayed(t *testing.T) {
+func TestIdempotency_LegacyRecordWithoutBodyHashIsRejected(t *testing.T) {
 	store := &legacyRecordStore{}
 	handlerCalls := 0
 
@@ -77,14 +77,15 @@ func TestIdempotency_LegacyRecordWithoutBodyHashIsReplayed(t *testing.T) {
 		Build()
 	rec := zhtest.Serve(middleware, req)
 
-	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
-	zhtest.AssertEqual(t, "stored", rec.Body.String())
-	zhtest.AssertEqual(t, "true", rec.Header().Get(httpx.HeaderXIdempotencyReplay))
+	// A record without a body hash cannot be verified against the current
+	// request, so it is rejected instead of replayed.
+	zhtest.AssertEqual(t, http.StatusUnprocessableEntity, rec.Code)
+	zhtest.AssertEmpty(t, rec.Header().Get(httpx.HeaderXIdempotencyReplay))
 	zhtest.AssertEqual(t, 0, handlerCalls)
 }
 
 // legacyRecordStore returns a record written before BodyHash was added. Such
-// records have no fingerprint and must still replay.
+// records have no fingerprint and must not replay.
 type legacyRecordStore struct{}
 
 func (s *legacyRecordStore) Get(context.Context, string) (Record, bool, error) {

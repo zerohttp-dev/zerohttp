@@ -11,6 +11,8 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/problem"
 )
 
 // New creates a security headers middleware with the provided configuration
@@ -45,7 +47,14 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			// Generate CSP nonce if enabled and placeholder is present
 			if c.ContentSecurityPolicyNonceEnabled && strings.Contains(csp, CSPNoncePlaceholder) {
-				nonce := generateNonce()
+				nonce, err := generateNonce()
+				if err != nil {
+					// Fail closed: emitting a CSP with a predictable nonce would
+					// let an attacker's inline script run, so deny the request.
+					log.FromContext(r.Context()).Error("Failed to generate CSP nonce", "error", err)
+					_ = problem.NewDetail(http.StatusInternalServerError, "Failed to generate security nonce").RenderAuto(w, r)
+					return
+				}
 				csp = strings.ReplaceAll(csp, CSPNoncePlaceholder, nonce)
 
 				// Store nonce in context for handlers to use
@@ -101,11 +110,18 @@ func isHTTPS(r *http.Request, trustForwarded bool) bool {
 		strings.EqualFold(r.Header.Get(httpx.HeaderXForwardedProtocol), "https")
 }
 
-// generateNonce creates a random base64-encoded nonce for CSP
-func generateNonce() string {
+// randRead is a test seam for simulating entropy failures.
+var randRead = rand.Read
+
+// generateNonce creates a random base64-encoded nonce for CSP.
+// It returns an error when the system entropy source fails, so callers can
+// fail closed instead of emitting a predictable nonce.
+func generateNonce() (string, error) {
 	b := make([]byte, 16)
-	_, _ = rand.Read(b)
-	return base64.StdEncoding.EncodeToString(b)
+	if _, err := randRead(b); err != nil {
+		return "", fmt.Errorf("generate CSP nonce: %w", err)
+	}
+	return base64.StdEncoding.EncodeToString(b), nil
 }
 
 // GetCSPNonce retrieves the CSP nonce from the request context.

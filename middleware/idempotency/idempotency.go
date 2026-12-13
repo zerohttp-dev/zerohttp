@@ -103,7 +103,11 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			bodyHash := sha256.Sum256(body)
 			fingerprint := hex.EncodeToString(bodyHash[:])
-			cacheKey := idempotencyCacheKey(idempotencyKey, r)
+			identity := defaultIdentity(r)
+			if c.IdentityFunc != nil {
+				identity = c.IdentityFunc(r)
+			}
+			cacheKey := idempotencyCacheKey(idempotencyKey, r, identity)
 
 			record, found, err := store.Get(r.Context(), cacheKey)
 			if err != nil {
@@ -343,13 +347,14 @@ func (i *idempotencyResponseRecorder) Flush() {
 }
 
 // idempotencyCacheKey builds a length-prefixed digest of the request identity.
-// Length prefixes keep the components injective, and the host and query string
-// are part of the identity so different targets cannot share a record.
+// Length prefixes keep the components injective, and the host, query string,
+// and authenticated identity are part of the identity so different targets and
+// principals cannot share a record.
 //
 // The request body is deliberately not part of the key. Reusing a key with a
 // different payload must be detected against the stored record so the caller
 // gets an explicit mismatch error instead of a silent second execution.
-func idempotencyCacheKey(key string, r *http.Request) string {
+func idempotencyCacheKey(key string, r *http.Request, identity string) string {
 	h := sha256.New()
 	for _, part := range []string{
 		key,
@@ -357,6 +362,7 @@ func idempotencyCacheKey(key string, r *http.Request) string {
 		r.Method,
 		r.URL.EscapedPath(),
 		r.URL.RawQuery,
+		identity,
 	} {
 		var size [8]byte
 		binary.BigEndian.PutUint64(size[:], uint64(len(part)))
@@ -366,12 +372,36 @@ func idempotencyCacheKey(key string, r *http.Request) string {
 	return key + ":" + hex.EncodeToString(h.Sum(nil))
 }
 
+// defaultIdentity hashes the credentials that identify a principal. Requests
+// without credentials share one constant identity, which is the correct scope
+// for unauthenticated idempotency. Hashing keeps credentials out of storage
+// keys.
+func defaultIdentity(r *http.Request) string {
+	h := sha256.New()
+	var size [8]byte
+	writeString := func(value string) {
+		binary.BigEndian.PutUint64(size[:], uint64(len(value)))
+		_, _ = h.Write(size[:])
+		_, _ = h.Write([]byte(value))
+	}
+
+	for _, field := range []string{httpx.HeaderAuthorization, httpx.HeaderCookie} {
+		writeString(field)
+		values := r.Header.Values(field)
+		binary.BigEndian.PutUint64(size[:], uint64(len(values)))
+		_, _ = h.Write(size[:])
+		for _, value := range values {
+			writeString(value)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
 // fingerprintMatches reports whether a stored record was created from the same
-// request body as the current request. An empty stored hash means the record
-// predates fingerprinting or was written by a custom store; those records are
-// replayed for backward compatibility.
+// request body. A record without a stored hash cannot be verified against the
+// current request and is rejected instead of replayed.
 func fingerprintMatches(record Record, fingerprint string) bool {
-	return record.BodyHash == "" || record.BodyHash == fingerprint
+	return record.BodyHash != "" && record.BodyHash == fingerprint
 }
 
 func renderFingerprintMismatch(w http.ResponseWriter, r *http.Request) {

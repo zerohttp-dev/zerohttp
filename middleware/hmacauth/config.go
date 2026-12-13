@@ -121,6 +121,20 @@ type Config struct {
 	// Set it to the smallest size the API accepts.
 	// Default: 10MB
 	MaxBodySize int64
+
+	// PreAuthMaxBodySize is the maximum body size in bytes that is buffered
+	// before the request signature is verified. The signature covers the body
+	// hash for this scheme, so the body must be read before the signature can
+	// be checked. This cap bounds the memory an unauthenticated caller can force
+	// the middleware to allocate, even when it knows a valid access key ID.
+	//
+	// It is applied together with MaxBodySize: the effective limit is the
+	// smaller of the two. Raise it (for example, to MaxBodySize) when signed
+	// requests can legitimately carry large bodies. AllowUnsignedPayload
+	// requests are not buffered before authentication and are unaffected.
+	// A zero value uses the default; a negative value panics.
+	// Default: 1MB
+	PreAuthMaxBodySize int64
 }
 
 // AuditLogger is called for each authentication attempt.
@@ -144,6 +158,7 @@ func DefaultConfig() Config {
 		TimestampHeader:      httpx.HeaderXTimestamp,
 		AllowUnsignedPayload: false,
 		MaxBodySize:          10 * 1024 * 1024, // 10MB default
+		PreAuthMaxBodySize:   1 * 1024 * 1024,  // 1MB default
 	}
 }
 
@@ -196,6 +211,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxBodySize != 0 {
 		d.MaxBodySize = c.MaxBodySize
+	}
+	if c.PreAuthMaxBodySize != 0 {
+		d.PreAuthMaxBodySize = c.PreAuthMaxBodySize
 	}
 	return d
 }

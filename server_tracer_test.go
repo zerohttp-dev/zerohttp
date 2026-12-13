@@ -47,6 +47,19 @@ func TestServer_TracerInstalledFromConfig(t *testing.T) {
 	zhtest.AssertEqual(t, "GET /", spans[0])
 }
 
+func TestServer_TracerUsesRoutePatternForSpanName(t *testing.T) {
+	rec := &spanRecordingTracer{}
+	app := New(Config{Tracer: tracer.Config{TracerField: rec}})
+	app.GET("/users/{id}", http.HandlerFunc(okHandler))
+
+	w := zhtest.Serve(app, zhtest.NewRequest(http.MethodGet, "/users/42").Build())
+
+	zhtest.AssertEqual(t, http.StatusOK, w.Code)
+	spans := rec.recorded()
+	zhtest.AssertEqual(t, 1, len(spans))
+	zhtest.AssertEqual(t, "GET /users/{id}", spans[0])
+}
+
 func TestServer_TracerNotInstalledWithoutTracer(t *testing.T) {
 	without := New(Config{})
 	with := New(Config{Tracer: tracer.Config{TracerField: &spanRecordingTracer{}}})

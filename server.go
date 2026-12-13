@@ -1600,7 +1600,13 @@ func setupMiddleware(s *Server, c Config, registry metrics.Registry) {
 	// tracer authoritative and keeps it in the built-in chain. It sits inside
 	// metrics, which stays outermost to measure every response.
 	if c.Tracer.TracerField != nil {
-		middlewares = append(middlewares, tracer.New(c.Tracer))
+		tracerCfg := c.Tracer
+		if tracerCfg.RoutePattern == nil {
+			// Name spans from the registered route pattern so dynamic paths
+			// (e.g. /users/42) do not create high-cardinality span names.
+			tracerCfg.RoutePattern = s.RoutePattern
+		}
+		middlewares = append(middlewares, tracer.New(tracerCfg))
 	}
 
 	if !c.DisableBuiltinMiddlewares {
