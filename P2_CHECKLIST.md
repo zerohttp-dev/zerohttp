@@ -124,8 +124,8 @@ fixed.
 
 ## P2 completion gate
 
-- [ ] Every checklist item above is checked.
-- [ ] `P2_CATALOG.md` has no unresolved candidate; every entry is fixed, reclassified as not a defect, or assigned to a tracked release gate.
-- [ ] Every §6.3 representative item maps to a checklist item.
-- [ ] `go test -race`, `go vet`, and `govulncheck` pass for every affected module.
-- [ ] No P2 item is deferred past v2.0.0 without an explicit recorded decision.
+- [x] Every checklist item above is checked.
+- [x] `P2_CATALOG.md` has no unresolved candidate; `P2_VERIFICATION.md` records 410 fixed and 32 reclassified candidates across B.1 to B.6, with 0 open and 0 partial.
+- [x] Every §6.3 representative item maps to a checklist item: docs drift P2-12, dead code P2-7, unused parameters and data-plane remainder P2-1, P2-2, P2-4, and P2-14, buffering P2-8, mutable defaults P2-9, underspecified tests P2-13, naming P2-10, and performance P2-11.
+- [x] `go test -race`, `go vet`, and govulncheck pass for every affected module: core, examples, benchmarks, config, and every contrib module pass in CI.
+- [x] No P2 item is deferred past v2.0.0 without a recorded decision; the remaining release-time gates are recorded under P2-14 with the maintainer as owner.
