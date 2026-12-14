@@ -13,6 +13,18 @@ import (
 )
 
 func main() {
+	app := newApp()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+	defer stop()
+
+	if err := app.Start(ctx); err != nil {
+		app.Logger().Error("Server failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+func newApp() *zh.Server {
 	app := zh.New(
 		zh.Config{
 			Lifecycle: zh.LifecycleConfig{
@@ -100,11 +112,5 @@ func main() {
 	}))
 
 	// Start shuts down gracefully when the signal context is canceled.
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
-	defer stop()
-
-	if err := app.Start(ctx); err != nil {
-		app.Logger().Error("Server failed", "error", err)
-		os.Exit(1)
-	}
+	return app
 }
