@@ -19,6 +19,10 @@ const revalidateETag = `"revalidate-v1"`
 var recordsVersion atomic.Int64
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	recordsVersion.Store(1)
 	app := zh.New()
 
@@ -141,5 +145,5 @@ func main() {
 		return zh.Render.HTML(w, http.StatusOK, html)
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

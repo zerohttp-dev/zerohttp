@@ -12,6 +12,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zerohttp.Server {
 	app := zerohttp.New()
 
 	app.Use(compress.New())
@@ -36,5 +40,5 @@ func main() {
 		})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

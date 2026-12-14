@@ -43,6 +43,10 @@ func (p ZstdProvider) GetEncoder(encoding string) compress.Encoder {
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zerohttp.Server {
 	app := zerohttp.New()
 
 	app.Use(compress.New(compress.Config{
@@ -64,5 +68,5 @@ func main() {
 		return err
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
