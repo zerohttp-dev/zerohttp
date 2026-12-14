@@ -103,6 +103,15 @@ func (s *UserStore) delete(id int) error {
 
 func main() {
 	store := NewUserStore()
+	app, err := newApp(store)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	log.Fatal(app.Start(context.Background()))
+}
+
+func newApp(store *UserStore) (*zh.Server, error) {
 	app := zh.New()
 
 	app.GET("/users", openapi.Handler[ListUsersRequest, ListUsersResponse](
@@ -150,9 +159,9 @@ func main() {
 		Tags:    []openapi.Tag{{Name: "users", Description: "User management"}},
 	})
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
 	app.GET("/openapi.json", doc.Handler())
 
-	log.Fatal(app.Start(context.Background()))
+	return app, nil
 }

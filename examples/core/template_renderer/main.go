@@ -19,9 +19,18 @@ type PageData struct {
 }
 
 func main() {
-	tm, err := zh.NewTemplateManager(templatesFS, "templates/*.html")
+	app, err := newApp()
 	if err != nil {
 		log.Fatal(err)
+	}
+
+	log.Fatal(app.Start(context.Background()))
+}
+
+func newApp() (*zh.Server, error) {
+	tm, err := zh.NewTemplateManager(templatesFS, "templates/*.html")
+	if err != nil {
+		return nil, err
 	}
 
 	app := zh.New()
@@ -53,5 +62,5 @@ func main() {
 		return tm.Render(w, http.StatusNotFound, "404.html", data)
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app, nil
 }

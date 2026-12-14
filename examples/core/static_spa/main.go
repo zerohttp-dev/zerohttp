@@ -13,6 +13,10 @@ import (
 var spaFiles embed.FS
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// API routes (must be registered before Static)
@@ -32,5 +36,5 @@ func main() {
 	// Or for development with a custom API prefix:
 	// app.StaticDir("./dist", zh.StaticConfig{Fallback: true, APIPrefixes: []string{"/api/v1/"}})
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

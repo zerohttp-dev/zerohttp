@@ -14,6 +14,10 @@ import (
 var templatesFS embed.FS
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	tmpl := template.Must(template.ParseFS(templatesFS, "templates/*.html"))
 
 	app := zh.New()
@@ -28,5 +32,5 @@ func main() {
 		return zh.Render.Template(w, 404, tmpl, "404.html", data)
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

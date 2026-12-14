@@ -27,21 +27,29 @@ type UploadForm struct {
 }
 
 func main() {
+	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
+		log.Fatal("Failed to create upload directory:", err)
+	}
+
+	log.Fatal(newApp(uploadDir).Start(context.Background()))
+}
+
+func newApp(dir string) *zh.Server {
 	app := zh.New(zh.Config{
 		RequestBodySize: requestbodysize.Config{
 			MaxBytes: maxFormSize,
 		},
 	})
 
-	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
-		log.Fatal("Failed to create upload directory:", err)
-	}
-
 	app.GET("/", zh.HandlerFunc(uploadFormHandler))
-	app.POST("/upload", zh.HandlerFunc(uploadHandler))
-	app.GET("/files/{filename}", zh.HandlerFunc(downloadHandler))
+	app.POST("/upload", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		return uploadHandler(w, r, dir)
+	}))
+	app.GET("/files/{filename}", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		return downloadHandler(w, r, dir)
+	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func uploadFormHandler(w http.ResponseWriter, _ *http.Request) error {
@@ -58,7 +66,7 @@ func uploadFormHandler(w http.ResponseWriter, _ *http.Request) error {
 	return zh.Render.HTML(w, 200, html)
 }
 
-func uploadHandler(w http.ResponseWriter, r *http.Request) error {
+func uploadHandler(w http.ResponseWriter, r *http.Request, dir string) error {
 	var form UploadForm
 
 	if err := zh.Bind.Multipart(r, &form, zh.WithMaxMemory(maxFormSize)); err != nil {
@@ -88,7 +96,7 @@ func uploadHandler(w http.ResponseWriter, r *http.Request) error {
 			defer func() { _ = file.Close() }()
 
 			filename := fmt.Sprintf("%d_%s", time.Now().UnixNano(), fileHeader.Filename)
-			destPath := filepath.Join(uploadDir, filename)
+			destPath := filepath.Join(dir, filename)
 
 			dest, err := os.Create(destPath)
 			if err != nil {
@@ -139,9 +147,9 @@ func uploadHandler(w http.ResponseWriter, r *http.Request) error {
 	return zh.Render.JSON(w, statusCode, response)
 }
 
-func downloadHandler(w http.ResponseWriter, r *http.Request) error {
+func downloadHandler(w http.ResponseWriter, r *http.Request, dir string) error {
 	filename := filepath.Base(r.PathValue("filename"))
-	filePath := filepath.Join(uploadDir, filename)
+	filePath := filepath.Join(dir, filename)
 
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
 		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(404, "File not found"))

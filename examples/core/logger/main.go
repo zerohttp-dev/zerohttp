@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -10,13 +12,17 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp(os.Stdout).Start(context.Background()))
+}
+
+func newApp(out io.Writer) *zh.Server {
 	// A LevelVar lets the log level change while the app is running.
 	// Available levels: slog.LevelDebug, slog.LevelInfo (default),
 	// slog.LevelWarn, slog.LevelError.
 	level := new(slog.LevelVar)
 	level.Set(slog.LevelDebug)
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+	logger := slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{
 		Level: level,
 	}))
 
@@ -53,8 +59,5 @@ func main() {
 		})
 	}))
 
-	if err := app.Start(context.Background()); err != nil {
-		logger.Error("server stopped", "error", err)
-		os.Exit(1)
-	}
+	return app
 }
