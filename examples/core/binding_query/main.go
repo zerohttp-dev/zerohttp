@@ -40,6 +40,10 @@ type ListRequest struct {
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	app.GET("/", zh.HandlerFunc(indexHandler))
@@ -49,7 +53,7 @@ func main() {
 	app.GET("/users", zh.HandlerFunc(listUsersHandler))
 	app.GET("/extract", zh.HandlerFunc(extractHandler))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func indexHandler(w http.ResponseWriter, _ *http.Request) error {

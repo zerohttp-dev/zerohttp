@@ -131,10 +131,11 @@ jobs:
           check-latest: true
           cache-dependency-path: examples/go.sum
 
-      - name: Build and test examples
+      - name: Build, vet, and test examples
         working-directory: examples
         run: |
           go build ./...
+          go vet ./...
           go test ./...
 
   benchmarks:

@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	app.GET("/users/{id}", zh.HandlerFunc(getUser))
@@ -19,7 +23,7 @@ func main() {
 	app.GET("/products/{$}", zh.HandlerFunc(listProducts))
 	app.GET("/products/{category}", zh.HandlerFunc(listProductsByCategory))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func getUser(w http.ResponseWriter, r *http.Request) error {
