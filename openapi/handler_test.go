@@ -313,11 +313,40 @@ func TestHandler_EmptyStructRequest(t *testing.T) {
 	))
 
 	req := httptest.NewRequest(http.MethodPost, "/empty", strings.NewReader(`{"ignored":true}`))
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandler_RejectsNonJSONContentType(t *testing.T) {
+	router := zh.NewRouter()
+	router.POST("/users/{id}", Handler[testUserReq, testUserResp](
+		Endpoint{Status: http.StatusCreated},
+		func(w http.ResponseWriter, r *http.Request, req *testUserReq) (*testUserResp, error) {
+			return &testUserResp{ID: req.ID, Name: req.Name}, nil
+		},
+	))
+
+	for _, contentType := range []string{"text/plain", "application/x-www-form-urlencoded", "multipart/form-data"} {
+		req := httptest.NewRequest(http.MethodPost, "/users/42", strings.NewReader(`{"name":"alex"}`))
+		req.Header.Set("Content-Type", contentType)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("content type %q: status = %d, body = %s", contentType, rec.Code, rec.Body.String())
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/users/42", strings.NewReader(`{"name":"alex"}`))
+	req.Header.Set("Content-Type", "application/vnd.api+json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("+json content type: status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 }
 

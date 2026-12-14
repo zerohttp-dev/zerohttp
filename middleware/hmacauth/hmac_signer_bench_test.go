@@ -23,7 +23,7 @@ func BenchmarkHMACSigner_BuildCanonicalRequest(b *testing.B) {
 		b.ResetTimer()
 
 		for b.Loop() {
-			_ = buildCanonicalRequest(req, req.URL.Query(), credential, headers, bodyHash)
+			_ = buildCanonicalRequest(req, req.URL.Query(), credential, headers, bodyHash, false)
 		}
 	})
 
@@ -39,7 +39,7 @@ func BenchmarkHMACSigner_BuildCanonicalRequest(b *testing.B) {
 		b.ResetTimer()
 
 		for b.Loop() {
-			_ = buildCanonicalRequest(req, req.URL.Query(), credential, headers, bodyHash)
+			_ = buildCanonicalRequest(req, req.URL.Query(), credential, headers, bodyHash, false)
 		}
 	})
 
@@ -56,7 +56,7 @@ func BenchmarkHMACSigner_BuildCanonicalRequest(b *testing.B) {
 		b.ResetTimer()
 
 		for b.Loop() {
-			_ = buildCanonicalRequest(req, req.URL.Query(), credential, headers, bodyHash)
+			_ = buildCanonicalRequest(req, req.URL.Query(), credential, headers, bodyHash, false)
 		}
 	})
 }

@@ -206,6 +206,9 @@ func TestMiddleware(t *testing.T) {
 	zhtest.AssertEqual(t, "1", got.Get("a"))
 	zhtest.AssertEqual(t, "", got.Get("exp"))
 	zhtest.AssertEqual(t, "", got.Get("sig"))
+	// A signed URL grants temporary access, so the response must not be
+	// stored by a shared cache after the signature expires.
+	zhtest.AssertEqual(t, httpx.CacheControlNoStore, rec.Header().Get(httpx.HeaderCacheControl))
 }
 
 func TestMiddlewareRejects(t *testing.T) {

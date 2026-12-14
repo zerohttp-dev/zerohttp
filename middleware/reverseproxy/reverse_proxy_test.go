@@ -1237,3 +1237,39 @@ func TestReverseProxy_HealthChecksUseConfiguredTransport(t *testing.T) {
 	time.Sleep(40 * time.Millisecond)
 	zhtest.AssertEqual(t, after, transport.count.Load())
 }
+
+func TestReverseProxy_RejectsPathsThatBackendsMayNormalize(t *testing.T) {
+	var upstreamCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	mw, cleanup := newTestMiddleware(Config{Target: upstream.URL})
+	defer cleanup()
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("next handler should not be called")
+	}))
+
+	for _, target := range []string{
+		"/%2e%2e/secret.txt",
+		"/x/%2e%2e/%2e%2e/secret.txt",
+		"/public/%2e%2e/secret.txt",
+		"/files%2Fsecret.txt",
+		"/foo%5Cbar",
+		"/foo%00bar",
+	} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		zhtest.AssertEqual(t, http.StatusBadRequest, rec.Code)
+	}
+	zhtest.AssertEqual(t, int32(0), upstreamCalls.Load())
+
+	req := httptest.NewRequest(http.MethodGet, "/public/file.txt", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
+	zhtest.AssertEqual(t, int32(1), upstreamCalls.Load())
+}

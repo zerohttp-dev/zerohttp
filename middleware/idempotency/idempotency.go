@@ -230,7 +230,15 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			if recorder.cacheable && recorder.HasWritten && recorder.Status >= 200 && recorder.Status < 300 {
+			// Successful responses are replayed. A 504 is recorded as an
+			// in-doubt result: an inner timeout middleware returns it while the
+			// handler goroutine may still be running, so re-executing on retry
+			// could duplicate side effects. Replaying the 504 keeps the
+			// idempotency key single-execution; callers can retry with a new
+			// key once the outcome is known.
+			if recorder.cacheable && recorder.HasWritten &&
+				((recorder.Status >= 200 && recorder.Status < 300) ||
+					recorder.Status == http.StatusGatewayTimeout) {
 				record := Record{
 					StatusCode: recorder.Status,
 					Headers:    recorder.headers,
@@ -382,10 +390,13 @@ func defaultIdentity(r *http.Request) string {
 	writeString := func(value string) {
 		binary.BigEndian.PutUint64(size[:], uint64(len(value)))
 		_, _ = h.Write(size[:])
+		// This is a lookup fingerprint for cache-key scoping, not password
+		// storage or verification, so a password KDF would not apply.
+		// codeql[go/weak-sensitive-data-hashing]
 		_, _ = h.Write([]byte(value))
 	}
 
-	for _, field := range []string{httpx.HeaderAuthorization, httpx.HeaderCookie} {
+	for _, field := range []string{httpx.HeaderAuthorization, httpx.HeaderCookie, httpx.HeaderXAPIKey} {
 		writeString(field)
 		values := r.Header.Values(field)
 		binary.BigEndian.PutUint64(size[:], uint64(len(values)))
@@ -393,6 +404,14 @@ func defaultIdentity(r *http.Request) string {
 		for _, value := range values {
 			writeString(value)
 		}
+	}
+	// A verified TLS client certificate is a principal too. Include the leaf
+	// certificate bytes so two certificate-authenticated clients cannot replay
+	// each other's stored responses.
+	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		writeString("tls-peer")
+		sum := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
+		writeString(hex.EncodeToString(sum[:]))
 	}
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }

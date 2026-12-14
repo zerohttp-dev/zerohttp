@@ -91,15 +91,23 @@ func NewStorageAdapter(s storage.Storage, cfg ...StorageAdapterConfig) (Store, e
 	}, nil
 }
 
+// lockKey returns the storage key used for the lock on an idempotency key.
+// Records live under KeyPrefix plus the idempotency key, so locks use a
+// separate namespace. A locker that stores its lease token under the supplied
+// key would otherwise collide with the record and corrupt it.
+func (a *StorageAdapter) lockKey(key string) string {
+	return a.keyPrefix + "lock:" + key
+}
+
 // Lock acquires an exclusive lease for the given key.
 func (a *StorageAdapter) Lock(ctx context.Context, key string) (storage.LockToken, bool, error) {
-	return a.locker.Lock(ctx, a.keyPrefix+key, a.lockTTL)
+	return a.locker.Lock(ctx, a.lockKey(key), a.lockTTL)
 }
 
 // Unlock releases the lease for the given key only if token matches the
 // current holder.
 func (a *StorageAdapter) Unlock(ctx context.Context, key string, token storage.LockToken) error {
-	return a.locker.Unlock(ctx, a.keyPrefix+key, token)
+	return a.locker.Unlock(ctx, a.lockKey(key), token)
 }
 
 var _ Store = (*StorageAdapter)(nil)

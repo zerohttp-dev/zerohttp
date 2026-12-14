@@ -337,8 +337,10 @@ func RefreshTokenHandler(cfg Config) http.HandlerFunc {
 
 // LogoutTokenHandler returns an http.HandlerFunc that handles token revocation (logout).
 // Accepts: { "refresh_token": "..." } or reads from cookie if Cookie.Enabled is true.
-// Logout is idempotent for a presented token: an invalid, expired, or already
-// revoked refresh token still clears both auth cookies and returns 204.
+// Logout is idempotent for a presented cookie: an invalid, expired, or already
+// revoked refresh token still clears both auth cookies and returns 204. A token
+// supplied in the request body never clears cookies, so a cross-site form POST
+// with a simple body cannot force a logout.
 // A request with no refresh token returns 204 without modifying cookies, so an
 // unauthenticated cross-site request cannot force a logout. Mount the handler
 // behind CSRF protection when cookies are enabled.
@@ -369,6 +371,14 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 		}
 
 		token, fromCookie, err := refreshTokenFromRequest(w, r, cfg)
+		// Only a token that arrived in a cookie may clear cookies. A body token
+		// can come from a cross-site simple form POST, and clearing the victim's
+		// auth cookies from that request would be a forced logout.
+		clearCookies := func() {
+			if fromCookie {
+				clearAuthCookies(w, cfg)
+			}
+		}
 		if err != nil {
 			handleTokenError(w, r, cfg, &AuthError{
 				Title:  "Request Body Too Large",
@@ -391,14 +401,14 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 
 		claims, err := validator.Validate(r.Context(), token)
 		if err != nil {
-			clearAuthCookies(w, cfg)
+			clearCookies()
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		normalizedClaims := normalizeClaims(claims)
 		if normalizedClaims == nil ||
 			getStringClaim(normalizedClaims, JWTClaimType) != TokenTypeRefresh {
-			clearAuthCookies(w, cfg)
+			clearCookies()
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -415,7 +425,7 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 						handleTokenError(w, r, cfg, errRevocationFailed)
 						return
 					}
-					clearAuthCookies(w, cfg)
+					clearCookies()
 					w.WriteHeader(http.StatusNoContent)
 					return
 				}
@@ -423,7 +433,7 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 				handleTokenError(w, r, cfg, errConsumptionFailed)
 				return
 			}
-			clearAuthCookies(w, cfg)
+			clearCookies()
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -435,7 +445,7 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 			return
 		}
 		if revoked {
-			clearAuthCookies(w, cfg)
+			clearCookies()
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -447,7 +457,7 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 			return
 		}
 
-		clearAuthCookies(w, cfg)
+		clearCookies()
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

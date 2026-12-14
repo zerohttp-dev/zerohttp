@@ -139,6 +139,12 @@ func (s *Signer) Middleware() func(http.Handler) http.Handler {
 			// query would reorder and rewrite the remaining parameters.
 			r.URL.RawQuery = s.stripSignatureParams(r.URL.RawQuery)
 
+			// A signed URL grants temporary access. Caching the response under
+			// the URL would let a shared cache keep serving it after the
+			// signature expires, so responses to signed requests are not
+			// storable by default.
+			w.Header().Set(httpx.HeaderCacheControl, httpx.CacheControlNoStore)
+
 			next.ServeHTTP(w, r)
 		})
 	}

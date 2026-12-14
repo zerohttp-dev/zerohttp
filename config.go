@@ -250,9 +250,11 @@ type TLSConfig struct {
 	// listener is expected to provide TLS, for example one created with
 	// [tls.Listen]. Use [Server.ListenerTLSAddr] to get the actual bound address.
 	// A listener's TLS settings are opaque to zerohttp and are not propagated to
-	// HTTP/3 or WebTransport servers. When those are enabled, configure client
-	// authentication and verification on Server.TLSConfig or through the TLS
-	// options above as well.
+	// HTTP/3 or WebTransport servers. Because zerohttp cannot apply its own
+	// settings to the listener, setting CertFile, KeyFile, or the TLS
+	// connection options alongside Listener panics. When HTTP/3 or WebTransport
+	// is enabled, configure client authentication and verification on
+	// Server.TLSConfig so they reach the QUIC servers.
 	// Default: nil (system default listener will be created)
 	Listener net.Listener
 

@@ -14,6 +14,7 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -135,6 +136,9 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 	if c.PreAuthMaxBodySize < 0 {
 		panic("HMACAuth: PreAuthMaxBodySize must not be negative")
 	}
+	if c.MaxPresignLifetime < 0 {
+		panic("HMACAuth: MaxPresignLifetime must not be negative")
+	}
 
 	// The signature covers the body hash, so the body must be read before the
 	// signature can be verified. Cap that pre-auth buffering separately so a
@@ -236,7 +240,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			if parsed.IsPresigned {
-				if err := validatePresignedURLTimestamp(parsed.Timestamp, c.ClockSkewGrace); err != nil {
+				if err := validatePresignedURLTimestamp(parsed.Timestamp, c.ClockSkewGrace, c.MaxPresignLifetime); err != nil {
 					if auditLogger != nil {
 						auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "request_expired")
 					}
@@ -300,7 +304,22 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				}
 			}
 
-			query := r.URL.Query()
+			// Parse the query strictly. url.Values() silently drops pairs it
+			// cannot parse, for example ones separated by a semicolon, so a
+			// parameter an upstream later interprets could be left unsigned.
+			query, queryErr := url.ParseQuery(r.URL.RawQuery)
+			if queryErr != nil {
+				if auditLogger != nil {
+					auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "invalid_query")
+				}
+				reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				handleHMACError(w, r, &AuthError{
+					Title:  "Invalid Query String",
+					Status: http.StatusBadRequest,
+					Detail: "The request query string cannot be parsed",
+				}, errorHandler)
+				return
+			}
 			if parsed.IsPresigned {
 				query.Del(QueryAlgorithm)
 				query.Del(QueryCredential)
@@ -313,7 +332,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			}
 			headers := canonicalHeaders(r, parsed.Headers, c.TimestampHeader, credentialTimestamp)
 			credential := credentialString(parsed.AccessKeyID, parsed.Timestamp)
-			canonicalRequest := buildCanonicalRequest(r, query, credential, headers, bodyHash)
+			canonicalRequest := buildCanonicalRequest(r, query, credential, headers, bodyHash, parsed.IsPresigned)
 
 			authenticated := false
 			for _, secretKey := range secretKeys {
@@ -417,7 +436,10 @@ func parseAuthorizationHeader(header string) (*parsedAuth, error) {
 // Format: X-HMAC-Algorithm=HMAC-SHA256, X-HMAC-Credential=<access-key-id>/<timestamp>,
 // X-HMAC-SignedHeaders=<headers>, X-HMAC-Signature=<base64>
 func parsePresignedURLParams(r *http.Request) (*parsedAuth, error) {
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, errors.New("invalid query string")
+	}
 
 	algo := q.Get(QueryAlgorithm)
 	if algo == "" {
@@ -492,10 +514,14 @@ func splitAuthPairs(s string) []string {
 	return parts
 }
 
-// validatePresignedURLTimestamp checks if the presigned URL has expired
-// For presigned URLs, the timestamp is the expiration time
-func validatePresignedURLTimestamp(expiration time.Time, grace time.Duration) error {
+// validatePresignedURLTimestamp checks that the presigned URL has not expired
+// and that its remaining lifetime is within maxLifetime. For presigned URLs,
+// the timestamp is the expiration time.
+func validatePresignedURLTimestamp(expiration time.Time, grace, maxLifetime time.Duration) error {
 	now := time.Now().UTC()
+	if maxLifetime > 0 && expiration.Sub(now) > maxLifetime+grace {
+		return errors.New("presigned URL lifetime exceeds the configured maximum")
+	}
 	// URL is valid if now is before expiration + grace
 	if now.After(expiration.Add(grace)) {
 		return errors.New("presigned URL has expired")

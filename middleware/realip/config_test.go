@@ -2,6 +2,7 @@ package realip
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
@@ -459,5 +460,37 @@ func TestNewTrustedProxiesExtractor(t *testing.T) {
 func TestNewTrustedProxiesExtractor_InvalidProxyPanics(t *testing.T) {
 	zhtest.AssertPanic(t, func() {
 		NewTrustedProxiesExtractor([]string{"not-an-ip"})
+	})
+}
+
+func TestTrustedProxiesExtractor_JoinsRepeatedHeaders(t *testing.T) {
+	extractor := NewTrustedProxiesExtractor([]string{"10.0.0.1"})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "10.0.0.1:1234"
+	// The client supplies the first line; the trusted proxy appends a second.
+	req.Header.Add(httpx.HeaderXForwardedFor, "6.6.6.6")
+	req.Header.Add(httpx.HeaderXForwardedFor, "203.0.113.7")
+
+	zhtest.AssertEqual(t, "203.0.113.7", extractor(req))
+}
+
+func TestTrustedProxiesExtractor_ExplicitHeaderChoice(t *testing.T) {
+	extractor := newTrustedProxiesExtractor([]string{"10.0.0.1"}, httpx.HeaderXRealIP)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "10.0.0.1:1234"
+	req.Header.Set(httpx.HeaderXForwardedFor, "6.6.6.6")
+	req.Header.Set(httpx.HeaderXRealIP, "203.0.113.7")
+
+	zhtest.AssertEqual(t, "203.0.113.7", extractor(req))
+}
+
+func TestRealIP_RejectsUnknownTrustedHeader(t *testing.T) {
+	zhtest.AssertPanic(t, func() {
+		_ = New(Config{
+			TrustedProxies: []string{"10.0.0.1"},
+			TrustedHeader:  "X-Unknown",
+		})
 	})
 }

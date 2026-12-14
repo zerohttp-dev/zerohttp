@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -1406,6 +1408,80 @@ func TestIdempotency_DifferentPrincipalsDoNotShareRecord(t *testing.T) {
 	}
 	zhtest.AssertEqual(t, http.StatusCreated, cookieCall("session=alice").Code)
 	zhtest.AssertEqual(t, http.StatusCreated, cookieCall("session=bob").Code)
+	zhtest.AssertEqual(t, 4, calls)
+}
+
+func TestIdempotency_RecordsGatewayTimeoutAsInDoubt(t *testing.T) {
+	calls := 0
+	handler := New(Config{TTL: time.Hour})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusGatewayTimeout)
+		_, _ = w.Write([]byte("timed out"))
+	}))
+
+	send := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/payments", strings.NewReader(`{"amount":100}`))
+		req.Header.Set(httpx.HeaderIdempotencyKey, "timeout-key")
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+
+	first := send()
+	zhtest.AssertEqual(t, http.StatusGatewayTimeout, first.Code)
+	zhtest.AssertEmpty(t, first.Header().Get(httpx.HeaderXIdempotencyReplay))
+
+	// The timeout may leave the handler running, so a retry must replay the
+	// in-doubt result instead of executing the handler again.
+	second := send()
+	zhtest.AssertEqual(t, http.StatusGatewayTimeout, second.Code)
+	zhtest.AssertEqual(t, "true", second.Header().Get(httpx.HeaderXIdempotencyReplay))
+	zhtest.AssertEqual(t, "timed out", second.Body.String())
+	zhtest.AssertEqual(t, 1, calls)
+}
+
+func TestIdempotency_DefaultIdentityIncludesAPIKeyAndMTLS(t *testing.T) {
+	calls := 0
+	handler := New(Config{TTL: time.Hour})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+
+	sendAPIKey := func(apiKey string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/payments", strings.NewReader(`{"amount":100}`))
+		req.Header.Set(httpx.HeaderIdempotencyKey, "api-key-idempotency")
+		req.Header.Set(httpx.HeaderXAPIKey, apiKey)
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+
+	alice := sendAPIKey("alice-api-key")
+	zhtest.AssertEqual(t, http.StatusCreated, alice.Code)
+	zhtest.AssertEmpty(t, alice.Header().Get(httpx.HeaderXIdempotencyReplay))
+	mallory := sendAPIKey("mallory-api-key")
+	zhtest.AssertEqual(t, http.StatusCreated, mallory.Code)
+	zhtest.AssertEmpty(t, mallory.Header().Get(httpx.HeaderXIdempotencyReplay))
+	zhtest.AssertEqual(t, 2, calls)
+
+	retry := sendAPIKey("alice-api-key")
+	zhtest.AssertEqual(t, "true", retry.Header().Get(httpx.HeaderXIdempotencyReplay))
+	zhtest.AssertEqual(t, 2, calls)
+
+	sendCert := func(raw string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/payments", strings.NewReader(`{"amount":100}`))
+		req.Header.Set(httpx.HeaderIdempotencyKey, "mtls-idempotency")
+		req.TLS = &tls.ConnectionState{
+			PeerCertificates: []*x509.Certificate{{Raw: []byte(raw)}},
+		}
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+
+	zhtest.AssertEqual(t, http.StatusCreated, sendCert("certificate-a").Code)
+	zhtest.AssertEqual(t, http.StatusCreated, sendCert("certificate-b").Code)
 	zhtest.AssertEqual(t, 4, calls)
 }
 

@@ -2,6 +2,7 @@ package http3
 
 import (
 	"context"
+	"time"
 
 	"go.zerohttp.dev/zerohttp/v2/extensions/autocert"
 )
@@ -56,4 +57,14 @@ type ServerWithAutocert interface {
 type ServerWithTLSConfig interface {
 	Server
 	autocert.TLSConfigServer
+}
+
+// ServerWithLimits is an optional interface for HTTP/3 servers that accept the
+// HTTPS server's limit settings. zerohttp calls SetLimits before starting a
+// configured HTTP/3 or WebTransport server. readHeaderTimeout and idleTimeout
+// are effective durations and maxHeaderBytes is the effective maximum request
+// header size.
+type ServerWithLimits interface {
+	Server
+	SetLimits(readHeaderTimeout, idleTimeout time.Duration, maxHeaderBytes int)
 }

@@ -38,6 +38,12 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 	if c.MaxEntries != nil && *c.MaxEntries < 0 {
 		panic("cache: MaxEntries must not be negative")
 	}
+	if c.MaxBytes != nil && *c.MaxBytes < 0 {
+		panic("cache: MaxBytes must not be negative")
+	}
+	if c.MaxVariantsPerKey != nil && *c.MaxVariantsPerKey < 0 {
+		panic("cache: MaxVariantsPerKey must not be negative")
+	}
 
 	mwutil.ValidatePathConfig(c.ExcludedPaths, c.IncludedPaths, "cache")
 
@@ -78,7 +84,11 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 	if c.Store != nil {
 		store = c.Store
 	} else {
-		store = NewMemoryStore(*c.MaxEntries)
+		store = NewMemoryStoreWithOptions(MemoryStoreOptions{
+			MaxEntries:            *c.MaxEntries,
+			MaxBytes:              *c.MaxBytes,
+			MaxVariantsPerBaseKey: *c.MaxVariantsPerKey,
+		})
 	}
 
 	cacheControl := cacheControlValue(c)
@@ -704,7 +714,11 @@ func (m *cacheMiddleware) responseStorable(status int, headers http.Header) bool
 		return false
 	}
 	if !m.respectOrigin {
-		return true
+		// no-store always forbids storage. Middleware such as signedurl relies
+		// on it to keep temporary-access responses out of the cache even when
+		// legacy cache behavior ignores the rest of the origin directives.
+		d := ParseCacheControl(headers.Values(httpx.HeaderCacheControl))
+		return !d.NoStore
 	}
 	d := ParseCacheControl(headers.Values(httpx.HeaderCacheControl))
 	if !m.directivesStorable(d, headers) {
@@ -1218,13 +1232,16 @@ func addVaryHeaders(header http.Header, names []string) {
 	}
 }
 
-// extractVaryHeaders extracts vary header values from request.
+// extractVaryHeaders records the Vary dimensions of a stored response. Values
+// are hashed because they are metadata only and must not put credential
+// material such as a Cookie or Authorization value at rest in a shared store.
 func extractVaryHeaders(r *http.Request, vary []string) map[string]string {
 	result := make(map[string]string)
 	for _, header := range vary {
-		if value := r.Header.Get(header); value != "" {
-			result[header] = value
+		if len(r.Header.Values(header)) == 0 {
+			continue
 		}
+		result[header] = varyHash([]string{header}, r)
 	}
 	return result
 }

@@ -562,6 +562,15 @@ func (s *Server) Start(ctx context.Context) error {
 		if err := s.validateQUICTLSConfig(autoTLS); err != nil {
 			return s.failStartup(err)
 		}
+	} else if s.tlsServer != nil || s.http3Server != nil || s.webTransportServer != nil {
+		// A QUIC server or a TLS server was configured, but none of the
+		// certificate sources can start the HTTPS server. Without this check
+		// the plain HTTP server would keep serving cleartext while Start
+		// returns nil, so an operator who enabled TLS would not notice.
+		return s.failStartup(errors.New(
+			"zerohttp: TLS is configured but no HTTPS certificate source is available; " +
+				"set TLS.CertFile and TLS.KeyFile, configure TLS.Server with a certificate, " +
+				"set Extensions.AutocertManager, or provide an already-TLS listener"))
 	}
 
 	var autoTLSState *autoTLSState
@@ -585,6 +594,14 @@ func (s *Server) Start(ctx context.Context) error {
 				return s.failStartup(fmt.Errorf("failed to load certificate files: %w", err))
 			}
 		}
+	}
+
+	// Give QUIC servers the effective HTTPS limits so HTTP/3 enforces the
+	// same header timeout and size limits as TCP rather than holding stalled
+	// streams indefinitely.
+	if shouldStartTLS {
+		s.applyQUICLimits(s.http3Server)
+		s.applyQUICLimits(s.webTransportServer)
 	}
 
 	// Bind listeners before starting any goroutines. Configured listeners are
@@ -1000,8 +1017,9 @@ func (s *Server) Validator() Validator {
 // contexts are cancelled only after the servers finish draining, so a graceful
 // shutdown does not cancel in-flight handlers.
 //
-// Shutdown is idempotent: the first call performs the shutdown, and later calls
-// wait for it to complete and return the same result.
+// Shutdown is idempotent: the first call starts the shutdown path, and later
+// calls wait for it to complete or for their own context to expire, whichever
+// happens first.
 //
 // Parameters:
 //   - ctx: Context that controls the shutdown timeout.
@@ -1014,8 +1032,13 @@ func (s *Server) Validator() Validator {
 // Returns the first error encountered during shutdown, or nil if successful.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.shutdownOnce.Do(func() {
-		s.shutdownErr = s.shutdown(ctx)
-		close(s.shutdownDone)
+		// Run the shutdown path in its own goroutine. A QUIC server can block
+		// inside Shutdown after the context expires, and sync.Once would then
+		// block every later caller past its own deadline.
+		go func() {
+			s.shutdownErr = s.shutdown(ctx)
+			close(s.shutdownDone)
+		}()
 	})
 
 	select {
@@ -1121,7 +1144,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 			if forceClose {
 				err = s.closeQUICServer("WebTransport server", webTransportServer.Close)
 			} else if graceful, ok := webTransportServer.(extensions.ServerWithShutdown); ok {
-				err = graceful.Shutdown(ctx)
+				err = s.shutdownQUICServer("WebTransport server", graceful, ctx)
 				if err != nil && ctx.Err() != nil {
 					_ = s.closeQUICServer("WebTransport server", webTransportServer.Close)
 				}
@@ -1146,7 +1169,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 			if forceClose {
 				err = s.closeQUICServer("HTTP/3 server", http3Server.Close)
 			} else {
-				err = http3Server.Shutdown(ctx)
+				err = s.shutdownQUICServer("HTTP/3 server", http3Server, ctx)
 				if err != nil && ctx.Err() != nil {
 					_ = s.closeQUICServer("HTTP/3 server", http3Server.Close)
 				}
@@ -1295,6 +1318,33 @@ func (s *Server) Close() error {
 	return lastErr
 }
 
+// shutdownQUICServer calls a QUIC server's graceful Shutdown with a bound.
+// quic-go's Shutdown calls Close synchronously when the context expires, and
+// Close waits for every handler, so a handler that ignores cancellation can
+// otherwise block the shutdown path forever. The caller stops waiting at the
+// deadline plus defaultQUICCloseTimeout.
+func (s *Server) shutdownQUICServer(name string, srv extensions.ServerWithShutdown, ctx context.Context) error {
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.Shutdown(ctx)
+	}()
+
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		timer := time.NewTimer(defaultQUICCloseTimeout)
+		defer timer.Stop()
+		select {
+		case err := <-done:
+			return err
+		case <-timer.C:
+			return fmt.Errorf("%s shutdown did not finish within %s of the deadline: %w",
+				name, defaultQUICCloseTimeout, ctx.Err())
+		}
+	}
+}
+
 // closeQUICServer calls a context-less QUIC Close with a bound. quic-go's Close
 // waits for connection handlers to return, so a handler that ignores request
 // cancellation can otherwise block shutdown indefinitely.
@@ -1346,6 +1396,16 @@ func validateServerConfig(c Config) {
 		panic(fmt.Sprintf("zerohttp: TLS.Addr %q conflicts with TLS.Server.Addr %q",
 			c.TLS.Addr, c.TLS.Server.Addr))
 	}
+	// An adopted listener provides its own TLS settings. Certificate files
+	// and zerohttp TLS options would be written to the HTTPS server's config
+	// but never used by the listener, so an operator who configured them
+	// would silently get the listener's policy instead, including cleartext
+	// or weaker client authentication.
+	if c.TLS.Listener != nil &&
+		(c.TLS.CertFile != "" || c.TLS.KeyFile != "" || hasTLSConnectionOptions(c.TLS)) {
+		panic("zerohttp: TLS.Listener provides its own TLS settings; remove TLS.CertFile, " +
+			"TLS.KeyFile, and the TLS connection options, or configure the listener directly")
+	}
 
 	if c.TLS.Enabled == nil {
 		return
@@ -1390,6 +1450,19 @@ func resolvedTLSAddr(c Config) string {
 		return c.TLS.Server.Addr
 	}
 	return c.TLS.Addr
+}
+
+// hasTLSConnectionOptions reports whether cfg sets any TLS connection options
+// that zerohttp would apply to the HTTPS server's tls.Config.
+func hasTLSConnectionOptions(cfg TLSConfig) bool {
+	return cfg.MinVersion != 0 ||
+		cfg.MaxVersion != 0 ||
+		cfg.CipherSuites != nil ||
+		cfg.CurvePreferences != nil ||
+		cfg.SessionTicketsDisabled ||
+		cfg.NextProtos != nil ||
+		cfg.ClientAuth != tls.NoClientCert ||
+		cfg.ClientCAs != nil
 }
 
 // hasTLSCertificateSource reports whether TLS has a way to obtain a
@@ -1528,6 +1601,40 @@ func needsTLSServer(c Config) bool {
 		c.TLS.Listener != nil ||
 		c.Extensions.HTTP3Server != nil ||
 		c.Extensions.WebTransportServer != nil
+}
+
+// applyQUICLimits passes the HTTPS server's effective header and idle limits
+// to a QUIC server that implements ServerWithLimits. Without it HTTP/3 keeps
+// quic-go's zero values, which mean no header timeout and a fixed default
+// header size, so stalled streams are held indefinitely.
+func (s *Server) applyQUICLimits(srv any) {
+	limited, ok := srv.(interface {
+		SetLimits(readHeaderTimeout, idleTimeout time.Duration, maxHeaderBytes int)
+	})
+	if !ok {
+		return
+	}
+
+	s.mu.RLock()
+	tlsServer := s.tlsServer
+	s.mu.RUnlock()
+	if tlsServer == nil {
+		return
+	}
+
+	readHeaderTimeout := tlsServer.ReadHeaderTimeout
+	if readHeaderTimeout <= 0 {
+		readHeaderTimeout = DefaultReadHeaderTimeout
+	}
+	idleTimeout := tlsServer.IdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultIdleTimeout
+	}
+	maxHeaderBytes := tlsServer.MaxHeaderBytes
+	if maxHeaderBytes <= 0 {
+		maxHeaderBytes = DefaultMaxHeaderBytes
+	}
+	limited.SetLimits(readHeaderTimeout, idleTimeout, maxHeaderBytes)
 }
 
 // applyQUICTLSConfig copies the TLSConfig options to an HTTP/3 or WebTransport

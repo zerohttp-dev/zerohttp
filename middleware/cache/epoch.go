@@ -45,14 +45,24 @@ func rotateEpoch(ctx context.Context, store Store, base string, ttl time.Duratio
 	if err := store.Set(ctx, epochCacheKey(base), newEpochRecord(token), ttl); err != nil {
 		return "", err
 	}
-	// Best effort. An in-flight fill that recreates this metadata record after
-	// the delete is discarded by its epoch recheck, and the old keys are
-	// unreachable under the new token either way. When the previous token
-	// cannot be read (a corrupt record or a transient read error), there is no
-	// known metadata record to remove; the new token still invalidates every
-	// entry.
-	if readErr == nil {
-		_ = store.Delete(ctx, metaCacheKey(epochScopedBase(base, old)))
+
+	// Remove the metadata record for the previous token. Also always remove
+	// the metadata record for the default epoch: that is the token readers
+	// fall back to when the epoch record expires or is evicted, so leaving it
+	// behind would let pre-invalidation entries become reachable again. A
+	// delete failure is returned instead of ignored.
+	epochs := []string{defaultCacheEpoch}
+	if readErr == nil && old != defaultCacheEpoch {
+		epochs = append(epochs, old)
+	}
+	var deleteErrs []error
+	for _, epoch := range epochs {
+		if err := store.Delete(ctx, metaCacheKey(epochScopedBase(base, epoch))); err != nil {
+			deleteErrs = append(deleteErrs, err)
+		}
+	}
+	if len(deleteErrs) > 0 {
+		return token, errors.Join(deleteErrs...)
 	}
 	return token, nil
 }

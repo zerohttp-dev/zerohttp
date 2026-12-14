@@ -60,7 +60,7 @@ func BenchmarkHMAC_VerifySignature(b *testing.B) {
 			parsed, _ := parseAuthorizationHeader(authHeader)
 			headers := canonicalHeaders(req, parsed.Headers, "X-Timestamp", time.Time{})
 			credential := credentialString(parsed.AccessKeyID, parsed.Timestamp)
-			canonical := buildCanonicalRequest(req, req.URL.Query(), credential, headers, "UNSIGNED-PAYLOAD")
+			canonical := buildCanonicalRequest(req, req.URL.Query(), credential, headers, "UNSIGNED-PAYLOAD", false)
 
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -244,7 +244,7 @@ func BenchmarkHMAC_CanonicalRequest(b *testing.B) {
 		b.ResetTimer()
 
 		for b.Loop() {
-			_ = buildCanonicalRequest(req, req.URL.Query(), credential, headers, "UNSIGNED-PAYLOAD")
+			_ = buildCanonicalRequest(req, req.URL.Query(), credential, headers, "UNSIGNED-PAYLOAD", false)
 		}
 	})
 
@@ -262,7 +262,7 @@ func BenchmarkHMAC_CanonicalRequest(b *testing.B) {
 		b.ResetTimer()
 
 		for b.Loop() {
-			_ = buildCanonicalRequest(req, req.URL.Query(), credential, headers, "UNSIGNED-PAYLOAD")
+			_ = buildCanonicalRequest(req, req.URL.Query(), credential, headers, "UNSIGNED-PAYLOAD", false)
 		}
 	})
 
@@ -283,7 +283,7 @@ func BenchmarkHMAC_CanonicalRequest(b *testing.B) {
 			r.Host = "example.com"
 			r.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
 			headers := canonicalHeaders(r, parsed.Headers, "X-Timestamp", time.Time{})
-			_ = buildCanonicalRequest(r, r.URL.Query(), credential, headers, bodyHash)
+			_ = buildCanonicalRequest(r, r.URL.Query(), credential, headers, bodyHash, false)
 		}
 	})
 }

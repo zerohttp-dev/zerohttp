@@ -1122,8 +1122,6 @@ func waitForTLSAddr(t *testing.T, server *Server) string {
 }
 
 func TestServer_Start_AdoptsTLSListener(t *testing.T) {
-	certFile, keyFile := writeTestCertFiles(t)
-
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	zhtest.AssertNoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
@@ -1134,8 +1132,6 @@ func TestServer_Start_AdoptsTLSListener(t *testing.T) {
 		},
 		TLS: TLSConfig{
 			Listener: tls.NewListener(ln, &tls.Config{}),
-			CertFile: certFile,
-			KeyFile:  keyFile,
 		},
 	})
 
@@ -1322,4 +1318,24 @@ func TestServer_ListenAndServeTLS_DoesNotStartQUICExtensions(t *testing.T) {
 	case <-time.After(time.Second):
 		zhtest.AssertFail(t, "ListenAndServeTLS did not return after shutdown")
 	}
+}
+
+func TestServer_TLSListenerRejectsTLSConnectionOptions(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	zhtest.AssertPanic(t, func() {
+		New(Config{TLS: TLSConfig{
+			Listener:   ln,
+			ClientAuth: tls.RequireAndVerifyClientCert,
+		}})
+	})
+	zhtest.AssertPanic(t, func() {
+		New(Config{TLS: TLSConfig{
+			Listener: ln,
+			CertFile: "cert.pem",
+			KeyFile:  "key.pem",
+		}})
+	})
 }

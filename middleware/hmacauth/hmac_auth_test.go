@@ -1979,21 +1979,23 @@ func TestBuildCanonicalRequest_UsesEscapedPath(t *testing.T) {
 
 	headers := canonicalHeaders(req, []string{"host"}, "X-Timestamp", time.Time{})
 	timestamp := time.Date(2026, 3, 7, 12, 0, 0, 0, time.UTC)
-	canonical := buildCanonicalRequest(req, req.URL.Query(), credentialString("test-key", timestamp), headers, "UNSIGNED-PAYLOAD")
+	canonical := buildCanonicalRequest(req, req.URL.Query(), credentialString("test-key", timestamp), headers, "UNSIGNED-PAYLOAD", false)
 
 	lines := strings.Split(canonical, "\n")
-	zhtest.AssertEqual(t, "/users", lines[1])
-	zhtest.AssertEqual(t, "test-key/2026-03-07T12:00:00Z", lines[3])
+	zhtest.AssertEqual(t, "HEADER", lines[0])
+	zhtest.AssertEqual(t, "/users", lines[2])
+	zhtest.AssertEqual(t, "test-key/2026-03-07T12:00:00Z", lines[4])
 }
 
 func TestBuildCanonicalRequest_PreservesEncodedSlash(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/files%2Freport", nil)
 
 	headers := canonicalHeaders(req, []string{"host"}, "X-Timestamp", time.Time{})
-	canonical := buildCanonicalRequest(req, req.URL.Query(), "test-key/2026-03-07T12:00:00Z", headers, "UNSIGNED-PAYLOAD")
+	canonical := buildCanonicalRequest(req, req.URL.Query(), "test-key/2026-03-07T12:00:00Z", headers, "UNSIGNED-PAYLOAD", false)
 
 	lines := strings.Split(canonical, "\n")
-	zhtest.AssertEqual(t, "/files%2Freport", lines[1])
+	zhtest.AssertEqual(t, "HEADER", lines[0])
+	zhtest.AssertEqual(t, "/files%2Freport", lines[2])
 }
 
 func TestHMACAuth_RejectsUnsupportedAlgorithm(t *testing.T) {
@@ -2151,4 +2153,111 @@ func TestHMACAuth_ErrorValueIsCopied(t *testing.T) {
 	zhtest.AssertEqual(t, 2, len(details))
 	zhtest.AssertEqual(t, "Request is missing the Authorization header", details[0])
 	zhtest.AssertEqual(t, "Request is missing the Authorization header", details[1])
+}
+
+func TestHMACAuth_RejectsQueryParseErrors(t *testing.T) {
+	creds := map[string]string{"test-key": "test-secret-key-that-is-32-bytes-long!"}
+	mw := New(Config{
+		CredentialStore: func(id string) []string {
+			if secret, ok := creds[id]; ok {
+				return []string{secret}
+			}
+			return nil
+		},
+	})
+
+	called := false
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signer := NewSigner("test-key", "test-secret-key-that-is-32-bytes-long!")
+	req := httptest.NewRequest(http.MethodGet, "/api/test?a=1", nil)
+	zhtest.AssertNoError(t, signer.SignRequest(req))
+
+	// url.Values would drop the semicolon pair, so a parameter added after
+	// signing would not be covered by the signature.
+	req.URL.RawQuery = "a=1;to=mallory"
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	zhtest.AssertEqual(t, http.StatusBadRequest, rr.Code)
+	zhtest.AssertFalse(t, called)
+}
+
+func TestHMACAuth_PresignedSignatureIsNotHeaderAuthentication(t *testing.T) {
+	creds := map[string]string{"test-key": "test-secret-key-that-is-32-bytes-long!"}
+	mw := New(Config{
+		CredentialStore: func(id string) []string {
+			if secret, ok := creds[id]; ok {
+				return []string{secret}
+			}
+			return nil
+		},
+	})
+
+	called := false
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signer := NewSigner("test-key", "test-secret-key-that-is-32-bytes-long!")
+	expiry := time.Now().UTC().Add(5 * time.Minute).Truncate(time.Second)
+	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	signedURL, err := signer.PresignURLWithTime(req, expiry)
+	zhtest.AssertNoError(t, err)
+
+	u, err := url.Parse(signedURL)
+	zhtest.AssertNoError(t, err)
+	params, err := url.ParseQuery(u.RawQuery)
+	zhtest.AssertNoError(t, err)
+
+	// Replay the presigned URL's signature through the Authorization header.
+	headerReq := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	headerReq.Header.Set(httpx.HeaderAuthorization,
+		"HMAC-SHA256 Credential="+params.Get(QueryCredential)+
+			", SignedHeaders="+params.Get(QuerySignedHeaders)+
+			", Signature="+params.Get(QuerySignature))
+	headerReq.Header.Set(httpx.HeaderXTimestamp, expiry.Format(time.RFC3339))
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, headerReq)
+
+	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+	zhtest.AssertFalse(t, called)
+}
+
+func TestHMACAuth_RejectsPresignLifetimeBeyondMaximum(t *testing.T) {
+	creds := map[string]string{"test-key": "test-secret-key-that-is-32-bytes-long!"}
+	mw := New(Config{
+		CredentialStore: func(id string) []string {
+			if secret, ok := creds[id]; ok {
+				return []string{secret}
+			}
+			return nil
+		},
+		AllowPresignedURLs: true,
+	})
+
+	called := false
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	signer := NewSigner("test-key", "test-secret-key-that-is-32-bytes-long!")
+	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	signedURL, err := signer.PresignURLWithTime(req, time.Now().UTC().Add(50*365*24*time.Hour))
+	zhtest.AssertNoError(t, err)
+
+	u, err := url.Parse(signedURL)
+	zhtest.AssertNoError(t, err)
+	signedReq := httptest.NewRequest(http.MethodGet, u.RequestURI(), nil)
+	signedReq.URL = u
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, signedReq)
+
+	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+	zhtest.AssertFalse(t, called)
 }
