@@ -282,6 +282,50 @@ func TestHub_BroadcastSlowClientDoesNotBlock(t *testing.T) {
 	stream.WaitDone()
 }
 
+func TestHub_CloseAbortsInFlightBroadcast(t *testing.T) {
+	hub := NewHub()
+	// A long timeout ensures only Close can end the blocked write.
+	hub.WriteTimeout = time.Hour
+
+	w := newBlockingSSEWriter()
+	stream, err := New(w, httptest.NewRequest(http.MethodGet, "/sse", nil))
+	zhtest.AssertNoError(t, err)
+	hub.Register(context.Background(), stream)
+
+	broadcastDone := make(chan struct{})
+	go func() {
+		hub.Broadcast(context.Background(), Event{Data: []byte("blocked")})
+		close(broadcastDone)
+	}()
+
+	select {
+	case <-w.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Broadcast did not reach Write")
+	}
+
+	closeDone := make(chan struct{})
+	go func() {
+		_ = stream.Close()
+		close(closeDone)
+	}()
+
+	select {
+	case <-closeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close blocked behind an in-flight broadcast")
+	}
+
+	select {
+	case <-broadcastDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Broadcast still in flight after Close returned")
+	}
+
+	hub.Unregister(context.Background(), stream)
+	stream.WaitDone()
+}
+
 func TestHub_BroadcastOneSlowClientDoesNotDelayOthers(t *testing.T) {
 	hub := NewHub()
 	hub.WriteTimeout = 500 * time.Millisecond

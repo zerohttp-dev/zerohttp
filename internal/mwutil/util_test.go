@@ -144,6 +144,39 @@ func TestShouldProcessRequest(t *testing.T) {
 	})
 }
 
+func TestShouldProcessRequestVersionPrefixes(t *testing.T) {
+	included := func(t *testing.T, target string, patterns ...string) bool {
+		t.Helper()
+		return ShouldProcessRequest(httptest.NewRequest(http.MethodGet, target, nil), patterns, nil)
+	}
+
+	// Logical inclusions apply to every version spelling.
+	for _, target := range []string{"/v2/admin/users", "/V2/admin/users", "/2/admin/users"} {
+		zhtest.AssertTrue(t, included(t, target, "/admin/"))
+	}
+	zhtest.AssertFalse(t, included(t, "/v2/public/users", "/admin/"))
+
+	// Routed inclusions apply before the version middleware rewrites the path.
+	for _, target := range []string{"/admin/users", "/V2/admin/users", "/2/admin/users"} {
+		zhtest.AssertTrue(t, included(t, target, "/v2/admin/"))
+	}
+	zhtest.AssertFalse(t, included(t, "/public/users", "/v2/admin/"))
+
+	// Trailing-slash spellings are equivalent for inclusion.
+	zhtest.AssertTrue(t, included(t, "/admin/", "/admin"))
+	zhtest.AssertTrue(t, included(t, "/admin", "/admin/"))
+
+	// An exclusion must cover the path without the trailing slash, because a
+	// rewrite can reach it.
+	excluded := func(t *testing.T, target string, patterns ...string) bool {
+		t.Helper()
+		return ShouldProcessRequest(httptest.NewRequest(http.MethodGet, target, nil), nil, patterns)
+	}
+	zhtest.AssertTrue(t, excluded(t, "/files/", "/files/*"))
+	zhtest.AssertFalse(t, excluded(t, "/files/a.txt", "/files/*"))
+	zhtest.AssertFalse(t, excluded(t, "/files/", "/files/"))
+}
+
 func TestValidatePathConfig(t *testing.T) {
 	t.Run("valid config - only excluded paths", func(t *testing.T) {
 		// Should not panic

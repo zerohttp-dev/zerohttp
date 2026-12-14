@@ -1,6 +1,7 @@
 package zerohttp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -204,8 +205,12 @@ func (b *defaultBinder) Multipart(r *http.Request, dst any, opts ...BindOption) 
 	}, opts)
 
 	if err := r.ParseMultipartForm(cfg.maxMemory); err != nil {
+		// Parsing can spill files to disk before returning an error. Register
+		// cleanup before returning so a rejected upload does not leak them.
+		cleanupMultipartForm(r)
 		return fmt.Errorf("parse multipart form: %w", err)
 	}
+	cleanupMultipartForm(r)
 
 	if r.MultipartForm == nil {
 		return fmt.Errorf("no multipart form data")
@@ -225,6 +230,18 @@ func (b *defaultBinder) Multipart(r *http.Request, dst any, opts ...BindOption) 
 	}
 
 	return bindMultipartFiles(r, dst, cfg)
+}
+
+// cleanupMultipartForm removes temporary multipart files when the request
+// context ends. net/http removes them only for its original request object,
+// but zerohttp and its middleware pass shallow request copies to handlers, so
+// the server's cleanup never sees the parsed form.
+func cleanupMultipartForm(r *http.Request) {
+	form := r.MultipartForm
+	if form == nil {
+		return
+	}
+	context.AfterFunc(r.Context(), func() { _ = form.RemoveAll() })
 }
 
 // Query binds query parameters from the request URL to a destination struct.

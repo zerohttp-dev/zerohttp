@@ -16,8 +16,8 @@ var ErrFileClosed = errors.New("file closed")
 // FileHeader represents an uploaded file in a multipart form.
 // It provides access to the file's metadata and opens the content lazily.
 // Files are opened only when Open or ReadAll is called. Call Close to release
-// open handles early; the HTTP server also removes the temporary files when
-// the request finishes.
+// open handles early. The binder removes temporary files when the request
+// context ends, so read files during the handler.
 type FileHeader struct {
 	Filename string
 	Size     int64

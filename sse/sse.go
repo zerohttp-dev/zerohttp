@@ -202,13 +202,25 @@ func (s *SSE) Done() <-chan struct{} {
 	return s.closed
 }
 
-// Close signals the SSE connection is done. It does not wait for an in-flight
-// Send, so a write blocked on a stalled client cannot prevent the connection
-// from being closed. Send calls should be bounded with the hub write timeout.
+// Close signals the SSE connection is done. It waits for an in-flight send to
+// finish, aborting a write blocked on a stalled client by setting an immediate
+// write deadline. Waiting is required: net/http finishes the response as soon
+// as the handler returns, so a hub delivery goroutine still writing to the
+// response writer would race with net/http and can crash the process.
 func (s *SSE) Close() error {
 	s.closeOnce.Do(func() {
+		rc := http.NewResponseController(s.w)
+		// Abort a blocked write so it releases s.mu. Writers that do not
+		// support deadlines may delay Close until the send returns.
+		_ = rc.SetWriteDeadline(time.Now())
+
+		s.mu.Lock()
+		// Restore the deadline for net/http's final flush. Any send that
+		// starts after this point observes closed before writing.
+		_ = rc.SetWriteDeadline(time.Time{})
 		close(s.closed)
 		s.cancel()
+		s.mu.Unlock()
 	})
 	return nil
 }

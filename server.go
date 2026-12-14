@@ -1550,7 +1550,7 @@ func needsTLSServer(c Config) bool {
 // ECDSA-only normalization and let HTTP/3 clients trigger RSA issuance.
 // Without a manager the hook is left alone; setting it to a nil manager's
 // method would panic.
-func applyQUICTLSConfig(cfg TLSConfig, srv autocert.TLSConfigServer, manager autocert.Manager) {
+func applyQUICTLSConfig(base *tls.Config, cfg TLSConfig, srv autocert.TLSConfigServer, manager autocert.Manager) {
 	// The HTTPS ALPN protocols must not leak into the QUIC server, which
 	// negotiates "h3" itself.
 	quicCfg := cfg
@@ -1565,17 +1565,61 @@ func applyQUICTLSConfig(cfg TLSConfig, srv autocert.TLSConfigServer, manager aut
 			MinVersion: tls.VersionTLS13,
 			NextProtos: []string{"h3"},
 		}
-		applyTLSOptions(&quicCfg, tc)
-		if manager != nil {
-			tc.GetCertificate = manager.GetCertificate
-		}
+		applyQUICTLSOptions(base, &quicCfg, tc, manager)
 		srv.SetTLSConfig(tc)
 		return
+	}
+	applyQUICTLSOptions(base, &quicCfg, tc, manager)
+}
+
+// applyQUICTLSOptions copies zerohttp's TLS options and the effective HTTPS
+// server config onto a QUIC server's tls.Config. The HTTPS config may carry
+// client authentication, verification hooks, or certificate sources set
+// directly on TLS.Server.TLSConfig; those must apply to HTTP/3 as well, or
+// mTLS would be enforced on TCP but not on QUIC.
+func applyQUICTLSOptions(base *tls.Config, cfg *TLSConfig, tc *tls.Config, manager autocert.Manager) {
+	applyTLSOptions(cfg, tc)
+	if base != nil {
+		if base.MinVersion != 0 {
+			tc.MinVersion = base.MinVersion
+		}
+		if base.MaxVersion != 0 {
+			tc.MaxVersion = base.MaxVersion
+		}
+		if base.CipherSuites != nil {
+			tc.CipherSuites = base.CipherSuites
+		}
+		if base.CurvePreferences != nil {
+			tc.CurvePreferences = base.CurvePreferences
+		}
+		if base.SessionTicketsDisabled {
+			tc.SessionTicketsDisabled = true
+		}
+		if base.ClientAuth != tls.NoClientCert {
+			tc.ClientAuth = base.ClientAuth
+		}
+		if base.ClientCAs != nil {
+			tc.ClientCAs = base.ClientCAs
+		}
+		if base.VerifyPeerCertificate != nil {
+			tc.VerifyPeerCertificate = base.VerifyPeerCertificate
+		}
+		if base.VerifyConnection != nil {
+			tc.VerifyConnection = base.VerifyConnection
+		}
+		if base.GetConfigForClient != nil {
+			tc.GetConfigForClient = base.GetConfigForClient
+		}
+		if len(base.Certificates) > 0 {
+			tc.Certificates = base.Certificates
+		}
+		if manager == nil && base.GetCertificate != nil {
+			tc.GetCertificate = base.GetCertificate
+		}
 	}
 	if manager != nil {
 		tc.GetCertificate = manager.GetCertificate
 	}
-	applyTLSOptions(&quicCfg, tc)
 }
 
 // createMetricsRegistry creates metrics registry if enabled.
