@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -16,7 +17,16 @@ var apiKeyToTenant = map[string]string{
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
+	return newAppWithLogger(nil)
+}
+
+func newAppWithLogger(logger *slog.Logger) *zh.Server {
 	app := zh.New(zh.Config{
+		Logger: logger,
 		RequestLogger: requestlogger.Config{
 			LogRequestBody:  true,
 			LogResponseBody: true,
@@ -67,5 +77,5 @@ func main() {
 		})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

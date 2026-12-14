@@ -12,6 +12,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Allow between 1 and 10 concurrent requests per tenant. The limit starts
@@ -58,5 +62,5 @@ func main() {
 		return errors.New("upstream failure")
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

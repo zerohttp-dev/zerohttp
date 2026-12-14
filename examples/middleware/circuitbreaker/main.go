@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"sync/atomic"
+	"time"
 
 	zh "go.zerohttp.dev/zerohttp/v2"
 	"go.zerohttp.dev/zerohttp/v2/middleware/circuitbreaker"
@@ -13,12 +14,17 @@ import (
 var requestCount atomic.Int32
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
+	requestCount.Store(0)
 	app := zh.New()
 
 	// Add circuit breaker middleware with custom config
 	app.Use(circuitbreaker.New(circuitbreaker.Config{
 		FailureThreshold:    3,
-		RecoveryTimeout:     5,
+		RecoveryTimeout:     5 * time.Second,
 		SuccessThreshold:    2,
 		MaxHalfOpenRequests: 1,
 		IsFailure: func(r *http.Request, statusCode int) bool {
@@ -53,5 +59,5 @@ func main() {
 		})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
