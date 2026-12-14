@@ -249,6 +249,10 @@ type TLSConfig struct {
 	// The server adopts it and serves HTTPS on it instead of binding Addr. The
 	// listener is expected to provide TLS, for example one created with
 	// [tls.Listen]. Use [Server.ListenerTLSAddr] to get the actual bound address.
+	// A listener's TLS settings are opaque to zerohttp and are not propagated to
+	// HTTP/3 or WebTransport servers. When those are enabled, configure client
+	// authentication and verification on Server.TLSConfig or through the TLS
+	// options above as well.
 	// Default: nil (system default listener will be created)
 	Listener net.Listener
 
