@@ -27,8 +27,10 @@
 // # Canonical request
 //
 // Every value of a repeated signed header is included in the order the request
-// carries it, and header values are not trimmed, so a proxy cannot add,
-// remove, or rewrite a signed value without invalidating the signature.
+// carries it. Leading and trailing optional whitespace is trimmed before it is
+// hashed, because the HTTP transport removes it from received header values; a
+// proxy still cannot add, remove, reorder, or rewrite a signed value without
+// invalidating the signature.
 //
 // The Signer includes the request header that selects an API version
 // (Config.VersionHeader, "API-Version" by default) and the Accept header in

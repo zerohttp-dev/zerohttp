@@ -169,7 +169,17 @@ func (h *Hub) RegisterWithReplay(ctx context.Context, conn Connection, replayer 
 
 func (h *Hub) registerWithReplay(ctx context.Context, conn Connection, replayer Replayer, afterID string, topics []string) error {
 	if afterID == "" {
-		h.Register(ctx, conn)
+		// Register and subscribe under one lock so a topic broadcast cannot
+		// observe the connection as registered but not yet subscribed.
+		h.mu.Lock()
+		if h.connections == nil {
+			h.connections = make(map[Connection]struct{})
+		}
+		h.connections[conn] = struct{}{}
+		for _, topic := range topics {
+			h.subscribeLocked(conn, topic)
+		}
+		h.mu.Unlock()
 		return nil
 	}
 

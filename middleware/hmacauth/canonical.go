@@ -28,9 +28,11 @@ func credentialString(accessKeyID string, timestamp time.Time) string {
 // canonicalHeaders resolves the values for the signed header names. For
 // presigned URLs, the credential timestamp replaces the timestamp header,
 // because the timestamp is carried in the URL credential rather than a header.
-// Header values are used exactly as the request carries them: repeated values
-// are kept in order and whitespace is not trimmed, so any byte a proxy or
-// client changes changes the canonical request.
+// Header values are canonicalized by trimming leading and trailing optional
+// whitespace. net/http removes that whitespace from received values, so a
+// signer that kept it would produce a signature the verifier cannot reproduce.
+// Repeated values are kept in order, and the bytes between the trimmed ends
+// are used exactly as the request carries them.
 func canonicalHeaders(r *http.Request, headerNames []string, timestampHeader string, credentialTimestamp time.Time) []canonicalHeader {
 	headers := make([]canonicalHeader, 0, len(headerNames))
 	timestampHeader = strings.ToLower(strings.TrimSpace(timestampHeader))
@@ -60,9 +62,14 @@ func canonicalHeaders(r *http.Request, headerNames []string, timestampHeader str
 			continue
 		}
 
+		trimmed := make([]string, len(values))
+		for i, value := range values {
+			trimmed[i] = strings.Trim(value, " \t")
+		}
+
 		headers = append(headers, canonicalHeader{
 			name:   name,
-			values: values,
+			values: trimmed,
 		})
 	}
 

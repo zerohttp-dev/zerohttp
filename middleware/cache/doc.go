@@ -98,15 +98,24 @@
 // Range and protocol upgrade requests bypass the cache.
 //
 // To invalidate a URL programmatically, call [Invalidate] with the configured
-// store. The URL must be absolute, and its host, path, and query must match the
-// incoming request. Invalidation writes a new epoch and removes the metadata
-// record for the previous epoch, so every stored Vary variant becomes
-// unreachable:
+// store. The URL must be absolute, and its scheme, host, path, and query must
+// match the request that stored the entry. Invalidation writes a new epoch and
+// removes the metadata record for the previous epoch, so every stored Vary
+// variant becomes unreachable:
 //
-//	u, _ := url.Parse("https://example.com/assets/app.js")
+//	// The request reached the application over plaintext HTTP, as it does
+//	// behind a TLS-terminating proxy. Use https only when TLS terminates in
+//	// this process.
+//	u, _ := url.Parse("http://example.com/assets/app.js")
 //	if err := cache.Invalidate(ctx, store, u); err != nil {
 //	    return err
 //	}
+//
+// The scheme must match the transport that served the request. Entries are
+// scoped by the transport scheme, so an https URL cannot invalidate an entry
+// stored by a request that reached the application over plaintext HTTP. A
+// mismatched scheme writes an epoch for the other namespace and returns nil
+// without touching the served entry.
 //
 // # Stale-While-Revalidate
 //

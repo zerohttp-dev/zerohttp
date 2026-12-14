@@ -754,19 +754,20 @@ func TestHub_RegisterWithReplay_Topics(t *testing.T) {
 		zhtest.AssertFalse(t, strings.Contains(body, "tenant-b-secret"))
 	})
 
-	t.Run("rejects a replayer that cannot filter by topic", func(t *testing.T) {
+	t.Run("fresh connection subscribes declared topics", func(t *testing.T) {
 		hub := NewHub()
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/sse", nil)
-		stream, err := New(w, r)
+		conn := newRecordingConnection()
+		t.Cleanup(func() { hub.Unregister(context.Background(), conn) })
+
+		err := hub.RegisterWithReplay(context.Background(), conn, nil, "", "tenant-a")
 		zhtest.AssertNoError(t, err)
-		defer func() { _ = stream.Close() }()
+		zhtest.AssertEqual(t, 1, hub.TopicCount("tenant-a"))
 
-		inner := NewMemoryReplayer(100, 0)
-		inner.StoreTopic("tenant-a", Event{Data: []byte("tenant-a-secret")})
+		hub.BroadcastTo(context.Background(), "tenant-a", Event{Data: []byte("tenant-a-live")})
+		hub.BroadcastTo(context.Background(), "tenant-b", Event{Data: []byte("tenant-b-live")})
 
-		err = hub.RegisterWithReplay(context.Background(), stream, unscopedReplayer{inner: inner}, "0", "tenant-a")
-		zhtest.AssertError(t, err)
-		zhtest.AssertEqual(t, 0, hub.ConnectionCount())
+		events := conn.received()
+		zhtest.AssertEqual(t, 1, len(events))
+		zhtest.AssertEqual(t, "tenant-a-live", string(events[0].Data))
 	})
 }

@@ -537,43 +537,109 @@ func applyMaskSpans(data string, spans []maskSpan) string {
 	return b.String()
 }
 
+// formKeyValuePattern matches a key=value pair in form or query text. The key
+// may contain percent-encoded characters and bracket or dot nesting.
+var formKeyValuePattern = regexp.MustCompile(`(^|[&?\s;])([^&=?\s;]+)=([^&\s;]*)`)
+
 // maskKeyValue masks sensitive keys in non-JSON key=value data, such as form
-// bodies. Matching is case-insensitive and limited to keys at the start of the
-// value or after a separator, so arbitrary prose is left alone. A nested key
-// such as user[password] is matched because "[" is a separator.
+// bodies. Keys at the start of the value or after a separator are matched, and
+// the common nested forms user[password] and user%5Bpassword%5D are recognized
+// by decoding the key and checking its last bracket or dot component. This
+// leaves arbitrary prose alone while masking browser-serialized nested fields.
 func maskKeyValue(data string, sensitiveFields []string) string {
-	result := data
-	for _, field := range sensitiveFields {
-		if field == "" {
+	if len(sensitiveFields) == 0 {
+		return data
+	}
+
+	matches := formKeyValuePattern.FindAllStringSubmatchIndex(data, -1)
+	if len(matches) == 0 {
+		return data
+	}
+
+	var b strings.Builder
+	b.Grow(len(data))
+	last := 0
+	masked := false
+	for _, match := range matches {
+		key := data[match[4]:match[5]]
+		if !sensitiveFormKey(key, sensitiveFields) {
 			continue
 		}
-		pattern := `(?i)(^|[&?\s;\[])(` + regexp.QuoteMeta(field) + `)=([^&\s;]*)`
-		re := regexp.MustCompile(pattern)
-		result = re.ReplaceAllString(result, `${1}${2}=`+redactedQueryValue)
+		valueStart, valueEnd := match[6], match[7]
+		b.WriteString(data[last:valueStart])
+		b.WriteString(redactedQueryValue)
+		last = valueEnd
+		masked = true
 	}
-	return result
+	if !masked {
+		return data
+	}
+	b.WriteString(data[last:])
+	return b.String()
+}
+
+// sensitiveFormKey reports whether a form key names a sensitive field. The key
+// is percent-decoded and its last bracket or dot component is compared, so
+// user[password], user%5Bpassword%5D, and user.password all match password.
+func sensitiveFormKey(key string, sensitiveFields []string) bool {
+	if decoded, err := url.QueryUnescape(key); err == nil {
+		key = decoded
+	}
+	key = strings.ToLower(key)
+	if index := strings.LastIndexAny(key, "[."); index >= 0 {
+		key = key[index+1:]
+	}
+	key = strings.TrimSuffix(key, "]")
+	for _, field := range sensitiveFields {
+		if strings.EqualFold(key, field) {
+			return true
+		}
+	}
+	return false
 }
 
 // maskMultipart masks sensitive field values in a multipart/form-data body.
 // The body is scanned rather than parsed because body logging may capture only
-// a prefix, which is not valid multipart input. It reports false when data does
-// not start with a multipart boundary.
+// a prefix, which is not valid multipart input. It reports false when no
+// boundary line is found. A preamble before the first boundary, which RFC 2046
+// allows, is preserved and does not prevent masking the parts after it.
 func maskMultipart(data string, sensitiveFields []string) (string, bool) {
-	firstLine, _, _ := strings.Cut(data, "\n")
-	boundary := strings.TrimSpace(strings.TrimSuffix(firstLine, "\r"))
-	if !strings.HasPrefix(boundary, "--") {
+	boundaryStart := -1
+	boundary := ""
+	for scan := 0; scan < len(data); {
+		lineEnd := len(data)
+		next := len(data)
+		if i := strings.IndexByte(data[scan:], '\n'); i >= 0 {
+			lineEnd = scan + i
+			next = lineEnd + 1
+		}
+
+		line := strings.TrimSuffix(data[scan:lineEnd], "\r")
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "--") {
+			boundary = trimmed
+			boundaryStart = scan
+			break
+		}
+		if next <= scan {
+			break
+		}
+		scan = next
+	}
+	if boundaryStart < 0 {
 		return data, false
 	}
 
 	var b strings.Builder
 	b.Grow(len(data))
+	b.WriteString(data[:boundaryStart])
 
 	changed := false
 	inHeaders := true // the first boundary line starts the first part
 	pendingSensitive := false
 	redacting := false
 
-	for pos := 0; pos < len(data); {
+	for pos := boundaryStart; pos < len(data); {
 		lineStart := pos
 		lineEnd := len(data)
 		next := len(data)

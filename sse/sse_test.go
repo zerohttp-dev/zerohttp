@@ -607,3 +607,22 @@ func TestSSE_BlockedWriteDoesNotBlockOtherSenders(t *testing.T) {
 	}
 	zhtest.AssertNoError(t, stream.Close())
 }
+
+func TestSSE_SetWriteTimeoutDisablesArmedDeadline(t *testing.T) {
+	w := newDeadlineWriter(false)
+	stream, err := New(w, httptest.NewRequest(http.MethodGet, "/sse", nil))
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = stream.Close() })
+
+	stream.SetWriteTimeout(50 * time.Millisecond)
+	zhtest.AssertNoError(t, stream.Send(Event{Data: []byte("one")}))
+	zhtest.AssertFalse(t, w.currentDeadline().IsZero())
+
+	stream.SetWriteTimeout(0)
+	zhtest.AssertTrue(t, w.currentDeadline().IsZero())
+
+	// A send after disabling the deadline must not be cut off by the deadline
+	// that was armed for the earlier timeout.
+	zhtest.AssertNoError(t, stream.Send(Event{Data: []byte("two")}))
+	zhtest.AssertTrue(t, w.currentDeadline().IsZero())
+}

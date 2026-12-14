@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 	"go.zerohttp.dev/zerohttp/v2/log"
@@ -150,6 +151,14 @@ func tokenHandlerRequest(w http.ResponseWriter, r *http.Request, cfg Config) (ma
 
 	if expirationFromClaims(normalizedClaims).IsZero() {
 		handleTokenError(w, r, cfg, errMissingExpiration)
+		return nil, false
+	}
+
+	// Registered time claims are security constraints even when a custom
+	// validator does not check them. Apply the same enforcement as the
+	// middleware so an expired refresh token cannot mint a new token pair.
+	if timeErr := checkRegisteredTimeClaims(normalizedClaims, time.Now()); timeErr != nil {
+		handleTokenError(w, r, cfg, timeErr)
 		return nil, false
 	}
 

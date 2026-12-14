@@ -115,3 +115,59 @@ func TestRequestLogger_MasksMultipartBody(t *testing.T) {
 	zhtest.AssertNotContains(t, logged, "logged-secret")
 	zhtest.AssertContains(t, logged, redactedQueryValue)
 }
+
+func TestMaskSensitiveData_FormNestedKeys(t *testing.T) {
+	tests := []struct {
+		name   string
+		body   string
+		secret string
+	}{
+		{
+			name:   "literal brackets",
+			body:   "user[password]=literal-secret&name=alice",
+			secret: "literal-secret",
+		},
+		{
+			name:   "percent-encoded brackets",
+			body:   "user%5Bpassword%5D=encoded-secret&name=alice",
+			secret: "encoded-secret",
+		},
+		{
+			name:   "dot nesting",
+			body:   "user.password=dot-secret&name=alice",
+			secret: "dot-secret",
+		},
+		{
+			name:   "plain key",
+			body:   "password=plain-secret&name=alice",
+			secret: "plain-secret",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := maskSensitiveData(tt.body, DefaultSensitiveFields())
+			zhtest.AssertNotContains(t, out, tt.secret)
+			zhtest.AssertContains(t, out, redactedQueryValue)
+			zhtest.AssertContains(t, out, "name=alice")
+		})
+	}
+
+	out := maskSensitiveData("user[note]=visible&name=alice", DefaultSensitiveFields())
+	zhtest.AssertContains(t, out, "user[note]=visible")
+}
+
+func TestMaskSensitiveData_MultipartPreamble(t *testing.T) {
+	const boundary = "--a1b2c3"
+	body := "This is a preamble line.\r\n" +
+		boundary + "\r\n" +
+		"Content-Disposition: form-data; name=\"password\"\r\n" +
+		"\r\n" +
+		"preamble-secret\r\n" +
+		boundary + "--\r\n"
+
+	out := maskSensitiveData(body, DefaultSensitiveFields())
+	zhtest.AssertNotContains(t, out, "preamble-secret")
+	zhtest.AssertContains(t, out, redactedQueryValue)
+	zhtest.AssertContains(t, out, "This is a preamble line.")
+}

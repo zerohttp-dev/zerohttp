@@ -15,8 +15,12 @@ import (
 //
 // The URL must be absolute and its scheme, host, path, and query must match the
 // incoming request. The URL scheme selects the HTTP or HTTPS entries and must
-// match the listener that served the request. Invalidating a URL that was never
-// cached writes an epoch record that expires after an hour.
+// match the transport that served the request. Behind a TLS-terminating proxy
+// the application sees plaintext requests, so pass an http URL; use https only
+// when TLS terminates in this process. A scheme that does not match writes an
+// epoch for the other namespace and returns nil without invalidating the entry
+// that is being served. Invalidating a URL that was never cached writes an epoch
+// record that expires after an hour.
 func Invalidate(ctx context.Context, store Store, u *url.URL) error {
 	if store == nil {
 		return errors.New("cache: invalidate requires a store")

@@ -170,11 +170,17 @@ func (s *SSE) SendWithTimeout(event Event, timeout time.Duration) error {
 }
 
 // SetWriteTimeout sets the write deadline used by Send and SendComment. A
-// non-positive value disables the deadline.
+// non-positive value disables the deadline and clears one that is already
+// armed, so later sends are not cut off by the previous timeout.
 func (s *SSE) SetWriteTimeout(timeout time.Duration) {
 	s.mu.Lock()
 	s.writeTimeout = timeout
 	s.mu.Unlock()
+
+	if timeout <= 0 {
+		rc := http.NewResponseController(s.w)
+		_ = rc.SetWriteDeadline(time.Time{})
+	}
 }
 
 // sendWithWriteTimeout writes an event with a bounded write deadline so a
