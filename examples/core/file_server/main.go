@@ -13,6 +13,10 @@ import (
 var staticFiles embed.FS
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// API routes
@@ -26,5 +30,5 @@ func main() {
 	// Serve directory files
 	app.FilesDir("/uploads/", "./upload_dir")
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

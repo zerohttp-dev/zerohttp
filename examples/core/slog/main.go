@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -11,9 +13,13 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp(os.Stdout).Start(context.Background()))
+}
+
+func newApp(out io.Writer) *zh.Server {
 	// slog handles level filtering and output formatting. The server passes
 	// this logger to every request context, so handlers can use log.FromContext.
-	slogLogger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+	slogLogger := slog.New(slog.NewJSONHandler(out, &slog.HandlerOptions{
 		Level: slog.LevelDebug,
 	}))
 
@@ -37,8 +43,5 @@ func main() {
 		})
 	}))
 
-	if err := app.Start(context.Background()); err != nil {
-		slogLogger.Error("server stopped", "error", err)
-		os.Exit(1)
-	}
+	return app
 }

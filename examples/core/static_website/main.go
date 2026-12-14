@@ -13,6 +13,10 @@ import (
 var publicFiles embed.FS
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Static website mode - missing files fallback to index.html
@@ -22,5 +26,5 @@ func main() {
 		return zh.Render.Text(w, http.StatusNotFound, "The page you're looking for has gone on vacation. Try a different path!")
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
