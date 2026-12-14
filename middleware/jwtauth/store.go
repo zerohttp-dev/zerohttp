@@ -3,6 +3,7 @@ package jwtauth
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"time"
 )
 
@@ -18,11 +19,13 @@ func expirationFromClaims(claims map[string]any) time.Time {
 }
 
 // numericDateFromClaim reads a NumericDate claim as a time.Time. It reports
-// false when the value is absent or is not a supported representation.
+// false when the value is absent, is not a supported representation, or cannot
+// be represented as Unix seconds without overflow. A non-finite or out-of-range
+// value is rejected instead of being truncated into an unrelated time.
 func numericDateFromClaim(value any) (time.Time, bool) {
 	switch date := value.(type) {
 	case float64:
-		return time.Unix(int64(date), 0), true
+		return numericDateFromFloat(date)
 	case int64:
 		return time.Unix(date, 0), true
 	case int:
@@ -32,12 +35,24 @@ func numericDateFromClaim(value any) (time.Time, bool) {
 			return time.Unix(i, 0), true
 		}
 		if f, err := date.Float64(); err == nil {
-			return time.Unix(int64(f), 0), true
+			return numericDateFromFloat(f)
 		}
 	case time.Time:
 		return date, true
 	}
 	return time.Time{}, false
+}
+
+// numericDateFromFloat converts seconds since the Unix epoch, rejecting values
+// that cannot be represented as int64 without overflow.
+func numericDateFromFloat(seconds float64) (time.Time, bool) {
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return time.Time{}, false
+	}
+	if seconds < float64(math.MinInt64) || seconds >= float64(math.MaxInt64) {
+		return time.Time{}, false
+	}
+	return time.Unix(int64(seconds), 0), true
 }
 
 // GetJTI extracts the JWT ID (jti) claim from the claims map.

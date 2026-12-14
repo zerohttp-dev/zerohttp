@@ -538,14 +538,16 @@ func applyMaskSpans(data string, spans []maskSpan) string {
 }
 
 // formKeyValuePattern matches a key=value pair in form or query text. The key
-// may contain percent-encoded characters and bracket or dot nesting.
-var formKeyValuePattern = regexp.MustCompile(`(^|[&?\s;])([^&=?\s;]+)=([^&\s;]*)`)
+// may contain percent-encoded characters and bracket or dot nesting. A '?'
+// terminates the value so a sensitive pair after it is matched separately.
+var formKeyValuePattern = regexp.MustCompile(`(^|[&?\s;])([^&=?\s;]+)=([^&?\s;]*)`)
 
 // maskKeyValue masks sensitive keys in non-JSON key=value data, such as form
 // bodies. Keys at the start of the value or after a separator are matched, and
-// the common nested forms user[password] and user%5Bpassword%5D are recognized
-// by decoding the key and checking its last bracket or dot component. This
-// leaves arbitrary prose alone while masking browser-serialized nested fields.
+// nested forms such as user[password], user%5Bpassword%5D, user.password, and
+// password[] are recognized by decoding the key and checking its exact name and
+// bracket or dot components. This leaves arbitrary prose alone while masking
+// browser-serialized nested fields.
 func maskKeyValue(data string, sensitiveFields []string) string {
 	if len(sensitiveFields) == 0 {
 		return data
@@ -579,20 +581,23 @@ func maskKeyValue(data string, sensitiveFields []string) string {
 }
 
 // sensitiveFormKey reports whether a form key names a sensitive field. The key
-// is percent-decoded and its last bracket or dot component is compared, so
-// user[password], user%5Bpassword%5D, and user.password all match password.
+// is percent-decoded and compared exactly and by its bracket or dot components,
+// so user[password], user%5Bpassword%5D, user.password, password[], and a
+// configured user.password all match password.
 func sensitiveFormKey(key string, sensitiveFields []string) bool {
 	if decoded, err := url.QueryUnescape(key); err == nil {
 		key = decoded
 	}
-	key = strings.ToLower(key)
-	if index := strings.LastIndexAny(key, "[."); index >= 0 {
-		key = key[index+1:]
-	}
-	key = strings.TrimSuffix(key, "]")
 	for _, field := range sensitiveFields {
-		if strings.EqualFold(key, field) {
+		if field != "" && strings.EqualFold(key, field) {
 			return true
+		}
+	}
+	for _, part := range fieldNameParts(key) {
+		for _, field := range sensitiveFields {
+			if field != "" && strings.EqualFold(part, field) {
+				return true
+			}
 		}
 	}
 	return false
@@ -601,8 +606,9 @@ func sensitiveFormKey(key string, sensitiveFields []string) bool {
 // maskMultipart masks sensitive field values in a multipart/form-data body.
 // The body is scanned rather than parsed because body logging may capture only
 // a prefix, which is not valid multipart input. It reports false when no
-// boundary line is found. A preamble before the first boundary, which RFC 2046
-// allows, is preserved and does not prevent masking the parts after it.
+// confirmed boundary line is found. A preamble before the first boundary, which
+// RFC 2046 allows, is masked as key=value text and does not prevent masking the
+// parts after it.
 func maskMultipart(data string, sensitiveFields []string) (string, bool) {
 	boundaryStart := -1
 	boundary := ""
@@ -616,7 +622,7 @@ func maskMultipart(data string, sensitiveFields []string) (string, bool) {
 
 		line := strings.TrimSuffix(data[scan:lineEnd], "\r")
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "--") {
+		if strings.HasPrefix(trimmed, "--") && multipartBoundaryFollowedByHeaders(data, next) {
 			boundary = trimmed
 			boundaryStart = scan
 			break
@@ -632,9 +638,11 @@ func maskMultipart(data string, sensitiveFields []string) (string, bool) {
 
 	var b strings.Builder
 	b.Grow(len(data))
-	b.WriteString(data[:boundaryStart])
+	preamble := data[:boundaryStart]
+	maskedPreamble := maskKeyValue(preamble, sensitiveFields)
+	b.WriteString(maskedPreamble)
 
-	changed := false
+	changed := maskedPreamble != preamble
 	inHeaders := true // the first boundary line starts the first part
 	pendingSensitive := false
 	redacting := false
@@ -694,6 +702,34 @@ func maskMultipart(data string, sensitiveFields []string) (string, bool) {
 		return data, true
 	}
 	return b.String(), true
+}
+
+// multipartBoundaryFollowedByHeaders reports whether the lines after pos begin
+// a multipart part. A text line that happens to start with "--" is not a
+// boundary unless part headers follow it before a blank line.
+func multipartBoundaryFollowedByHeaders(data string, pos int) bool {
+	for pos < len(data) {
+		lineEnd := len(data)
+		next := len(data)
+		if i := strings.IndexByte(data[pos:], '\n'); i >= 0 {
+			lineEnd = pos + i
+			next = lineEnd + 1
+		}
+		line := strings.TrimSuffix(data[pos:lineEnd], "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "--") {
+			return false
+		}
+		if colon := strings.IndexByte(line, ':'); colon >= 0 &&
+			strings.EqualFold(strings.TrimSpace(line[:colon]), "content-disposition") {
+			return true
+		}
+		if next <= pos {
+			return false
+		}
+		pos = next
+	}
+	return false
 }
 
 // multipartFieldName returns the name parameter of a Content-Disposition
