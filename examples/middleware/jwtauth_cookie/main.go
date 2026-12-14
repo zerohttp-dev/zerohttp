@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +16,10 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/securityheaders"
 )
 
-var jwtSecret = []byte("your-secret-key-change-in-production")
+// jwtSecret is the HS256 signing key, loaded from JWT_SECRET. Set it to a
+// random value of at least 32 bytes for local development; never commit a
+// real secret.
+var jwtSecret = []byte(os.Getenv("JWT_SECRET"))
 
 // TokenStore implements jwtauth.Store with HS256 and in-memory revocation.
 // In production, use Redis or database for revocation storage.
@@ -100,6 +104,10 @@ func getJTI(claims map[string]any) string {
 var indexHTML string
 
 func main() {
+	if len(jwtSecret) < 32 {
+		log.Fatal("JWT_SECRET must be set to a random value of at least 32 bytes")
+	}
+
 	app := zh.New()
 
 	// Add security headers with CSP nonce generation

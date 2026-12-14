@@ -46,7 +46,10 @@
 // responses are not stored unless CachePrivate is enabled. Responses that set
 // cookies are not stored unless CacheSetCookie is enabled. A response Vary
 // header, including Vary: *, and the configured Vary fields are combined into
-// the cache key.
+// the cache key. Entries are also scoped by the effective request scheme (the
+// request URL scheme when set, otherwise whether the connection uses TLS), so
+// a response cached for an HTTP request, such as a redirect to HTTPS, is never
+// served to an HTTPS client.
 //
 // Request directives are honored as well: no-store bypasses the cache, no-cache
 // and max-age=0 revalidate the stored response, min-fresh rejects responses
@@ -85,9 +88,11 @@
 //
 // # Invalidation and Bypass
 //
-// A successful POST, PUT, PATCH, or DELETE request invalidates every cached
-// variant for its URL, as required by RFC 9111 §4.4, and discards stores that
-// were already in flight. The invalidation epoch lives in the configured store,
+// A successful unsafe request, meaning any method other than GET, HEAD,
+// OPTIONS, or TRACE, invalidates every cached variant for its URL, as required
+// by RFC 9111 §4.4, and discards stores that were already in flight.
+// Invalidation applies to the request's scheme, so HTTP and HTTPS entries are
+// invalidated separately. The invalidation epoch lives in the configured store,
 // so middleware instances that share a store see each other's invalidations.
 // Range and protocol upgrade requests bypass the cache.
 //

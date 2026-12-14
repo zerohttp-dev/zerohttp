@@ -172,7 +172,7 @@ func BenchmarkCSRF_Middleware(b *testing.B) {
 		for b.Loop() {
 			req := httptest.NewRequest(http.MethodPost, "/", nil)
 			req.Header.Set(httpx.HeaderXCSRFToken, token)
-			req.AddCookie(&http.Cookie{Name: "csrf_token", Value: token})
+			req.AddCookie(&http.Cookie{Name: testCookieName, Value: token})
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
 		}
@@ -192,7 +192,7 @@ func BenchmarkCSRF_Middleware(b *testing.B) {
 		for b.Loop() {
 			req := httptest.NewRequest(http.MethodPost, "/", nil)
 			req.Header.Set(httpx.HeaderXCSRFToken, invalidToken)
-			req.AddCookie(&http.Cookie{Name: "csrf_token", Value: validToken})
+			req.AddCookie(&http.Cookie{Name: testCookieName, Value: validToken})
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, req)
 		}
@@ -381,7 +381,7 @@ func BenchmarkCSRF_Concurrent(b *testing.B) {
 			for pb.Next() {
 				req := httptest.NewRequest(http.MethodPost, "/", nil)
 				req.Header.Set(httpx.HeaderXCSRFToken, token)
-				req.AddCookie(&http.Cookie{Name: "csrf_token", Value: token})
+				req.AddCookie(&http.Cookie{Name: testCookieName, Value: token})
 				w := httptest.NewRecorder()
 				handler.ServeHTTP(w, req)
 			}

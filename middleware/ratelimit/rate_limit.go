@@ -199,9 +199,12 @@ func (n *metricKeyNamer) label(key string) string {
 // KeyExtractor helpers for common rate limiting scenarios.
 // These are convenience wrappers around config.KeyExtractor.
 
-// IPKeyExtractor extracts IP address as the rate limit key.
+// IPKeyExtractor extracts an IP address as the rate limit key.
 // It uses r.RemoteAddr and strips the port so all connections from the same IP
-// share the same rate limit.
+// share the same rate limit. IPv4 addresses and non-IP keys are used as-is.
+// IPv6 addresses are grouped by their /64 prefix, the standard allocation for
+// a single end-user network, so a client cannot rotate addresses inside its
+// /64 to multiply its quota.
 //
 // Forwarding headers are deliberately not read here because any client can
 // forge them, which would let an attacker bypass rate limits by rotating the
@@ -212,11 +215,22 @@ func (n *metricKeyNamer) label(key string) string {
 // This is the default key extractor.
 func IPKeyExtractor() KeyExtractor {
 	return func(r *http.Request) string {
-		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-			return host
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			host = strings.Trim(r.RemoteAddr, "[]")
 		}
-		return strings.Trim(r.RemoteAddr, "[]")
+		return ipKey(host)
 	}
+}
+
+// ipKey groups IPv6 addresses by /64. IPv4 addresses, IPv4-mapped addresses,
+// and values that are not IP literals are returned unchanged.
+func ipKey(host string) string {
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() != nil {
+		return host
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String()
 }
 
 // HeaderKeyExtractor creates a key extractor that extracts from the specified header.

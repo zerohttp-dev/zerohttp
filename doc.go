@@ -668,7 +668,8 @@
 //	app.ListenAndServe()                         // HTTP only
 //	app.ListenAndServeTLS("cert.pem", "key.pem") // HTTPS only
 //
-// Shutdown and Close remain available for manual lifecycle control.
+// Shutdown and Close remain available for manual lifecycle control. Close also
+// stops a Start call that is still starting and skips the shutdown hooks.
 //
 // # Testing
 //

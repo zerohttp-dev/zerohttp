@@ -614,18 +614,23 @@ func TestIPKeyExtractor_IPv6(t *testing.T) {
 		{
 			name:       "IPv6 localhost",
 			remoteAddr: "[::1]:8080",
-			expected:   "::1",
+			expected:   "::",
 		},
 		{
 			name:       "IPv6 full address",
 			remoteAddr: "[2001:db8::1]:443",
-			expected:   "2001:db8::1",
+			expected:   "2001:db8::",
 		},
 		{
 			name:          "IPv6 with forged forwarded header",
 			remoteAddr:    "[::1]:8080",
 			xForwardedFor: "2001:db8::42",
-			expected:      "::1",
+			expected:      "::",
+		},
+		{
+			name:       "IPv6 without port",
+			remoteAddr: "2001:db8::5",
+			expected:   "2001:db8::",
 		},
 		{
 			name:       "no port",
@@ -652,6 +657,53 @@ func TestIPKeyExtractor_IPv6(t *testing.T) {
 			result := extractor(req)
 			zhtest.AssertEqual(t, tt.expected, result)
 		})
+	}
+}
+
+func TestIPKeyExtractor_IPv6SubnetGrouping(t *testing.T) {
+	extractor := IPKeyExtractor()
+	key := func(remoteAddr string) string {
+		req := zhtest.NewRequest(http.MethodGet, "/test").Build()
+		req.RemoteAddr = remoteAddr
+		return extractor(req)
+	}
+
+	sameSubnetA := key("[2001:db8:1:2:aaaa::1]:1234")
+	sameSubnetB := key("[2001:db8:1:2:bbbb:cccc:dddd:eeee]:4321")
+	otherSubnet := key("[2001:db8:1:3::1]:1234")
+
+	zhtest.AssertEqual(t, "2001:db8:1:2::", sameSubnetA)
+	zhtest.AssertEqual(t, sameSubnetA, sameSubnetB)
+	zhtest.AssertNotEqual(t, sameSubnetA, otherSubnet)
+
+	// IPv4 and non-IP keys keep the address as-is.
+	zhtest.AssertEqual(t, "192.0.2.10", key("192.0.2.10:80"))
+	zhtest.AssertEqual(t, "::ffff:192.0.2.10", key("[::ffff:192.0.2.10]:80"))
+	zhtest.AssertEqual(t, "not-an-ip", key("not-an-ip:80"))
+}
+
+func TestRateLimit_IPv6SubnetSharesQuota(t *testing.T) {
+	mw := New(Config{Rate: 2, Window: time.Minute, Algorithm: TokenBucket})
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	addresses := []string{
+		"[2001:db8:1:2::1]:1234",
+		"[2001:db8:1:2:ffff::9]:1235",
+		"[2001:db8:1:2:aaaa::3]:1236",
+	}
+	for i, addr := range addresses {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = addr
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+
+		want := http.StatusOK
+		if i == len(addresses)-1 {
+			want = http.StatusTooManyRequests
+		}
+		zhtest.AssertEqual(t, want, rr.Code)
 	}
 }
 

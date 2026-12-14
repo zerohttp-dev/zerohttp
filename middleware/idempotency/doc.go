@@ -66,6 +66,9 @@
 // written to the client, so a client that saw success can retry safely. A
 // response larger than MaxResponseSize, or one that flushes, is streamed and
 // not recorded. Store failures fail open: the request is processed without
-// replay and the error is logged. Lock contention that outlasts LockMaxRetries
-// returns 409 Conflict.
+// replay and the error is logged. A waiter that sees the lock holder release
+// the lock without storing a replayable response takes over the lock and
+// executes the request itself, so a failed first attempt does not turn a
+// retry into a spurious 409 Conflict. Lock contention that outlasts
+// LockMaxRetries returns 409 Conflict.
 package idempotency

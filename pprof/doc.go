@@ -8,10 +8,14 @@
 // Use the default configuration:
 //
 //	app := zh.New()
-//	pp := pprof.New(app)
-//	if pp.Auth != nil {
-//	    log.Printf("pprof credentials: %s / %s", pp.Auth.Username, pp.Auth.Password)
+//	username := os.Getenv("PPROF_USERNAME")
+//	password := os.Getenv("PPROF_PASSWORD")
+//	if username == "" || password == "" {
+//	    log.Fatal("set PPROF_USERNAME and PPROF_PASSWORD")
 //	}
+//	pprof.New(app, pprof.Config{
+//	    Auth: &pprof.AuthConfig{Username: username, Password: password},
+//	})
 //
 // Access profiles at http://localhost:8080/debug/pprof/
 //
@@ -37,8 +41,8 @@
 //	pprof.New(app, pprof.Config{
 //	    Prefix: "/debug/pprof",
 //	    Auth: &pprof.AuthConfig{
-//	        Username: "admin",
-//	        Password: "secret",
+//	        Username: os.Getenv("PPROF_USERNAME"),
+//	        Password: os.Getenv("PPROF_PASSWORD"),
 //	    },
 //	})
 //
@@ -47,7 +51,7 @@
 // "/debug/pprof".
 //
 // If Auth is nil, a secure password is auto-generated and available via pp.Auth.
-// Log the generated password only for local development; in production, supply
+// It is never logged; set Auth explicitly, as in the quick start, or supply
 // credentials through configuration or a secret manager.
 // If password generation fails, New panics instead of using a known fallback.
 // Set Auth to &AuthConfig{} with empty Username/Password to disable auth;

@@ -30,7 +30,10 @@ const DefaultHealthCheckTimeout = 5 * time.Second
 
 // Backend represents a single upstream server
 type Backend struct {
-	// Target is the upstream URL (e.g., "http://localhost:8081")
+	// Target is the upstream URL (e.g., "http://localhost:8081").
+	// A query string on the target is merged into every forwarded request.
+	// Target query parameters take precedence over request parameters with the
+	// same name.
 	Target string
 
 	// Weight is used for weighted load balancing.
@@ -61,6 +64,9 @@ type RewriteRule struct {
 type Config struct {
 	// Target is a single upstream URL (use this OR Targets, not both).
 	// It must be an absolute http or https URL.
+	// A query string on the target is merged into every forwarded request.
+	// Target query parameters take precedence over request parameters with the
+	// same name, so a configured value cannot be overridden by the client.
 	// Example: "http://localhost:8081"
 	// Default: ""
 	Target string
@@ -113,13 +119,14 @@ type Config struct {
 	// Default: []
 	RemoveHeaders []string
 
-	// ForwardHeaders automatically adds X-Forwarded-* headers.
-	// X-Forwarded-For: Client IP
-	// X-Forwarded-Proto: Original protocol (http/https)
-	// X-Forwarded-Host: Original host header.
-	// Client-supplied X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto,
-	// and Forwarded headers are stripped and replaced, so clients cannot spoof
-	// them.
+	// ForwardHeaders automatically adds X-Forwarded-For, X-Forwarded-Proto,
+	// and X-Forwarded-Host. When enabled, client-supplied Forwarded,
+	// X-Forwarded-For, X-Forwarded-Host, and X-Forwarded-Proto headers are
+	// stripped before the proxy sets its own values.
+	// When disabled, the proxy asserts no forwarding identity: client-supplied
+	// Forwarded, X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto, and
+	// X-Real-IP headers are removed so the upstream cannot mistake them for a
+	// trusted proxy's assertion.
 	// Use a pointer to distinguish between "not set" and "explicitly false".
 	// Default: true
 	ForwardHeaders *bool

@@ -7,7 +7,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"math/big"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -17,8 +16,16 @@ import (
 // crlState is an immutable snapshot of a parsed revocation list. Requests read
 // the current snapshot atomically, so a reload never blocks certificate checks.
 type crlState struct {
-	revoked    map[string]struct{}
+	revoked    map[revokedCertificate]struct{}
 	nextUpdate time.Time
+}
+
+// revokedCertificate identifies a revocation entry by its issuer and serial,
+// so a serial revoked by one CA does not revoke a certificate issued by
+// another CA.
+type revokedCertificate struct {
+	issuer string
+	serial string
 }
 
 // crlChecker holds the parsed revocation list and reloads it from disk when
@@ -79,10 +86,13 @@ func (c *crlChecker) load(data []byte) (*crlState, error) {
 		}
 	}
 
-	revoked := make(map[string]struct{}, len(crl.RevokedCertificateEntries))
+	revoked := make(map[revokedCertificate]struct{}, len(crl.RevokedCertificateEntries))
 	for _, entry := range crl.RevokedCertificateEntries {
 		if entry.SerialNumber != nil {
-			revoked[entry.SerialNumber.String()] = struct{}{}
+			revoked[revokedCertificate{
+				issuer: string(crl.RawIssuer),
+				serial: entry.SerialNumber.String(),
+			}] = struct{}{}
 		}
 	}
 
@@ -110,10 +120,12 @@ func verifyCRLIssuer(crl *x509.RevocationList, issuers []*x509.Certificate) erro
 	return errors.New("CRL issuer or signature does not match a configured issuer")
 }
 
-// check reports whether serial is revoked or the CRL has expired. It reloads
-// the CRL from disk when the configured interval has elapsed and the file
-// contents changed.
-func (c *crlChecker) check(now time.Time, serial *big.Int) (revoked, expired bool) {
+// check reports whether any certificate in the chain is revoked or the CRL has
+// expired. A certificate is matched by its issuer and serial, so a revoked
+// intermediate is detected and a colliding serial from another CA is not. It
+// reloads the CRL from disk when the configured interval has elapsed and the
+// file contents changed.
+func (c *crlChecker) check(now time.Time, certs []*x509.Certificate) (revoked, expired bool) {
 	c.refresh(now)
 
 	state := c.state.Load()
@@ -125,11 +137,16 @@ func (c *crlChecker) check(now time.Time, serial *big.Int) (revoked, expired boo
 		return false, true
 	}
 
-	if serial == nil {
-		return false, false
+	for _, cert := range certs {
+		if cert == nil || cert.SerialNumber == nil {
+			continue
+		}
+		key := revokedCertificate{issuer: string(cert.RawIssuer), serial: cert.SerialNumber.String()}
+		if _, found := state.revoked[key]; found {
+			return true, false
+		}
 	}
-	_, revoked = state.revoked[serial.String()]
-	return revoked, false
+	return false, false
 }
 
 // refresh reloads the CRL when the interval has elapsed and the file contents

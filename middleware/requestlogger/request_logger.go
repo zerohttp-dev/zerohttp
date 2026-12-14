@@ -372,6 +372,10 @@ func maskSensitiveData(data string, sensitiveFields []string) string {
 		return redactedValue
 	}
 
+	if masked, ok := maskMultipart(data, sensitiveFields); ok {
+		return masked
+	}
+
 	return maskKeyValue(data, sensitiveFields)
 }
 
@@ -438,7 +442,7 @@ func walkMaskValue(dec *json.Decoder, data string, sensitive map[string]struct{}
 			}
 
 			start := jsonValueStart(data, dec.InputOffset())
-			if _, found := sensitive[strings.ToLower(key)]; found {
+			if sensitiveKey(key, sensitive) {
 				if err := skipJSONValue(dec); err != nil {
 					return err
 				}
@@ -535,25 +539,161 @@ func applyMaskSpans(data string, spans []maskSpan) string {
 
 // maskKeyValue masks sensitive keys in non-JSON key=value data, such as form
 // bodies. Matching is case-insensitive and limited to keys at the start of the
-// value or after a separator, so arbitrary prose is left alone.
+// value or after a separator, so arbitrary prose is left alone. A nested key
+// such as user[password] is matched because "[" is a separator.
 func maskKeyValue(data string, sensitiveFields []string) string {
 	result := data
 	for _, field := range sensitiveFields {
 		if field == "" {
 			continue
 		}
-		pattern := `(?i)(^|[&?\s;])(` + regexp.QuoteMeta(field) + `)=([^&\s;]*)`
+		pattern := `(?i)(^|[&?\s;\[])(` + regexp.QuoteMeta(field) + `)=([^&\s;]*)`
 		re := regexp.MustCompile(pattern)
 		result = re.ReplaceAllString(result, `${1}${2}=`+redactedQueryValue)
 	}
 	return result
 }
 
-// isSensitiveField checks if a field name matches any sensitive field (case-insensitive).
+// maskMultipart masks sensitive field values in a multipart/form-data body.
+// The body is scanned rather than parsed because body logging may capture only
+// a prefix, which is not valid multipart input. It reports false when data does
+// not start with a multipart boundary.
+func maskMultipart(data string, sensitiveFields []string) (string, bool) {
+	firstLine, _, _ := strings.Cut(data, "\n")
+	boundary := strings.TrimSpace(strings.TrimSuffix(firstLine, "\r"))
+	if !strings.HasPrefix(boundary, "--") {
+		return data, false
+	}
+
+	var b strings.Builder
+	b.Grow(len(data))
+
+	changed := false
+	inHeaders := true // the first boundary line starts the first part
+	pendingSensitive := false
+	redacting := false
+
+	for pos := 0; pos < len(data); {
+		lineStart := pos
+		lineEnd := len(data)
+		next := len(data)
+		if i := strings.IndexByte(data[pos:], '\n'); i >= 0 {
+			lineEnd = pos + i
+			next = lineEnd + 1
+		}
+		pos = next
+
+		line := strings.TrimSuffix(data[lineStart:lineEnd], "\r")
+		trimmed := strings.TrimSpace(line)
+		isBoundary := trimmed == boundary || trimmed == boundary+"--"
+
+		if redacting {
+			if isBoundary {
+				// Copy the boundary so the next part is logged normally.
+				redacting = false
+				inHeaders = true
+				b.WriteString(data[lineStart:next])
+			}
+			continue
+		}
+
+		b.WriteString(data[lineStart:next])
+
+		if !inHeaders {
+			if isBoundary {
+				inHeaders = true
+			}
+			continue
+		}
+
+		if trimmed == "" {
+			// The blank line terminates the part headers; the value follows.
+			inHeaders = false
+			if pendingSensitive {
+				pendingSensitive = false
+				redacting = true
+				changed = true
+				b.WriteString(redactedQueryValue)
+				b.WriteByte('\n')
+			}
+			continue
+		}
+
+		if name, ok := multipartFieldName(line); ok && isSensitiveField(name, sensitiveFields) {
+			pendingSensitive = true
+		}
+	}
+
+	if !changed {
+		return data, true
+	}
+	return b.String(), true
+}
+
+// multipartFieldName returns the name parameter of a Content-Disposition
+// header line.
+func multipartFieldName(line string) (string, bool) {
+	colon := strings.IndexByte(line, ':')
+	if colon < 0 || !strings.EqualFold(strings.TrimSpace(line[:colon]), "content-disposition") {
+		return "", false
+	}
+
+	for param := range strings.SplitSeq(line[colon+1:], ";") {
+		param = strings.TrimSpace(param)
+		if len(param) < len("name=") || !strings.EqualFold(param[:len("name=")], "name=") {
+			continue
+		}
+		value := strings.TrimSpace(param[len("name="):])
+		if len(value) >= 2 && value[0] == '"' {
+			value = value[1:]
+			if end := strings.IndexByte(value, '"'); end >= 0 {
+				value = value[:end]
+			}
+		}
+		return value, value != ""
+	}
+	return "", false
+}
+
+// sensitiveKey reports whether a JSON key is a configured sensitive field. A
+// nested key such as user[password] matches a configured "password" field.
+func sensitiveKey(key string, sensitive map[string]struct{}) bool {
+	if _, ok := sensitive[strings.ToLower(key)]; ok {
+		return true
+	}
+	for _, part := range fieldNameParts(key) {
+		if _, ok := sensitive[strings.ToLower(part)]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// fieldNameParts splits a nested field name such as user[password] into its
+// components.
+func fieldNameParts(name string) []string {
+	return strings.FieldsFunc(name, func(r rune) bool {
+		return r == '[' || r == ']' || r == '.'
+	})
+}
+
+// isSensitiveField checks if a field name matches any sensitive field
+// (case-insensitive). Nested keys such as user[password] match a configured
+// "password" field.
 func isSensitiveField(field string, sensitiveFields []string) bool {
+	if field == "" {
+		return false
+	}
 	for _, sensitive := range sensitiveFields {
 		if strings.EqualFold(sensitive, field) {
 			return true
+		}
+	}
+	for _, part := range fieldNameParts(field) {
+		for _, sensitive := range sensitiveFields {
+			if sensitive != "" && strings.EqualFold(sensitive, part) {
+				return true
+			}
 		}
 	}
 	return false

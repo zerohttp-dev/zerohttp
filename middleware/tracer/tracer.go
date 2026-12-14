@@ -165,9 +165,13 @@ func scheme(r *http.Request, trustForwarded bool) string {
 // signatureQueryParameters are query parameter names that carry signed URL or
 // HMAC credentials. Their values must never reach a trace.
 var signatureQueryParameters = map[string]struct{}{
+	"api_key":              {},
+	"apikey":               {},
+	"token":                {},
 	"access_token":         {},
 	"id_token":             {},
 	"refresh_token":        {},
+	"client_secret":        {},
 	"sig":                  {},
 	"signature":            {},
 	"x-amz-credential":     {},

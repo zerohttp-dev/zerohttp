@@ -4,15 +4,23 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	zh "go.zerohttp.dev/zerohttp/v2"
 	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 )
 
-var jwtSecret = []byte("your-secret-key-change-in-production")
+// jwtSecret is the HS256 signing key, loaded from JWT_SECRET. Set it to a
+// random value of at least 32 bytes for local development; never commit a
+// real secret.
+var jwtSecret = []byte(os.Getenv("JWT_SECRET"))
 
 func main() {
+	if len(jwtSecret) < 32 {
+		log.Fatal("JWT_SECRET must be set to a random value of at least 32 bytes")
+	}
+
 	app := zh.New()
 
 	// Simple HS256 token store (no refresh tokens, just access tokens)

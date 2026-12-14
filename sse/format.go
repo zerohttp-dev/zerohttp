@@ -8,15 +8,25 @@ import (
 	"time"
 )
 
+// eventInvalidReason returns the reason an event cannot be encoded in the SSE
+// wire format, or "" when it is valid. The SSE specification forbids CR, LF,
+// and NUL in IDs, and CR or LF in names, because those characters would inject
+// extra fields or events.
+func eventInvalidReason(event Event) string {
+	if strings.ContainsAny(event.ID, "\r\n\x00") {
+		return "event ID must not contain CR, LF, or NULL"
+	}
+	if strings.ContainsAny(event.Name, "\r\n") {
+		return "event name must not contain CR or LF"
+	}
+	return ""
+}
+
 // formatEvent renders an event in the SSE wire format. defaultRetry is used
 // when the event does not set Retry.
 func formatEvent(event Event, defaultRetry time.Duration) (string, error) {
-	// Validate ID and Name per SSE spec: must not contain CR, LF, or NULL.
-	if strings.ContainsAny(event.ID, "\r\n\x00") {
-		return "", fmt.Errorf("sse: event ID must not contain CR, LF, or NULL")
-	}
-	if strings.ContainsAny(event.Name, "\r\n") {
-		return "", fmt.Errorf("sse: event name must not contain CR or LF")
+	if reason := eventInvalidReason(event); reason != "" {
+		return "", fmt.Errorf("sse: %s", reason)
 	}
 
 	var buf strings.Builder

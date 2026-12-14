@@ -177,11 +177,27 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 						_, _ = w.Write(record.Body)
 						return
 					}
+
+					// The holder may have failed and released the lock without
+					// storing a replayable response. Try to take over the lock
+					// and execute this request instead of waiting for a response
+					// that will never arrive.
+					lockToken, locked, err = store.Lock(r.Context(), cacheKey)
+					if err != nil {
+						log.FromContext(r.Context()).Error("Idempotency store lock failed while waiting", "error", err)
+						next.ServeHTTP(w, r)
+						return
+					}
+					if locked {
+						break
+					}
 				}
-				// Max retries exhausted, another request is still in-flight
-				detail := problem.NewDetail(http.StatusConflict, "Idempotent request is still being processed")
-				_ = detail.RenderAuto(w, r)
-				return
+				if !locked {
+					// Max retries exhausted, another request is still in-flight
+					detail := problem.NewDetail(http.StatusConflict, "Idempotent request is still being processed")
+					_ = detail.RenderAuto(w, r)
+					return
+				}
 			}
 
 			// The response may already be committed when the handler returns, so

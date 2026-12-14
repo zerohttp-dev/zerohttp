@@ -37,9 +37,12 @@
 //	}))
 //
 // IPKeyExtractor uses r.RemoteAddr and ignores forwarding headers, because
-// clients can forge them and bypass the limit. Behind a trusted proxy, add
-// the realip middleware before ratelimit so r.RemoteAddr holds the real
-// client IP:
+// clients can forge them and bypass the limit. IPv4 addresses are keyed by the
+// address, while IPv6 addresses are grouped by their /64 prefix, the standard
+// allocation for a single end-user network. Grouping stops an IPv6 client from
+// rotating addresses inside its /64 to multiply its quota. Behind a trusted
+// proxy, add the realip middleware before ratelimit so r.RemoteAddr holds the
+// real client IP:
 //
 //	app.Use(realip.New(realip.Config{
 //	    TrustedProxies: []string{"10.0.0.0/8"},

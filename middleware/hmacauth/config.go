@@ -96,6 +96,16 @@ type Config struct {
 	// Default: "X-Timestamp"
 	TimestampHeader string
 
+	// VersionHeader is the request header that selects a negotiated API
+	// version, matching versioning.Config.Header. When a request carries it,
+	// the header is covered by the signature even if it is not listed in
+	// SignedHeaders, so a proxy cannot switch the negotiated version without
+	// invalidating the signature. The Accept header is covered in the same way
+	// because media type negotiation can also select a version. An empty value
+	// uses the default.
+	// Default: "API-Version"
+	VersionHeader string
+
 	// AllowUnsignedPayload allows requests without body signature for streaming.
 	// When true, body hash is set to "UNSIGNED-PAYLOAD" and not verified.
 	// Default: false
@@ -168,6 +178,7 @@ func DefaultConfig() Config {
 		ErrorHandler:         nil,
 		AuthHeaderName:       httpx.HeaderAuthorization,
 		TimestampHeader:      httpx.HeaderXTimestamp,
+		VersionHeader:        DefaultVersionHeader,
 		AllowUnsignedPayload: false,
 		MaxBodySize:          10 * 1024 * 1024, // 10MB default
 		PreAuthMaxBodySize:   1 * 1024 * 1024,  // 1MB default
@@ -212,6 +223,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.TimestampHeader != "" {
 		d.TimestampHeader = c.TimestampHeader
+	}
+	if c.VersionHeader != "" {
+		d.VersionHeader = c.VersionHeader
 	}
 	if c.AllowUnsignedPayload {
 		d.AllowUnsignedPayload = true

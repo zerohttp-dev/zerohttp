@@ -1356,6 +1356,28 @@ func (l *failAcceptListener) Accept() (net.Conn, error) {
 	return nil, errors.New("accept failed")
 }
 
+// closeCountingListener records how often Close is called, so tests can assert
+// that the server closes a listener it adopted exactly once and leaves a
+// listener it never adopted open.
+type closeCountingListener struct {
+	net.Listener
+	mu     sync.Mutex
+	closes int
+}
+
+func (l *closeCountingListener) Close() error {
+	l.mu.Lock()
+	l.closes++
+	l.mu.Unlock()
+	return l.Listener.Close()
+}
+
+func (l *closeCountingListener) closeCount() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.closes
+}
+
 func TestServer_Start_StopsAllServersOnFatalError(t *testing.T) {
 	realListener, err := net.Listen("tcp", "127.0.0.1:0")
 	zhtest.AssertNoError(t, err)

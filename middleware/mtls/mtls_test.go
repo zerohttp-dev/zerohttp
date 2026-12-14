@@ -35,6 +35,15 @@ func testClientCert(serial int64) *x509.Certificate {
 	}
 }
 
+// testClientCertFromCA adds the issuer fields a parsed certificate carries, so
+// CRL entries are matched against the issuing CA.
+func testClientCertFromCA(ca *x509.Certificate, serial int64) *x509.Certificate {
+	cert := testClientCert(serial)
+	cert.Issuer = ca.Subject
+	cert.RawIssuer = ca.RawSubject
+	return cert
+}
+
 func testRequest(cert *x509.Certificate, verified bool) *http.Request {
 	req := zhtest.NewRequest(http.MethodGet, "/").Build()
 	req.TLS = &tls.ConnectionState{
@@ -180,7 +189,7 @@ func TestMTLS_RevokedCertificate(t *testing.T) {
 	crl := ca.crl(t, time.Now().Add(time.Hour), 7)
 
 	handler := &certHandler{}
-	req := testRequest(testClientCert(7), true)
+	req := testRequest(testClientCertFromCA(ca.cert, 7), true)
 	w := zhtest.TestMiddlewareWithHandler(New(Config{CRL: crl, CRLIssuers: ca.issuers()}), handler, req)
 
 	zhtest.AssertWith(t, w).Status(http.StatusForbidden)
@@ -188,7 +197,7 @@ func TestMTLS_RevokedCertificate(t *testing.T) {
 	zhtest.AssertFalse(t, handler.called)
 
 	handler = &certHandler{}
-	req = testRequest(testClientCert(8), true)
+	req = testRequest(testClientCertFromCA(ca.cert, 8), true)
 	w = zhtest.TestMiddlewareWithHandler(New(Config{CRL: crl, CRLIssuers: ca.issuers()}), handler, req)
 
 	zhtest.AssertWith(t, w).Status(http.StatusOK)
@@ -201,7 +210,7 @@ func TestMTLS_DERCRL(t *testing.T) {
 	block, _ := pem.Decode(pemCRL)
 
 	handler := &certHandler{}
-	req := testRequest(testClientCert(7), true)
+	req := testRequest(testClientCertFromCA(ca.cert, 7), true)
 	w := zhtest.TestMiddlewareWithHandler(New(Config{CRL: block.Bytes, CRLIssuers: ca.issuers()}), handler, req)
 
 	zhtest.AssertWith(t, w).Status(http.StatusForbidden)
@@ -212,7 +221,7 @@ func TestMTLS_ExpiredCRL(t *testing.T) {
 	crl := ca.crl(t, time.Now().Add(-time.Hour), 7)
 
 	handler := &certHandler{}
-	req := testRequest(testClientCert(8), true)
+	req := testRequest(testClientCertFromCA(ca.cert, 8), true)
 	w := zhtest.TestMiddlewareWithHandler(New(Config{CRL: crl, CRLIssuers: ca.issuers()}), handler, req)
 
 	zhtest.AssertWith(t, w).Status(http.StatusForbidden)
@@ -220,7 +229,7 @@ func TestMTLS_ExpiredCRL(t *testing.T) {
 	zhtest.AssertFalse(t, handler.called)
 
 	handler = &certHandler{}
-	req = testRequest(testClientCert(8), true)
+	req = testRequest(testClientCertFromCA(ca.cert, 8), true)
 	w = zhtest.TestMiddlewareWithHandler(New(Config{
 		CRL:             crl,
 		CRLIssuers:      ca.issuers(),
@@ -252,7 +261,7 @@ func TestMTLS_CRLFileReload(t *testing.T) {
 	})
 
 	handler := &certHandler{}
-	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(7), true))
+	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 7), true))
 	zhtest.AssertWith(t, w).Status(http.StatusForbidden)
 	zhtest.AssertFalse(t, handler.called)
 
@@ -260,12 +269,12 @@ func TestMTLS_CRLFileReload(t *testing.T) {
 	writeCRL(ca.crl(t, time.Now().Add(time.Hour), 8), base.Add(time.Minute))
 
 	handler = &certHandler{}
-	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(7), true))
+	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 7), true))
 	zhtest.AssertWith(t, w).Status(http.StatusOK)
 	zhtest.AssertTrue(t, handler.called)
 
 	handler = &certHandler{}
-	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(8), true))
+	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 8), true))
 	zhtest.AssertWith(t, w).Status(http.StatusForbidden)
 	zhtest.AssertFalse(t, handler.called)
 }
@@ -393,11 +402,11 @@ func TestMTLS_CRLFileReloadDisabled(t *testing.T) {
 	zhtest.AssertNoError(t, os.Chtimes(path, newTime, newTime))
 
 	handler := &certHandler{}
-	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(7), true))
+	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 7), true))
 	zhtest.AssertWith(t, w).Status(http.StatusForbidden)
 
 	handler = &certHandler{}
-	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(8), true))
+	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 8), true))
 	zhtest.AssertWith(t, w).Status(http.StatusOK)
 }
 
@@ -417,7 +426,7 @@ func TestMTLS_CRLFileReloadThrottled(t *testing.T) {
 	// The first request records the check time, so the rewrite below is
 	// throttled.
 	handler := &certHandler{}
-	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(8), true))
+	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 8), true))
 	zhtest.AssertWith(t, w).Status(http.StatusOK)
 
 	zhtest.AssertNoError(t, os.WriteFile(path, ca.crl(t, time.Now().Add(time.Hour), 8), 0o600))
@@ -425,7 +434,7 @@ func TestMTLS_CRLFileReloadThrottled(t *testing.T) {
 	zhtest.AssertNoError(t, os.Chtimes(path, newTime, newTime))
 
 	handler = &certHandler{}
-	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(7), true))
+	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 7), true))
 	zhtest.AssertWith(t, w).Status(http.StatusForbidden)
 }
 
@@ -445,7 +454,7 @@ func TestMTLS_CRLFileMissingAfterStartup(t *testing.T) {
 	zhtest.AssertNoError(t, os.Remove(path))
 
 	handler := &certHandler{}
-	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(7), true))
+	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 7), true))
 	zhtest.AssertWith(t, w).Status(http.StatusForbidden)
 }
 
@@ -468,11 +477,11 @@ func TestMTLS_CRLFileInvalidReload(t *testing.T) {
 
 	// The old CRL is kept when a reload fails.
 	handler := &certHandler{}
-	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(7), true))
+	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 7), true))
 	zhtest.AssertWith(t, w).Status(http.StatusForbidden)
 
 	handler = &certHandler{}
-	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(8), true))
+	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 8), true))
 	zhtest.AssertWith(t, w).Status(http.StatusOK)
 }
 
@@ -500,7 +509,7 @@ func TestMTLS_AllowUnverifiedCRLAcceptsUnsigned(t *testing.T) {
 	crl := ca.crl(t, time.Now().Add(time.Hour), 7)
 
 	handler := &certHandler{}
-	req := testRequest(testClientCert(7), true)
+	req := testRequest(testClientCertFromCA(ca.cert, 7), true)
 	w := zhtest.TestMiddlewareWithHandler(New(Config{
 		CRL:                crl,
 		AllowUnverifiedCRL: true,
@@ -535,7 +544,7 @@ func TestMTLS_CRLFileSameSizeRewriteReloads(t *testing.T) {
 	})
 
 	handler := &certHandler{}
-	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(7), true))
+	w := zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 7), true))
 	zhtest.AssertWith(t, w).Status(http.StatusForbidden)
 
 	// Rewrite with the same size and restore the original modtime. Only a
@@ -544,12 +553,12 @@ func TestMTLS_CRLFileSameSizeRewriteReloads(t *testing.T) {
 	zhtest.AssertNoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
 
 	handler = &certHandler{}
-	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(8), true))
+	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 8), true))
 	zhtest.AssertWith(t, w).Status(http.StatusForbidden)
 	zhtest.AssertFalse(t, handler.called)
 
 	handler = &certHandler{}
-	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCert(7), true))
+	w = zhtest.TestMiddlewareWithHandler(middleware, handler, testRequest(testClientCertFromCA(ca.cert, 7), true))
 	zhtest.AssertWith(t, w).Status(http.StatusOK)
 	zhtest.AssertTrue(t, handler.called)
 }
@@ -574,7 +583,7 @@ func TestMTLS_CRLConcurrentChecks(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			for range 20 {
-				req := testRequest(testClientCert(8), true)
+				req := testRequest(testClientCertFromCA(ca.cert, 8), true)
 				rr := httptest.NewRecorder()
 				handler.ServeHTTP(rr, req)
 				zhtest.AssertEqual(t, http.StatusOK, rr.Code)

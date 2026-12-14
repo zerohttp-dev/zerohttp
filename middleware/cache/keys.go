@@ -15,7 +15,7 @@ import (
 const (
 	// cacheKeyFormat is the storage layout identifier. Bump it when the key or
 	// record layout changes so old entries cannot be read as new records.
-	cacheKeyFormat = "zhc:3:"
+	cacheKeyFormat = "zhc:4:"
 
 	metaSuffix    = "|meta"
 	variantSuffix = "|vary="
@@ -41,16 +41,21 @@ const (
 
 // baseCacheKey returns the URL-level key shared by all Vary variants.
 //
-// Components are escaped so the "|" separators, and therefore the meta and
-// variant suffixes, cannot be forged by a crafted host, path, or query.
+// The effective request scheme is part of the key: a response cached for an
+// HTTP request, such as a redirect to HTTPS, must never be replayed to an
+// HTTPS client. Components are escaped so the "|" separators, and therefore
+// the meta and variant suffixes, cannot be forged by a crafted scheme, host,
+// path, or query.
 func baseCacheKey(r *http.Request) string {
 	method := r.Method
 	if method == http.MethodHead {
 		method = http.MethodGet
 	}
 	var b strings.Builder
-	b.Grow(len(cacheKeyFormat) + len(r.Host) + len(r.URL.Path) + len(r.URL.RawQuery) + 16)
+	b.Grow(len(cacheKeyFormat) + len(r.URL.Scheme) + len(r.Host) + len(r.URL.Path) + len(r.URL.RawQuery) + 20)
 	b.WriteString(cacheKeyFormat)
+	b.WriteString(escapeKeyPart(requestScheme(r)))
+	b.WriteByte('|')
 	b.WriteString(escapeKeyPart(r.Host))
 	b.WriteByte('|')
 	b.WriteString(method)
@@ -59,6 +64,21 @@ func baseCacheKey(r *http.Request) string {
 	b.WriteByte('|')
 	b.WriteString(escapeKeyPart(r.URL.RawQuery))
 	return b.String()
+}
+
+// requestScheme returns the effective scheme of the request. A scheme set on
+// the request URL takes precedence; otherwise TLS determines it. The result is
+// lowercased so the same scheme cannot produce two distinct cache identities.
+func requestScheme(r *http.Request) string {
+	scheme := r.URL.Scheme
+	if scheme == "" {
+		if r.TLS != nil {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
+	}
+	return strings.ToLower(scheme)
 }
 
 // escapeKeyPart percent-escapes the key separators. The transformation is
@@ -72,7 +92,9 @@ func escapeKeyPart(s string) string {
 }
 
 // getBaseCacheKey returns the URL-level key used by GET and HEAD requests. It
-// is used to invalidate a URL after an unsafe method.
+// is used to invalidate a URL after an unsafe method. The request scheme is
+// preserved, so an unsafe request only invalidates entries stored under the
+// scheme it was received on.
 func getBaseCacheKey(r *http.Request) string {
 	clone := *r
 	clone.Method = http.MethodGet

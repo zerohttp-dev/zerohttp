@@ -31,6 +31,10 @@ const (
 	QuerySignature     = "X-HMAC-Signature"
 )
 
+// DefaultVersionHeader is the request header used by the versioning middleware
+// to select an API version. It is covered by the signature when present.
+const DefaultVersionHeader = "API-Version"
+
 // Signer provides client-side request signing for HMAC authentication
 type Signer struct {
 	accessKeyID          string
@@ -38,6 +42,7 @@ type Signer struct {
 	algorithm            HashAlgorithm
 	allowUnsignedPayload bool
 	headersToSign        []string
+	versionHeader        string
 	maxBodySize          int64
 }
 
@@ -45,10 +50,11 @@ type Signer struct {
 // Defaults to HMAC-SHA256 algorithm
 func NewSigner(accessKeyID, secretKey string) *Signer {
 	return &Signer{
-		accessKeyID: accessKeyID,
-		secretKey:   secretKey,
-		algorithm:   SHA256,
-		maxBodySize: defaultSignerMaxBodySize,
+		accessKeyID:   accessKeyID,
+		secretKey:     secretKey,
+		algorithm:     SHA256,
+		versionHeader: DefaultVersionHeader,
+		maxBodySize:   defaultSignerMaxBodySize,
 	}
 }
 
@@ -70,10 +76,11 @@ func NewSignerWithAlgorithm(accessKeyID, secretKey string, algorithm HashAlgorit
 		panic(fmt.Sprintf("HMAC secret key must be at least %d bytes for %s, got %d bytes", minLength, algorithm, len(secretKey)))
 	}
 	return &Signer{
-		accessKeyID: accessKeyID,
-		secretKey:   secretKey,
-		algorithm:   algorithm,
-		maxBodySize: defaultSignerMaxBodySize,
+		accessKeyID:   accessKeyID,
+		secretKey:     secretKey,
+		algorithm:     algorithm,
+		versionHeader: DefaultVersionHeader,
+		maxBodySize:   defaultSignerMaxBodySize,
 	}
 }
 
@@ -98,6 +105,25 @@ func (s *Signer) SetAllowUnsignedPayload(allow bool) {
 // Default: ["host", "x-timestamp", "content-type" (if present)]
 func (s *Signer) SetHeadersToSign(headers []string) {
 	s.headersToSign = headers
+}
+
+// SetVersionHeader sets the request header that selects a negotiated API
+// version, matching versioning.Config.Header. It must use the same name as the
+// authenticator's Config.VersionHeader. An empty name restores the default.
+// Default: [DefaultVersionHeader]
+func (s *Signer) SetVersionHeader(name string) {
+	if name == "" {
+		name = DefaultVersionHeader
+	}
+	s.versionHeader = name
+}
+
+// versionSelectorHeader returns the configured version selector header.
+func (s *Signer) versionSelectorHeader() string {
+	if s.versionHeader == "" {
+		return DefaultVersionHeader
+	}
+	return s.versionHeader
 }
 
 // SetMaxBodySize sets the maximum request body size the Signer reads to
@@ -143,6 +169,7 @@ func (s *Signer) sign(req *http.Request, timestamp time.Time, presigned bool) ([
 	}
 	signedHeaders := s.buildSignedHeadersList(req)
 	headers := canonicalHeaders(req, signedHeaders, httpx.HeaderXTimestamp, time.Time{})
+	headers = appendVersionSelectorHeaders(headers, req, s.versionSelectorHeader())
 	credential := credentialString(s.accessKeyID, timestamp)
 	canonicalRequest := buildCanonicalRequest(req, req.URL.Query(), credential, headers, bodyHash, presigned)
 
@@ -236,7 +263,7 @@ func (s *Signer) buildSignedHeadersList(req *http.Request) []string {
 				headers = append(headers, h)
 				continue
 			}
-			if req.Header.Get(h) != "" {
+			if req.Header.Values(h) != nil {
 				headers = append(headers, h)
 			}
 		}
@@ -245,7 +272,7 @@ func (s *Signer) buildSignedHeadersList(req *http.Request) []string {
 
 	headers := []string{"host", "x-timestamp"}
 
-	if req.Header.Get(httpx.HeaderContentType) != "" {
+	if req.Header.Values(httpx.HeaderContentType) != nil {
 		headers = append(headers, "content-type")
 	}
 

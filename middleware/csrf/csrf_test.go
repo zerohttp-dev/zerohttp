@@ -22,6 +22,11 @@ import (
 
 var testHMACKey = []byte("test-key-for-csrf-middleware-32!!")
 
+// testCookieName is the effective name of the default cookie: the default
+// configuration is Secure with Path=/ and no Domain, so the __Host- prefix
+// applies.
+const testCookieName = "__Host-csrf_token"
+
 func TestCSRF_MissingHMACKeyPanics(t *testing.T) {
 	defer func() {
 		r := recover()
@@ -100,7 +105,7 @@ func TestCSRF_DefaultValues(t *testing.T) {
 	cookies := rr.Result().Cookies()
 	var csrfCookie *http.Cookie
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			csrfCookie = c
 			break
 		}
@@ -128,7 +133,7 @@ func TestCSRF_SessionCookie(t *testing.T) {
 	cookies := rr.Result().Cookies()
 	var csrfCookie *http.Cookie
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			csrfCookie = c
 			break
 		}
@@ -159,7 +164,7 @@ func TestCSRF_TokenGeneration(t *testing.T) {
 	cookies := rr.Result().Cookies()
 	var csrfCookie *http.Cookie
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			csrfCookie = c
 			break
 		}
@@ -189,7 +194,7 @@ func TestCSRF_ValidToken(t *testing.T) {
 	cookies := rr1.Result().Cookies()
 	var token string
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			token = c.Value
 			break
 		}
@@ -200,7 +205,7 @@ func TestCSRF_ValidToken(t *testing.T) {
 	// Now make POST request with token
 	req2 := httptest.NewRequest(http.MethodPost, "/", nil)
 	req2.Header.Set(httpx.HeaderXCSRFToken, token)
-	req2.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req2.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr2 := httptest.NewRecorder()
 	csrf.ServeHTTP(rr2, req2)
@@ -221,7 +226,7 @@ func TestCSRF_InvalidToken(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	req.Header.Set(httpx.HeaderXCSRFToken, "invalid-token")
 	req.Header.Set(httpx.HeaderAccept, httpx.MIMEApplicationJSON)
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: "invalid-token"}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: "invalid-token"}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr := httptest.NewRecorder()
 	csrf.ServeHTTP(rr, req)
@@ -234,7 +239,7 @@ func TestCSRF_InvalidToken(t *testing.T) {
 	// Test JSON response without Accept header (defaults to JSON)
 	req = httptest.NewRequest(http.MethodPost, "/", nil)
 	req.Header.Set(httpx.HeaderXCSRFToken, "invalid-token")
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: "invalid-token"}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: "invalid-token"}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr = httptest.NewRecorder()
 	csrf.ServeHTTP(rr, req)
@@ -275,7 +280,7 @@ func TestCSRF_MismatchedTokens(t *testing.T) {
 	cookies := rr1.Result().Cookies()
 	var validToken string
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			validToken = c.Value
 			break
 		}
@@ -284,7 +289,7 @@ func TestCSRF_MismatchedTokens(t *testing.T) {
 	// Make POST request with different token in header vs cookie
 	req2 := httptest.NewRequest(http.MethodPost, "/", nil)
 	req2.Header.Set(httpx.HeaderXCSRFToken, validToken)
-	req2.AddCookie(&http.Cookie{Name: "csrf_token", Value: "different-token"}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req2.AddCookie(&http.Cookie{Name: testCookieName, Value: "different-token"}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr2 := httptest.NewRecorder()
 	csrf.ServeHTTP(rr2, req2)
@@ -387,7 +392,7 @@ func TestCSRF_FormTokenLookup(t *testing.T) {
 	cookies := rr1.Result().Cookies()
 	var token string
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			token = c.Value
 			break
 		}
@@ -399,7 +404,7 @@ func TestCSRF_FormTokenLookup(t *testing.T) {
 
 	req2 := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(formData.Encode()))
 	req2.Header.Set(httpx.HeaderContentType, "application/x-www-form-urlencoded")
-	req2.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req2.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr2 := httptest.NewRecorder()
 	csrf.ServeHTTP(rr2, req2)
@@ -425,7 +430,7 @@ func TestCSRF_MultipartFormTokenLookup(t *testing.T) {
 	cookies := rr1.Result().Cookies()
 	var token string
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			token = c.Value
 			break
 		}
@@ -440,7 +445,7 @@ func TestCSRF_MultipartFormTokenLookup(t *testing.T) {
 
 	req2 := httptest.NewRequest(http.MethodPost, "/", &body)
 	req2.Header.Set(httpx.HeaderContentType, writer.FormDataContentType())
-	req2.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req2.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr2 := httptest.NewRecorder()
 	csrf.ServeHTTP(rr2, req2)
@@ -466,7 +471,7 @@ func TestCSRF_QueryTokenLookup(t *testing.T) {
 	cookies := rr1.Result().Cookies()
 	var token string
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			token = c.Value
 			break
 		}
@@ -474,7 +479,7 @@ func TestCSRF_QueryTokenLookup(t *testing.T) {
 
 	// POST with token in query string
 	req2 := httptest.NewRequest(http.MethodPost, "/?csrf_token="+token, nil)
-	req2.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req2.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr2 := httptest.NewRecorder()
 	csrf.ServeHTTP(rr2, req2)
@@ -539,7 +544,7 @@ func TestCSRF_TokenReusedOnMutation(t *testing.T) {
 	for range 2 {
 		req := httptest.NewRequest(http.MethodPost, "/", nil)
 		req.Header.Set(httpx.HeaderXCSRFToken, token1)
-		req.AddCookie(&http.Cookie{Name: "csrf_token", Value: token1}) //nolint:gosec // test cookie, security attributes are irrelevant
+		req.AddCookie(&http.Cookie{Name: testCookieName, Value: token1}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 		rr := httptest.NewRecorder()
 		csrf.ServeHTTP(rr, req)
@@ -591,7 +596,7 @@ func TestCSRF_InvalidBase64Token(t *testing.T) {
 	// Make POST request with invalid base64 token
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	req.Header.Set(httpx.HeaderXCSRFToken, "!!!invalid-base64!!!")
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: "!!!invalid-base64!!!"}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: "!!!invalid-base64!!!"}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr := httptest.NewRecorder()
 	csrf.ServeHTTP(rr, req)
@@ -616,7 +621,7 @@ func TestCSRF_TokenWithWrongSignature(t *testing.T) {
 	cookies := rr1.Result().Cookies()
 	var validToken string
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			validToken = c.Value
 			break
 		}
@@ -629,7 +634,7 @@ func TestCSRF_TokenWithWrongSignature(t *testing.T) {
 	// Try to use token from first middleware with second middleware
 	req2 := httptest.NewRequest(http.MethodPost, "/", nil)
 	req2.Header.Set(httpx.HeaderXCSRFToken, validToken)
-	req2.AddCookie(&http.Cookie{Name: "csrf_token", Value: validToken}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req2.AddCookie(&http.Cookie{Name: testCookieName, Value: validToken}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr2 := httptest.NewRecorder()
 	csrf2.ServeHTTP(rr2, req2)
@@ -674,7 +679,7 @@ func TestCSRF_EmptyCookieValue(t *testing.T) {
 	// POST with empty cookie value
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	req.Header.Set(httpx.HeaderXCSRFToken, "some-token")
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: ""}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: ""}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr := httptest.NewRecorder()
 	csrf.ServeHTTP(rr, req)
@@ -691,7 +696,7 @@ func TestCSRF_InvalidTokenFormatRegeneration(t *testing.T) {
 
 	// GET request with invalid token format cookie should regenerate
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: "invalid-base64-token"}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: "invalid-base64-token"}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr := httptest.NewRecorder()
 	csrf.ServeHTTP(rr, req)
@@ -702,7 +707,7 @@ func TestCSRF_InvalidTokenFormatRegeneration(t *testing.T) {
 	cookies := rr.Result().Cookies()
 	var newCookie *http.Cookie
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			newCookie = c
 			break
 		}
@@ -730,7 +735,7 @@ func TestCSRF_DefaultTokenLookup(t *testing.T) {
 	cookies := rr1.Result().Cookies()
 	var token string
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			token = c.Value
 			break
 		}
@@ -739,7 +744,7 @@ func TestCSRF_DefaultTokenLookup(t *testing.T) {
 	// POST with token in X-CSRF-Token header (default lookup)
 	req2 := httptest.NewRequest(http.MethodPost, "/", nil)
 	req2.Header.Set(httpx.HeaderXCSRFToken, token)
-	req2.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req2.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr2 := httptest.NewRecorder()
 	csrf.ServeHTTP(rr2, req2)
@@ -767,7 +772,7 @@ func TestCSRF_UnknownTokenLookupSource(t *testing.T) {
 	cookies := rr1.Result().Cookies()
 	var token string
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			token = c.Value
 			break
 		}
@@ -776,7 +781,7 @@ func TestCSRF_UnknownTokenLookupSource(t *testing.T) {
 	// POST - should fail because unknown source defaults to header lookup
 	// but we're not providing the header
 	req2 := httptest.NewRequest(http.MethodPost, "/", nil)
-	req2.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req2.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr2 := httptest.NewRecorder()
 	csrf.ServeHTTP(rr2, req2)
@@ -803,7 +808,7 @@ func TestCSRF_FormParseError(t *testing.T) {
 	cookies := rr1.Result().Cookies()
 	var token string
 	for _, c := range cookies {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			token = c.Value
 			break
 		}
@@ -812,7 +817,7 @@ func TestCSRF_FormParseError(t *testing.T) {
 	// POST with invalid form body (will cause ParseForm to fail)
 	req2 := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("invalid%form"))
 	req2.Header.Set(httpx.HeaderContentType, "application/x-www-form-urlencoded")
-	req2.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req2.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
 
 	rr2 := httptest.NewRecorder()
 	csrf.ServeHTTP(rr2, req2)
@@ -940,7 +945,7 @@ func TestCSRF_ValidMutationDoesNotGenerateToken(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	req.Header.Set(httpx.HeaderXCSRFToken, validToken)
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: validToken}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: validToken}) //nolint:gosec // test cookie, security attributes are irrelevant
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
@@ -974,7 +979,7 @@ func TestCSRF_DefaultTokenGenerator(t *testing.T) {
 	cookies := rr.Result().Cookies()
 	var found bool
 	for _, c := range cookies {
-		if c.Name == "csrf_token" && c.Value != "" {
+		if c.Name == testCookieName && c.Value != "" {
 			found = true
 			break
 		}
@@ -1069,7 +1074,7 @@ func TestCSRF_TokenResponseHeader(t *testing.T) {
 	// A validated mutation reuses the token and returns it in the header.
 	req = httptest.NewRequest(http.MethodPost, "/", nil)
 	req.Header.Set(httpx.HeaderXCSRFToken, token)
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
 	rr = httptest.NewRecorder()
 	csrf.ServeHTTP(rr, req)
 
@@ -1104,7 +1109,7 @@ func TestCSRF_TokenResponseHeaderOnRejection(t *testing.T) {
 	// A stale request token is rejected, but the valid cookie token is
 	// mirrored back so another tab can resynchronize.
 	req = httptest.NewRequest(http.MethodPost, "/", nil)
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
 	req.Header.Set(httpx.HeaderXCSRFToken, "stale")
 	rr = httptest.NewRecorder()
 	csrf.ServeHTTP(rr, req)
@@ -1129,7 +1134,7 @@ func TestCSRF_SafeRequestReissuesCookieAfterKeyRotation(t *testing.T) {
 	zhtest.AssertNoError(t, err)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: oldToken}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: oldToken}) //nolint:gosec // test cookie, security attributes are irrelevant
 	rr := httptest.NewRecorder()
 	csrf.ServeHTTP(rr, req)
 
@@ -1179,7 +1184,7 @@ func TestCSRF_TokenResponseHeaderDisabledByDefault(t *testing.T) {
 
 func cookieValue(rr *httptest.ResponseRecorder) string {
 	for _, c := range rr.Result().Cookies() {
-		if c.Name == "csrf_token" {
+		if c.Name == testCookieName {
 			return c.Value
 		}
 	}
@@ -1201,7 +1206,7 @@ func TestCSRF_FormLookupIgnoresQuery(t *testing.T) {
 	// lookup.
 	req := httptest.NewRequest(http.MethodPost, "/?_csrf="+url.QueryEscape(token), strings.NewReader(""))
 	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationFormURLEncoded)
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
 	rr := httptest.NewRecorder()
 	mw.ServeHTTP(rr, req)
 	zhtest.AssertEqual(t, http.StatusForbidden, rr.Code)
@@ -1210,7 +1215,7 @@ func TestCSRF_FormLookupIgnoresQuery(t *testing.T) {
 	body := url.Values{"_csrf": {token}}.Encode()
 	req = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationFormURLEncoded)
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
 	rr = httptest.NewRecorder()
 	mw.ServeHTTP(rr, req)
 	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
@@ -1297,7 +1302,7 @@ func TestCSRF_CustomTokenGeneratorAndValidator(t *testing.T) {
 	// Matching cookie and request token pass the custom validator.
 	req = httptest.NewRequest(http.MethodPost, "/", nil)
 	req.Header.Set(httpx.HeaderXCSRFToken, customToken)
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: customToken}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: customToken}) //nolint:gosec // test cookie, security attributes are irrelevant
 	rr = httptest.NewRecorder()
 	mw.ServeHTTP(rr, req)
 	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
@@ -1305,8 +1310,111 @@ func TestCSRF_CustomTokenGeneratorAndValidator(t *testing.T) {
 	// A token the custom validator rejects is still rejected.
 	req = httptest.NewRequest(http.MethodPost, "/", nil)
 	req.Header.Set(httpx.HeaderXCSRFToken, "not-custom")
-	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: customToken}) //nolint:gosec // test cookie, security attributes are irrelevant
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: customToken}) //nolint:gosec // test cookie, security attributes are irrelevant
 	rr = httptest.NewRecorder()
 	mw.ServeHTTP(rr, req)
 	zhtest.AssertEqual(t, http.StatusForbidden, rr.Code)
+}
+
+func TestCSRF_HostCookiePrefix(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mw := New(Config{HMACKey: testHMACKey})(handler)
+
+	// A safe request issues the prefixed cookie.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rr := httptest.NewRecorder()
+	mw.ServeHTTP(rr, req)
+
+	var token string
+	found := false
+	for _, c := range rr.Result().Cookies() {
+		if c.Name == testCookieName {
+			found = true
+			token = c.Value
+			zhtest.AssertTrue(t, c.Secure)
+			zhtest.AssertTrue(t, c.HttpOnly)
+			zhtest.AssertEqual(t, "/", c.Path)
+			zhtest.AssertEmpty(t, c.Domain)
+		}
+	}
+	zhtest.AssertTrue(t, found)
+	zhtest.AssertNotEmpty(t, token)
+
+	// The prefixed cookie is read on a mutating request.
+	req = httptest.NewRequest(http.MethodPost, "/", nil)
+	req.Header.Set(httpx.HeaderXCSRFToken, token)
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	rr = httptest.NewRecorder()
+	mw.ServeHTTP(rr, req)
+	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
+
+	// An unprefixed legacy cookie is not the effective name and is rejected.
+	req = httptest.NewRequest(http.MethodPost, "/", nil)
+	req.Header.Set(httpx.HeaderXCSRFToken, token)
+	req.AddCookie(&http.Cookie{Name: "csrf_token", Value: token}) //nolint:gosec // test cookie, security attributes are irrelevant
+	rr = httptest.NewRecorder()
+	mw.ServeHTTP(rr, req)
+	zhtest.AssertEqual(t, http.StatusForbidden, rr.Code)
+}
+
+func TestCSRF_CookieNamePrefixConditions(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  Config
+		want string
+	}{
+		{
+			name: "default secure root cookie",
+			cfg:  Config{HMACKey: testHMACKey},
+			want: testCookieName,
+		},
+		{
+			name: "explicitly secure",
+			cfg:  Config{HMACKey: testHMACKey, CookieSecure: new(true)},
+			want: testCookieName,
+		},
+		{
+			name: "insecure for local HTTP",
+			cfg:  Config{HMACKey: testHMACKey, CookieSecure: new(false)},
+			want: "csrf_token",
+		},
+		{
+			name: "domain set",
+			cfg:  Config{HMACKey: testHMACKey, CookieDomain: "example.com"},
+			want: "csrf_token",
+		},
+		{
+			name: "non-root path",
+			cfg:  Config{HMACKey: testHMACKey, CookiePath: "/api"},
+			want: "csrf_token",
+		},
+		{
+			name: "custom base name",
+			cfg:  Config{HMACKey: testHMACKey, CookieName: "custom_csrf"},
+			want: "__Host-custom_csrf",
+		},
+		{
+			name: "already prefixed name",
+			cfg:  Config{HMACKey: testHMACKey, CookieName: "__Host-custom"},
+			want: "__Host-custom",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mw := New(tt.cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}))
+
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			rr := httptest.NewRecorder()
+			mw.ServeHTTP(rr, req)
+
+			cookies := rr.Result().Cookies()
+			zhtest.AssertEqual(t, 1, len(cookies))
+			zhtest.AssertEqual(t, tt.want, cookies[0].Name)
+		})
+	}
 }

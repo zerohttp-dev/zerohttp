@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -513,6 +514,82 @@ func TestBaseCacheKeyUnambiguous(t *testing.T) {
 	zhtest.AssertNotEqual(t, baseCacheKey(metaForged), variantCacheKey(baseCacheKey(plain), "test-namespace", nil, plain))
 	zhtest.AssertNotEqual(t, baseCacheKey(variantForged), variantCacheKey(baseCacheKey(plain), "test-namespace", nil, plain))
 	zhtest.AssertNotEqual(t, baseCacheKey(variantForged), metaCacheKey(baseCacheKey(plain)))
+}
+
+// TestBaseCacheKeyIncludesScheme pins the effective request scheme into the
+// key. An HTTP response, such as a redirect to HTTPS, must never share an entry
+// with an HTTPS response for the same host and path.
+func TestBaseCacheKeyIncludesScheme(t *testing.T) {
+	request := func(scheme string, tlsState bool) *http.Request {
+		r := &http.Request{
+			Host:   "example.com",
+			Method: http.MethodGet,
+			URL:    &url.URL{Scheme: scheme, Path: "/scheme"},
+		}
+		if tlsState {
+			r.TLS = &tls.ConnectionState{}
+		}
+		return r
+	}
+
+	httpKey := baseCacheKey(request("", false))
+	httpsKey := baseCacheKey(request("", true))
+	zhtest.AssertNotEqual(t, httpKey, httpsKey)
+	zhtest.AssertTrue(t, strings.HasPrefix(httpKey, cacheKeyFormat+"http|"))
+	zhtest.AssertTrue(t, strings.HasPrefix(httpsKey, cacheKeyFormat+"https|"))
+
+	// A URL scheme takes precedence over TLS and is normalized, so the same
+	// scheme never produces two identities.
+	zhtest.AssertEqual(t, baseCacheKey(request("HTTPS", false)), baseCacheKey(request("https", true)))
+	zhtest.AssertEqual(t, baseCacheKey(request("HTTP", true)), httpKey)
+
+	// The invalidation key keeps the scheme as well.
+	zhtest.AssertEqual(t, baseCacheKey(request("", false)), getBaseCacheKey(request("", false)))
+	zhtest.AssertNotEqual(t, httpKey, getBaseCacheKey(request("", true)))
+}
+
+func TestCache_SchemeSeparatesEntries(t *testing.T) {
+	var calls atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set(httpx.HeaderCacheControl, "public, max-age=60")
+		if r.TLS == nil {
+			w.Header().Set(httpx.HeaderLocation, "https://example.com/scheme")
+			w.WriteHeader(http.StatusMovedPermanently)
+			return
+		}
+		_, _ = w.Write([]byte("secure"))
+	})
+	h := New(Config{DefaultTTL: time.Minute})(handler)
+
+	httpReq := httptest.NewRequest(http.MethodGet, "/scheme", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httpReq)
+	assertCacheStatus(t, w.Header(), "fwd=miss")
+	zhtest.AssertEqual(t, http.StatusMovedPermanently, w.Code)
+
+	// The cached HTTP to HTTPS redirect must not be replayed to an HTTPS
+	// client, which would loop.
+	httpsReq := httptest.NewRequest(http.MethodGet, "/scheme", nil)
+	httpsReq.TLS = &tls.ConnectionState{}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httpsReq)
+	assertCacheStatus(t, w.Header(), "fwd=miss")
+	zhtest.AssertEqual(t, http.StatusOK, w.Code)
+	zhtest.AssertEqual(t, "secure", w.Body.String())
+	zhtest.AssertEqual(t, int32(2), calls.Load())
+
+	// Each scheme keeps its own entry.
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httpReq)
+	assertCacheStatus(t, w.Header(), "hit")
+	zhtest.AssertEqual(t, http.StatusMovedPermanently, w.Code)
+
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httpsReq)
+	assertCacheStatus(t, w.Header(), "hit")
+	zhtest.AssertEqual(t, "secure", w.Body.String())
+	zhtest.AssertEqual(t, int32(2), calls.Load())
 }
 
 func assertNoMeta(t *testing.T, store Store, req *http.Request) {

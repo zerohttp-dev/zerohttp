@@ -3,6 +3,7 @@ package zerohttp
 import (
 	"errors"
 	"html/template"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -224,6 +225,38 @@ func TestRenderer_File_Range(t *testing.T) {
 	zhtest.AssertWith(t, w).
 		Status(http.StatusPartialContent).
 		Body("56789A")
+}
+
+// TestRenderer_File_PreconditionFailedFraming verifies that a 412 response
+// does not advertise the file's length as the body length. The old code set
+// Content-Length before calling http.ServeContent, so the 412 carried the full
+// file size while writing no body and clients saw a truncated response.
+func TestRenderer_File_PreconditionFailedFraming(t *testing.T) {
+	tempDir := t.TempDir()
+	content := "0123456789ABCDEF0123456789ABCDEF"
+	filePath := filepath.Join(tempDir, "test.txt")
+	zhtest.AssertNoError(t, os.WriteFile(filePath, []byte(content), 0o600))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := Render.File(w, r, filePath); err != nil {
+			t.Errorf("Render.File: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+	zhtest.AssertNoError(t, err)
+	req.Header.Set(httpx.HeaderIfMatch, `"does-not-match"`)
+
+	resp, err := http.DefaultClient.Do(req)
+	zhtest.AssertNoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	zhtest.AssertEqual(t, http.StatusPreconditionFailed, resp.StatusCode)
+
+	body, readErr := io.ReadAll(resp.Body)
+	zhtest.AssertNoError(t, readErr)
+	zhtest.AssertEqual(t, 0, len(body))
+	zhtest.AssertTrue(t, resp.ContentLength <= 0)
 }
 
 func TestRenderer_NoContent(t *testing.T) {

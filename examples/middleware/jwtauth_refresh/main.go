@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -12,7 +13,10 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 )
 
-var refreshJWTSecret = []byte("your-secret-key-change-in-production")
+// refreshJWTSecret is the HS256 signing key, loaded from JWT_SECRET. Set it
+// to a random value of at least 32 bytes for local development; never commit
+// a real secret.
+var refreshJWTSecret = []byte(os.Getenv("JWT_SECRET"))
 
 // JWTTokenStore implements jwtauth.Store with HS256 and in-memory revocation.
 // In production, use Redis or database for revocation storage.
@@ -95,6 +99,10 @@ func getJTI(claims map[string]any) string {
 }
 
 func main() {
+	if len(refreshJWTSecret) < 32 {
+		log.Fatal("JWT_SECRET must be set to a random value of at least 32 bytes")
+	}
+
 	app := zh.New()
 
 	// HS256 configuration using zero-dependency built-in implementation

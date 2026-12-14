@@ -7,12 +7,28 @@
 //
 //	import "go.zerohttp.dev/zerohttp/v2/middleware/csrf"
 //
+//	key := []byte(os.Getenv("CSRF_HMAC_KEY"))
+//	if len(key) < 32 {
+//	    log.Fatal("CSRF_HMAC_KEY must be at least 32 bytes")
+//	}
 //	app.Use(csrf.New(csrf.Config{
-//	    HMACKey: []byte("a-32-byte-secret-from-your-config"),
+//	    HMACKey: key,
 //	}))
 //
 // HMACKey is required and must be at least 32 bytes. Using a random key would
 // invalidate all tokens on server restart.
+//
+// # Cookie Security
+//
+// The CSRF cookie is Secure, HttpOnly, and SameSite=Strict by default, with
+// Path=/ and no Domain. When those attributes hold, the middleware prefixes the
+// effective cookie name with "__Host-" (for example "__Host-csrf_token"), which
+// binds the cookie to the exact origin and stops a sibling subdomain from
+// overwriting it. The effective name is used consistently when the cookie is
+// issued, read, and replaced. Browsers reject a __Host- cookie without the
+// Secure attribute, so set CookieSecure to false for local HTTP development; the
+// unprefixed name is then used. Setting CookieDomain or a CookiePath other than
+// "/" also keeps the unprefixed name.
 //
 // # Single-Page Apps
 //

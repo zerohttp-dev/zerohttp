@@ -259,8 +259,10 @@ type replayOptions struct {
 
 // WithHub registers the connection with h as part of WithReplay. Broadcasts
 // made while events are replayed are buffered and delivered after the replay,
-// skipping events whose IDs were already replayed. Any ReplayRegistrar can be
-// passed; the built-in Hub and types that wrap it work. Without WithHub the
+// skipping events whose IDs were already replayed. The built-in Hub also
+// buffers topic broadcasts, provided the connection's topics are declared with
+// WithTopics; it subscribes them before replay starts. Any ReplayRegistrar can
+// be passed; the built-in Hub and types that wrap it work. Without WithHub the
 // caller is responsible for registering the returned stream.
 func WithHub(h ReplayRegistrar) ReplayOption {
 	return func(o *replayOptions) { o.registrar = h }
@@ -270,7 +272,9 @@ func WithHub(h ReplayRegistrar) ReplayOption {
 // request carries a Last-Event-ID, WithReplay scopes the replay to these
 // topics so retained events for other topics are never sent. A replayer that
 // cannot honor the restriction is rejected before any response bytes are
-// written.
+// written. With the built-in Hub, the declared topics are subscribed before
+// replay starts, so topic broadcasts made while replay is in progress are
+// buffered and delivered afterwards instead of being lost.
 //
 // MemoryReplayer stores events for a topic with StoreTopic. Without
 // WithTopics, replay is unscoped and must only be used for a stream that is

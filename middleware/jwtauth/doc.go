@@ -9,6 +9,11 @@
 // with a store that enforces lifetime elsewhere. The built-in HS256 store
 // always requires exp.
 //
+// The middleware always enforces the registered exp and nbf claims, even when
+// a custom Validator does not check them. A token whose exp is at or before
+// the current time is rejected, as is a token whose nbf is in the future or
+// whose nbf is malformed.
+//
 // # Usage
 //
 //	import "go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
@@ -84,4 +89,9 @@
 //
 // Security Note: The built-in HS256 uses HMAC-SHA256 symmetric signing.
 // For asymmetric keys (RS256, ES256, EdDSA), use golang-jwt/jwt or lestrrat-go/jwx.
+//
+// HS256Config.ValidateIssuer and HS256Config.ValidateAudience fail closed: if
+// the corresponding expected Issuer or Audience is empty, every token is
+// rejected instead of skipping the check. HS256 signatures must use canonical
+// unpadded base64url; alternate encodings of the same bytes are rejected.
 package jwtauth

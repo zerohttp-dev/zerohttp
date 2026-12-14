@@ -331,6 +331,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				credentialTimestamp = parsed.Timestamp
 			}
 			headers := canonicalHeaders(r, parsed.Headers, c.TimestampHeader, credentialTimestamp)
+			headers = appendVersionSelectorHeaders(headers, r, c.VersionHeader)
 			credential := credentialString(parsed.AccessKeyID, parsed.Timestamp)
 			canonicalRequest := buildCanonicalRequest(r, query, credential, headers, bodyHash, parsed.IsPresigned)
 
@@ -417,7 +418,7 @@ func parseAuthorizationHeader(header string) (*parsedAuth, error) {
 		case "SignedHeaders":
 			result.Headers = strings.Split(value, ";")
 		case "Signature":
-			sig, err := base64.StdEncoding.DecodeString(value)
+			sig, err := decodeSignatureBase64(value)
 			if err != nil {
 				return nil, errors.New("invalid signature encoding")
 			}
@@ -477,7 +478,7 @@ func parsePresignedURLParams(r *http.Request) (*parsedAuth, error) {
 		}
 	}
 
-	sig, err := base64.StdEncoding.DecodeString(signature)
+	sig, err := decodeSignatureBase64(signature)
 	if err != nil {
 		return nil, errors.New("invalid signature encoding")
 	}
@@ -607,6 +608,21 @@ func computeHMACSignature(secretKey, canonicalRequest string, algo HashAlgorithm
 	stringToSign := "HMAC-" + string(algo) + "\n" + canonicalRequest
 	h.Write([]byte(stringToSign))
 	return h.Sum(nil)
+}
+
+// decodeSignatureBase64 decodes a signature and rejects alternate encodings of
+// the same bytes, such as embedded line breaks, non-zero trailing bits, or
+// non-canonical padding. The standard encoding is required because both the
+// Authorization header and presigned URLs carry standard padded base64.
+func decodeSignatureBase64(value string) ([]byte, error) {
+	decoded, err := base64.StdEncoding.Strict().DecodeString(value)
+	if err != nil {
+		return nil, err
+	}
+	if base64.StdEncoding.EncodeToString(decoded) != value {
+		return nil, errors.New("signature is not canonical base64")
+	}
+	return decoded, nil
 }
 
 // handleHMACError sends an error response

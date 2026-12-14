@@ -17,6 +17,11 @@ type Config struct {
 
 	// CRL is a PEM or DER encoded certificate revocation list loaded once at
 	// startup. Use CRLFile for automatic reloading.
+	//
+	// Entries are matched by the CRL issuer and certificate serial, and every
+	// certificate in the peer chain is checked. A revoked intermediate
+	// therefore rejects the request, and a serial revoked by one CA does not
+	// revoke a certificate with the same serial from another CA.
 	// Default: nil
 	CRL []byte
 

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 	"go.zerohttp.dev/zerohttp/v2/internal/status"
@@ -248,7 +247,9 @@ func (r *defaultRenderer) Stream(w http.ResponseWriter, statusCode int, contentT
 
 // File sends the contents of a file as the response.
 // It automatically sets the Content-Type header based on the file extension
-// and handles file opening/closing. Also sets ETag and Content-Length headers.
+// and an ETag header, and handles file opening/closing. Content-Length is set
+// by http.ServeContent, which owns response framing: responses without a body,
+// such as a 412 Precondition Failed, do not advertise the file size.
 func (r *defaultRenderer) File(w http.ResponseWriter, req *http.Request, filename string) (err error) {
 	//nolint:gosec // the caller chooses the path; this is the documented file API
 	file, err := os.Open(filename)
@@ -291,7 +292,9 @@ func (r *defaultRenderer) File(w http.ResponseWriter, req *http.Request, filenam
 	etag := fmt.Sprintf(`"%x-%x"`, fileInfo.ModTime().Unix(), fileInfo.Size())
 	w.Header().Set(httpx.HeaderETag, etag)
 	w.Header().Set(httpx.HeaderContentType, contentType)
-	w.Header().Set(httpx.HeaderContentLength, strconv.FormatInt(fileInfo.Size(), 10))
+	// Content-Length is left to ServeContent. Setting it here would survive
+	// into bodyless responses, such as 412 Precondition Failed, and advertise a
+	// body that is never written.
 
 	http.ServeContent(w, req, filepath.Base(filename), fileInfo.ModTime(), file)
 	return
