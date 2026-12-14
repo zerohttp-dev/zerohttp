@@ -57,6 +57,16 @@ var (
 		Status: http.StatusUnauthorized,
 		Detail: "The provided token is invalid or has expired",
 	}
+	errTokenExpired = &AuthError{
+		Title:  "Token Expired",
+		Status: http.StatusUnauthorized,
+		Detail: "The token's exp claim is in the past",
+	}
+	errTokenNotYetValid = &AuthError{
+		Title:  "Token Not Yet Valid",
+		Status: http.StatusUnauthorized,
+		Detail: "The token's nbf claim is in the future",
+	}
 	errMissingExpiration = &AuthError{
 		Title:  "Missing Expiration",
 		Status: http.StatusUnauthorized,
@@ -186,6 +196,16 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			if (!hasExpiration && !c.AllowMissingExpiration) || (hasExpiration && !expirationValid) {
 				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
 				handleJWTError(w, r, errMissingExpiration, errorHandler)
+				return
+			}
+
+			// Registered time claims are security constraints, so enforce them
+			// even when a custom validator does not. The built-in HS256 store
+			// already checks them; this covers validators backed by other
+			// libraries or application code.
+			if timeErr := checkRegisteredTimeClaims(normalizedClaims, time.Now()); timeErr != nil {
+				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				handleJWTError(w, r, timeErr, errorHandler)
 				return
 			}
 
@@ -456,6 +476,29 @@ func defaultJWTErrorHandler(w http.ResponseWriter, r *http.Request) {
 	detail.Type = jwtErr.Type
 	detail.Title = jwtErr.Title
 	_ = detail.RenderAuto(w, r)
+}
+
+// checkRegisteredTimeClaims enforces the exp and nbf registered claims. A
+// token is expired when exp is at or before now, matching the built-in HS256
+// validator, and is not yet valid when nbf is after now. A malformed nbf is
+// rejected instead of being ignored.
+func checkRegisteredTimeClaims(claims map[string]any, now time.Time) *AuthError {
+	if exp := expirationFromClaims(claims); !exp.IsZero() && !now.Before(exp) {
+		return errTokenExpired
+	}
+
+	raw, ok := claims[JWTClaimNotBefore]
+	if !ok {
+		return nil
+	}
+	nbf, valid := numericDateFromClaim(raw)
+	if !valid {
+		return errInvalidToken
+	}
+	if now.Before(nbf) {
+		return errTokenNotYetValid
+	}
+	return nil
 }
 
 // hasClaim checks if a claim exists in the claims

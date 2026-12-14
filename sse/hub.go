@@ -137,15 +137,20 @@ func (h *Hub) Unregister(_ context.Context, conn Connection) {
 // RegisterWithReplay registers conn with the hub and replays events after
 // afterID before live broadcast delivery starts. Broadcasts made during the
 // replay are buffered and flushed afterwards, and events whose IDs were already
-// replayed are skipped. With an empty afterID it is equivalent to Register.
+// replayed are skipped. The buffer is bounded by MaxHeldEvents and
+// MaxHeldBytes; a connection that falls too far behind is unregistered and
+// closed so it can reconnect. With an empty afterID it is equivalent to
+// Register.
 //
-// The optional topics declare the topics conn will subscribe to. When topics
-// are supplied with a non-empty afterID, replay is restricted to them, and a
-// replayer that cannot filter by topic is rejected. Without topics the replay
-// is whatever replayer.Replay returns, which must only be used for a stream
-// that is not partitioned by topic; otherwise a client can receive retained
-// events for topics it never subscribes to. WithReplay with WithTopics is the
-// high-level form of this method.
+// The optional topics declare the topics conn will subscribe to. When a replay
+// is performed, the hub subscribes conn to them before replay starts, so topic
+// broadcasts made during the replay are buffered like global broadcasts instead
+// of being lost. With a non-empty afterID, replay is also restricted to the
+// declared topics, and a replayer that cannot filter by topic is rejected.
+// Without topics the replay is whatever replayer.Replay returns, which must
+// only be used for a stream that is not partitioned by topic; otherwise a
+// client can receive retained events for topics it never subscribes to.
+// WithReplay with WithTopics is the high-level form of this method.
 //
 // On error the connection is unregistered and the caller should close conn.
 func (h *Hub) RegisterWithReplay(ctx context.Context, conn Connection, replayer Replayer, afterID string, topics ...string) error {
@@ -159,10 +164,10 @@ func (h *Hub) RegisterWithReplay(ctx context.Context, conn Connection, replayer 
 		}
 		replayer = scoped
 	}
-	return h.registerWithReplay(ctx, conn, replayer, afterID)
+	return h.registerWithReplay(ctx, conn, replayer, afterID, topics)
 }
 
-func (h *Hub) registerWithReplay(ctx context.Context, conn Connection, replayer Replayer, afterID string) error {
+func (h *Hub) registerWithReplay(ctx context.Context, conn Connection, replayer Replayer, afterID string, topics []string) error {
 	if afterID == "" {
 		h.Register(ctx, conn)
 		return nil
@@ -177,6 +182,12 @@ func (h *Hub) registerWithReplay(ctx context.Context, conn Connection, replayer 
 	}
 	h.connections[conn] = struct{}{}
 	h.held[conn] = nil
+	// Subscribe before the replay starts while still holding the lock, so a
+	// topic broadcast cannot observe the connection as registered but not yet
+	// subscribed and skip it.
+	for _, topic := range topics {
+		h.subscribeLocked(conn, topic)
+	}
 	h.mu.Unlock()
 
 	replayed := make(map[string]struct{})
@@ -233,6 +244,11 @@ func (h *Hub) flushHeld(conn Connection, replayed map[string]struct{}) error {
 func (h *Hub) Subscribe(_ context.Context, conn Connection, topic string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.subscribeLocked(conn, topic)
+}
+
+// subscribeLocked adds conn to topic. The caller must hold h.mu.
+func (h *Hub) subscribeLocked(conn Connection, topic string) {
 	if h.topics == nil {
 		h.topics = make(map[string]map[Connection]struct{})
 	}
@@ -257,8 +273,13 @@ func (h *Hub) Unsubscribe(_ context.Context, conn Connection, topic string) {
 // Broadcast sends an event to all registered connections.
 // Each connection is written to concurrently, so a slow client does not delay
 // the rest. Connections that fail to receive the event are automatically
-// unregistered.
+// unregistered. An event that cannot be encoded, for example because its ID or
+// Name contains a forbidden character, is discarded without affecting any
+// connection.
 func (h *Hub) Broadcast(ctx context.Context, event Event) {
+	if eventInvalidReason(event) != "" {
+		return
+	}
 	event = cloneEvent(event)
 
 	h.mu.RLock()
@@ -281,8 +302,13 @@ func (h *Hub) Broadcast(ctx context.Context, event Event) {
 // BroadcastTo sends an event to all connections subscribed to a topic.
 // Each connection is written to concurrently, so a slow client does not delay
 // the rest. Connections that fail to receive the event are automatically
-// unregistered.
+// unregistered. An event that cannot be encoded, for example because its ID or
+// Name contains a forbidden character, is discarded without affecting any
+// connection.
 func (h *Hub) BroadcastTo(ctx context.Context, topic string, event Event) {
+	if eventInvalidReason(event) != "" {
+		return
+	}
 	event = cloneEvent(event)
 
 	h.mu.RLock()

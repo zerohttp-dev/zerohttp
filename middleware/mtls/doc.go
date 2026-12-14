@@ -53,9 +53,12 @@
 //	}))
 //
 // Both PEM and DER encoded CRLs are accepted. The CRL signature and issuer are
-// verified against CRLIssuers at load time and after every reload. Set
-// AllowUnverifiedCRL only when the file is protected by filesystem permissions
-// and cannot be replaced by an attacker.
+// verified against CRLIssuers at load time and after every reload. Entries are
+// matched by issuer and serial for every certificate in the peer chain, so a
+// revoked intermediate rejects the request and a serial revoked by one CA does
+// not revoke a same-serial certificate from another CA. Set AllowUnverifiedCRL
+// only when the file is protected by filesystem permissions and cannot be
+// replaced by an attacker.
 //
 // An expired CRL rejects requests unless AllowExpiredCRL is enabled. Reloads
 // compare file contents, so a same-size rewrite within the filesystem

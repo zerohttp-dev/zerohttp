@@ -108,7 +108,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			if crl != nil {
-				revoked, expired := crl.check(time.Now(), cert.SerialNumber)
+				revoked, expired := crl.check(time.Now(), certificateChain(r))
 				if expired {
 					reject(w, r, errorHandler, ErrCRLExpired)
 					return
@@ -123,6 +123,38 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// certificateChain returns every certificate presented by the peer and every
+// certificate in the verified chains, without duplicates. The whole chain is
+// checked for revocation so a revoked intermediate cannot vouch for a leaf.
+func certificateChain(r *http.Request) []*x509.Certificate {
+	if r.TLS == nil {
+		return nil
+	}
+
+	certs := make([]*x509.Certificate, 0, len(r.TLS.PeerCertificates))
+	seen := make(map[*x509.Certificate]struct{}, len(r.TLS.PeerCertificates))
+	add := func(cert *x509.Certificate) {
+		if cert == nil {
+			return
+		}
+		if _, ok := seen[cert]; ok {
+			return
+		}
+		seen[cert] = struct{}{}
+		certs = append(certs, cert)
+	}
+
+	for _, cert := range r.TLS.PeerCertificates {
+		add(cert)
+	}
+	for _, chain := range r.TLS.VerifiedChains {
+		for _, cert := range chain {
+			add(cert)
+		}
+	}
+	return certs
 }
 
 func peerCertificate(r *http.Request, allowUnverified bool, now time.Time) (*x509.Certificate, error) {

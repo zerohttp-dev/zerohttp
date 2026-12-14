@@ -834,6 +834,98 @@ func TestReverseProxy_QueryParams(t *testing.T) {
 	zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("foo=bar&baz=qux")
 }
 
+func TestReverseProxy_TargetQueryMergedWithRequestQuery(t *testing.T) {
+	tests := []struct {
+		name          string
+		requestTarget string
+		wantQuery     string
+	}{
+		{
+			name:          "incoming parameters are preserved",
+			requestTarget: "/items?foo=bar&page=2",
+			wantQuery:     "foo=bar&page=2&tenant=acme",
+		},
+		{
+			name:          "target parameters are sent without an incoming query",
+			requestTarget: "/items",
+			wantQuery:     "tenant=acme",
+		},
+		{
+			name:          "target parameters win on conflict",
+			requestTarget: "/items?tenant=evil&foo=bar",
+			wantQuery:     "foo=bar&tenant=acme",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(r.URL.Query().Encode()))
+			}))
+			defer upstream.Close()
+
+			mw, cleanup := newTestMiddleware(Config{Target: upstream.URL + "?tenant=acme"})
+			defer cleanup()
+
+			req := httptest.NewRequest(http.MethodGet, tt.requestTarget, nil)
+			rec := httptest.NewRecorder()
+			mw(nil).ServeHTTP(rec, req)
+
+			zhtest.AssertWith(t, rec).Status(http.StatusOK).Body(tt.wantQuery)
+		})
+	}
+}
+
+func TestReverseProxy_MalformedRequestQueryCannotOverrideTarget(t *testing.T) {
+	var gotQuery string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+	}))
+	defer upstream.Close()
+
+	mw, cleanup := newTestMiddleware(Config{Target: upstream.URL + "?tenant=acme"})
+	defer cleanup()
+
+	req := httptest.NewRequest(http.MethodGet, "/items?foo=bar&tenant=evil;page=2", nil)
+	rec := httptest.NewRecorder()
+	mw(nil).ServeHTTP(rec, req)
+
+	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
+	zhtest.AssertEqual(t, "foo=bar&tenant=acme", gotQuery)
+}
+
+func TestReverseProxy_ForwardHeadersDisabledStripsClientIdentityHeaders(t *testing.T) {
+	headers := []string{
+		httpx.HeaderXRealIP,
+		httpx.HeaderXForwardedFor,
+		httpx.HeaderXForwardedHost,
+		httpx.HeaderXForwardedProto,
+		httpx.HeaderForwarded,
+	}
+
+	for _, header := range headers {
+		t.Run(header, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(r.Header.Get(header)))
+			}))
+			defer upstream.Close()
+
+			mw, cleanup := newTestMiddleware(Config{
+				Target:         upstream.URL,
+				ForwardHeaders: new(false),
+			})
+			defer cleanup()
+
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set(header, "203.0.113.7")
+			rec := httptest.NewRecorder()
+			mw(nil).ServeHTTP(rec, req)
+
+			zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("")
+		})
+	}
+}
+
 func TestReverseProxy_HealthCheckCleanup(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

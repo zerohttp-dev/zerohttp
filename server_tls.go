@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -21,12 +22,14 @@ import (
 
 // ensureTLSListener returns the TLS listener, creating one from the configured
 // address when none was provided. created reports whether this call bound a new
-// listener. The TLS server must be configured.
+// listener. The TLS server must be configured. The listener is registered for
+// lifecycle cleanup on the first call.
 func (s *Server) ensureTLSListener() (net.Listener, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.tlsListener != nil {
+		s.tlsListener = s.acquireListener(s.tlsListener)
 		return s.tlsListener, false, nil
 	}
 	if s.tlsServer == nil {
@@ -37,6 +40,7 @@ func (s *Server) ensureTLSListener() (net.Listener, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	ln = s.acquireListener(ln)
 	s.tlsListener = ln
 	return ln, true, nil
 }
@@ -501,9 +505,17 @@ func (s *Server) createHTTPSRedirectHandler() http.Handler {
 			return
 		}
 
-		// Build HTTPS URL by copying the URL and changing scheme
-		target := *r.URL
-		target.Scheme = "https"
+		// Build the HTTPS URL from a clean URL. Copying the request URL would
+		// copy URL.Opaque, so a target such as "http:evil.example" would become
+		// the opaque redirect "https:evil.example" instead of a URL on the
+		// validated host.
+		target := &url.URL{
+			Scheme:     "https",
+			Path:       r.URL.Path,
+			RawPath:    r.URL.RawPath,
+			RawQuery:   r.URL.RawQuery,
+			ForceQuery: r.URL.ForceQuery,
+		}
 		if httpsPort != "" {
 			target.Host = net.JoinHostPort(canonical, strings.TrimPrefix(httpsPort, ":"))
 		} else if strings.Contains(canonical, ":") {

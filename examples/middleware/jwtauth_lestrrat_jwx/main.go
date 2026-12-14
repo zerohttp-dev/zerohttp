@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -256,9 +257,13 @@ func (s *LestrratTokenStore) Close() error {
 func main() {
 	app := zh.New()
 
-	// Create a symmetric key for HS256
-	// In production, load this from a secure location
-	rawKey := []byte("your-secret-key-at-least-32-bytes-long!")
+	// Create a symmetric key for HS256. Load the key from JWT_SECRET; set it
+	// to a random value of at least 32 bytes for local development and never
+	// commit a real secret.
+	rawKey := []byte(os.Getenv("JWT_SECRET"))
+	if len(rawKey) < 32 {
+		log.Fatal("JWT_SECRET must be set to a random value of at least 32 bytes")
+	}
 	key, err := jwk.Import(rawKey)
 	if err != nil {
 		log.Fatalf("failed to import key: %s", err)

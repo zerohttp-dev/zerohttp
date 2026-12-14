@@ -253,10 +253,14 @@ type HS256Config struct {
 	// Audience is the JWT audience (aud claim)
 	Audience string
 
-	// ValidateIssuer validates the issuer claim
+	// ValidateIssuer validates the issuer claim. Issuer must be non-empty when
+	// this is true; otherwise every token is rejected rather than the check
+	// being skipped.
 	ValidateIssuer bool
 
-	// ValidateAudience validates the audience claim
+	// ValidateAudience validates the audience claim. Audience must be
+	// non-empty when this is true; otherwise every token is rejected rather
+	// than the check being skipped.
 	ValidateAudience bool
 }
 
@@ -339,7 +343,7 @@ func parseHS256Token(tokenString string, secret []byte, opts HS256Config) (JWTCl
 		return nil, fmt.Errorf("invalid payload JSON: %w", err)
 	}
 
-	providedSignature, err := base64.RawURLEncoding.DecodeString(signatureB64)
+	providedSignature, err := decodeHS256Signature(signatureB64)
 	if err != nil {
 		return nil, errors.New("invalid signature encoding")
 	}
@@ -370,13 +374,21 @@ func parseHS256Token(tokenString string, secret []byte, opts HS256Config) (JWTCl
 		}
 	}
 
-	if opts.ValidateIssuer && opts.Issuer != "" {
+	if opts.ValidateIssuer {
+		if opts.Issuer == "" {
+			// A validation flag without an expected value cannot authenticate
+			// anything, so fail closed instead of skipping the check.
+			return nil, errors.New("issuer validation requires a configured issuer")
+		}
 		if iss, ok := claims["iss"].(string); !ok || iss != opts.Issuer {
 			return nil, errors.New("invalid issuer")
 		}
 	}
 
-	if opts.ValidateAudience && opts.Audience != "" {
+	if opts.ValidateAudience {
+		if opts.Audience == "" {
+			return nil, errors.New("audience validation requires a configured audience")
+		}
 		aud, ok := claims["aud"]
 		if !ok {
 			return nil, errors.New("missing audience")
@@ -463,4 +475,19 @@ func signHS256Bytes(data string, secret []byte) []byte {
 	h := hmac.New(sha256.New, secret)
 	h.Write([]byte(data))
 	return h.Sum(nil)
+}
+
+// decodeHS256Signature decodes a JWT signature and rejects alternate base64url
+// encodings of the same bytes, such as embedded line breaks or non-zero
+// trailing bits. JWT signatures must use the unpadded base64url form that
+// [signHS256] produces.
+func decodeHS256Signature(value string) ([]byte, error) {
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	if err != nil {
+		return nil, err
+	}
+	if base64.RawURLEncoding.EncodeToString(decoded) != value {
+		return nil, errors.New("signature is not canonical base64url")
+	}
+	return decoded, nil
 }

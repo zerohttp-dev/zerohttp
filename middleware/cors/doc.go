@@ -33,5 +33,8 @@
 //
 // Responses that vary by Origin, request method, or request headers carry the
 // corresponding Vary tokens so shared caches cannot serve one origin's CORS
-// response to another.
+// response to another. When Access-Control-Allow-Origin can depend on the
+// request origin, Vary: Origin is added even to requests that carry no Origin
+// header, so a cache primed with such a response cannot replay it to an
+// actual cross-origin request.
 package cors

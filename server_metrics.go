@@ -39,12 +39,14 @@ func (s *Server) MetricsAddr() net.Addr {
 
 // ensureMetricsListener returns the metrics listener, creating one from the
 // configured address when none was provided. created reports whether this call
-// bound a new listener.
+// bound a new listener. The listener is registered for lifecycle cleanup on the
+// first call.
 func (s *Server) ensureMetricsListener() (net.Listener, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.metricsListener != nil {
+		s.metricsListener = s.acquireListener(s.metricsListener)
 		return s.metricsListener, false, nil
 	}
 	if s.metricsServer == nil {
@@ -55,6 +57,7 @@ func (s *Server) ensureMetricsListener() (net.Listener, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	ln = s.acquireListener(ln)
 	s.metricsListener = ln
 	return ln, true, nil
 }

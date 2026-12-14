@@ -53,6 +53,10 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 	}
 	hmacKey := c.HMACKey
 
+	// Resolve the cookie name once. The effective name is used consistently
+	// when the cookie is issued, read, and replaced.
+	c.CookieName = effectiveCookieName(c)
+
 	// Use injected token generator or default
 	tokenGenerator := c.TokenGenerator
 	if tokenGenerator == nil {
@@ -309,6 +313,27 @@ func setTokenHeader(w http.ResponseWriter, cfg Config, token string) {
 		return
 	}
 	w.Header().Set(cfg.TokenResponseHeader, token)
+}
+
+// effectiveCookieName returns the cookie name sent to the client. A cookie
+// with the __Host- prefix is bound to the exact origin: browsers refuse such a
+// cookie unless it is Secure, scoped to Path=/, and has no Domain. The prefix
+// is applied only when those requirements hold, so a cookie explicitly marked
+// insecure for local HTTP development keeps the unprefixed name that browsers
+// accept. A name that already carries the prefix is left alone.
+func effectiveCookieName(cfg Config) string {
+	name := cfg.CookieName
+	if strings.HasPrefix(name, "__Host-") {
+		return name
+	}
+	secure := true
+	if cfg.CookieSecure != nil {
+		secure = *cfg.CookieSecure
+	}
+	if secure && cfg.CookiePath == "/" && cfg.CookieDomain == "" {
+		return "__Host-" + name
+	}
+	return name
 }
 
 // setCSRFCookie sets the CSRF cookie on the response

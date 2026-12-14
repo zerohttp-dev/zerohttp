@@ -2,6 +2,7 @@ package recover
 
 import (
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -87,39 +88,11 @@ func TestRecover_UpgradeConnection(t *testing.T) {
 		Build()
 	w := zhtest.Serve(handler, req)
 
-	zhtest.AssertEqual(t, http.StatusOK, w.Code)
+	// A panic before the upgrade happens must not leave an empty 200 response
+	// that a cache could store or a client could mistake for success.
+	zhtest.AssertEqual(t, http.StatusInternalServerError, w.Code)
+	zhtest.AssertNotEmpty(t, w.Body.String())
 	zhtest.AssertEqual(t, 1, len(capture.Messages(slog.LevelError)))
-}
-
-func TestIsUpgradeRequest(t *testing.T) {
-	tests := []struct {
-		name       string
-		connection string
-		upgrade    string
-		want       bool
-	}{
-		{"exact", "Upgrade", "websocket", true},
-		{"lowercase", "upgrade", "websocket", true},
-		{"comma separated", "keep-alive, Upgrade", "websocket", true},
-		{"comma without space", "keep-alive,upgrade", "websocket", true},
-		{"upgrade first", "Upgrade, keep-alive", "websocket", true},
-		{"missing upgrade header", "Upgrade", "", false},
-		{"missing connection header", "", "websocket", false},
-		{"other connection token", "keep-alive", "websocket", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
-			if tt.connection != "" {
-				req.Header.Set(httpx.HeaderConnection, tt.connection)
-			}
-			if tt.upgrade != "" {
-				req.Header.Set(httpx.HeaderUpgrade, tt.upgrade)
-			}
-			zhtest.AssertEqual(t, tt.want, isUpgradeRequest(req))
-		})
-	}
 }
 
 func TestRecover_NegativeStackSizePanics(t *testing.T) {
@@ -372,7 +345,7 @@ func TestRecover_CustomRequestIDHeader(t *testing.T) {
 	zhtest.AssertFalse(t, foundDefaultID)
 }
 
-func TestRecover_DoesNotAppendToCommittedResponse(t *testing.T) {
+func TestRecover_AbortsAfterResponseCommitted(t *testing.T) {
 	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("partial"))
@@ -380,13 +353,18 @@ func TestRecover_DoesNotAppendToCommittedResponse(t *testing.T) {
 	}))
 
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, zhtest.NewRequest(http.MethodGet, "/").Build())
-
-	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
-	zhtest.AssertEqual(t, "partial", rec.Body.String())
+	func() {
+		defer func() {
+			zhtest.AssertEqual(t, http.ErrAbortHandler, recover())
+			zhtest.AssertEqual(t, http.StatusOK, rec.Code)
+			zhtest.AssertEqual(t, "partial", rec.Body.String())
+		}()
+		handler.ServeHTTP(rec, zhtest.NewRequest(http.MethodGet, "/").Build())
+		zhtest.AssertFail(t, "expected the recover middleware to abort the connection")
+	}()
 }
 
-func TestRecover_DoesNotAppendAfterFlush(t *testing.T) {
+func TestRecover_AbortsAfterFlush(t *testing.T) {
 	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("partial"))
 		w.(http.Flusher).Flush()
@@ -394,10 +372,40 @@ func TestRecover_DoesNotAppendAfterFlush(t *testing.T) {
 	}))
 
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, zhtest.NewRequest(http.MethodGet, "/").Build())
+	func() {
+		defer func() {
+			zhtest.AssertEqual(t, http.ErrAbortHandler, recover())
+			zhtest.AssertEqual(t, http.StatusOK, rec.Code)
+			zhtest.AssertEqual(t, "partial", rec.Body.String())
+		}()
+		handler.ServeHTTP(rec, zhtest.NewRequest(http.MethodGet, "/").Build())
+		zhtest.AssertFail(t, "expected the recover middleware to abort the connection")
+	}()
+}
 
-	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
-	zhtest.AssertEqual(t, "partial", rec.Body.String())
+func TestRecover_AbortsTruncatedBodyOnRealServer(t *testing.T) {
+	newCaptureLogger()
+	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(httpx.HeaderContentType, httpx.MIMETextPlain)
+		_, _ = w.Write([]byte("partial"))
+		w.(http.Flusher).Flush()
+		panic("boom")
+	}))
+
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	resp, err := srv.Client().Get(srv.URL)
+	zhtest.AssertNoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+
+	zhtest.AssertEqual(t, http.StatusOK, resp.StatusCode)
+	body, err := io.ReadAll(resp.Body)
+	// Aborting the connection mid-body makes the truncation visible. With a
+	// normal return the server would terminate the chunked body and the client
+	// would read a complete, shorter document.
+	zhtest.AssertNotNil(t, err)
+	zhtest.AssertEqual(t, "partial", string(body))
 }
 
 func TestRecover_ClearsFramingHeaders(t *testing.T) {

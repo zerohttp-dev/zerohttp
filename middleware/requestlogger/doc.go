@@ -49,11 +49,18 @@
 // only the bytes the handler reads and does not change the body seen by the
 // handler.
 //
-// SensitiveFields (case-insensitive) are redacted from JSON and key=value body
-// logs and from sensitive query parameters in the uri and referer fields. JSON
-// masking preserves the rest of the body, including formatting and number
-// precision. Truncated or malformed JSON is redacted entirely because a
-// partial value may still contain a secret.
+// SensitiveFields (case-insensitive) are redacted from JSON, key=value, and
+// multipart form bodies and from sensitive query parameters in the uri and
+// referer fields. JSON masking preserves the rest of the body, including
+// formatting and number precision. Truncated or malformed JSON is redacted
+// entirely because a partial value may still contain a secret. Multipart
+// bodies are scanned without being parsed, so a truncated capture is still
+// masked. Nested keys such as user[password] match a configured "password"
+// field.
+//
+// The default sensitive fields include signed URL and HMAC query credentials
+// such as sig, x-hmac-signature, x-hmac-credential, and x-amz-signature, so a
+// presigned request URI does not log a reusable signature.
 //
 // # Panics
 //

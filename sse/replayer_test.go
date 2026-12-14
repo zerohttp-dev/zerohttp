@@ -382,6 +382,60 @@ func TestHub_RegisterWithReplayConcurrentBroadcasts(t *testing.T) {
 	}
 }
 
+// topicBroadcastDuringReplay broadcasts an event to a topic while its replay is
+// in progress, before the retained events are sent.
+type topicBroadcastDuringReplay struct {
+	*MemoryReplayer
+	hub    *Hub
+	topic  string
+	events []Event
+}
+
+func (r *topicBroadcastDuringReplay) ReplayTopics(topics []string, afterID string, send func(Event) error) (int, error) {
+	for _, event := range r.events {
+		r.hub.BroadcastTo(context.Background(), r.topic, event)
+	}
+	return r.MemoryReplayer.ReplayTopics(topics, afterID, send)
+}
+
+// TestWithReplay_TopicBroadcastDuringReplayIsBuffered pins the no-loss promise
+// for topic broadcasts. WithTopics must subscribe the connection before replay
+// starts, otherwise a BroadcastTo made during replay sees no subscriber and the
+// event is silently lost.
+func TestWithReplay_TopicBroadcastDuringReplayIsBuffered(t *testing.T) {
+	hub := NewHub()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/sse", nil)
+	r.Header.Set(httpx.HeaderLastEventId, "0")
+
+	memory := NewMemoryReplayer(100, 0)
+	memory.StoreTopic("tenant-a", Event{Data: []byte("retained")})
+	replay := &topicBroadcastDuringReplay{
+		MemoryReplayer: memory,
+		hub:            hub,
+		topic:          "tenant-a",
+		events:         []Event{{ID: "live", Data: []byte("live")}},
+	}
+
+	stream, err := WithReplay(w, r, replay, WithHub(hub), WithTopics("tenant-a"))
+	zhtest.AssertNoError(t, err)
+	defer func() { _ = stream.Close() }()
+	defer hub.Unregister(context.Background(), stream)
+
+	zhtest.AssertEqual(t, 1, hub.TopicCount("tenant-a"))
+
+	body := w.Body.String()
+	if got := strings.Count(body, "data: retained"); got != 1 {
+		t.Errorf("retained event count = %d, want 1\nbody: %s", got, body)
+	}
+	if got := strings.Count(body, "data: live"); got != 1 {
+		t.Errorf("topic broadcast during replay count = %d, want 1\nbody: %s", got, body)
+	}
+	if !strings.Contains(body, "id: live") {
+		t.Errorf("topic broadcast during replay was not flushed\nbody: %s", body)
+	}
+}
+
 func TestHub_RegisterWithReplayEmptyIDRegisters(t *testing.T) {
 	hub := NewHub()
 	w := httptest.NewRecorder()

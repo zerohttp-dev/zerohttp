@@ -246,6 +246,26 @@ func TestServer_CreateHTTPSRedirectHandler_UsesBoundListenerPort(t *testing.T) {
 		Header(httpx.HeaderLocation, "https://example.com:"+port+"/path?query=value")
 }
 
+func TestServer_CreateHTTPSRedirectHandler_DoesNotCopyOpaqueURL(t *testing.T) {
+	server := New(Config{TLS: TLSConfig{RedirectHosts: []string{"example.com"}}})
+	handler := server.createHTTPSRedirectHandler()
+
+	// A raw client can send "http:evil.example" as the request target. Go
+	// parses it as an opaque URL with an empty Host, and the Host header still
+	// selects the redirect host. The redirect must be built from a clean URL,
+	// not by copying URL.Opaque.
+	req := httptest.NewRequest(http.MethodGet, "http:evil.example", nil)
+	zhtest.AssertEqual(t, "evil.example", req.URL.Opaque)
+	req.Host = "example.com"
+	w := httptest.NewRecorder()
+
+	handler.ServeHTTP(w, req)
+
+	zhtest.AssertWith(t, w).
+		Status(http.StatusMovedPermanently).
+		Header(httpx.HeaderLocation, "https://example.com")
+}
+
 // mockAutocertManager is a mock implementation for testing
 type mockAutocertManager struct {
 	getCertificateCalled bool
@@ -1281,6 +1301,137 @@ func TestServer_Start_AutoTLS_ShutdownDuringACMEConstruction(t *testing.T) {
 	if err == nil {
 		_ = conn.Close()
 		t.Fatal("HTTP listener still accepting connections after shutdown")
+	}
+}
+
+// TestServer_Close_DuringStartup_StopsACMEServer verifies that Close called
+// while Start is still starting stops the startup before the ACME server is
+// served, instead of letting that server outlive Close on the HTTP listener.
+func TestServer_Close_DuringStartup_StopsACMEServer(t *testing.T) {
+	mgr := &blockingHTTPHandlerAutocertManager{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	app := New(Config{
+		HTTP: HTTPConfig{
+			Addr: "127.0.0.1:0",
+		},
+		Extensions: ExtensionsConfig{AutocertManager: mgr},
+	})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = app.Shutdown(ctx)
+		_ = app.Close()
+	})
+
+	startDone := make(chan error, 1)
+	go func() {
+		startDone <- app.Start(context.Background())
+	}()
+
+	select {
+	case <-mgr.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start did not reach ACME server construction")
+	}
+
+	addr := app.ListenerAddr()
+	zhtest.AssertNotNil(t, addr)
+	zhtest.AssertNoError(t, app.Close())
+
+	// Let Start finish building the ACME server. Close has already returned, so
+	// Start must abandon the startup instead of serving the listener.
+	close(mgr.release)
+
+	select {
+	case err := <-startDone:
+		zhtest.AssertNoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start is still serving after Close returned")
+	}
+
+	conn, err := net.DialTimeout("tcp", addr.String(), 200*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("HTTP listener still accepting connections after Close")
+	}
+}
+
+// TestServer_Shutdown_DuringStartup_ClosesAdoptedListeners verifies that a
+// shutdown which wins the startup race closes adopted HTTP.Listener and
+// TLS.Listener instances exactly once, even though neither was handed to
+// http.Server.Serve.
+func TestServer_Shutdown_DuringStartup_ClosesAdoptedListeners(t *testing.T) {
+	httpRaw, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	httpListener := &closeCountingListener{Listener: httpRaw}
+
+	tlsRaw, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	tlsListener := &closeCountingListener{Listener: tls.NewListener(tlsRaw, &tls.Config{})}
+
+	mgr := &blockingHTTPHandlerAutocertManager{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	app := New(Config{
+		HTTP:       HTTPConfig{Listener: httpListener},
+		TLS:        TLSConfig{Listener: tlsListener},
+		Extensions: ExtensionsConfig{AutocertManager: mgr},
+	})
+	t.Cleanup(func() {
+		_ = httpRaw.Close()
+		_ = tlsRaw.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = app.Shutdown(ctx)
+		_ = app.Close()
+	})
+
+	startDone := make(chan error, 1)
+	go func() {
+		startDone <- app.Start(context.Background())
+	}()
+
+	select {
+	case <-mgr.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start did not reach ACME server construction")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	zhtest.AssertNoError(t, app.Shutdown(ctx))
+
+	// The listeners were adopted but never served, so the shutdown path must
+	// close them itself.
+	zhtest.AssertEqual(t, 1, httpListener.closeCount())
+	zhtest.AssertEqual(t, 1, tlsListener.closeCount())
+
+	// Let Start observe the shutdown and abandon the startup.
+	close(mgr.release)
+
+	select {
+	case err := <-startDone:
+		zhtest.AssertNoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start still serving after Shutdown returned")
+	}
+
+	// Startup cleanup must not close the adopted listeners a second time.
+	zhtest.AssertEqual(t, 1, httpListener.closeCount())
+	zhtest.AssertEqual(t, 1, tlsListener.closeCount())
+
+	for name, addr := range map[string]string{
+		"HTTP":  httpRaw.Addr().String(),
+		"HTTPS": tlsRaw.Addr().String(),
+	} {
+		conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			t.Fatalf("%s listener still accepting connections after shutdown", name)
+		}
 	}
 }
 

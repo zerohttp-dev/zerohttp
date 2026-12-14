@@ -14,9 +14,10 @@ import (
 // before the call cannot be served again even though they remain in storage
 // until their TTL or store eviction removes them.
 //
-// The URL must be absolute and its host, path, and query must match the
-// incoming request. Invalidating a URL that was never cached writes an epoch
-// record that expires after an hour.
+// The URL must be absolute and its scheme, host, path, and query must match the
+// incoming request. The scheme selects the HTTP or HTTPS entries; an incoming
+// request without a URL scheme is classified by whether it uses TLS. Invalidating
+// a URL that was never cached writes an epoch record that expires after an hour.
 func Invalidate(ctx context.Context, store Store, u *url.URL) error {
 	if store == nil {
 		return errors.New("cache: invalidate requires a store")

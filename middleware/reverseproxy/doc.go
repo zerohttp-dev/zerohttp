@@ -41,6 +41,21 @@
 // checks, so use NewProxy and call Close on shutdown when health checks are
 // enabled.
 //
+// # Query strings
+//
+// A query string configured on a target URL is merged into every forwarded
+// request. Target parameters take precedence: an incoming request parameter
+// with the same name is dropped, so a client cannot override a configured
+// value. Incoming parameters that the target does not configure are preserved.
+//
+// # Forwarding headers
+//
+// With ForwardHeaders enabled (the default), the proxy sets X-Forwarded-For,
+// X-Forwarded-Host, and X-Forwarded-Proto and strips client-supplied values
+// for those headers and Forwarded. With forwarding disabled, the proxy asserts
+// no forwarding identity and also removes client-supplied X-Real-IP, so the
+// upstream cannot mistake spoofed headers for a trusted proxy's assertion.
+//
 // # Errors
 //
 // When no backend is healthy, the error handler receives ErrNoHealthyBackend.

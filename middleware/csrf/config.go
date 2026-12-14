@@ -9,7 +9,13 @@ import (
 
 // Config holds configuration for CSRF protection
 type Config struct {
-	// CookieName is the name of the CSRF cookie
+	// CookieName is the base name of the CSRF cookie.
+	// When the cookie is Secure (the default), CookiePath is "/", and
+	// CookieDomain is empty, the effective name is prefixed with "__Host-"
+	// (for example "__Host-csrf_token"). Browsers reject a __Host- cookie that
+	// carries a Domain or a path other than "/", which binds the token to this
+	// exact origin so sibling subdomains cannot overwrite it. Set CookieSecure
+	// to false for local HTTP development; the unprefixed name is then used.
 	// Default: "csrf_token"
 	CookieName string
 

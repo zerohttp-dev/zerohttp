@@ -80,8 +80,9 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 	maxAgeHeader := strconv.Itoa(zconfig.OrDefault(c.MaxAge, 86400))
 
 	// The response differs per Origin whenever origins are matched explicitly
-	// or through a validator. A bare "*" response without credentials is
-	// identical for every origin and needs no Origin Vary token.
+	// or through a validator, including on requests that carry no Origin at
+	// all. A bare "*" response without credentials is identical for every
+	// origin and needs no Origin Vary token.
 	varyByOrigin := c.AllowOriginFunc != nil || !allowAllOrigins
 
 	return func(next http.Handler) http.Handler {
@@ -99,6 +100,15 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			// request without Origin is not a preflight request, so the
 			// application decides how to answer it.
 			if origin == "" {
+				// The response still varies by Origin when an allowed origin
+				// would be reflected for a request that carries one. Without
+				// this token a shared cache can prime itself with this
+				// no-Origin response and replay it, without an
+				// Access-Control-Allow-Origin header, to an actual
+				// cross-origin request.
+				if varyByOrigin {
+					addVary(w, httpx.HeaderOrigin)
+				}
 				next.ServeHTTP(w, r)
 				return
 			}

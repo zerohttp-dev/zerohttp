@@ -17,6 +17,9 @@ func TestCache_UnsafeMethodInvalidates(t *testing.T) {
 		http.MethodPut,
 		http.MethodPatch,
 		http.MethodDelete,
+		// Methods outside the common four are unsafe too and must invalidate.
+		"PROPFIND",
+		"REPORT",
 	} {
 		t.Run(method, func(t *testing.T) {
 			var getCalls atomic.Int32
@@ -54,6 +57,90 @@ func TestCache_UnsafeMethodInvalidates(t *testing.T) {
 			zhtest.AssertEqual(t, int32(2), getCalls.Load())
 		})
 	}
+}
+
+func TestCache_SafeMethodsDoNotInvalidate(t *testing.T) {
+	for _, method := range []string{http.MethodOptions, http.MethodTrace} {
+		t.Run(method, func(t *testing.T) {
+			var getCalls atomic.Int32
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					getCalls.Add(1)
+					w.Header().Set(httpx.HeaderCacheControl, "public, max-age=60")
+					_, _ = w.Write([]byte("body"))
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+
+			h := New(Config{DefaultTTL: time.Minute})(handler)
+
+			req := httptest.NewRequest(http.MethodGet, "/safe-method", nil)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			assertCacheStatus(t, w.Header(), "fwd=miss")
+
+			w = httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			assertCacheStatus(t, w.Header(), "hit")
+
+			w = httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest(method, "/safe-method", nil))
+			zhtest.AssertEqual(t, http.StatusNoContent, w.Code)
+			assertCacheStatus(t, w.Header(), "fwd=method")
+
+			w = httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			assertCacheStatus(t, w.Header(), "hit")
+			zhtest.AssertEqual(t, int32(1), getCalls.Load())
+		})
+	}
+}
+
+// TestCache_InvalidateUsesScheme verifies that invalidation targets only the
+// scheme the unsafe request was received on, matching the scheme-scoped keys.
+func TestCache_InvalidateUsesScheme(t *testing.T) {
+	var getCalls atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			getCalls.Add(1)
+			w.Header().Set(httpx.HeaderCacheControl, "public, max-age=60")
+			_, _ = w.Write([]byte("body"))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	h := New(Config{DefaultTTL: time.Minute})(handler)
+
+	req := httptest.NewRequest(http.MethodGet, "/scheme-invalidate", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assertCacheStatus(t, w.Header(), "fwd=miss")
+
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assertCacheStatus(t, w.Header(), "hit")
+
+	// An unsafe request over HTTPS must not invalidate the HTTP entry.
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "https://example.com/scheme-invalidate", nil))
+	zhtest.AssertEqual(t, http.StatusNoContent, w.Code)
+
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assertCacheStatus(t, w.Header(), "hit")
+	zhtest.AssertEqual(t, int32(1), getCalls.Load())
+
+	// The same unsafe request over HTTP invalidates it.
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/scheme-invalidate", nil))
+	zhtest.AssertEqual(t, http.StatusNoContent, w.Code)
+
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assertCacheStatus(t, w.Header(), "fwd=miss")
+	zhtest.AssertEqual(t, int32(2), getCalls.Load())
 }
 
 func TestCache_FailedUnsafeMethodDoesNotInvalidate(t *testing.T) {

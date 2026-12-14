@@ -1,0 +1,117 @@
+package requestlogger
+
+import (
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"go.zerohttp.dev/zerohttp/v2/log"
+	"go.zerohttp.dev/zerohttp/v2/zhtest"
+)
+
+func TestLog_RedactsDefaultSigningQueryParams(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet,
+		"/files/report?page=2"+
+			"&sig=signed-url-value"+
+			"&X-HMAC-Signature=hmac-signature-value"+
+			"&X-HMAC-Credential=hmac-credential-value"+
+			"&client_secret=client-secret-value"+
+			"&username=alice", nil)
+
+	capture := newCaptureLogger()
+	Log(log.FromContext(req.Context()), DefaultConfig(), nil, req, http.StatusOK, time.Millisecond, "", "")
+
+	attrs := capture.Attrs(slog.LevelInfo, requestCompletedMessage)
+	value, found := findFieldValue(attrs, "uri")
+	zhtest.AssertTrue(t, found)
+	uri := value.(string)
+
+	zhtest.AssertContains(t, uri, "page=2")
+	zhtest.AssertContains(t, uri, "username=alice")
+	zhtest.AssertContains(t, uri, "REDACTED")
+	for _, secret := range []string{
+		"signed-url-value",
+		"hmac-signature-value",
+		"hmac-credential-value",
+		"client-secret-value",
+	} {
+		zhtest.AssertNotContains(t, uri, secret)
+	}
+}
+
+func TestMaskSensitiveData_MultipartBodies(t *testing.T) {
+	body := "--boundary123\r\n" +
+		"Content-Disposition: form-data; name=\"username\"\r\n" +
+		"\r\n" +
+		"alice\r\n" +
+		"--boundary123\r\n" +
+		"Content-Disposition: form-data; name=\"password\"\r\n" +
+		"\r\n" +
+		"plain-secret\r\n" +
+		"--boundary123\r\n" +
+		"Content-Disposition: form-data; name=\"user[password]\"\r\n" +
+		"\r\n" +
+		"nested-secret\r\n" +
+		"--boundary123\r\n" +
+		"Content-Disposition: form-data; name=\"client_secret\"\r\n" +
+		"\r\n" +
+		"client-secret\r\n" +
+		"--boundary123--\r\n"
+
+	out := maskSensitiveData(body, DefaultSensitiveFields())
+
+	zhtest.AssertContains(t, out, "alice")
+	zhtest.AssertEqual(t, 3, strings.Count(out, redactedQueryValue))
+	for _, secret := range []string{"plain-secret", "nested-secret", "client-secret"} {
+		zhtest.AssertNotContains(t, out, secret)
+	}
+}
+
+func TestMaskSensitiveData_TruncatedMultipartBody(t *testing.T) {
+	body := "--boundary123\r\n" +
+		"Content-Disposition: form-data; name=\"password\"\r\n" +
+		"\r\n" +
+		"truncated-secret"
+
+	out := maskSensitiveData(body, DefaultSensitiveFields())
+
+	zhtest.AssertNotContains(t, out, "truncated-secret")
+	zhtest.AssertContains(t, out, redactedQueryValue)
+}
+
+func TestMaskSensitiveData_NestedJSONKey(t *testing.T) {
+	out := maskSensitiveData(`{"user[password]":"nested-secret","name":"alice"}`, DefaultSensitiveFields())
+
+	zhtest.AssertNotContains(t, out, "nested-secret")
+	zhtest.AssertContains(t, out, "alice")
+	zhtest.AssertContains(t, out, redactedValue)
+}
+
+func TestRequestLogger_MasksMultipartBody(t *testing.T) {
+	body := "--boundary123\r\n" +
+		"Content-Disposition: form-data; name=\"user[password]\"\r\n" +
+		"\r\n" +
+		"logged-secret\r\n" +
+		"--boundary123--\r\n"
+
+	capture := newCaptureLogger()
+	middleware := New(Config{
+		Fields:         []LogField{FieldRequestBody},
+		LogRequestBody: true,
+	})(bodyReadingHandler())
+
+	req := zhtest.NewRequest(http.MethodPost, "/upload").
+		WithHeader("Content-Type", "multipart/form-data; boundary=boundary123").
+		WithBytes([]byte(body)).
+		Build()
+	zhtest.Serve(middleware, req)
+
+	value, found := findFieldValue(capture.Attrs(slog.LevelInfo, requestCompletedMessage), "request_body")
+	zhtest.AssertTrue(t, found)
+	logged := value.(string)
+	zhtest.AssertNotContains(t, logged, "logged-secret")
+	zhtest.AssertContains(t, logged, redactedQueryValue)
+}

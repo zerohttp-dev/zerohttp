@@ -10,10 +10,12 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 )
 
-// canonicalHeader is one signed header in canonical form.
+// canonicalHeader is one signed header in canonical form. Every value of a
+// repeated header is kept in order so a proxy cannot add, remove, or reorder
+// values without invalidating the signature.
 type canonicalHeader struct {
-	name  string
-	value string
+	name   string
+	values []string
 }
 
 // credentialString binds the access key ID and credential timestamp into the
@@ -26,6 +28,9 @@ func credentialString(accessKeyID string, timestamp time.Time) string {
 // canonicalHeaders resolves the values for the signed header names. For
 // presigned URLs, the credential timestamp replaces the timestamp header,
 // because the timestamp is carried in the URL credential rather than a header.
+// Header values are used exactly as the request carries them: repeated values
+// are kept in order and whitespace is not trimmed, so any byte a proxy or
+// client changes changes the canonical request.
 func canonicalHeaders(r *http.Request, headerNames []string, timestampHeader string, credentialTimestamp time.Time) []canonicalHeader {
 	headers := make([]canonicalHeader, 0, len(headerNames))
 	timestampHeader = strings.ToLower(strings.TrimSpace(timestampHeader))
@@ -36,22 +41,64 @@ func canonicalHeaders(r *http.Request, headerNames []string, timestampHeader str
 			continue
 		}
 
-		var value string
+		var values []string
 		switch {
 		case name == "host":
-			value = r.Host
+			if r.Host != "" {
+				values = []string{r.Host}
+			}
 		case !credentialTimestamp.IsZero() && name == timestampHeader:
-			value = credentialTimestamp.Format(time.RFC3339)
+			values = []string{credentialTimestamp.Format(time.RFC3339)}
 		default:
-			value = r.Header.Get(name)
+			values = r.Header.Values(name)
+		}
+
+		if len(values) == 0 {
+			// An absent header contributes no line. A header present with an
+			// empty value contributes an empty line, so absence and an empty
+			// value stay distinguishable.
+			continue
 		}
 
 		headers = append(headers, canonicalHeader{
-			name:  name,
-			value: strings.TrimSpace(value),
+			name:   name,
+			values: values,
 		})
 	}
 
+	return headers
+}
+
+// appendVersionSelectorHeaders adds the request headers that the versioning
+// middleware uses to negotiate an API version. They are covered even when the
+// signer did not list them in SignedHeaders, because a proxy that adds,
+// removes, or rewrites the selector would otherwise switch the negotiated
+// version without invalidating the signature. Accept is always covered because
+// media type negotiation can also select a version.
+func appendVersionSelectorHeaders(headers []canonicalHeader, r *http.Request, versionHeader string) []canonicalHeader {
+	seen := make(map[string]struct{}, len(headers))
+	for _, header := range headers {
+		seen[header.name] = struct{}{}
+	}
+
+	add := func(name string) {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" {
+			return
+		}
+		if _, ok := seen[name]; ok {
+			return
+		}
+		values := r.Header.Values(name)
+		if len(values) == 0 {
+			return
+		}
+		seen[name] = struct{}{}
+		headers = append(headers, canonicalHeader{name: name, values: values})
+	}
+
+	add(versionHeader)
+	add("accept")
 	return headers
 }
 
@@ -60,8 +107,8 @@ func canonicalHeaders(r *http.Request, headerNames []string, timestampHeader str
 // created for a presigned URL cannot be replayed as header authentication
 // after the URL expires. The escaped path is written as-is, so an encoded
 // slash keeps a distinct signature from the decoded path. The credential line
-// binds the access key ID and timestamp, and every signed header is included
-// by name and value.
+// binds the access key ID and timestamp, and every value of every signed header
+// is included by name and value in request order.
 func buildCanonicalRequest(r *http.Request, query url.Values, credential string, headers []canonicalHeader, bodyHash string, presigned bool) string {
 	queryString := buildCanonicalQueryString(query)
 	path := mwutil.EscapedPath(r)
@@ -85,10 +132,12 @@ func buildCanonicalRequest(r *http.Request, query url.Values, credential string,
 	b.WriteByte('\n')
 
 	for _, header := range headers {
-		b.WriteString(header.name)
-		b.WriteByte(':')
-		b.WriteString(header.value)
-		b.WriteByte('\n')
+		for _, value := range header.values {
+			b.WriteString(header.name)
+			b.WriteByte(':')
+			b.WriteString(value)
+			b.WriteByte('\n')
+		}
 	}
 
 	b.WriteByte('\n')
@@ -159,7 +208,7 @@ func validateRequiredHeaders(
 			continue
 		}
 
-		if r.Header.Get(name) == "" {
+		if r.Header.Values(name) == nil {
 			return requiredHeaderError(name, "missing")
 		}
 		if !signed[name] {
@@ -194,7 +243,7 @@ func validateOptionalHeaders(r *http.Request, optionalHeaders, signedHeaders []s
 	}
 
 	for _, name := range optionalHeaders {
-		present := r.Header.Get(name) != ""
+		present := r.Header.Values(name) != nil
 		if name == "host" {
 			present = r.Host != ""
 		}

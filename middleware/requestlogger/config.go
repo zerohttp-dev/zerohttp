@@ -101,6 +101,7 @@ func DefaultSensitiveFields() []string {
 		"token",
 		"api_key",
 		"apikey",
+		"client_secret",
 		"access_token",
 		"refresh_token",
 		"id_token",
@@ -118,6 +119,15 @@ func DefaultSensitiveFields() []string {
 		"cvv",
 		"ssn",
 		"dob",
+		// Signed URL and HMAC credentials carried in the query string, so a
+		// presigned request URI does not log a reusable signature.
+		"sig",
+		"signature",
+		"x-hmac-signature",
+		"x-hmac-credential",
+		"x-amz-signature",
+		"x-amz-credential",
+		"x-amz-security-token",
 	}
 }
 

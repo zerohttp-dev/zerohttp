@@ -73,6 +73,24 @@ func (s serverState) String() string {
 	}
 }
 
+// onceCloseListener closes its underlying listener at most once. Both the
+// server lifecycle and http.Server.Serve can close an adopted listener, and
+// exactly one of those calls must reach the underlying listener.
+type onceCloseListener struct {
+	net.Listener
+	once sync.Once
+	err  error
+}
+
+// Close closes the underlying listener on the first call and returns the same
+// result on later calls without closing it again.
+func (l *onceCloseListener) Close() error {
+	l.once.Do(func() {
+		l.err = l.Listener.Close()
+	})
+	return l.err
+}
+
 // DefaultHTTPServer returns a new http.Server with sensible defaults.
 // Use this as a base when you need to customize only specific server fields
 // while keeping the other defaults.
@@ -179,6 +197,20 @@ type Server struct {
 
 	// state tracks the lifecycle of the server. Guarded by mu.
 	state serverState
+
+	// closed reports whether Close has been called. Start observes it under mu
+	// before serving, so a Close that races with startup stops Start instead of
+	// letting a server created during startup keep serving afterwards. Guarded
+	// by mu.
+	closed bool
+
+	// listenerMu guards adoptedListeners.
+	listenerMu sync.Mutex
+
+	// adoptedListeners lists the listeners the server has taken ownership of,
+	// wrapped so each is closed at most once. It lets the shutdown path close a
+	// listener that was adopted but never handed to http.Server.Serve.
+	adoptedListeners []net.Listener
 
 	// shutdownOnce runs the shutdown path at most once. shutdownDone is closed
 	// when it completes and shutdownErr holds its result.
@@ -429,14 +461,60 @@ func New(cfg ...Config) *Server {
 	return s
 }
 
+// acquireListener takes ownership of ln for the server lifecycle and returns
+// the listener to serve. Each listener is registered once, so the shutdown path
+// can close it even when http.Server.Serve was never called, and it is wrapped
+// so the shutdown path and Serve cannot close it twice.
+func (s *Server) acquireListener(ln net.Listener) net.Listener {
+	if ln == nil {
+		return nil
+	}
+	if _, ok := ln.(*onceCloseListener); ok {
+		return ln
+	}
+
+	wrapped := &onceCloseListener{Listener: ln}
+	s.listenerMu.Lock()
+	s.adoptedListeners = append(s.adoptedListeners, wrapped)
+	s.listenerMu.Unlock()
+	return wrapped
+}
+
+// closeAdoptedListeners closes every listener the server took ownership of.
+// Closing through the wrapper makes this safe when http.Server.Serve already
+// closed a listener.
+func (s *Server) closeAdoptedListeners() error {
+	s.listenerMu.Lock()
+	listeners := s.adoptedListeners
+	s.adoptedListeners = nil
+	s.listenerMu.Unlock()
+
+	var firstErr error
+	for _, ln := range listeners {
+		if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// closeRequested reports whether Close has been called.
+func (s *Server) closeRequested() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.closed
+}
+
 // ensureHTTPListener returns the HTTP listener, creating one from the
 // configured address when none was provided. created reports whether this call
-// bound a new listener.
+// bound a new listener. The listener is registered for lifecycle cleanup on the
+// first call.
 func (s *Server) ensureHTTPListener() (net.Listener, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.listener != nil {
+		s.listener = s.acquireListener(s.listener)
 		return s.listener, false, nil
 	}
 	if s.server == nil {
@@ -447,6 +525,7 @@ func (s *Server) ensureHTTPListener() (net.Listener, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	ln = s.acquireListener(ln)
 	s.listener = ln
 	return ln, true, nil
 }
@@ -499,14 +578,19 @@ func (s *Server) ListenAndServe() error {
 // all servers shut down cleanly.
 //
 // When ctx is canceled, Start requests a graceful Shutdown with the default
-// shutdown timeout. It returns nil unless that shutdown fails. A Server can be
-// started only once.
+// shutdown timeout. It returns nil unless that shutdown fails. When Close is
+// called while Start is still starting, Start stops before serving, closes the
+// listeners it acquired, and returns nil. A Server can be started only once.
 func (s *Server) Start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
 	if s.state != stateIdle {
 		state := s.state
 		s.mu.Unlock()
@@ -537,6 +621,13 @@ func (s *Server) Start(ctx context.Context) error {
 	if s.shutdownRequested() {
 		<-s.shutdownDone
 		return s.shutdownErr
+	}
+
+	// Close may have stopped the server while the hooks were running. Do not
+	// bind or serve anything; Close has already returned or is about to.
+	if s.closeRequested() {
+		_ = s.closeAdoptedListeners()
+		return nil
 	}
 
 	// Use the handler built by setupServerHandlers so the server-level
@@ -610,12 +701,12 @@ func (s *Server) Start(ctx context.Context) error {
 	// bound addresses, including ephemeral ports.
 	var httpListener, tlsListener net.Listener
 	var createdHTTP, createdTLS, createdMetrics bool
-	var createdListeners []net.Listener
-	closeCreatedListeners := func() {
-		for _, ln := range createdListeners {
-			_ = ln.Close()
+	closeStartupListeners := func() {
+		if err := s.closeAdoptedListeners(); err != nil {
+			s.logger.Error("Error closing startup listeners", "error", err)
 		}
 		// Do not leave closed listeners behind as if they could be served.
+		// Adopted listeners stay visible; the caller supplied them.
 		s.mu.Lock()
 		if createdHTTP {
 			s.listener = nil
@@ -637,20 +728,18 @@ func (s *Server) Start(ctx context.Context) error {
 		httpListener = ln
 		if created {
 			createdHTTP = true
-			createdListeners = append(createdListeners, ln)
 		}
 	}
 
 	if shouldStartTLS {
 		ln, created, err := s.ensureTLSListener()
 		if err != nil {
-			closeCreatedListeners()
+			closeStartupListeners()
 			return s.failStartup(fmt.Errorf("failed to create HTTPS listener: %w", err))
 		}
 		tlsListener = ln
 		if created {
 			createdTLS = true
-			createdListeners = append(createdListeners, ln)
 		}
 		// Advertise the port the listener actually bound, not the configured
 		// one, so an ephemeral or custom-listener port is not lost.
@@ -658,14 +747,13 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 
 	if s.metricsServer != nil {
-		ln, created, err := s.ensureMetricsListener()
+		_, created, err := s.ensureMetricsListener()
 		if err != nil {
-			closeCreatedListeners()
+			closeStartupListeners()
 			return s.failStartup(fmt.Errorf("failed to create metrics listener: %w", err))
 		}
 		if created {
 			createdMetrics = true
-			createdListeners = append(createdListeners, ln)
 		}
 	}
 
@@ -691,10 +779,17 @@ func (s *Server) Start(ctx context.Context) error {
 	// Shutdown may have started while the listeners were being bound; it sets
 	// stateShuttingDown under the same lock, so either it sees the servers
 	// published here or Start sees the shutdown and aborts without serving.
+	// Close sets closed under the same lock, so a Close during startup also
+	// aborts here before any server is served.
 	s.mu.Lock()
-	if s.state != stateStarting {
+	if s.state != stateStarting || s.closed {
+		shuttingDown := s.state != stateStarting
 		s.mu.Unlock()
-		closeCreatedListeners()
+		closeStartupListeners()
+		if !shuttingDown {
+			// Close stopped the startup. There is no shutdown path to wait for.
+			return nil
+		}
 		<-s.shutdownDone
 		return s.shutdownErr
 	}
@@ -955,10 +1050,16 @@ func (s *Server) Start(ctx context.Context) error {
 // failStartup tears down a partially started server after a startup failure.
 // When shutdown was requested while startup was in progress, that shutdown
 // takes precedence and its result is returned instead of the startup error.
+// When Close stopped the startup, Start returns nil after releasing any
+// listener it had acquired.
 func (s *Server) failStartup(startErr error) error {
 	if s.shutdownRequested() {
 		<-s.shutdownDone
 		return s.shutdownErr
+	}
+	if s.closeRequested() {
+		_ = s.closeAdoptedListeners()
+		return nil
 	}
 
 	s.logger.Error("Startup failed, shutting down", "error", startErr)
@@ -1020,6 +1121,9 @@ func (s *Server) Validator() Validator {
 // Shutdown is idempotent: the first call starts the shutdown path, and later
 // calls wait for it to complete or for their own context to expire, whichever
 // happens first.
+//
+// Listeners provided with HTTP.Listener or TLS.Listener are closed as part of
+// shutdown, including when shutdown starts while Start is still binding them.
 //
 // Parameters:
 //   - ctx: Context that controls the shutdown timeout.
@@ -1198,6 +1302,16 @@ func (s *Server) shutdown(ctx context.Context) error {
 		firstErr = ctx.Err()
 	}
 
+	// Close listeners the server adopted but never handed to Serve. http.Server
+	// closes the listeners it serves itself; the wrapper keeps this from closing
+	// any of them twice.
+	if err := s.closeAdoptedListeners(); err != nil {
+		s.logger.Error("Error closing listeners", "error", err)
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+
 	// The servers have drained (or were force closed); cancel request contexts
 	// now, not before, so graceful shutdown does not interrupt active request.
 	if s.cancelBaseCtx != nil {
@@ -1232,13 +1346,20 @@ func (s *Server) shutdown(ctx context.Context) error {
 // Unlike Shutdown, this method does not wait for connections to finish gracefully.
 // It closes both HTTP and HTTPS listeners concurrently.
 //
+// Close also stops a Start call that is still in progress. The startup is
+// abandoned before any listener serves, sub-servers created for ACME challenges
+// or HTTPS redirects are not served, and Start returns nil. Close does not run
+// the lifecycle shutdown hooks; use Shutdown for a graceful stop with hooks.
+//
 // This method is thread-safe and can be called multiple times safely.
 // Returns the last error encountered while closing listeners, or nil if successful.
 func (s *Server) Close() error {
 	// Snapshot the servers under the lock, then release it before closing.
 	// A QUIC Close can wait for connection handlers, and holding the lock
-	// across it would block other lifecycle operations or Shutdown.
+	// across it would block other lifecycle operations or Shutdown. Marking the
+	// server closed under the same lock lets Start observe it before serving.
 	s.mu.Lock()
+	s.closed = true
 	httpServer := s.server
 	tlsServer := s.tlsServer
 	http3Server := s.http3Server
@@ -1300,6 +1421,14 @@ func (s *Server) Close() error {
 			s.logger.Error("Error closing ACME HTTP server", "error", err)
 			lastErr = err
 		}
+	}
+
+	// Close listeners the server adopted, including ones that were never handed
+	// to Serve. The wrapper makes this a no-op for listeners Serve already
+	// closed.
+	if err := s.closeAdoptedListeners(); err != nil {
+		s.logger.Error("Error closing listeners", "error", err)
+		lastErr = err
 	}
 
 	// Close terminates active connections; cancel the request and lifecycle

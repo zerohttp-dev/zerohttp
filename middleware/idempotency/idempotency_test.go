@@ -15,6 +15,7 @@ import (
 	"net/textproto"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -571,6 +572,99 @@ func TestIdempotency_ConcurrentLock(t *testing.T) {
 			zhtest.AssertWith(t, w2).Header(httpx.HeaderContentType, "application/problem+json")
 		}
 	})
+}
+
+// contentionStore signals the first time Lock observes an existing holder, so
+// a test can release the holder only after the waiter is really waiting.
+type contentionStore struct {
+	Store
+	contended chan struct{}
+}
+
+func (s *contentionStore) Lock(ctx context.Context, key string) (storage.LockToken, bool, error) {
+	token, locked, err := s.Store.Lock(ctx, key)
+	if err == nil && !locked {
+		select {
+		case s.contended <- struct{}{}:
+		default:
+		}
+	}
+	return token, locked, err
+}
+
+func TestIdempotency_WaiterTakesOverAfterHolderFails(t *testing.T) {
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-release
+			// A failed attempt stores no replayable response.
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"retried"}`))
+	})
+
+	store := &contentionStore{Store: NewMemoryStore(100), contended: make(chan struct{}, 1)}
+	mw := New(Config{
+		TTL:               time.Hour,
+		Store:             store,
+		LockRetryInterval: 2 * time.Millisecond,
+		LockMaxRetries:    100,
+	})
+
+	newRequest := func() *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/api/payments", bytes.NewReader([]byte(`{"amount":100}`)))
+		req.Header.Set(httpx.HeaderIdempotencyKey, "takeover-key")
+		return req
+	}
+
+	firstW := httptest.NewRecorder()
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		mw(handler).ServeHTTP(firstW, newRequest())
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first request did not reach the handler")
+	}
+
+	secondW := httptest.NewRecorder()
+	secondDone := make(chan struct{})
+	go func() {
+		defer close(secondDone)
+		mw(handler).ServeHTTP(secondW, newRequest())
+	}()
+
+	// Wait until the second request has observed the held lock and entered its
+	// retry loop.
+	select {
+	case <-store.contended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second request did not contend for the lock")
+	}
+
+	// The holder fails and releases the lock without storing a response.
+	close(release)
+
+	select {
+	case <-secondDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second request did not finish")
+	}
+	<-firstDone
+
+	zhtest.AssertEqual(t, int32(2), calls.Load())
+	zhtest.AssertEqual(t, http.StatusInternalServerError, firstW.Code)
+	zhtest.AssertEqual(t, http.StatusCreated, secondW.Code)
+	zhtest.AssertEqual(t, "", secondW.Header().Get(httpx.HeaderXIdempotencyReplay))
 }
 
 func TestIdempotency_StoreLockUnlock(t *testing.T) {

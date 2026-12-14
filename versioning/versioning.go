@@ -681,17 +681,26 @@ func (w *rewriteWriter) rewriteLocation() {
 		return
 	}
 
-	u.Path = strings.TrimPrefix(u.Path, prefix)
-	if u.Path == "" {
-		u.Path = "/"
-	}
+	u.Path = publicLocationPath(strings.TrimPrefix(u.Path, prefix))
 	if u.RawPath != "" {
-		u.RawPath = strings.TrimPrefix(u.RawPath, prefix)
-		if u.RawPath == "" {
-			u.RawPath = "/"
-		}
+		u.RawPath = publicLocationPath(strings.TrimPrefix(u.RawPath, prefix))
 	}
 	header.Set(httpx.HeaderLocation, u.String())
+}
+
+// publicLocationPath makes a rewritten redirect path safe to serialize as a
+// relative reference. Removing the version prefix from an internal path such
+// as "/v2//host/x" leaves "//host/x", which a client parses as an
+// authority-relative reference to a different host instead of a path on this
+// server. Collapsing the leading slashes keeps the redirect on this origin.
+func publicLocationPath(path string) string {
+	if path == "" {
+		return "/"
+	}
+	if strings.HasPrefix(path, "//") {
+		return "/" + strings.TrimLeft(path, "/")
+	}
+	return path
 }
 
 // group prefixes every registered path with a version segment.

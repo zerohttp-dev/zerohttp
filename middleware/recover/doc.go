@@ -24,4 +24,14 @@
 // Panic logs include the request ID stored by the requestid middleware. When
 // that middleware is not installed, the ID is read from
 // [Config.RequestIDHeader] instead.
+//
+// # Committed responses
+//
+// A panic that happens before anything reaches the client is reported as a
+// Problem Details 500 response, including on protocol upgrade requests that
+// have not switched protocols yet. Once the handler has committed the response
+// (status or body write, flush, or hijack), returning normally would let a
+// truncated body look complete. In that case the middleware logs the panic and
+// aborts the connection with http.ErrAbortHandler, which the HTTP server turns
+// into a closed connection so clients see the truncation.
 package recover

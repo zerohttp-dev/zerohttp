@@ -738,6 +738,73 @@ func TestCORS_AllowOriginFuncWithDefaultWildcardVariesByOrigin(t *testing.T) {
 	zhtest.AssertEqual(t, "*", rr.Header().Get(httpx.HeaderAccessControlAllowOrigin))
 }
 
+func TestCORS_VaryOriginWithoutOriginHeader(t *testing.T) {
+	tests := []struct {
+		name       string
+		cfg        Config
+		expectVary bool
+	}{
+		{
+			name:       "explicit origin list",
+			cfg:        Config{AllowedOrigins: []string{"https://app.example.com"}},
+			expectVary: true,
+		},
+		{
+			name: "origin validator",
+			cfg: Config{
+				AllowOriginFunc: func(string) bool { return true },
+			},
+			expectVary: true,
+		},
+		{
+			name:       "wildcard without credentials",
+			cfg:        Config{AllowedOrigins: []string{"*"}},
+			expectVary: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mw := New(tt.cfg)
+			req := httptest.NewRequest(http.MethodGet, "/test", nil)
+			rr := httptest.NewRecorder()
+			mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			})).ServeHTTP(rr, req)
+
+			zhtest.AssertEmpty(t, rr.Header().Get(httpx.HeaderAccessControlAllowOrigin))
+			zhtest.AssertEqual(t, tt.expectVary, corsVaryTokens(rr.Header())[strings.ToLower(httpx.HeaderOrigin)])
+		})
+	}
+}
+
+// TestCORS_PrimedCacheReplayCannotDropACAO models a URL-keyed shared cache: it
+// stores the response to a request without Origin and would replay it for a
+// cross-origin request. The stored response must declare Vary: Origin so a
+// correct cache treats the two requests as different.
+func TestCORS_PrimedCacheReplayCannotDropACAO(t *testing.T) {
+	mw := New(Config{AllowedOrigins: []string{"https://app.example.com"}})
+	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	plain := httptest.NewRequest(http.MethodGet, "/resource", nil)
+	cached := httptest.NewRecorder()
+	handler.ServeHTTP(cached, plain)
+
+	// Without Vary: Origin a URL-keyed cache would replay this no-Origin
+	// response, which has no Access-Control-Allow-Origin, for the
+	// cross-origin request.
+	zhtest.AssertTrue(t, corsVaryTokens(cached.Header())[strings.ToLower(httpx.HeaderOrigin)])
+
+	crossOrigin := httptest.NewRequest(http.MethodGet, "/resource", nil)
+	crossOrigin.Header.Set(httpx.HeaderOrigin, "https://app.example.com")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, crossOrigin)
+
+	zhtest.AssertEqual(t, "https://app.example.com", rr.Header().Get(httpx.HeaderAccessControlAllowOrigin))
+}
+
 func TestCORS_PreflightVaryTokens(t *testing.T) {
 	mw := New()
 	req := httptest.NewRequest(http.MethodOptions, "/test", nil)

@@ -24,6 +24,22 @@
 //	signer := hmacauth.NewSigner("key-id-1", "secret-for-key-1")
 //	err := signer.SignRequest(req)
 //
+// # Canonical request
+//
+// Every value of a repeated signed header is included in the order the request
+// carries it, and header values are not trimmed, so a proxy cannot add,
+// remove, or rewrite a signed value without invalidating the signature.
+//
+// The request header that selects an API version (Config.VersionHeader,
+// "API-Version" by default) and the Accept header are always covered when
+// present, even if they are not listed in SignedHeaders. This binds header and
+// media type version negotiation to the signature. A presigned URL is
+// therefore also bound to the API-Version and Accept values present when it was
+// signed.
+//
+// Signatures use canonical padded base64. Alternate encodings of the same
+// bytes, such as embedded line breaks or non-zero trailing bits, are rejected.
+//
 // # Replay protection
 //
 // Requests are accepted inside the configured timestamp window. There is no

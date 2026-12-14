@@ -701,6 +701,85 @@ func TestServer_PostStartupHook_RunsAfterStartupHookCompletes(t *testing.T) {
 	}
 }
 
+// TestServer_Close_DuringStartupHook_StopsStart verifies that Close stops a
+// Start call that is still running startup hooks. Start returns nil instead of
+// the hook's context cancellation error, and no listener is bound afterwards.
+func TestServer_Close_DuringStartupHook_StopsStart(t *testing.T) {
+	entered := make(chan struct{})
+	app := New(Config{
+		HTTP: HTTPConfig{Addr: "127.0.0.1:0"},
+		Lifecycle: LifecycleConfig{
+			StartupHooks: []StartupHookConfig{{
+				Name: "block",
+				Hook: func(ctx context.Context) error {
+					close(entered)
+					<-ctx.Done()
+					return ctx.Err()
+				},
+			}},
+		},
+	})
+	t.Cleanup(func() { _ = app.Close() })
+
+	startDone := make(chan error, 1)
+	go func() {
+		startDone <- app.Start(context.Background())
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("startup hook did not run")
+	}
+
+	// Startup hooks run before listeners are bound.
+	zhtest.AssertNil(t, app.ListenerAddr())
+	zhtest.AssertNoError(t, app.Close())
+
+	select {
+	case err := <-startDone:
+		zhtest.AssertNoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start did not return after Close during startup")
+	}
+
+	zhtest.AssertNil(t, app.ListenerAddr())
+}
+
+// TestServer_StartupFailure_DoesNotCloseUnadoptedListener verifies that a
+// startup failure before the listener is used leaves a configured listener
+// open, because the server never adopted it.
+func TestServer_StartupFailure_DoesNotCloseUnadoptedListener(t *testing.T) {
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	listener := &closeCountingListener{Listener: raw}
+
+	app := New(Config{
+		HTTP: HTTPConfig{Listener: listener},
+		Lifecycle: LifecycleConfig{
+			PreStartupHooks: []StartupHookConfig{{
+				Name: "fail",
+				Hook: func(context.Context) error {
+					return errors.New("startup failed")
+				},
+			}},
+		},
+	})
+
+	err = app.Start(context.Background())
+	zhtest.AssertError(t, err)
+	zhtest.AssertEqual(t, 0, listener.closeCount())
+
+	// The caller still owns the listener; it must still accept connections.
+	conn, err := net.DialTimeout("tcp", raw.Addr().String(), 200*time.Millisecond)
+	zhtest.AssertNoError(t, err)
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
+
+// TestServer_Shutdown_Idempotent verifies that Shutdown runs at most once.
 func TestServer_Shutdown_Idempotent(t *testing.T) {
 	server := New()
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
@@ -13,7 +14,10 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 )
 
-var jwtSecret = []byte("your-secret-key-change-in-production")
+// jwtSecret is the HS256 signing key, loaded from JWT_SECRET. Set it to a
+// random value of at least 32 bytes for local development; never commit a
+// real secret.
+var jwtSecret = []byte(os.Getenv("JWT_SECRET"))
 
 // GolangJWTTokenStore implements jwtauth.Store using github.com/golang-jwt/jwt
 type GolangJWTTokenStore struct {
@@ -153,6 +157,10 @@ func (s *GolangJWTTokenStore) Close() error {
 }
 
 func main() {
+	if len(jwtSecret) < 32 {
+		log.Fatal("JWT_SECRET must be set to a random value of at least 32 bytes")
+	}
+
 	app := zh.New()
 
 	// Create TokenStore using golang-jwt/jwt

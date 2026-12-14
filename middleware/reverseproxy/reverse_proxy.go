@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
@@ -256,10 +257,9 @@ func (p *Proxy) initBackend(target string, weight int, healthy bool) {
 		if zconfig.OrDefault(p.cfg.ForwardHeaders, true) {
 			r.SetXForwarded()
 		}
-		// Preserve query parameters from original request
-		if r.In.URL.RawQuery != "" {
-			r.Out.URL.RawQuery = r.In.URL.RawQuery
-		}
+		// SetURL merges the target query by appending the incoming query, which
+		// can duplicate configured parameters. Merge explicitly instead.
+		r.Out.URL.RawQuery = mergeQueries(targetURL.RawQuery, r.In.URL.RawQuery)
 		p.applyModifications(r.Out)
 	}
 
@@ -367,9 +367,27 @@ func metricTarget(target *url.URL) string {
 	return sanitized.String()
 }
 
+// forwardingIdentityHeaders describe the client to an upstream. When
+// Config.ForwardHeaders is disabled the proxy asserts no forwarding identity,
+// so client-supplied values must not reach the upstream as if they came from a
+// trusted proxy.
+var forwardingIdentityHeaders = []string{
+	httpx.HeaderForwarded,
+	httpx.HeaderXForwardedFor,
+	httpx.HeaderXForwardedHost,
+	httpx.HeaderXForwardedProto,
+	httpx.HeaderXRealIP,
+}
+
 // applyModifications applies all configured modifications to the request
 func (p *Proxy) applyModifications(r *http.Request) {
 	cfg := p.cfg
+
+	if !zconfig.OrDefault(cfg.ForwardHeaders, true) {
+		for _, header := range forwardingIdentityHeaders {
+			r.Header.Del(header)
+		}
+	}
 
 	if cfg.StripPrefix != "" {
 		r.URL.Path = strings.TrimPrefix(r.URL.Path, cfg.StripPrefix)
@@ -413,6 +431,38 @@ func (p *Proxy) applyModifications(r *http.Request) {
 	if cfg.ModifyRequest != nil {
 		cfg.ModifyRequest(r)
 	}
+}
+
+// mergeQueries joins a target's configured query with the incoming request
+// query. Parameters configured on the target take precedence: an incoming
+// parameter with the same name is dropped, so a client cannot override a value
+// such as a tenant identifier that the operator pinned on the target, and the
+// upstream receives a single value per configured key. Incoming parameters
+// that the target does not configure are preserved.
+func mergeQueries(targetQuery, requestQuery string) string {
+	if targetQuery == "" {
+		return requestQuery
+	}
+	if requestQuery == "" {
+		return targetQuery
+	}
+
+	targetValues, err := url.ParseQuery(targetQuery)
+	if err != nil {
+		return targetQuery + "&" + requestQuery
+	}
+	// ParseQuery still returns the pairs it could parse alongside an error.
+	// Merge those and drop the malformed remainder, so a malformed request
+	// query cannot reintroduce a parameter that the target pins.
+	requestValues, _ := url.ParseQuery(requestQuery)
+
+	for key, values := range requestValues {
+		if _, configured := targetValues[key]; configured {
+			continue
+		}
+		targetValues[key] = values
+	}
+	return targetValues.Encode()
 }
 
 // compileRewritePattern converts a glob into a regular expression with a

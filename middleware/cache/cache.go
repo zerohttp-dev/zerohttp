@@ -367,14 +367,15 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	m.serveMiss(w, r, keyBase, key, staleRecord)
 }
 
-// invalidates reports whether a method invalidates the target URI on success,
-// as required for unsafe methods by RFC 9111 §4.4.
+// invalidates reports whether a method invalidates the target URI on success.
+// RFC 9110 §9.2.1 defines GET, HEAD, OPTIONS, and TRACE as safe; every other
+// method is unsafe and must invalidate, as RFC 9111 §4.4 requires.
 func invalidates(method string) bool {
 	switch method {
-	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-		return true
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+		return false
 	}
-	return false
+	return true
 }
 
 // invalidate makes every stored variant of the request's URL unreachable. It

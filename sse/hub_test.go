@@ -885,6 +885,84 @@ func TestHub_BroadcastClonesEventData(t *testing.T) {
 	zhtest.AssertEqual(t, "original", string(events[0].Data))
 }
 
+// TestHub_InvalidEventDoesNotCloseSubscribers verifies that an event the SSE
+// wire format cannot represent fails on its own. The hub must discard it
+// instead of treating every subscriber's formatting error as a failed write
+// and closing all of them.
+func TestHub_InvalidEventDoesNotCloseSubscribers(t *testing.T) {
+	invalid := map[string]Event{
+		"CR in name": {Name: "bad\rname", Data: []byte("x")},
+		"LF in name": {Name: "bad\nname", Data: []byte("x")},
+		"CRLF in ID": {ID: "bad\r\nid", Data: []byte("x")},
+		"NUL in ID":  {ID: "bad\x00id", Data: []byte("x")},
+	}
+
+	for _, toTopic := range []bool{false, true} {
+		deliver := func(hub *Hub, event Event) {
+			if toTopic {
+				hub.BroadcastTo(context.Background(), "topic", event)
+				return
+			}
+			hub.Broadcast(context.Background(), event)
+		}
+		count := func(hub *Hub) int {
+			if toTopic {
+				return hub.TopicCount("topic")
+			}
+			return hub.ConnectionCount()
+		}
+		name := "Broadcast"
+		if toTopic {
+			name = "BroadcastTo"
+		}
+
+		for eventName, event := range invalid {
+			t.Run(name+"/"+eventName, func(t *testing.T) {
+				hub := NewHub()
+				var streams []*SSE
+				var recorders []*httptest.ResponseRecorder
+				for range 3 {
+					w := httptest.NewRecorder()
+					stream, err := New(w, httptest.NewRequest(http.MethodGet, "/sse", nil))
+					zhtest.AssertNoError(t, err)
+					t.Cleanup(func() {
+						_ = stream.Close()
+						hub.Unregister(context.Background(), stream)
+					})
+					if toTopic {
+						hub.Subscribe(context.Background(), stream, "topic")
+					} else {
+						hub.Register(context.Background(), stream)
+					}
+					streams = append(streams, stream)
+					recorders = append(recorders, w)
+				}
+
+				deliver(hub, event)
+
+				zhtest.AssertEqual(t, 3, count(hub))
+				for _, stream := range streams {
+					select {
+					case <-stream.Done():
+						t.Fatal("malformed event closed a subscriber")
+					default:
+					}
+				}
+				for _, w := range recorders {
+					zhtest.AssertEqual(t, "", w.Body.String())
+				}
+
+				// The connection stays usable for well-formed events.
+				deliver(hub, Event{Data: []byte("ok")})
+				zhtest.AssertEqual(t, 3, count(hub))
+				for _, w := range recorders {
+					zhtest.AssertWith(t, w).BodyContains("data: ok")
+				}
+			})
+		}
+	}
+}
+
 // timeoutRecordingConnection records which send path the hub uses.
 type timeoutRecordingConnection struct {
 	mu           sync.Mutex

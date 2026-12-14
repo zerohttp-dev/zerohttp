@@ -671,6 +671,40 @@ func TestMiddleware_RedirectLocationIsRewritten(t *testing.T) {
 	zhtest.AssertEqual(t, "/users/", rec.Header().Get(httpx.HeaderLocation))
 }
 
+func TestMiddleware_RedirectLocationCannotBecomeAuthorityRelative(t *testing.T) {
+	v := newTestVersioning()
+	handler := v.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(httpx.HeaderLocation, "/v2//host/x")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/redirect", nil)
+	req.Header.Set(DefaultHeader, "2")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	location := rec.Header().Get(httpx.HeaderLocation)
+	zhtest.AssertEqual(t, "/host/x", location)
+	zhtest.AssertFalse(t, strings.HasPrefix(location, "//"))
+}
+
+func TestMiddleware_RedirectLocationCannotBecomeAuthorityRelativeWithRawPath(t *testing.T) {
+	v := newTestVersioning()
+	handler := v.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(httpx.HeaderLocation, "/v2//host%2Fx")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/redirect", nil)
+	req.Header.Set(DefaultHeader, "2")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	location := rec.Header().Get(httpx.HeaderLocation)
+	zhtest.AssertEqual(t, "/host%2Fx", location)
+	zhtest.AssertFalse(t, strings.HasPrefix(location, "//"))
+}
+
 func TestMiddleware_RetiredPath(t *testing.T) {
 	v := New(Config{
 		Current: "v2",

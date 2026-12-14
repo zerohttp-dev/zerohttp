@@ -35,9 +35,10 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			rw := &recoverResponseWriter{
-				ResponseWriter: rwutil.NewResponseWriter(w),
-			}
+			// rwutil.ResponseWriter tracks final headers, body writes, flushes,
+			// and hijacks, which determines whether a panic can still be
+			// reported or the connection must be aborted.
+			rw := rwutil.NewResponseWriter(w)
 
 			defer func() {
 				if rvr := recover(); rvr != nil {
@@ -71,51 +72,28 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 					log.FromContext(r.Context()).Error("Recovered from panic", attrs...)
 
-					if !isUpgradeRequest(r) {
-						// A committed response cannot be replaced: appending a
-						// 500 body would corrupt the response stream, and the
-						// headers have already been sent.
-						if rw.HeaderWritten() || rw.flushed {
-							return
-						}
-						clearFramingHeaders(rw.Header())
-						detail := problem.NewDetail(http.StatusInternalServerError, "Internal server error")
-						_ = detail.RenderAuto(rw, r)
+					// Once the handler has committed the response, the
+					// headers, a flush, or a hijack have already reached the
+					// client. Returning normally would let a truncated body
+					// look complete, so abort the connection instead. net/http
+					// recognizes ErrAbortHandler and closes the connection
+					// without logging a second panic.
+					if rw.Committed() {
+						panic(http.ErrAbortHandler)
 					}
+
+					// Nothing has been sent yet, including for protocol upgrade
+					// requests, so the panic can be reported as a normal 500.
+					// A 500 is not cacheable by default, unlike the empty 200 an
+					// upgrade request would otherwise leave behind.
+					clearFramingHeaders(rw.Header())
+					detail := problem.NewDetail(http.StatusInternalServerError, "Internal server error")
+					_ = detail.RenderAuto(rw, r)
 				}
 			}()
 			next.ServeHTTP(rw, r)
 		})
 	}
-}
-
-// isUpgradeRequest reports whether the request asks to switch protocols. The
-// Connection header is a comma-separated, case-insensitive token list, so
-// values such as "keep-alive, Upgrade" must still be recognized. A valid
-// upgrade request also carries a non-empty Upgrade header.
-func isUpgradeRequest(r *http.Request) bool {
-	if r.Header.Get(httpx.HeaderUpgrade) == "" {
-		return false
-	}
-	for token := range strings.SplitSeq(r.Header.Get(httpx.HeaderConnection), ",") {
-		if strings.EqualFold(strings.TrimSpace(token), httpx.ConnectionUpgrade) {
-			return true
-		}
-	}
-	return false
-}
-
-// recoverResponseWriter tracks a flush, which commits the response even when
-// no body has been written. It embeds rwutil.ResponseWriter, which tracks final
-// header and body writes and preserves the optional interfaces.
-type recoverResponseWriter struct {
-	*rwutil.ResponseWriter
-	flushed bool
-}
-
-func (rw *recoverResponseWriter) Flush() {
-	rw.flushed = true
-	rw.ResponseWriter.Flush()
 }
 
 // clearFramingHeaders removes headers that describe the body the handler was
