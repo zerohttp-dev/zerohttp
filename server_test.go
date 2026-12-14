@@ -3,6 +3,7 @@ package zerohttp
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"log/slog"
 	"net"
@@ -1004,6 +1005,30 @@ func TestApplyHTTP3TLSConfig(t *testing.T) {
 		zhtest.AssertEqual(t, curves, h3.tlsConfig.CurvePreferences)
 		zhtest.AssertTrue(t, h3.tlsConfig.SessionTicketsDisabled)
 		zhtest.AssertNotNil(t, h3.tlsConfig.GetCertificate)
+	})
+
+	t.Run("copies mTLS from the HTTPS server config", func(t *testing.T) {
+		pool := x509.NewCertPool()
+		verify := func([][]byte, [][]*x509.Certificate) error { return nil }
+		h3 := &quicTLSConfigServer{}
+		server := New(Config{
+			TLS: TLSConfig{
+				Server: &http.Server{ReadHeaderTimeout: time.Second, TLSConfig: &tls.Config{
+					ClientAuth:             tls.RequireAndVerifyClientCert,
+					ClientCAs:              pool,
+					VerifyPeerCertificate:  verify,
+					SessionTicketsDisabled: true,
+				}},
+			},
+			Extensions: ExtensionsConfig{HTTP3Server: h3},
+		})
+		server.applyHTTP3TLSConfig(nil)
+
+		zhtest.AssertNotNil(t, h3.tlsConfig)
+		zhtest.AssertEqual(t, tls.RequireAndVerifyClientCert, h3.tlsConfig.ClientAuth)
+		zhtest.AssertTrue(t, h3.tlsConfig.ClientCAs == pool)
+		zhtest.AssertNotNil(t, h3.tlsConfig.VerifyPeerCertificate)
+		zhtest.AssertTrue(t, h3.tlsConfig.SessionTicketsDisabled)
 	})
 
 	t.Run("keeps h3 ALPN when NextProtos is configured", func(t *testing.T) {

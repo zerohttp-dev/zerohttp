@@ -202,12 +202,32 @@ func (m *mockWebTransportServer) Close() error {
 	return nil
 }
 
+// mockWebTransportServerWithTLSConfig exposes a TLS config so zerohttp can
+// propagate the HTTPS server's settings to it.
+type mockWebTransportServerWithTLSConfig struct {
+	mockWebTransportServer
+	tlsMu     sync.Mutex
+	tlsConfig *tls.Config
+}
+
+func (m *mockWebTransportServerWithTLSConfig) GetTLSConfig() *tls.Config {
+	m.tlsMu.Lock()
+	defer m.tlsMu.Unlock()
+	return m.tlsConfig
+}
+
+func (m *mockWebTransportServerWithTLSConfig) SetTLSConfig(cfg *tls.Config) {
+	m.tlsMu.Lock()
+	defer m.tlsMu.Unlock()
+	m.tlsConfig = cfg
+}
+
 func TestServer_Start_WebTransportUsesTLSConfigWithoutCertFiles(t *testing.T) {
 	certFile, keyFile := writeTestCertFiles(t)
 	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	zhtest.AssertNoError(t, err)
 
-	mockWT := &mockWebTransportServer{}
+	mockWT := &mockWebTransportServerWithTLSConfig{}
 	server := New(Config{
 		HTTP: HTTPConfig{Addr: "127.0.0.1:0"},
 		TLS: TLSConfig{
@@ -225,6 +245,9 @@ func TestServer_Start_WebTransportUsesTLSConfigWithoutCertFiles(t *testing.T) {
 
 	waitUntil(t, mockWT.wasListenAndServeCalled)
 	zhtest.AssertFalse(t, mockWT.wasListenAndServeTLSCalled())
+	tlsConfig := mockWT.GetTLSConfig()
+	zhtest.AssertTrue(t, tlsConfig != nil)
+	zhtest.AssertEqual(t, 1, len(tlsConfig.Certificates))
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

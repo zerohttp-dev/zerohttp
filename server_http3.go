@@ -5,6 +5,7 @@ package zerohttp
 import (
 	"crypto/tls"
 	"fmt"
+	"net/http"
 	"reflect"
 
 	"go.zerohttp.dev/zerohttp/v2/extensions/autocert"
@@ -22,14 +23,18 @@ import (
 // those servers when TLS options are configured, or when AutoTLS cannot reach
 // them through the ServerWithAutocert capability; see validateQUICTLSConfig.
 func (s *Server) applyHTTP3TLSConfig(manager autocert.Manager) {
+	var base *tls.Config
+	if s.tlsServer != nil {
+		base = s.tlsServer.TLSConfig
+	}
 	if s.http3Server != nil {
 		if applier, ok := s.http3Server.(autocert.TLSConfigServer); ok {
-			applyQUICTLSConfig(s.tlsOptions, applier, manager)
+			applyQUICTLSConfig(base, s.tlsOptions, applier, manager)
 		}
 	}
 	if s.webTransportServer != nil {
 		if applier, ok := s.webTransportServer.(autocert.TLSConfigServer); ok {
-			applyQUICTLSConfig(s.tlsOptions, applier, manager)
+			applyQUICTLSConfig(base, s.tlsOptions, applier, manager)
 		}
 	}
 }
@@ -40,7 +45,7 @@ func (s *Server) applyHTTP3TLSConfig(manager autocert.Manager) {
 // options silently would let HTTPS enforce settings such as mTLS while HTTP/3
 // does not.
 func (s *Server) validateQUICTLSConfig(autoTLS bool) error {
-	applyOptions := hasQUICTLSConfigOptions(s.tlsOptions)
+	applyOptions := hasQUICTLSConfigOptions(s.tlsOptions) || hasTLSSecurityOptions(s.tlsServer)
 
 	for _, quic := range []struct {
 		name   string
@@ -83,6 +88,25 @@ func hasQUICTLSConfigOptions(cfg TLSConfig) bool {
 		cfg.SessionTicketsDisabled ||
 		cfg.ClientAuth != tls.NoClientCert ||
 		cfg.ClientCAs != nil
+}
+
+// hasTLSSecurityOptions reports whether the HTTPS server's own tls.Config
+// carries settings that QUIC must receive. This catches the
+// DefaultTLSServer-as-a-base pattern, where callers set client authentication
+// or verification hooks directly on TLS.Server.TLSConfig.
+func hasTLSSecurityOptions(srv *http.Server) bool {
+	if srv == nil || srv.TLSConfig == nil {
+		return false
+	}
+	tc := srv.TLSConfig
+	return tc.ClientAuth != tls.NoClientCert ||
+		tc.ClientCAs != nil ||
+		tc.VerifyPeerCertificate != nil ||
+		tc.VerifyConnection != nil ||
+		tc.GetConfigForClient != nil ||
+		tc.SessionTicketsDisabled ||
+		len(tc.Certificates) > 0 ||
+		tc.GetCertificate != nil
 }
 
 // sharesHTTP3Server reports whether the configured HTTP/3 and WebTransport

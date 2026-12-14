@@ -172,6 +172,8 @@ type revalidateResult struct {
 	stale       bool
 	fwdStatus   int
 	stored      bool
+	vary        []string
+	fingerprint string
 }
 
 // revalidateOutcome is the result of a conditional origin request. The caller
@@ -236,6 +238,13 @@ func (m *cacheMiddleware) revalidate(w http.ResponseWriter, r *http.Request, key
 	}
 	result := v.revalidate
 	if !result.replayable {
+		m.writeRevalidateOutcome(w, r, m.doRevalidate(w, r, keyBase, key, record, reason, allowSIE))
+		return
+	}
+	// The leader revalidated a different Vary variant. Replaying its response
+	// would leak one client's representation to another, so revalidate
+	// independently.
+	if !m.revalidateResultMatches(result, r) {
 		m.writeRevalidateOutcome(w, r, m.doRevalidate(w, r, keyBase, key, record, reason, allowSIE))
 		return
 	}
@@ -381,12 +390,15 @@ func (m *cacheMiddleware) doRevalidate(w http.ResponseWriter, r *http.Request, k
 		if allowSIE {
 			recorder.restoreHeaders()
 			stale := record
+			vary := m.recordVary(record)
 			return revalidateOutcome{
 				result: revalidateResult{
-					record:     record,
-					replayable: true,
-					stale:      true,
-					fwdStatus:  status,
+					record:      record,
+					replayable:  true,
+					stale:       true,
+					fwdStatus:   status,
+					vary:        vary,
+					fingerprint: m.variantFingerprint(vary, r),
 				},
 				stale:     &stale,
 				fwdStatus: status,
@@ -418,10 +430,12 @@ func (m *cacheMiddleware) doRevalidate(w http.ResponseWriter, r *http.Request, k
 		result := revalidateResult{}
 		if cacheable && outcome.record.StatusCode != 0 {
 			result = revalidateResult{
-				record:     outcome.record,
-				replayable: true,
-				fwdStatus:  status,
-				stored:     outcome.stored,
+				record:      outcome.record,
+				replayable:  true,
+				fwdStatus:   status,
+				stored:      outcome.stored,
+				vary:        outcome.vary,
+				fingerprint: outcome.fingerprint,
 			}
 		}
 		return revalidateOutcome{
@@ -528,7 +542,32 @@ func (m *cacheMiddleware) mergeRevalidated(r *http.Request, keyBase, key string,
 		replayable:  true,
 		notModified: true,
 		stored:      stored,
+		vary:        vary,
+		fingerprint: m.variantFingerprint(vary, r),
 	}
+}
+
+// revalidateResultMatches reports whether a coalesced revalidation result is
+// valid for the waiting request. A result without Vary information is not
+// replayed; the waiter revalidates independently.
+func (m *cacheMiddleware) revalidateResultMatches(result revalidateResult, r *http.Request) bool {
+	if result.vary == nil {
+		return false
+	}
+	return m.variantFingerprint(result.vary, r) == result.fingerprint
+}
+
+// recordVary returns the Vary fields used to store a record.
+func (m *cacheMiddleware) recordVary(record Record) []string {
+	varyFields, _ := ParseVary(record.Headers[httpx.HeaderVary])
+	vary := UnionFields(m.cfg.Vary)
+	if m.respectOrigin {
+		vary = UnionFields(m.cfg.Vary, varyFields)
+		if hasContentEncoding(record.Headers) {
+			vary = UnionFields(vary, []string{httpx.HeaderAcceptEncoding})
+		}
+	}
+	return vary
 }
 
 // serveRevalidated serves a record refreshed by a 304 response.

@@ -171,20 +171,13 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	// The cache is shared between clients, so requests carrying per-user
 	// credentials must not read or populate it unless explicitly allowed.
 	// This prevents one user's authenticated response from being replayed to
-	// another.
-	if !m.cacheAuthenticated &&
-		(r.Header.Get(httpx.HeaderAuthorization) != "" || r.Header.Get(httpx.HeaderCookie) != "") {
+	// another. A verified TLS client certificate is a credential too: it is
+	// not visible to route middleware that runs inside a global cache.
+	if requestHasBypassHeader(r, m.cfg.BypassRequestHeaders) ||
+		(!m.cacheAuthenticated && requestCarriesCredentials(r)) {
 		m.setCacheStatus(w, CacheStatus{Fwd: "bypass"})
 		m.next.ServeHTTP(w, r)
 		return
-	}
-
-	for _, header := range m.cfg.BypassRequestHeaders {
-		if r.Header.Get(header) != "" {
-			m.setCacheStatus(w, CacheStatus{Fwd: "bypass"})
-			m.next.ServeHTTP(w, r)
-			return
-		}
 	}
 
 	// Advertise the headers that make up the cache key so downstream caches

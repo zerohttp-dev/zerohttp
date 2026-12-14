@@ -111,20 +111,24 @@ type Config struct {
 	// Default: ["Accept", "Accept-Encoding", "Accept-Language"]
 	Vary []string
 
-	// CacheAuthenticated allows caching responses to requests that carry an
-	// Authorization or Cookie header. The cache is shared between clients, so
-	// this is disabled by default to prevent one user's authenticated response
-	// from being served to another. When enabled, the credential values are
-	// hashed into the cache key and responses advertise Vary: Authorization,
-	// Cookie, so each identity gets its own cached entries. Use a pointer to
+	// CacheAuthenticated allows caching responses to requests that carry
+	// credentials: an Authorization header, a Cookie header, or a verified TLS
+	// client certificate. The cache is shared between clients, so this is
+	// disabled by default to prevent one user's authenticated response from
+	// being served to another. When enabled, the credential values and the
+	// client certificate fingerprint are hashed into the cache key and
+	// responses advertise Vary: Authorization, Cookie, so each identity gets
+	// its own cached entries. A client certificate cannot be expressed as a
+	// Vary field for downstream caches, so do not put a shared downstream
+	// cache in front of certificate-authenticated responses. Use a pointer to
 	// distinguish between "not set" and explicitly true.
 	// Default: false
 	CacheAuthenticated *bool
 
 	// BypassRequestHeaders lists request headers that make a request ineligible
 	// for the cache. Requests carrying any of these headers bypass the cache
-	// regardless of CacheAuthenticated. Use this for custom authentication
-	// headers such as X-API-Key.
+	// regardless of CacheAuthenticated, even when the header value is empty.
+	// Use this for custom authentication headers such as X-API-Key.
 	// Default: []
 	BypassRequestHeaders []string
 

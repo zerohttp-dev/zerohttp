@@ -86,6 +86,26 @@ func (m *mockHTTP3Server) wasListenAndServeTLSCalled() bool {
 	return m.listenAndServeTLSCalled
 }
 
+// mockHTTP3ServerWithTLSConfig exposes a TLS config so zerohttp can propagate
+// the HTTPS server's settings to it.
+type mockHTTP3ServerWithTLSConfig struct {
+	mockHTTP3Server
+	tlsMu     sync.Mutex
+	tlsConfig *tls.Config
+}
+
+func (m *mockHTTP3ServerWithTLSConfig) GetTLSConfig() *tls.Config {
+	m.tlsMu.Lock()
+	defer m.tlsMu.Unlock()
+	return m.tlsConfig
+}
+
+func (m *mockHTTP3ServerWithTLSConfig) SetTLSConfig(cfg *tls.Config) {
+	m.tlsMu.Lock()
+	defer m.tlsMu.Unlock()
+	m.tlsConfig = cfg
+}
+
 func (m *mockHTTP3Server) getCertFile() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -315,7 +335,7 @@ func TestServer_Start_HTTP3UsesTLSConfigWithoutCertFiles(t *testing.T) {
 	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	zhtest.AssertNoError(t, err)
 
-	mockH3 := &mockHTTP3Server{}
+	mockH3 := &mockHTTP3ServerWithTLSConfig{}
 	server := New(Config{
 		HTTP: HTTPConfig{Addr: "127.0.0.1:0"},
 		TLS: TLSConfig{
@@ -333,6 +353,9 @@ func TestServer_Start_HTTP3UsesTLSConfigWithoutCertFiles(t *testing.T) {
 
 	waitUntil(t, mockH3.wasListenAndServeCalled)
 	zhtest.AssertFalse(t, mockH3.wasListenAndServeTLSCalled())
+	tlsConfig := mockH3.GetTLSConfig()
+	zhtest.AssertTrue(t, tlsConfig != nil)
+	zhtest.AssertEqual(t, 1, len(tlsConfig.Certificates))
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

@@ -72,40 +72,145 @@ func ShouldProcessMiddleware(path string, includedPaths, excludedPaths []string)
 // Inclusion is deliberately conservative: a path is included when either its
 // escaped form or its decoded form matches an included pattern. This prevents
 // percent-encoded characters from hiding a path that ServeMux would route to an
-// included prefix.
+// included prefix. Matching also considers trailing-slash variants and the
+// logical path behind an API version prefix, so an inclusion such as "/admin/"
+// still applies to "/v2/admin/users" before the versioning middleware rewrites
+// the path.
 //
 // Exclusion matches only the escaped path. This prevents an encoded slash such
-// as %2F from making a protected path look like an excluded prefix.
+// as %2F from making a protected path look like an excluded prefix. When the
+// request path ends in a slash, an exclusion must also cover the path without
+// the slash; otherwise a trailing-slash or version rewrite could reach a route
+// the exclusion did not intend to cover. This fails closed.
 func ShouldProcessRequest(r *http.Request, includedPaths, excludedPaths []string) bool {
 	if len(includedPaths) > 0 {
-		escapedPath := EscapedPath(r)
-		decodedPath := OriginalPath(r)
-
-		// A middleware may rewrite r.URL.Path while preserving the public path
-		// in the context, for example during API version negotiation. The
-		// router matches the rewritten path, so inclusion must consider it too.
-		// Matching either form is conservative: a request is processed when
-		// any spelling of its path matches an included pattern.
-		var routedEscapedPath, routedDecodedPath string
-		if r.URL != nil {
-			routedEscapedPath = r.URL.EscapedPath()
-			routedDecodedPath = r.URL.Path
+		// Gather the possible public and routed spellings of the path. Only a
+		// routed form may be split at a version prefix: after a rewrite the
+		// public form no longer describes where the request will be routed.
+		type pathForm struct {
+			path   string
+			routed bool
 		}
-		aliasPath, hasAlias := PathAlias(r)
+		forms := make([]pathForm, 0, 5)
+		addForm := func(path string, routed bool) {
+			if path != "" {
+				forms = append(forms, pathForm{path: path, routed: routed})
+			}
+		}
+		noURL := r.URL == nil
+		addForm(EscapedPath(r), noURL)
+		addForm(OriginalPath(r), noURL)
+		if r.URL != nil {
+			addForm(r.URL.EscapedPath(), true)
+			addForm(r.URL.Path, true)
+		}
+		if alias, ok := PathAlias(r); ok {
+			addForm(alias, false)
+		}
 
-		for _, allowedPath := range includedPaths {
-			if PathMatches(escapedPath, allowedPath) ||
-				PathMatches(decodedPath, allowedPath) ||
-				PathMatches(routedEscapedPath, allowedPath) ||
-				PathMatches(routedDecodedPath, allowedPath) ||
-				(hasAlias && PathMatches(aliasPath, allowedPath)) {
-				return true
+		for _, form := range forms {
+			for _, candidate := range pathCandidates(form.path, form.routed) {
+				for _, allowedPath := range includedPaths {
+					if PathMatches(candidate, allowedPath) {
+						return true
+					}
+					// An inclusion written in routed form, such as
+					// "/v2/admin/", must also match the pre-rewrite path.
+					if prefix, _, ok := versionPrefix(allowedPath); ok {
+						joined := prefix + "/" + strings.TrimPrefix(candidate, "/")
+						if PathMatches(joined, allowedPath) {
+							return true
+						}
+					}
+				}
 			}
 		}
 		return false
 	}
 
-	return ShouldProcessMiddleware(EscapedPath(r), nil, excludedPaths)
+	path := EscapedPath(r)
+	if len(excludedPaths) > 0 && strings.HasSuffix(path, "/") && path != "/" {
+		trimmed := strings.TrimSuffix(path, "/")
+		matched := false
+		coveredTrimmed := false
+		for _, excludedPath := range excludedPaths {
+			if !PathMatches(path, excludedPath) {
+				continue
+			}
+			matched = true
+			if PathMatches(trimmed, excludedPath) {
+				coveredTrimmed = true
+				break
+			}
+		}
+		if matched && !coveredTrimmed {
+			// A rewrite can strip the trailing slash and reach the trimmed
+			// path, which this exclusion does not cover. Process the request.
+			return true
+		}
+	}
+
+	return ShouldProcessMiddleware(path, nil, excludedPaths)
+}
+
+// pathCandidates returns path together with its trailing-slash variant and,
+// when stripVersion is true, the path with an API version prefix removed.
+func pathCandidates(path string, stripVersion bool) []string {
+	candidates := []string{path}
+	add := func(candidate string) {
+		if candidate != "" && candidate != path {
+			candidates = append(candidates, candidate)
+		}
+	}
+
+	if strings.HasSuffix(path, "/") && path != "/" {
+		add(strings.TrimSuffix(path, "/"))
+	} else if path != "/" {
+		add(path + "/")
+	}
+
+	if stripVersion {
+		if _, rest, ok := versionPrefix(path); ok {
+			if rest == "" {
+				rest = "/"
+			}
+			add(rest)
+			if strings.HasSuffix(rest, "/") && rest != "/" {
+				add(strings.TrimSuffix(rest, "/"))
+			}
+		}
+	}
+	return candidates
+}
+
+// versionPrefix splits an API version prefix from path. It recognizes "/v2"
+// and "/2" (with any number of digits) and requires the prefix to end at a
+// segment boundary. The rest is returned with its leading slash.
+func versionPrefix(path string) (prefix, rest string, ok bool) {
+	if len(path) < 2 || path[0] != '/' {
+		return "", "", false
+	}
+	i := 1
+	if path[i] == 'v' || path[i] == 'V' {
+		i++
+		if i >= len(path) || !isDigit(path[i]) {
+			return "", "", false
+		}
+	} else if !isDigit(path[i]) {
+		return "", "", false
+	}
+	startDigits := i
+	for i < len(path) && isDigit(path[i]) {
+		i++
+	}
+	if i == startDigits || (i != len(path) && path[i] != '/') {
+		return "", "", false
+	}
+	return path[:i], path[i:], true
+}
+
+func isDigit(c byte) bool {
+	return c >= '0' && c <= '9'
 }
 
 // ValidatePathConfig checks that ExcludedPaths and IncludedPaths are not both set,

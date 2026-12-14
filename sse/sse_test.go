@@ -458,20 +458,23 @@ func TestSSE_GoroutineCleanup(t *testing.T) {
 	})
 }
 
-// blockingSSEWriter stalls in Write until released, simulating a client whose
-// socket no longer accepts data.
+// blockingSSEWriter stalls in Write until released or a write deadline is
+// set, simulating a client whose socket no longer accepts data.
 type blockingSSEWriter struct {
-	header  http.Header
-	started chan struct{}
-	release chan struct{}
-	once    sync.Once
+	header       http.Header
+	started      chan struct{}
+	release      chan struct{}
+	deadline     chan struct{}
+	once         sync.Once
+	deadlineOnce sync.Once
 }
 
 func newBlockingSSEWriter() *blockingSSEWriter {
 	return &blockingSSEWriter{
-		header:  make(http.Header),
-		started: make(chan struct{}),
-		release: make(chan struct{}),
+		header:   make(http.Header),
+		started:  make(chan struct{}),
+		release:  make(chan struct{}),
+		deadline: make(chan struct{}),
 	}
 }
 
@@ -479,15 +482,26 @@ func (w *blockingSSEWriter) Header() http.Header { return w.header }
 
 func (w *blockingSSEWriter) WriteHeader(int) {}
 
+func (w *blockingSSEWriter) SetWriteDeadline(t time.Time) error {
+	if !t.IsZero() {
+		w.deadlineOnce.Do(func() { close(w.deadline) })
+	}
+	return nil
+}
+
 func (w *blockingSSEWriter) Write(p []byte) (int, error) {
 	w.once.Do(func() { close(w.started) })
-	<-w.release
-	return len(p), nil
+	select {
+	case <-w.release:
+		return len(p), nil
+	case <-w.deadline:
+		return 0, fmt.Errorf("write deadline exceeded")
+	}
 }
 
 func (w *blockingSSEWriter) Flush() {}
 
-func TestSSE_CloseDoesNotWaitForBlockedSend(t *testing.T) {
+func TestSSE_CloseAbortsBlockedSend(t *testing.T) {
 	w := newBlockingSSEWriter()
 	stream, err := New(w, httptest.NewRequest(http.MethodGet, "/sse", nil))
 	zhtest.AssertNoError(t, err)
@@ -511,7 +525,7 @@ func TestSSE_CloseDoesNotWaitForBlockedSend(t *testing.T) {
 	select {
 	case err := <-closeDone:
 		zhtest.AssertNoError(t, err)
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(2 * time.Second):
 		t.Fatal("Close blocked behind a stalled Send")
 	}
 
@@ -521,11 +535,12 @@ func TestSSE_CloseDoesNotWaitForBlockedSend(t *testing.T) {
 		t.Fatal("Done was not closed by Close")
 	}
 
-	close(w.release)
 	select {
 	case err := <-sendDone:
-		zhtest.AssertNoError(t, err)
+		if err == nil {
+			t.Fatal("Send succeeded after Close aborted its write")
+		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("Send did not return after the writer was released")
+		t.Fatal("Send did not return after Close")
 	}
 }

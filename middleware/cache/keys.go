@@ -177,7 +177,42 @@ func identityCacheSuffix(r *http.Request) string {
 		}
 	}
 
+	// A verified client certificate identifies the caller even when the
+	// credentials are not carried in a header. Hash the leaf certificate so
+	// mTLS principals get separate variants. This cannot be expressed as a
+	// Vary field for downstream caches; callers should not put a shared
+	// downstream cache in front of certificate-authenticated responses.
+	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		sum := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
+		writeString("tls-peer")
+		writeString(hex.EncodeToString(sum[:]))
+	}
+
 	return "|id=" + hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// requestCarriesCredentials reports whether a request carries per-user
+// credentials that must not be shared with other clients. It checks every
+// value of each header, because a split header can have an empty first line
+// and a populated later line.
+func requestCarriesCredentials(r *http.Request) bool {
+	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		return true
+	}
+	return len(r.Header.Values(httpx.HeaderAuthorization)) > 0 ||
+		len(r.Header.Values(httpx.HeaderCookie)) > 0
+}
+
+// requestHasBypassHeader reports whether a request carries any configured
+// bypass header. Presence is enough, including an empty value, because the
+// header may be split across multiple lines.
+func requestHasBypassHeader(r *http.Request, headers []string) bool {
+	for _, header := range headers {
+		if len(r.Header.Values(header)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // variantKey returns the storage key for the request's Vary values under the

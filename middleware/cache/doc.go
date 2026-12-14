@@ -57,10 +57,15 @@
 //
 // # Authenticated requests
 //
-// Requests carrying Authorization or Cookie bypass the cache unless
-// CacheAuthenticated is enabled. When enabled, both headers are hashed into
-// the cache key and responses advertise Vary: Authorization, Cookie, so each
-// identity gets its own entries and downstream caches keep them apart.
+// Requests carrying Authorization, Cookie, a header listed in
+// BypassRequestHeaders, or a verified TLS client certificate bypass the cache
+// unless CacheAuthenticated is enabled. When enabled, the header values and
+// the client certificate fingerprint are hashed into the cache key and
+// responses advertise Vary: Authorization, Cookie, so each identity gets its
+// own entries and downstream caches keep header identities apart. A client
+// certificate cannot be expressed as a Vary field for downstream caches, so
+// do not put a shared downstream cache in front of certificate-authenticated
+// responses.
 //
 // When a stored response has an ETag or Last-Modified value and cannot be served
 // fresh, the cache revalidates it with a conditional request. A 304 response
