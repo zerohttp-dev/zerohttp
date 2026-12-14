@@ -1,6 +1,7 @@
 # zerohttp
 
 [![CI](https://github.com/zerohttp-dev/zerohttp/actions/workflows/test.yaml/badge.svg)](https://github.com/zerohttp-dev/zerohttp/actions/workflows/test.yaml)
+[![Coverage Status](https://coveralls.io/repos/github/zerohttp-dev/zerohttp/badge.svg?branch=master)](https://coveralls.io/github/zerohttp-dev/zerohttp?branch=master)
 [![Go Reference](https://pkg.go.dev/badge/go.zerohttp.dev/zerohttp/v2.svg)](https://pkg.go.dev/go.zerohttp.dev/zerohttp/v2)
 [![Release](https://img.shields.io/github/v/release/zerohttp-dev/zerohttp)](https://github.com/zerohttp-dev/zerohttp/releases/latest)
 

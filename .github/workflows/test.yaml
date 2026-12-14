@@ -17,6 +17,9 @@ jobs:
         go-version: [ '1.27.x' ]
         os: [ macos-latest, ubuntu-latest ]
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      checks: write
     steps:
       - name: Fetch Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,6 +31,18 @@ jobs:
 
       - name: Test
         run: go run gotest.tools/gotestsum@v1.13.0 -f testname -- ./... -race -count=1 -coverprofile=coverage.txt -covermode=atomic -shuffle=on
+
+      - name: Rewrite coverage paths
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        run: sed -i 's|^go.zerohttp.dev/zerohttp/v2/|github.com/zerohttp-dev/zerohttp/|' coverage.txt
+
+      - name: Upload coverage to Coveralls
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.go-version == '1.27.x' }}
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          file: coverage.txt
+          format: golang
 
   tidy:
     runs-on: ubuntu-latest
