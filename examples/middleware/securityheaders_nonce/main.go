@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Configure security headers with CSP nonce generation
@@ -77,5 +81,5 @@ func main() {
 		})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
