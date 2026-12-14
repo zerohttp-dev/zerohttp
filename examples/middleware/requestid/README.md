@@ -59,4 +59,4 @@ The provided ID is returned in the response and propagated to the context.
 curl -i http://localhost:8080/custom
 ```
 
-Uses a custom generator that prefixes IDs with "custom-".
+Uses a route-level custom generator that prefixes IDs with "custom-". Because the built-in middleware has already assigned `X-Request-Id`, the route-level middleware uses a separate `X-Custom-Request-Id` header so its generator runs.

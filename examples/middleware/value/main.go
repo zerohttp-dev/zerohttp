@@ -15,6 +15,10 @@ var (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	app.GET("/user", zh.HandlerFunc(userHandler),
@@ -22,7 +26,7 @@ func main() {
 		value.With(roleKey, "admin"),
 	)
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func userHandler(w http.ResponseWriter, r *http.Request) error {

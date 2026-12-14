@@ -14,6 +14,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Static keys. The two demo keys share an ID while rotating.
@@ -46,7 +50,7 @@ func main() {
 		r.GET("/admin", zh.HandlerFunc(admin))
 	})
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func me(w http.ResponseWriter, r *http.Request) error {
