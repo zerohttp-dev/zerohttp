@@ -10,6 +10,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New(
 		zh.Config{
 			DisableBuiltinMiddlewares: true,
@@ -30,7 +34,7 @@ func main() {
 	app.GET("/api", zh.HandlerFunc(apiDemoHandler))
 	app.POST("/api/update", zh.HandlerFunc(apiUpdateHandler))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func indexHandler(w http.ResponseWriter, r *http.Request) error {

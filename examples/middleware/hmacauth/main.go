@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	credentials := map[string][]string{
 		"service-a": {"super-secret-key-at-least-32-bytes-long!!"},
 		"service-b": {"another-secret-key-for-service-b-abc123"},
@@ -57,5 +61,5 @@ func main() {
 		}))
 	})
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

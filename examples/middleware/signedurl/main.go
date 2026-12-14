@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	// Use a 32-byte secret from your environment or secret manager.
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	signer := signedurl.NewSigner(signedurl.Config{Secret: secret})
@@ -36,5 +40,5 @@ func main() {
 		}))
 	})
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
