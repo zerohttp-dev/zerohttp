@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// At most 2 requests run at once. Up to 4 more may wait for a slot for
@@ -45,5 +49,5 @@ func main() {
 		})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

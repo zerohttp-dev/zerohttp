@@ -12,6 +12,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Example 1: Default rate limiting (token bucket, 100 req/min, standard headers)
@@ -76,7 +80,7 @@ func main() {
 		HeaderStyle:    ratelimit.HeaderStyleLegacy,
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func responseJSON(w http.ResponseWriter, _ *http.Request) error {
