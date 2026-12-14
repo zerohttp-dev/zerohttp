@@ -12,6 +12,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Apply no-cache middleware globally to prevent caching on all routes
@@ -62,5 +66,5 @@ func main() {
 		}),
 	)
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
