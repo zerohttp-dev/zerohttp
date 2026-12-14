@@ -12,6 +12,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Public routes
@@ -59,7 +63,7 @@ func main() {
 		})
 	})
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func listUsers(w http.ResponseWriter, r *http.Request) error {

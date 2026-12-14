@@ -15,6 +15,10 @@ type MyError struct {
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
@@ -51,5 +55,5 @@ func main() {
 		return zh.NewValidationProblemDetail("Custom validation failed", errors)
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

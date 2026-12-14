@@ -37,6 +37,10 @@ type UploadForm struct {
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	app.GET("/", zh.HandlerFunc(indexHandler))
@@ -47,7 +51,7 @@ func main() {
 	app.GET("/upload", zh.HandlerFunc(uploadFormHandler))
 	app.POST("/upload", zh.HandlerFunc(uploadHandler))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func indexHandler(w http.ResponseWriter, _ *http.Request) error {

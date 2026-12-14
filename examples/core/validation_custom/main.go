@@ -83,12 +83,16 @@ func (r RegisterRequest) Validate() error {
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	app.POST("/orders", zh.HandlerFunc(createOrderHandler))
 	app.POST("/register", zh.HandlerFunc(registerHandler))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func createOrderHandler(w http.ResponseWriter, r *http.Request) error {
