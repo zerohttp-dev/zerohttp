@@ -9,6 +9,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New(
 		zh.Config{
 			HTTP: zh.HTTPConfig{
@@ -23,5 +27,5 @@ func main() {
 		return zh.Render.JSON(w, 200, zh.M{"message": "Hello, World!"})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

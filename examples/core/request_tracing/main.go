@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// The RequestID middleware is enabled by default and adds
@@ -48,7 +52,7 @@ func main() {
 		})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 // doWork simulates some async work that uses the request context
