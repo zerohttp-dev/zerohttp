@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	// RequestID middleware is enabled by default with:
 	// - Header name: X-Request-Id
 	// - Generator: crypto/rand based (128 bits entropy)
@@ -38,7 +42,10 @@ func main() {
 		})
 	}))
 
-	// This endpoint uses a custom request ID generator (UUID style)
+	// This endpoint uses a custom request ID generator (UUID style).
+	// It uses a separate header because the built-in RequestID middleware has
+	// already assigned X-Request-Id for the request, and RequestID middleware
+	// preserves an incoming ID.
 	app.GET("/custom", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		requestID := requestid.Get(r.Context())
 
@@ -48,7 +55,7 @@ func main() {
 		})
 	}),
 		requestid.New(requestid.Config{
-			Header: httpx.HeaderXRequestId,
+			Header: "X-Custom-Request-Id",
 			Generator: func() string {
 				// Simple UUID-like format for demo purposes
 				// In production, use github.com/google/uuid
@@ -57,5 +64,5 @@ func main() {
 		}),
 	)
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

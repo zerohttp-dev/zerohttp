@@ -10,6 +10,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Example 1: Basic host validation - exact match only
@@ -80,5 +84,5 @@ func main() {
 		Message:      "Access denied: invalid host",
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

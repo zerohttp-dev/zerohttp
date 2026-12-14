@@ -36,6 +36,10 @@ func addHeader(key, value string) func(http.Handler) http.Handler {
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Apply custom middleware globally
@@ -56,5 +60,5 @@ func main() {
 		})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

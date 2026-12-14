@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Note: Recover middleware is enabled by default via BuiltinMiddlewares.
@@ -54,5 +58,5 @@ func main() {
 	// Use the main app for this example
 	_ = customApp
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
