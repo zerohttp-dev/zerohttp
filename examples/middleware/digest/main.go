@@ -10,6 +10,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Compute Content-Digest and Repr-Digest with SHA-256.
@@ -41,5 +45,5 @@ func main() {
 		}),
 	)
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
