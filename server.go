@@ -204,6 +204,12 @@ type Server struct {
 	// by mu.
 	closed bool
 
+	// closeConfiguredOnShutdown reports whether the shutdown path should close
+	// listeners the server holds but never adopted, because startup was
+	// abandoned before binding them. Public Shutdown closes them; failStartup
+	// leaves a caller-provided listener to its owner. Guarded by mu.
+	closeConfiguredOnShutdown bool
+
 	// listenerMu guards adoptedListeners.
 	listenerMu sync.Mutex
 
@@ -413,9 +419,9 @@ func New(cfg ...Config) *Server {
 	s := &Server{
 		serverRouter:    routerImpl,
 		server:          server,
-		listener:        c.HTTP.Listener,
+		listener:        wrapListener(c.HTTP.Listener),
 		tlsServer:       tlsServer,
-		tlsListener:     c.TLS.Listener,
+		tlsListener:     wrapListener(c.TLS.Listener),
 		certFile:        c.TLS.CertFile,
 		keyFile:         c.TLS.KeyFile,
 		redirectHTTP:    zconfig.OrDefault(c.TLS.RedirectHTTP, true),
@@ -461,6 +467,20 @@ func New(cfg ...Config) *Server {
 	return s
 }
 
+// wrapListener wraps ln so the server can close it from more than one path
+// without closing the underlying listener twice. It does not register the
+// listener as adopted; a caller-provided listener is adopted when the server
+// starts serving it.
+func wrapListener(ln net.Listener) net.Listener {
+	if ln == nil {
+		return nil
+	}
+	if _, ok := ln.(*onceCloseListener); ok {
+		return ln
+	}
+	return &onceCloseListener{Listener: ln}
+}
+
 // acquireListener takes ownership of ln for the server lifecycle and returns
 // the listener to serve. Each listener is registered once, so the shutdown path
 // can close it even when http.Server.Serve was never called, and it is wrapped
@@ -488,6 +508,29 @@ func (s *Server) closeAdoptedListeners() error {
 	listeners := s.adoptedListeners
 	s.adoptedListeners = nil
 	s.listenerMu.Unlock()
+
+	var firstErr error
+	for _, ln := range listeners {
+		if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// closeConfiguredListeners closes the HTTP, TLS, and metrics listeners the
+// server holds, including caller-provided listeners that were never adopted
+// because startup was abandoned before binding. A listener that was adopted is
+// closed through its once-close wrapper, so closing it again here is safe.
+func (s *Server) closeConfiguredListeners() error {
+	s.mu.Lock()
+	listeners := make([]net.Listener, 0, 3)
+	for _, ln := range []net.Listener{s.listener, s.tlsListener, s.metricsListener} {
+		if ln != nil {
+			listeners = append(listeners, ln)
+		}
+	}
+	s.mu.Unlock()
 
 	var firstErr error
 	for _, ln := range listeners {
@@ -1067,7 +1110,7 @@ func (s *Server) failStartup(startErr error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
 	defer cancel()
 
-	shutdownErr := s.Shutdown(ctx)
+	shutdownErr := s.shutdownWithConfig(ctx, false)
 	return errors.Join(startErr, shutdownErr)
 }
 
@@ -1135,7 +1178,20 @@ func (s *Server) Validator() Validator {
 //
 // Returns the first error encountered during shutdown, or nil if successful.
 func (s *Server) Shutdown(ctx context.Context) error {
+	return s.shutdownWithConfig(ctx, true)
+}
+
+// shutdownWithConfig performs the shutdown path at most once. closeConfigured
+// reports whether listeners the server holds but never adopted should be
+// closed as part of this shutdown. Public Shutdown closes them; an internal
+// shutdown after a startup failure leaves a caller-provided listener to its
+// owner, matching the ownership rules for a failed Start.
+func (s *Server) shutdownWithConfig(ctx context.Context, closeConfigured bool) error {
 	s.shutdownOnce.Do(func() {
+		s.mu.Lock()
+		s.closeConfiguredOnShutdown = closeConfigured
+		s.mu.Unlock()
+
 		// Run the shutdown path in its own goroutine. A QUIC server can block
 		// inside Shutdown after the context expires, and sync.Once would then
 		// block every later caller past its own deadline.
@@ -1312,6 +1368,22 @@ func (s *Server) shutdown(ctx context.Context) error {
 		}
 	}
 
+	// A shutdown requested through Shutdown also closes listener values that
+	// startup never adopted, such as a caller-provided listener when shutdown
+	// wins during a pre-startup hook. A startup failure leaves those listeners
+	// to their owner.
+	s.mu.RLock()
+	closeConfigured := s.closeConfiguredOnShutdown
+	s.mu.RUnlock()
+	if closeConfigured {
+		if err := s.closeConfiguredListeners(); err != nil {
+			s.logger.Error("Error closing configured listeners", "error", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+
 	// The servers have drained (or were force closed); cancel request contexts
 	// now, not before, so graceful shutdown does not interrupt active request.
 	if s.cancelBaseCtx != nil {
@@ -1428,6 +1500,13 @@ func (s *Server) Close() error {
 	// closed.
 	if err := s.closeAdoptedListeners(); err != nil {
 		s.logger.Error("Error closing listeners", "error", err)
+		lastErr = err
+	}
+
+	// Close also covers caller-provided listeners that startup never adopted,
+	// for example when Close wins during a pre-startup hook.
+	if err := s.closeConfiguredListeners(); err != nil {
+		s.logger.Error("Error closing configured listeners", "error", err)
 		lastErr = err
 	}
 

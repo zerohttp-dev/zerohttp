@@ -501,6 +501,48 @@ func TestRefreshTokenHandler_RequiresExpiration(t *testing.T) {
 	zhtest.AssertFalse(t, generated)
 }
 
+func TestRefreshTokenHandler_RejectsExpiredTokenWithLaxValidator(t *testing.T) {
+	generated := false
+	consumed := false
+	cfg := Config{
+		Validator: &mockTokenStore{
+			validateFunc: func(context.Context, string) (JWTClaims, error) {
+				// A custom validator that verifies only the signature and
+				// leaves exp enforcement to the middleware.
+				return map[string]any{
+					JWTClaimSubject:    "user-1",
+					JWTClaimType:       TokenTypeRefresh,
+					JWTClaimJWTID:      "old-jti",
+					JWTClaimExpiration: time.Now().Add(-time.Hour).Unix(),
+				}, nil
+			},
+		},
+		Generator: &mockTokenStore{
+			generateFunc: func(context.Context, JWTClaims, TokenType, time.Duration) (string, error) {
+				generated = true
+				return "token", nil
+			},
+		},
+		Revoker: &mockTokenStoreWithConsume{
+			mockTokenStore: &mockTokenStore{},
+			consumeFunc: func(context.Context, map[string]any) (bool, error) {
+				consumed = true
+				return true, nil
+			},
+		},
+	}
+
+	handler := RefreshTokenHandler(cfg)
+	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", strings.NewReader(`{"refresh_token":"expired-refresh-token"}`))
+	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+
+	zhtest.AssertEqual(t, http.StatusUnauthorized, rr.Code)
+	zhtest.AssertFalse(t, generated)
+	zhtest.AssertFalse(t, consumed)
+}
+
 func TestLogoutTokenHandler_RevokesAccessToken(t *testing.T) {
 	store := NewHS256Store([]byte("this-is-a-32-byte-secret-key-for-tests!!"), HS256Config{})
 	cfg := Config{

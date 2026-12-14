@@ -83,20 +83,38 @@ func TestHMACAuth_EmptyFirstHeaderValueIsSigned(t *testing.T) {
 	zhtest.AssertEqual(t, http.StatusUnauthorized, serveHMACRequest(handler, tampered))
 }
 
-func TestHMACAuth_HeaderValueWhitespaceIsSigned(t *testing.T) {
+func TestHMACAuth_HeaderValueWhitespaceCanonicalization(t *testing.T) {
 	handler := lowTestHandler(t, Config{})
-
 	signer := NewSigner("test-key", lowTestSecret)
 	signer.SetHeadersToSign([]string{"host", "x-timestamp", "x-custom"})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/data", nil)
-	req.Header.Add("X-Custom", "  padded  ")
-	zhtest.AssertNoError(t, signer.SignRequest(req))
-	zhtest.AssertEqual(t, http.StatusOK, serveHMACRequest(handler, req))
+	// Optional whitespace is trimmed, so a value net/http transports as
+	// "padded" verifies whether the signer saw it padded or unpadded.
+	padded := httptest.NewRequest(http.MethodGet, "/api/data", nil)
+	padded.Header.Add("X-Custom", "  padded  ")
+	zhtest.AssertNoError(t, signer.SignRequest(padded))
+	zhtest.AssertEqual(t, http.StatusOK, serveHMACRequest(handler, padded))
 
-	tampered := req.Clone(req.Context())
-	tampered.Header.Set("X-Custom", "padded")
+	equivalent := padded.Clone(padded.Context())
+	equivalent.Header.Set("X-Custom", "padded")
+	zhtest.AssertEqual(t, http.StatusOK, serveHMACRequest(handler, equivalent))
+
+	tampered := padded.Clone(padded.Context())
+	tampered.Header.Set("X-Custom", "pad ded")
 	zhtest.AssertEqual(t, http.StatusUnauthorized, serveHMACRequest(handler, tampered))
+
+	// The same signature must verify through a real HTTP server, where the
+	// transport trims the value before the verifier sees it.
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	wire, err := http.NewRequest(http.MethodGet, server.URL+"/api/data", nil)
+	zhtest.AssertNoError(t, err)
+	wire.Header.Set("X-Custom", "  padded  ")
+	zhtest.AssertNoError(t, signer.SignRequest(wire))
+	resp, err := http.DefaultClient.Do(wire)
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	zhtest.AssertEqual(t, http.StatusOK, resp.StatusCode)
 }
 
 func TestHMACAuth_BindsAPIVersionHeader(t *testing.T) {

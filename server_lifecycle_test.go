@@ -779,6 +779,113 @@ func TestServer_StartupFailure_DoesNotCloseUnadoptedListener(t *testing.T) {
 	}
 }
 
+// TestServer_CloseDuringPreStartupHookClosesConfiguredListeners verifies that
+// listener ownership is honored when Close wins before listeners are adopted.
+func TestServer_CloseDuringPreStartupHookClosesConfiguredListeners(t *testing.T) {
+	httpRaw, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = httpRaw.Close() })
+	tlsRaw, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = tlsRaw.Close() })
+
+	httpListener := &closeCountingListener{Listener: httpRaw}
+	tlsListener := &closeCountingListener{Listener: tlsRaw}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	app := New(Config{
+		HTTP: HTTPConfig{Listener: httpListener},
+		TLS:  TLSConfig{Listener: tlsListener},
+		Lifecycle: LifecycleConfig{
+			PreStartupHooks: []StartupHookConfig{{
+				Name: "block",
+				Hook: func(context.Context) error {
+					close(entered)
+					<-release
+					return nil
+				},
+			}},
+		},
+	})
+
+	startDone := make(chan error, 1)
+	go func() { startDone <- app.Start(context.Background()) }()
+
+	<-entered
+	zhtest.AssertNoError(t, app.Close())
+	close(release)
+	zhtest.AssertNoError(t, <-startDone)
+
+	zhtest.AssertEqual(t, 1, httpListener.closeCount())
+	zhtest.AssertEqual(t, 1, tlsListener.closeCount())
+	zhtest.AssertError(t, dialAddr(httpRaw.Addr().String()))
+	zhtest.AssertError(t, dialAddr(tlsRaw.Addr().String()))
+}
+
+// TestServer_ShutdownDuringPreStartupHookClosesConfiguredListeners verifies
+// that a requested Shutdown closes listeners that startup never adopted.
+func TestServer_ShutdownDuringPreStartupHookClosesConfiguredListeners(t *testing.T) {
+	httpRaw, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = httpRaw.Close() })
+	tlsRaw, err := net.Listen("tcp", "127.0.0.1:0")
+	zhtest.AssertNoError(t, err)
+	t.Cleanup(func() { _ = tlsRaw.Close() })
+
+	httpListener := &closeCountingListener{Listener: httpRaw}
+	tlsListener := &closeCountingListener{Listener: tlsRaw}
+	entered := make(chan struct{})
+	shutdownEntered := make(chan struct{})
+	release := make(chan struct{})
+
+	app := New(Config{
+		HTTP: HTTPConfig{Listener: httpListener},
+		TLS:  TLSConfig{Listener: tlsListener},
+		Lifecycle: LifecycleConfig{
+			PreStartupHooks: []StartupHookConfig{{
+				Name: "block",
+				Hook: func(context.Context) error {
+					close(entered)
+					<-release
+					return nil
+				},
+			}},
+			PreShutdownHooks: []ShutdownHookConfig{{
+				Name: "signal",
+				Hook: func(context.Context) error {
+					close(shutdownEntered)
+					return nil
+				},
+			}},
+		},
+	})
+
+	startDone := make(chan error, 1)
+	go func() { startDone <- app.Start(context.Background()) }()
+
+	<-entered
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- app.Shutdown(context.Background()) }()
+	<-shutdownEntered
+	close(release)
+
+	zhtest.AssertNoError(t, <-startDone)
+	zhtest.AssertNoError(t, <-shutdownDone)
+	zhtest.AssertEqual(t, 1, httpListener.closeCount())
+	zhtest.AssertEqual(t, 1, tlsListener.closeCount())
+	zhtest.AssertError(t, dialAddr(httpRaw.Addr().String()))
+	zhtest.AssertError(t, dialAddr(tlsRaw.Addr().String()))
+}
+
+func dialAddr(addr string) error {
+	conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
 // TestServer_Shutdown_Idempotent verifies that Shutdown runs at most once.
 func TestServer_Shutdown_Idempotent(t *testing.T) {
 	server := New()
