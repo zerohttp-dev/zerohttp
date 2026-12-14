@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Add content encoding middleware that allows gzip and deflate
@@ -24,5 +28,5 @@ func main() {
 		})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

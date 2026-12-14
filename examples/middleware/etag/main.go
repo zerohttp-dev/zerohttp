@@ -14,13 +14,18 @@ import (
 )
 
 func main() {
+	dir := "./static"
+	if err := createSampleFiles(dir); err != nil {
+		log.Fatal(err)
+	}
+
+	log.Fatal(newApp(dir).Start(context.Background()))
+}
+
+func newApp(dir string) *zh.Server {
 	app := zh.New()
 
 	app.Use(etag.New())
-
-	if err := createSampleFiles(); err != nil {
-		log.Fatal(err)
-	}
 
 	// API routes with dynamic content
 	app.GET("/api/data", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
@@ -42,14 +47,14 @@ func main() {
 
 	// Serve static files with file-based ETags
 	// The middleware will handle ETag generation for these too
-	app.StaticDir("./static", zh.StaticConfig{})
+	app.StaticDir(dir, zh.StaticConfig{})
 
 	// Custom file handler with file-based ETag
 	app.GET("/file/{name}", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		// Take the name from the route parameter and reduce it to its base name,
 		// so a value like "../../etc/passwd" cannot escape the static directory.
 		fileName := filepath.Base(r.PathValue("name"))
-		filePath := filepath.Join("./static", fileName)
+		filePath := filepath.Join(dir, fileName)
 
 		file, err := os.Open(filePath)
 		if err != nil {
@@ -77,16 +82,16 @@ func main() {
 		return nil
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
-func createSampleFiles() error {
-	if err := os.MkdirAll("./static", 0o755); err != nil {
+func createSampleFiles(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 
 	content := []byte("Hello, World!\nThis is a sample file for ETag testing.\n")
-	if err := os.WriteFile("./static/hello.txt", content, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "hello.txt"), content, 0o644); err != nil {
 		return err
 	}
 
@@ -94,7 +99,7 @@ func createSampleFiles() error {
 	for i := range largeContent {
 		largeContent[i] = byte('a' + (i % 26))
 	}
-	if err := os.WriteFile("./static/large.txt", largeContent, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "large.txt"), largeContent, 0o644); err != nil {
 		return err
 	}
 
