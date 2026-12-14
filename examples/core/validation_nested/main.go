@@ -48,12 +48,16 @@ func (b BillingInfo) Validate() error {
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	app.POST("/bulk", zh.HandlerFunc(bulkCreateHandler))
 	app.POST("/organizations", zh.HandlerFunc(createOrganizationHandler))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func bulkCreateHandler(w http.ResponseWriter, r *http.Request) error {

@@ -22,12 +22,16 @@ type UpdateUserRequest struct {
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	app.POST("/users", zh.HandlerFunc(createUserHandler))
 	app.PATCH("/users/{id}", zh.HandlerFunc(updateUserHandler))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func createUserHandler(w http.ResponseWriter, r *http.Request) error {

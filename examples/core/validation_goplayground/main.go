@@ -44,6 +44,10 @@ type UserRequest struct {
 var app *zh.Server
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	gpv := validator.New()
 
 	customValidator := &goPlaygroundValidator{v: gpv}
@@ -54,13 +58,13 @@ func main() {
 
 	app.POST("/users", zh.HandlerFunc(createUserHandler))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func createUserHandler(w http.ResponseWriter, r *http.Request) error {
 	var req UserRequest
 	if err := zh.Bind.JSON(r.Body, &req); err != nil {
-		return err
+		return zh.Render.ProblemDetail(w, zh.NewProblemDetail(http.StatusBadRequest, err.Error()))
 	}
 
 	if err := app.Validator().Struct(&req); err != nil {
