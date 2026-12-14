@@ -157,6 +157,10 @@ func main() {
 	store.users[2] = User{ID: 2, Name: "Bob", Age: 25}
 	store.nextID = 3
 
+	log.Fatal(newApp(store).Start(context.Background()))
+}
+
+func newApp(store *UserStore) *zh.Server {
 	// Create the app
 	app := zh.New()
 
@@ -167,5 +171,5 @@ func main() {
 	app.PUT("/users/{id}", zh.HandlerFunc(store.UpdateUser))
 	app.DELETE("/users/{id}", zh.HandlerFunc(store.DeleteUser))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
