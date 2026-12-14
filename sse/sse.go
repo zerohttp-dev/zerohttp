@@ -50,6 +50,18 @@ type Event struct {
 // Ensure SSE implements Connection
 var _ Connection = (*SSE)(nil)
 
+// deadlineOwner identifies which write path armed the current write deadline.
+// A deadline is shared by the response writer, so a path may only clear a
+// deadline it owns.
+type deadlineOwner uint8
+
+const (
+	deadlineOwnerNone deadlineOwner = iota
+	deadlineOwnerDefault
+	deadlineOwnerExplicit
+	deadlineOwnerClose
+)
+
 // SSE is the built-in SSE implementation using Go's standard library.
 type SSE struct {
 	w         http.ResponseWriter
@@ -69,6 +81,13 @@ type SSE struct {
 	writeToken   chan struct{}
 	writeTimeout time.Duration
 	writeInit    sync.Once
+
+	// writing reports whether a sender currently holds the write token and is
+	// writing. deadlineOwner records which path armed the writer's deadline.
+	// Both are guarded by mu so deadline changes are ordered with writes and
+	// with SetWriteTimeout.
+	writing       bool
+	deadlineOwner deadlineOwner
 
 	// closing is set by Close before it waits for the write token. A sender
 	// that acquires the token after Close starts gives it back instead of
@@ -146,7 +165,15 @@ func New(w http.ResponseWriter, r *http.Request) (*SSE, error) {
 // write timeout so a client that stops reading cannot hold the stream forever.
 func (s *SSE) Send(event Event) error {
 	s.ensureWriteToken()
-	return s.sendWithWriteTimeout(event, s.currentWriteTimeout())
+	if !s.acquireWrite(s.currentWriteTimeout()) {
+		return fmt.Errorf("sse: write timed out")
+	}
+	defer s.endWrite()
+
+	s.mu.Lock()
+	_ = s.beginWriteLocked(s.writeTimeout, deadlineOwnerDefault)
+	s.mu.Unlock()
+	return s.sendNow(event)
 }
 
 // SendWithTimeout writes an event with an explicit write deadline. It is used
@@ -158,42 +185,43 @@ func (s *SSE) SendWithTimeout(event Event, timeout time.Duration) error {
 	if !s.acquireWrite(timeout) {
 		return fmt.Errorf("sse: write timed out")
 	}
-	defer s.releaseWrite()
+	defer s.endWrite()
 
-	if timeout > 0 {
-		rc := http.NewResponseController(s.w)
-		if err := rc.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
-			return fmt.Errorf("sse: set write deadline: %w", err)
-		}
+	s.mu.Lock()
+	err := s.beginWriteLocked(timeout, deadlineOwnerExplicit)
+	s.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("sse: set write deadline: %w", err)
 	}
 	return s.sendNow(event)
 }
 
 // SetWriteTimeout sets the write deadline used by Send and SendComment. A
-// non-positive value disables the deadline and clears one that is already
-// armed, so later sends are not cut off by the previous timeout.
+// non-positive value disables the deadline and clears a default deadline that
+// is no longer in use, so later sends are not cut off by the previous timeout.
+// A deadline owned by an in-flight explicit send or by Close is left in place.
 func (s *SSE) SetWriteTimeout(timeout time.Duration) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.writeTimeout = timeout
-	s.mu.Unlock()
-
-	if timeout <= 0 {
-		rc := http.NewResponseController(s.w)
-		_ = rc.SetWriteDeadline(time.Time{})
+	if timeout <= 0 && !s.writing && s.deadlineOwner == deadlineOwnerDefault {
+		s.clearWriteDeadlineLocked()
 	}
 }
 
-// sendWithWriteTimeout writes an event with a bounded write deadline so a
-// slow client cannot block the write indefinitely. Only one write runs at a
-// time; another sender gives up after timeout instead of waiting behind a
-// stalled write.
+// sendWithWriteTimeout writes an event with an explicit deadline. It is used
+// by the hub to apply its own per-connection timeout and never owns the
+// connection's default deadline.
 func (s *SSE) sendWithWriteTimeout(event Event, timeout time.Duration) error {
+	s.ensureWriteToken()
 	if !s.acquireWrite(timeout) {
 		return fmt.Errorf("sse: write timed out")
 	}
-	defer s.releaseWrite()
+	defer s.endWrite()
 
-	s.setWriteDeadline(timeout)
+	s.mu.Lock()
+	_ = s.beginWriteLocked(timeout, deadlineOwnerExplicit)
+	s.mu.Unlock()
 	return s.sendNow(event)
 }
 
@@ -227,7 +255,15 @@ func (s *SSE) sendNow(event Event) error {
 // SendComment sends a comment (heartbeat/keepalive).
 func (s *SSE) SendComment(comment string) error {
 	s.ensureWriteToken()
-	return s.sendCommentWithWriteTimeout(comment, s.currentWriteTimeout())
+	if !s.acquireWrite(s.currentWriteTimeout()) {
+		return fmt.Errorf("sse: write timed out")
+	}
+	defer s.endWrite()
+
+	s.mu.Lock()
+	_ = s.beginWriteLocked(s.writeTimeout, deadlineOwnerDefault)
+	s.mu.Unlock()
+	return s.sendCommentNow(comment)
 }
 
 func (s *SSE) currentWriteTimeout() time.Duration {
@@ -240,12 +276,15 @@ func (s *SSE) currentWriteTimeout() time.Duration {
 // Heartbeats take the same write token as events, so a stalled heartbeat cannot
 // hold the stream lock and delay hub broadcasts indefinitely.
 func (s *SSE) sendCommentWithWriteTimeout(comment string, timeout time.Duration) error {
+	s.ensureWriteToken()
 	if !s.acquireWrite(timeout) {
 		return fmt.Errorf("sse: write timed out")
 	}
-	defer s.releaseWrite()
+	defer s.endWrite()
 
-	s.setWriteDeadline(timeout)
+	s.mu.Lock()
+	_ = s.beginWriteLocked(timeout, deadlineOwnerExplicit)
+	s.mu.Unlock()
 	return s.sendCommentNow(comment)
 }
 
@@ -327,16 +366,54 @@ func (s *SSE) releaseWrite() {
 	s.writeToken <- struct{}{}
 }
 
-// setWriteDeadline bounds the next write. The deadline is intentionally not
-// cleared afterward: clearing it would also clear http.Server.WriteTimeout.
-// The next write sets a fresh deadline, and Close clears it before net/http
-// performs its final flush.
-func (s *SSE) setWriteDeadline(timeout time.Duration) {
-	if timeout <= 0 {
-		return
+// beginWriteLocked marks a send as active and prepares its deadline. Close's
+// abort deadline is never replaced, and an unbounded send clears a stale
+// deadline left by an earlier send now that it owns the write token. Caller
+// holds s.mu.
+func (s *SSE) beginWriteLocked(timeout time.Duration, owner deadlineOwner) error {
+	s.writing = true
+	if s.closing {
+		return nil
 	}
+	if timeout <= 0 {
+		s.clearStaleDeadlineLocked()
+		return nil
+	}
+	return s.armWriteDeadlineLocked(timeout, owner)
+}
+
+// armWriteDeadlineLocked arms a deadline owned by owner. Caller holds s.mu.
+func (s *SSE) armWriteDeadlineLocked(timeout time.Duration, owner deadlineOwner) error {
 	rc := http.NewResponseController(s.w)
-	_ = rc.SetWriteDeadline(time.Now().Add(timeout))
+	if err := rc.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	s.deadlineOwner = owner
+	return nil
+}
+
+// clearStaleDeadlineLocked clears a deadline left by an earlier send. Caller
+// holds s.mu and the write token, so no other send depends on it.
+func (s *SSE) clearStaleDeadlineLocked() {
+	switch s.deadlineOwner {
+	case deadlineOwnerDefault, deadlineOwnerExplicit:
+		s.clearWriteDeadlineLocked()
+	}
+}
+
+// clearWriteDeadlineLocked clears the writer's deadline. Caller holds s.mu.
+func (s *SSE) clearWriteDeadlineLocked() {
+	rc := http.NewResponseController(s.w)
+	_ = rc.SetWriteDeadline(time.Time{})
+	s.deadlineOwner = deadlineOwnerNone
+}
+
+// endWrite marks the in-flight send finished and releases the write token.
+func (s *SSE) endWrite() {
+	s.mu.Lock()
+	s.writing = false
+	s.mu.Unlock()
+	s.releaseWrite()
 }
 
 // Done returns a channel that is closed when the connection is closed.
@@ -355,14 +432,14 @@ func (s *SSE) Close() error {
 	s.closeOnce.Do(func() {
 		s.ensureWriteToken()
 
+		rc := http.NewResponseController(s.w)
 		s.mu.Lock()
 		s.closing = true
-		s.mu.Unlock()
-
-		rc := http.NewResponseController(s.w)
 		// Abort a blocked write so it releases the write token. Writers that
 		// do not support deadlines may delay Close until the write returns.
 		_ = rc.SetWriteDeadline(time.Now())
+		s.deadlineOwner = deadlineOwnerClose
+		s.mu.Unlock()
 
 		// Wait for an in-flight write to finish before closing the connection.
 		// net/http finishes the response as soon as the handler returns, so a
@@ -374,11 +451,11 @@ func (s *SSE) Close() error {
 		s.mu.Lock()
 		close(s.closed)
 		s.cancel()
-		s.mu.Unlock()
-
 		// Restore the deadline for net/http's final flush. The write token is
 		// consumed, and acquireWrite rejects later senders.
 		_ = rc.SetWriteDeadline(time.Time{})
+		s.deadlineOwner = deadlineOwnerNone
+		s.mu.Unlock()
 	})
 	return nil
 }

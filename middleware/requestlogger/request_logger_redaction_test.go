@@ -171,3 +171,83 @@ func TestMaskSensitiveData_MultipartPreamble(t *testing.T) {
 	zhtest.AssertContains(t, out, redactedQueryValue)
 	zhtest.AssertContains(t, out, "This is a preamble line.")
 }
+
+func TestMaskSensitiveData_FormArraysCustomKeysAndQuestionSeparator(t *testing.T) {
+	bodies := []struct {
+		body   string
+		secret string
+	}{
+		{body: "password[]=array-secret&name=alice", secret: "array-secret"},
+		{body: "password[0]=index-secret&name=alice", secret: "index-secret"},
+		{body: "password%5B%5D=encoded-array-secret&name=alice", secret: "encoded-array-secret"},
+		{body: "user[password][]=tail-array-secret&name=alice", secret: "tail-array-secret"},
+	}
+	for _, tt := range bodies {
+		out := maskSensitiveData(tt.body, DefaultSensitiveFields())
+		zhtest.AssertNotContains(t, out, tt.secret)
+		zhtest.AssertContains(t, out, redactedQueryValue)
+	}
+
+	custom := []struct {
+		fields []string
+		body   string
+		secret string
+	}{
+		{fields: []string{"user.password"}, body: "user.password=custom-path-secret&name=alice", secret: "custom-path-secret"},
+		{fields: []string{"user[password]"}, body: "user[password]=custom-bracket-secret&name=alice", secret: "custom-bracket-secret"},
+	}
+	for _, tt := range custom {
+		out := maskSensitiveData(tt.body, tt.fields)
+		zhtest.AssertNotContains(t, out, tt.secret)
+		zhtest.AssertContains(t, out, redactedQueryValue)
+	}
+
+	// A '?' after a non-sensitive value must not swallow the following pair.
+	out := maskSensitiveData("next=/login?password=redirect-secret&name=alice", DefaultSensitiveFields())
+	zhtest.AssertNotContains(t, out, "redirect-secret")
+	zhtest.AssertContains(t, out, "next=/login")
+	zhtest.AssertContains(t, out, "password=REDACTED")
+	zhtest.AssertContains(t, out, "name=alice")
+}
+
+func TestMaskSensitiveData_NonMultipartDoubleDashLinesFallBack(t *testing.T) {
+	cases := []struct {
+		body   string
+		secret string
+	}{
+		{body: "notes about the request\r\n---\r\npassword=fallback-secret\r\n", secret: "fallback-secret"},
+		{body: "results\r\n-- summary --\r\npassword=response-secret\r\n", secret: "response-secret"},
+	}
+	for _, tt := range cases {
+		out := maskSensitiveData(tt.body, DefaultSensitiveFields())
+		zhtest.AssertNotContains(t, out, tt.secret)
+		zhtest.AssertContains(t, out, redactedQueryValue)
+	}
+}
+
+func TestMaskSensitiveData_MultipartPreambleKeyValuesAndPoisonBoundary(t *testing.T) {
+	const boundary = "--b123"
+	preambleBody := "password=preamble-keyvalue-secret\r\n" +
+		boundary + "\r\n" +
+		"Content-Disposition: form-data; name=\"password\"\r\n" +
+		"\r\n" +
+		"part-secret\r\n" +
+		boundary + "--\r\n"
+
+	out := maskSensitiveData(preambleBody, DefaultSensitiveFields())
+	zhtest.AssertNotContains(t, out, "preamble-keyvalue-secret")
+	zhtest.AssertNotContains(t, out, "part-secret")
+	zhtest.AssertContains(t, out, redactedQueryValue)
+
+	poisonBody := "--not-the-boundary\r\n" +
+		"\r\n" +
+		boundary + "\r\n" +
+		"Content-Disposition: form-data; name=\"password\"\r\n" +
+		"\r\n" +
+		"poisoned-preamble-secret\r\n" +
+		boundary + "--\r\n"
+
+	out = maskSensitiveData(poisonBody, DefaultSensitiveFields())
+	zhtest.AssertNotContains(t, out, "poisoned-preamble-secret")
+	zhtest.AssertContains(t, out, redactedQueryValue)
+}
