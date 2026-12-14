@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -157,15 +158,29 @@ var (
 // Without this check a typed handler would accept cross-site simple requests
 // carrying a text/plain or form body, which can reach a handler protected by
 // ambient credentials. A missing type is rejected when the request declares a
-// positive length. A chunked request with no type is allowed because an empty
-// body cannot be distinguished from a body before reading it.
+// body or when an unknown-length (chunked or HTTP/2 streaming) body has data.
+// An empty streaming body is allowed because there is nothing to decode.
 func requireJSONContentType(r *http.Request) error {
 	contentType := strings.TrimSpace(r.Header.Get(httpx.HeaderContentType))
 	if contentType == "" {
 		if r.ContentLength > 0 {
 			return &validator.UnsupportedMediaTypeError{ContentType: contentType}
 		}
-		return nil
+		if r.ContentLength == 0 {
+			return nil
+		}
+		// The body length is unknown. Peek one byte so an empty body can
+		// proceed without a type while a body that would be decoded as JSON is
+		// rejected. Peek does not consume the byte; the handler reads the
+		// original body when the peek finds EOF.
+		buffered := bufio.NewReader(r.Body)
+		if _, err := buffered.Peek(1); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return &validator.UnsupportedMediaTypeError{ContentType: contentType}
+		}
+		return &validator.UnsupportedMediaTypeError{ContentType: contentType}
 	}
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err != nil {

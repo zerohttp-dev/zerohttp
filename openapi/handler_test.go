@@ -350,6 +350,25 @@ func TestHandler_RejectsNonJSONContentType(t *testing.T) {
 	}
 }
 
+func TestHandler_RejectsChunkedBodyWithoutContentType(t *testing.T) {
+	router := zh.NewRouter()
+	router.POST("/users/{id}", Handler[testUserReq, testUserResp](
+		Endpoint{Status: http.StatusCreated},
+		func(w http.ResponseWriter, r *http.Request, req *testUserReq) (*testUserResp, error) {
+			return &testUserResp{ID: req.ID, Name: req.Name}, nil
+		},
+	))
+
+	req := httptest.NewRequest(http.MethodPost, "/users/42", strings.NewReader(`{"name":"alex"}`))
+	req.ContentLength = -1 // a chunked or HTTP/2 streaming body of unknown length
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("chunked without content type: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestHandler_BindPathError(t *testing.T) {
 	router := zh.NewRouter()
 	router.GET("/users/{id}", Handler[testIDReq, testUserResp](

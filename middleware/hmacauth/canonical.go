@@ -69,39 +69,6 @@ func canonicalHeaders(r *http.Request, headerNames []string, timestampHeader str
 	return headers
 }
 
-// appendVersionSelectorHeaders adds the request headers that the versioning
-// middleware uses to negotiate an API version. They are covered even when the
-// signer did not list them in SignedHeaders, because a proxy that adds,
-// removes, or rewrites the selector would otherwise switch the negotiated
-// version without invalidating the signature. Accept is always covered because
-// media type negotiation can also select a version.
-func appendVersionSelectorHeaders(headers []canonicalHeader, r *http.Request, versionHeader string) []canonicalHeader {
-	seen := make(map[string]struct{}, len(headers))
-	for _, header := range headers {
-		seen[header.name] = struct{}{}
-	}
-
-	add := func(name string) {
-		name = strings.ToLower(strings.TrimSpace(name))
-		if name == "" {
-			return
-		}
-		if _, ok := seen[name]; ok {
-			return
-		}
-		values := r.Header.Values(name)
-		if len(values) == 0 {
-			return
-		}
-		seen[name] = struct{}{}
-		headers = append(headers, canonicalHeader{name: name, values: values})
-	}
-
-	add(versionHeader)
-	add("accept")
-	return headers
-}
-
 // buildCanonicalRequest builds the canonical request shared by the signer and
 // the verifier. The first line binds the authentication mode, so a signature
 // created for a presigned URL cannot be replayed as header authentication

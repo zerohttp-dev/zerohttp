@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 const (
 	// cacheKeyFormat is the storage layout identifier. Bump it when the key or
 	// record layout changes so old entries cannot be read as new records.
-	cacheKeyFormat = "zhc:4:"
+	cacheKeyFormat = "zhc:5:"
 
 	metaSuffix    = "|meta"
 	variantSuffix = "|vary="
@@ -41,44 +42,52 @@ const (
 
 // baseCacheKey returns the URL-level key shared by all Vary variants.
 //
-// The effective request scheme is part of the key: a response cached for an
-// HTTP request, such as a redirect to HTTPS, must never be replayed to an
-// HTTPS client. Components are escaped so the "|" separators, and therefore
-// the meta and variant suffixes, cannot be forged by a crafted scheme, host,
-// path, or query.
+// The transport scheme is part of the key: a response cached for an HTTP
+// request, such as a redirect to HTTPS, must never be replayed to an HTTPS
+// client. The scheme comes from the connection, never from r.URL.Scheme,
+// because an HTTP client can claim any scheme with an absolute-form request
+// target. Components are escaped so the key separators cannot be forged by a
+// crafted host, path, or query.
 func baseCacheKey(r *http.Request) string {
 	method := r.Method
 	if method == http.MethodHead {
 		method = http.MethodGet
 	}
+	return baseCacheKeyForParts(transportScheme(r), r.Host, method, r.URL.EscapedPath(), r.URL.RawQuery)
+}
+
+// baseCacheKeyForURL returns the URL-level key for an absolute URL supplied to
+// the server-side invalidation API. The URL scheme is authoritative there
+// because the caller, not the request, supplies the URL.
+func baseCacheKeyForURL(u *url.URL) string {
+	return baseCacheKeyForParts(strings.ToLower(u.Scheme), u.Host, http.MethodGet, u.EscapedPath(), u.RawQuery)
+}
+
+func baseCacheKeyForParts(scheme, host, method, path, rawQuery string) string {
 	var b strings.Builder
-	b.Grow(len(cacheKeyFormat) + len(r.URL.Scheme) + len(r.Host) + len(r.URL.Path) + len(r.URL.RawQuery) + 20)
+	b.Grow(len(cacheKeyFormat) + len(scheme) + len(host) + len(path) + len(rawQuery) + 20)
 	b.WriteString(cacheKeyFormat)
-	b.WriteString(escapeKeyPart(requestScheme(r)))
+	b.WriteString(escapeKeyPart(scheme))
 	b.WriteByte('|')
-	b.WriteString(escapeKeyPart(r.Host))
+	b.WriteString(escapeKeyPart(host))
 	b.WriteByte('|')
 	b.WriteString(method)
 	b.WriteByte('|')
-	b.WriteString(escapeKeyPart(r.URL.EscapedPath()))
+	b.WriteString(escapeKeyPart(path))
 	b.WriteByte('|')
-	b.WriteString(escapeKeyPart(r.URL.RawQuery))
+	b.WriteString(escapeKeyPart(rawQuery))
 	return b.String()
 }
 
-// requestScheme returns the effective scheme of the request. A scheme set on
-// the request URL takes precedence; otherwise TLS determines it. The result is
-// lowercased so the same scheme cannot produce two distinct cache identities.
-func requestScheme(r *http.Request) string {
-	scheme := r.URL.Scheme
-	if scheme == "" {
-		if r.TLS != nil {
-			scheme = "https"
-		} else {
-			scheme = "http"
-		}
+// transportScheme returns the scheme of the connection. r.URL.Scheme is
+// deliberately ignored: an HTTP client can set it by sending an absolute-form
+// request target, which would let the client choose another connection's cache
+// namespace.
+func transportScheme(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
 	}
-	return strings.ToLower(scheme)
+	return "http"
 }
 
 // escapeKeyPart percent-escapes the key separators. The transformation is

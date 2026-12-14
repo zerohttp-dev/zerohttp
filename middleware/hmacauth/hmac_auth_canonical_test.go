@@ -72,7 +72,7 @@ func TestHMACAuth_EmptyFirstHeaderValueIsSigned(t *testing.T) {
 	req.Header.Add("X-Empty", "")
 	req.Header.Add("X-Empty", "hidden")
 
-	signedHeaders := signer.buildSignedHeadersList(req)
+	signedHeaders := signer.buildSignedHeadersList(req, false)
 	zhtest.AssertTrue(t, slices.Contains(signedHeaders, "x-empty"))
 
 	zhtest.AssertNoError(t, signer.SignRequest(req))
