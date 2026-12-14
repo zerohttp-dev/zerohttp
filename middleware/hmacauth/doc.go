@@ -30,12 +30,18 @@
 // carries it, and header values are not trimmed, so a proxy cannot add,
 // remove, or rewrite a signed value without invalidating the signature.
 //
-// The request header that selects an API version (Config.VersionHeader,
-// "API-Version" by default) and the Accept header are always covered when
-// present, even if they are not listed in SignedHeaders. This binds header and
-// media type version negotiation to the signature. A presigned URL is
-// therefore also bound to the API-Version and Accept values present when it was
-// signed.
+// The Signer includes the request header that selects an API version
+// (Config.VersionHeader, "API-Version" by default) and the Accept header in
+// SignedHeaders when they are present, so header and media type version
+// negotiation are bound to the signature. A request that carries the version
+// selector must list it in SignedHeaders; the verifier rejects a header-mode
+// request that selects a version without signing it. Verification covers
+// exactly the headers named in SignedHeaders.
+//
+// A presigned URL does not bind the API-Version or Accept values of the
+// request that minted it, because the consumer chooses those headers and does
+// not know the minting request. Presigned consumers select the version through
+// the signed query parameters instead.
 //
 // Signatures use canonical padded base64. Alternate encodings of the same
 // bytes, such as embedded line breaks or non-zero trailing bits, are rejected.

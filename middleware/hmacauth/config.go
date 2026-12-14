@@ -97,12 +97,13 @@ type Config struct {
 	TimestampHeader string
 
 	// VersionHeader is the request header that selects a negotiated API
-	// version, matching versioning.Config.Header. When a request carries it,
-	// the header is covered by the signature even if it is not listed in
-	// SignedHeaders, so a proxy cannot switch the negotiated version without
-	// invalidating the signature. The Accept header is covered in the same way
-	// because media type negotiation can also select a version. An empty value
-	// uses the default.
+	// version, matching versioning.Config.Header. A header-authenticated
+	// request that carries it must list it in SignedHeaders; the Signer does
+	// so automatically, and the verifier rejects a request that selects a
+	// version without covering it, so a proxy cannot switch the negotiated
+	// version without invalidating the signature. The Accept header is bound
+	// the same way by the Signer. Presigned URLs do not bind either selector.
+	// An empty value uses the default.
 	// Default: "API-Version"
 	VersionHeader string
 

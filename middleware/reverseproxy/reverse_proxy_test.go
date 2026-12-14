@@ -13,6 +13,7 @@ import (
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	"go.zerohttp.dev/zerohttp/v2/middleware/realip"
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
@@ -897,9 +898,12 @@ func TestReverseProxy_MalformedRequestQueryCannotOverrideTarget(t *testing.T) {
 func TestReverseProxy_ForwardHeadersDisabledStripsClientIdentityHeaders(t *testing.T) {
 	headers := []string{
 		httpx.HeaderXRealIP,
+		httpx.HeaderXForwarded,
 		httpx.HeaderXForwardedFor,
 		httpx.HeaderXForwardedHost,
 		httpx.HeaderXForwardedProto,
+		httpx.HeaderXForwardedProtocol,
+		httpx.HeaderXForwardedSsl,
 		httpx.HeaderForwarded,
 	}
 
@@ -924,6 +928,38 @@ func TestReverseProxy_ForwardHeadersDisabledStripsClientIdentityHeaders(t *testi
 			zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("")
 		})
 	}
+}
+
+func TestReverseProxy_ForwardHeadersDisabledPreventsRealIPSpoof(t *testing.T) {
+	backendHosts := make(chan string, 2)
+	backend := httptest.NewServer(realip.New(realip.Config{TrustedProxies: []string{"127.0.0.1"}})(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			host, _, _ := strings.Cut(r.RemoteAddr, ":")
+			backendHosts <- host
+			w.WriteHeader(http.StatusOK)
+		})))
+	t.Cleanup(backend.Close)
+
+	mw, cleanup := newTestMiddleware(Config{Target: backend.URL, ForwardHeaders: new(false)})
+	t.Cleanup(cleanup)
+	proxy := httptest.NewServer(mw(nil))
+	t.Cleanup(proxy.Close)
+
+	resp, err := http.Get(proxy.URL + "/p")
+	zhtest.AssertNoError(t, err)
+	_ = resp.Body.Close()
+	control := <-backendHosts
+
+	req, err := http.NewRequest(http.MethodGet, proxy.URL+"/p", nil)
+	zhtest.AssertNoError(t, err)
+	req.Header.Set(httpx.HeaderXForwarded, "6.6.6.6")
+	resp, err = http.DefaultClient.Do(req)
+	zhtest.AssertNoError(t, err)
+	_ = resp.Body.Close()
+	attack := <-backendHosts
+
+	zhtest.AssertEqual(t, control, attack)
+	zhtest.AssertNotEqual(t, "6.6.6.6", attack)
 }
 
 func TestReverseProxy_HealthCheckCleanup(t *testing.T) {

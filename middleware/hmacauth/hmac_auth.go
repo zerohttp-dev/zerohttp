@@ -326,12 +326,28 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				query.Del(QuerySignedHeaders)
 				query.Del(QuerySignature)
 			}
+
+			// A request that selects an API version must cover the selector.
+			// The Signer lists it automatically; hand-written signers must do
+			// the same. Presigned URLs cannot bind a consumer's version header,
+			// so the check applies to header authentication only.
+			if !parsed.IsPresigned {
+				selector := strings.ToLower(strings.TrimSpace(c.VersionHeader))
+				if selector != "" && len(r.Header.Values(selector)) > 0 && !signedHeaderListed(parsed.Headers, selector) {
+					if auditLogger != nil {
+						auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "unsigned_version_header")
+					}
+					reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+					handleHMACError(w, r, errUnsignedHeader, errorHandler)
+					return
+				}
+			}
+
 			var credentialTimestamp time.Time
 			if parsed.IsPresigned {
 				credentialTimestamp = parsed.Timestamp
 			}
 			headers := canonicalHeaders(r, parsed.Headers, c.TimestampHeader, credentialTimestamp)
-			headers = appendVersionSelectorHeaders(headers, r, c.VersionHeader)
 			credential := credentialString(parsed.AccessKeyID, parsed.Timestamp)
 			canonicalRequest := buildCanonicalRequest(r, query, credential, headers, bodyHash, parsed.IsPresigned)
 

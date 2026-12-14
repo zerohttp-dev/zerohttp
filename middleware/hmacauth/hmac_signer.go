@@ -101,8 +101,12 @@ func (s *Signer) SetAllowUnsignedPayload(allow bool) {
 }
 
 // SetHeadersToSign sets the list of header names to include in the signature.
-// Headers are signed in the order specified. Use lowercase header names.
-// Default: ["host", "x-timestamp", "content-type" (if present)]
+// Headers are signed in the order specified. Use lowercase header names. When
+// the list is empty, the signer signs "host", "x-timestamp", "content-type"
+// (if present), the configured version selector (if present), and "accept"
+// (if present). An explicit list replaces those defaults, so list every header
+// that a proxy must not rewrite.
+// Default: host, x-timestamp, and the request headers described above.
 func (s *Signer) SetHeadersToSign(headers []string) {
 	s.headersToSign = headers
 }
@@ -167,9 +171,8 @@ func (s *Signer) sign(req *http.Request, timestamp time.Time, presigned bool) ([
 	if err != nil {
 		return nil, nil, err
 	}
-	signedHeaders := s.buildSignedHeadersList(req)
+	signedHeaders := s.buildSignedHeadersList(req, presigned)
 	headers := canonicalHeaders(req, signedHeaders, httpx.HeaderXTimestamp, time.Time{})
-	headers = appendVersionSelectorHeaders(headers, req, s.versionSelectorHeader())
 	credential := credentialString(s.accessKeyID, timestamp)
 	canonicalRequest := buildCanonicalRequest(req, req.URL.Query(), credential, headers, bodyHash, presigned)
 
@@ -252,9 +255,17 @@ func (s *Signer) computeBodyHash(req *http.Request) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// buildSignedHeadersList builds the list of headers to sign
-// If headersToSign is set, uses that list; otherwise uses defaults
-func (s *Signer) buildSignedHeadersList(req *http.Request) []string {
+// buildSignedHeadersList builds the list of headers to sign.
+//
+// An explicit headersToSign list is authoritative: exactly the listed headers
+// that are present are signed. Without an explicit list, the signer also
+// covers the version selector and Accept, so a proxy cannot add, remove, or
+// rewrite either header to switch the negotiated API version. Presigned URLs
+// skip those two selectors: the URL is minted for a consumer whose Accept the
+// server cannot know, so binding the minting request's Accept would make the
+// link unusable. Consumers of a presigned URL select the version through its
+// signed query parameters instead.
+func (s *Signer) buildSignedHeadersList(req *http.Request, presigned bool) []string {
 	if len(s.headersToSign) > 0 {
 		var headers []string
 		for _, h := range s.headersToSign {
@@ -276,7 +287,30 @@ func (s *Signer) buildSignedHeadersList(req *http.Request) []string {
 		headers = append(headers, "content-type")
 	}
 
+	if !presigned {
+		selector := strings.ToLower(strings.TrimSpace(s.versionSelectorHeader()))
+		if selector != "" && !signedHeaderListed(headers, selector) && req.Header.Values(selector) != nil {
+			headers = append(headers, selector)
+		}
+		if !signedHeaderListed(headers, "accept") && req.Header.Values(httpx.HeaderAccept) != nil {
+			headers = append(headers, "accept")
+		}
+	}
+
 	return headers
+}
+
+// signedHeaderListed reports whether name is in the SignedHeaders list.
+// Names are compared case-insensitively because hand-written clients may send
+// them in any case, while canonicalHeaders lowercases them for the signature.
+func signedHeaderListed(headers []string, name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	for _, header := range headers {
+		if strings.ToLower(strings.TrimSpace(header)) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // buildCanonicalQueryString builds the canonical query string.

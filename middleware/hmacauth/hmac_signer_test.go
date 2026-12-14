@@ -201,7 +201,7 @@ func TestHMACSigner_SetHeadersToSign(t *testing.T) {
 				req.Header.Set(k, v)
 			}
 
-			headers := signer.buildSignedHeadersList(req)
+			headers := signer.buildSignedHeadersList(req, false)
 
 			zhtest.AssertEqual(t, len(tt.expectedHeaders), len(headers))
 			for i, h := range headers {

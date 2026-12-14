@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -123,14 +124,29 @@ func TestCache_InvalidateUsesScheme(t *testing.T) {
 	assertCacheStatus(t, w.Header(), "hit")
 
 	// An unsafe request over HTTPS must not invalidate the HTTP entry.
+	httpsPost := httptest.NewRequest(http.MethodPost, "/scheme-invalidate", nil)
+	httpsPost.TLS = &tls.ConnectionState{}
 	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "https://example.com/scheme-invalidate", nil))
+	h.ServeHTTP(w, httpsPost)
 	zhtest.AssertEqual(t, http.StatusNoContent, w.Code)
 
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	assertCacheStatus(t, w.Header(), "hit")
 	zhtest.AssertEqual(t, int32(1), getCalls.Load())
+
+	// An absolute-form target claiming HTTPS over plaintext still invalidates
+	// the HTTP entry, because the transport determines the namespace.
+	spoofedPost := httptest.NewRequest(http.MethodPost, "/scheme-invalidate", nil)
+	spoofedPost.URL.Scheme = "https"
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, spoofedPost)
+	zhtest.AssertEqual(t, http.StatusNoContent, w.Code)
+
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	assertCacheStatus(t, w.Header(), "fwd=miss")
+	zhtest.AssertEqual(t, int32(2), getCalls.Load())
 
 	// The same unsafe request over HTTP invalidates it.
 	w = httptest.NewRecorder()
@@ -140,7 +156,7 @@ func TestCache_InvalidateUsesScheme(t *testing.T) {
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	assertCacheStatus(t, w.Header(), "fwd=miss")
-	zhtest.AssertEqual(t, int32(2), getCalls.Load())
+	zhtest.AssertEqual(t, int32(3), getCalls.Load())
 }
 
 func TestCache_FailedUnsafeMethodDoesNotInvalidate(t *testing.T) {

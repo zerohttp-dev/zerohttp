@@ -370,12 +370,17 @@ func metricTarget(target *url.URL) string {
 // forwardingIdentityHeaders describe the client to an upstream. When
 // Config.ForwardHeaders is disabled the proxy asserts no forwarding identity,
 // so client-supplied values must not reach the upstream as if they came from a
-// trusted proxy.
+// trusted proxy. The list covers every forwarding header that zerohttp
+// middleware trusts: realip reads X-Forwarded, X-Forwarded-For, and X-Real-IP,
+// and securityheaders reads X-Forwarded-Proto and X-Forwarded-Protocol.
 var forwardingIdentityHeaders = []string{
 	httpx.HeaderForwarded,
+	httpx.HeaderXForwarded,
 	httpx.HeaderXForwardedFor,
 	httpx.HeaderXForwardedHost,
 	httpx.HeaderXForwardedProto,
+	httpx.HeaderXForwardedProtocol,
+	httpx.HeaderXForwardedSsl,
 	httpx.HeaderXRealIP,
 }
 

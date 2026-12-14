@@ -516,15 +516,17 @@ func TestBaseCacheKeyUnambiguous(t *testing.T) {
 	zhtest.AssertNotEqual(t, baseCacheKey(variantForged), metaCacheKey(baseCacheKey(plain)))
 }
 
-// TestBaseCacheKeyIncludesScheme pins the effective request scheme into the
-// key. An HTTP response, such as a redirect to HTTPS, must never share an entry
-// with an HTTPS response for the same host and path.
+// TestBaseCacheKeyIncludesScheme pins the transport scheme into the key. An
+// HTTP response, such as a redirect to HTTPS, must never share an entry with an
+// HTTPS response for the same host and path. A URL scheme supplied in an
+// absolute-form request target is client-controlled and must not change the
+// namespace.
 func TestBaseCacheKeyIncludesScheme(t *testing.T) {
-	request := func(scheme string, tlsState bool) *http.Request {
+	request := func(urlScheme string, tlsState bool) *http.Request {
 		r := &http.Request{
 			Host:   "example.com",
 			Method: http.MethodGet,
-			URL:    &url.URL{Scheme: scheme, Path: "/scheme"},
+			URL:    &url.URL{Scheme: urlScheme, Path: "/scheme"},
 		}
 		if tlsState {
 			r.TLS = &tls.ConnectionState{}
@@ -538,12 +540,11 @@ func TestBaseCacheKeyIncludesScheme(t *testing.T) {
 	zhtest.AssertTrue(t, strings.HasPrefix(httpKey, cacheKeyFormat+"http|"))
 	zhtest.AssertTrue(t, strings.HasPrefix(httpsKey, cacheKeyFormat+"https|"))
 
-	// A URL scheme takes precedence over TLS and is normalized, so the same
-	// scheme never produces two identities.
-	zhtest.AssertEqual(t, baseCacheKey(request("HTTPS", false)), baseCacheKey(request("https", true)))
-	zhtest.AssertEqual(t, baseCacheKey(request("HTTP", true)), httpKey)
+	// An absolute-form target cannot claim the other transport's namespace.
+	zhtest.AssertEqual(t, httpKey, baseCacheKey(request("https", false)))
+	zhtest.AssertEqual(t, httpsKey, baseCacheKey(request("http", true)))
 
-	// The invalidation key keeps the scheme as well.
+	// The invalidation key uses the transport scheme as well.
 	zhtest.AssertEqual(t, baseCacheKey(request("", false)), getBaseCacheKey(request("", false)))
 	zhtest.AssertNotEqual(t, httpKey, getBaseCacheKey(request("", true)))
 }
@@ -566,6 +567,15 @@ func TestCache_SchemeSeparatesEntries(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httpReq)
 	assertCacheStatus(t, w.Header(), "fwd=miss")
+	zhtest.AssertEqual(t, http.StatusMovedPermanently, w.Code)
+
+	// An absolute-form target claiming HTTPS over plaintext must hit the HTTP
+	// entry, not be treated as an HTTPS request.
+	spoofed := httptest.NewRequest(http.MethodGet, "/scheme", nil)
+	spoofed.URL.Scheme = "https"
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, spoofed)
+	assertCacheStatus(t, w.Header(), "hit")
 	zhtest.AssertEqual(t, http.StatusMovedPermanently, w.Code)
 
 	// The cached HTTP to HTTPS redirect must not be replayed to an HTTPS
