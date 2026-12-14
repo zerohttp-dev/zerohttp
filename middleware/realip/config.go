@@ -22,8 +22,11 @@ type Config struct {
 	//
 	// Each trusted proxy must overwrite X-Real-IP and X-Forwarded rather than
 	// pass client-supplied values through. X-Forwarded-For and Forwarded are
-	// walked from right to left, so entries appended by untrusted clients
-	// cannot spoof the address returned.
+	// walked from right to left, and every line of a repeated header is joined
+	// first, so entries a proxy appends on a separate line cannot be hidden by
+	// a client-supplied first line. If the proxy sets only X-Real-IP and passes
+	// a client-supplied X-Forwarded-For through, set TrustedHeader to
+	// "X-Real-IP" so the client cannot choose the address.
 	//
 	// When empty, forwarding headers are ignored and the client IP is taken
 	// from r.RemoteAddr. Set this whenever the server runs behind a load
@@ -33,6 +36,19 @@ type Config struct {
 	//
 	// Default: [] (no proxies trusted)
 	TrustedProxies []string
+
+	// TrustedHeader selects which forwarding header is trusted when the
+	// request's immediate peer is one of TrustedProxies. Accepted values are
+	// "X-Forwarded-For", "X-Real-IP", "X-Forwarded", and "Forwarded".
+	//
+	// Set this when the proxy does not append to X-Forwarded-For. For example,
+	// a proxy that sets X-Real-IP and passes a client-supplied X-Forwarded-For
+	// through would let the client choose the address under the default
+	// heuristic. When empty, the extractor checks X-Forwarded-For, X-Real-IP,
+	// X-Forwarded, and Forwarded in that order.
+	//
+	// Default: "" (legacy header order)
+	TrustedHeader string
 
 	// IPExtractor function to extract real client IP.
 	// When set, it takes precedence over TrustedProxies.
@@ -55,6 +71,9 @@ func (c Config) withDefaults() Config {
 	if c.TrustedProxies != nil {
 		d.TrustedProxies = slices.Clone(c.TrustedProxies)
 	}
+	if c.TrustedHeader != "" {
+		d.TrustedHeader = c.TrustedHeader
+	}
 	if c.IPExtractor != nil {
 		d.IPExtractor = c.IPExtractor
 	}
@@ -69,9 +88,9 @@ func (c Config) withDefaults() Config {
 // NewTrustedProxiesExtractor. DefaultIPExtractor remains available for
 // deployments where the server is only reachable through a trusted proxy.
 func DefaultIPExtractor(r *http.Request) string {
-	// Check X-Forwarded-For header first (most common)
-	if xff := r.Header.Get(httpx.HeaderXForwardedFor); xff != "" {
-		// X-Forwarded-For can contain multiple IPs, take the first one
+	// Check X-Forwarded-For header first (most common). Every header line is
+	// joined because a proxy may append a separate line.
+	if xff := joinedHeader(r, httpx.HeaderXForwardedFor); xff != "" {
 		for part := range strings.SplitSeq(xff, ",") {
 			if ip := parseIP(part); ip != "" {
 				return ip
@@ -80,21 +99,19 @@ func DefaultIPExtractor(r *http.Request) string {
 	}
 
 	// Check X-Real-IP header (used by Nginx and some proxies)
-	if xri := r.Header.Get(httpx.HeaderXRealIP); xri != "" {
-		if ip := parseIP(xri); ip != "" {
-			return ip
-		}
+	if ip := lastHeaderIP(r.Header.Values(httpx.HeaderXRealIP)); ip != "" {
+		return ip
 	}
 
 	// Check X-Forwarded header (less common)
-	if xf := r.Header.Get(httpx.HeaderXForwarded); xf != "" {
-		if ip := parseIP(xf); ip != "" {
+	if xf := joinedHeader(r, httpx.HeaderXForwarded); xf != "" {
+		if ip := firstIP(xf); ip != "" {
 			return ip
 		}
 	}
 
 	// Check Forwarded header (RFC 7239 standard)
-	if forwarded := r.Header.Get(httpx.HeaderForwarded); forwarded != "" {
+	if forwarded := joinedHeader(r, httpx.HeaderForwarded); forwarded != "" {
 		if ip := forwardedIP(forwarded); ip != "" {
 			return ip
 		}
@@ -112,6 +129,12 @@ func DefaultIPExtractor(r *http.Request) string {
 // spoofing the leftmost entry. Invalid proxy entries cause a panic so
 // misconfiguration fails fast at startup.
 func NewTrustedProxiesExtractor(trustedProxies []string) IPExtractor {
+	return newTrustedProxiesExtractor(trustedProxies, "")
+}
+
+// newTrustedProxiesExtractor is NewTrustedProxiesExtractor with an explicit
+// trusted header. An empty header keeps the legacy order.
+func newTrustedProxiesExtractor(trustedProxies []string, trustedHeader string) IPExtractor {
 	trusted := make([]*net.IPNet, 0, len(trustedProxies))
 	for _, entry := range trustedProxies {
 		entry = strings.TrimSpace(entry)
@@ -133,6 +156,17 @@ func NewTrustedProxiesExtractor(trustedProxies []string) IPExtractor {
 		trusted = append(trusted, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
 	}
 
+	header := strings.TrimSpace(trustedHeader)
+	switch {
+	case header == "",
+		strings.EqualFold(header, httpx.HeaderXForwardedFor),
+		strings.EqualFold(header, httpx.HeaderXRealIP),
+		strings.EqualFold(header, httpx.HeaderXForwarded),
+		strings.EqualFold(header, httpx.HeaderForwarded):
+	default:
+		panic("realip: invalid trusted header " + strconv.Quote(trustedHeader))
+	}
+
 	isTrusted := func(ip net.IP) bool {
 		for _, network := range trusted {
 			if network.Contains(ip) {
@@ -151,41 +185,47 @@ func NewTrustedProxiesExtractor(trustedProxies []string) IPExtractor {
 			return peer
 		}
 
-		if xff := r.Header.Get(httpx.HeaderXForwardedFor); xff != "" {
-			parts := strings.Split(xff, ",")
-			// Walk right to left, returning the first address that is not a
-			// trusted proxy. The rightmost entries are appended by the proxies
-			// closest to us, so they are the most trustworthy.
-			for _, part := range slices.Backward(parts) {
-				ip := parseIP(part)
-				if ip == "" {
-					continue
-				}
-				if !isTrusted(net.ParseIP(ip)) {
-					return ip
-				}
+		switch {
+		case strings.EqualFold(header, httpx.HeaderXForwardedFor):
+			return trustedForwardedFor(joinedHeader(r, httpx.HeaderXForwardedFor), isTrusted, peer)
+		case strings.EqualFold(header, httpx.HeaderXRealIP):
+			if ip := lastHeaderIP(r.Header.Values(httpx.HeaderXRealIP)); ip != "" {
+				return ip
 			}
-			// Every hop is a trusted proxy; fall back to the leftmost address.
-			for _, part := range parts {
-				if ip := parseIP(part); ip != "" {
-					return ip
-				}
+			return peer
+		case strings.EqualFold(header, httpx.HeaderXForwarded):
+			if ip := firstIP(joinedHeader(r, httpx.HeaderXForwarded)); ip != "" {
+				return ip
 			}
+			return peer
+		case strings.EqualFold(header, httpx.HeaderForwarded):
+			if ip := trustedForwardedIP(joinedHeader(r, httpx.HeaderForwarded), isTrusted); ip != "" {
+				return ip
+			}
+			return peer
 		}
 
-		if xri := r.Header.Get(httpx.HeaderXRealIP); xri != "" {
-			if ip := parseIP(xri); ip != "" {
+		// Legacy order. X-Forwarded-For values from every header line are
+		// joined before the right-to-left walk, because proxies such as
+		// HAProxy append a separate line and Header.Get would read only the
+		// client-supplied first line.
+		if xff := joinedHeader(r, httpx.HeaderXForwardedFor); xff != "" {
+			if ip := trustedForwardedFor(xff, isTrusted, ""); ip != "" {
 				return ip
 			}
 		}
 
-		if xf := r.Header.Get(httpx.HeaderXForwarded); xf != "" {
-			if ip := parseIP(xf); ip != "" {
+		if ip := lastHeaderIP(r.Header.Values(httpx.HeaderXRealIP)); ip != "" {
+			return ip
+		}
+
+		if xf := joinedHeader(r, httpx.HeaderXForwarded); xf != "" {
+			if ip := firstIP(xf); ip != "" {
 				return ip
 			}
 		}
 
-		if forwarded := r.Header.Get(httpx.HeaderForwarded); forwarded != "" {
+		if forwarded := joinedHeader(r, httpx.HeaderForwarded); forwarded != "" {
 			if ip := trustedForwardedIP(forwarded, isTrusted); ip != "" {
 				return ip
 			}
@@ -193,6 +233,60 @@ func NewTrustedProxiesExtractor(trustedProxies []string) IPExtractor {
 
 		return peer
 	}
+}
+
+// joinedHeader joins every line of a repeated header. A proxy that appends a
+// separate X-Forwarded-For line would otherwise be invisible to Header.Get,
+// which returns only the first line.
+func joinedHeader(r *http.Request, name string) string {
+	return strings.Join(r.Header.Values(name), ",")
+}
+
+// firstIP returns the first valid IP in a comma-separated forwarding header.
+func firstIP(header string) string {
+	for part := range strings.SplitSeq(header, ",") {
+		if ip := parseIP(part); ip != "" {
+			return ip
+		}
+	}
+	return ""
+}
+
+// lastHeaderIP returns the last valid IP value of a repeated header. The
+// proxy closest to the server appends its value, so the last line is the most
+// trustworthy when a proxy appends rather than overwrites.
+func lastHeaderIP(values []string) string {
+	for _, value := range slices.Backward(values) {
+		if ip := parseIP(value); ip != "" {
+			return ip
+		}
+	}
+	return ""
+}
+
+// trustedForwardedFor walks X-Forwarded-For from right to left and returns the
+// first address that is not itself a trusted proxy. When every hop is trusted,
+// it returns fallback if set, otherwise the leftmost address.
+func trustedForwardedFor(header string, isTrusted func(net.IP) bool, fallback string) string {
+	parts := strings.Split(header, ",")
+	for _, part := range slices.Backward(parts) {
+		ip := parseIP(part)
+		if ip == "" {
+			continue
+		}
+		if !isTrusted(net.ParseIP(ip)) {
+			return ip
+		}
+	}
+	if fallback != "" {
+		return fallback
+	}
+	for _, part := range parts {
+		if ip := parseIP(part); ip != "" {
+			return ip
+		}
+	}
+	return ""
 }
 
 // Common IP extractors

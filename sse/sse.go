@@ -61,6 +61,19 @@ type SSE struct {
 	closeOnce sync.Once
 	mu        sync.Mutex
 	retry     time.Duration
+
+	// writeToken serializes writes with a timeout. A stalled client can hold
+	// only one sender for at most writeTimeout; other senders give up instead
+	// of blocking behind it. Close takes the token to wait out an in-flight
+	// write after setting an immediate deadline.
+	writeToken   chan struct{}
+	writeTimeout time.Duration
+	writeInit    sync.Once
+
+	// closing is set by Close before it waits for the write token. A sender
+	// that acquires the token after Close starts gives it back instead of
+	// writing while the handler is returning.
+	closing bool
 }
 
 // lineEndingReplacer normalizes CR, LF, and CRLF to LF for SSE spec compliance.
@@ -105,13 +118,16 @@ func New(w http.ResponseWriter, r *http.Request) (*SSE, error) {
 	ctx, cancel := context.WithCancel(r.Context())
 
 	stream := &SSE{
-		w:       w,
-		flusher: flusher,
-		ctx:     ctx,
-		cancel:  cancel,
-		closed:  make(chan struct{}),
-		done:    make(chan struct{}),
+		w:            w,
+		flusher:      flusher,
+		ctx:          ctx,
+		cancel:       cancel,
+		closed:       make(chan struct{}),
+		done:         make(chan struct{}),
+		writeToken:   make(chan struct{}, 1),
+		writeTimeout: DefaultWriteTimeout,
 	}
+	stream.writeToken <- struct{}{}
 
 	// Monitor context cancellation
 	go func() {
@@ -126,30 +142,56 @@ func New(w http.ResponseWriter, r *http.Request) (*SSE, error) {
 	return stream, nil
 }
 
-// Send writes an event to the client.
+// Send writes an event to the client. Writes are bounded by the connection's
+// write timeout so a client that stops reading cannot hold the stream forever.
 func (s *SSE) Send(event Event) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.sendLocked(event)
+	s.ensureWriteToken()
+	return s.sendWithWriteTimeout(event, s.currentWriteTimeout())
 }
 
-// sendWithWriteTimeout writes an event with a bounded write deadline so a
-// slow client cannot block the write indefinitely. The deadline is cleared
-// afterwards so later writes are not affected.
-func (s *SSE) sendWithWriteTimeout(event Event, timeout time.Duration) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// SendWithTimeout writes an event with an explicit write deadline. It is used
+// by broadcasters that apply their own per-connection timeout. Unlike Send, it
+// returns an error when the response writer cannot set a deadline, so a replay
+// can fail closed instead of streaming to a stalled client.
+func (s *SSE) SendWithTimeout(event Event, timeout time.Duration) error {
+	s.ensureWriteToken()
+	if !s.acquireWrite(timeout) {
+		return fmt.Errorf("sse: write timed out")
+	}
+	defer s.releaseWrite()
 
 	if timeout > 0 {
 		rc := http.NewResponseController(s.w)
-		if err := rc.SetWriteDeadline(time.Now().Add(timeout)); err == nil {
-			defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
+		if err := rc.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+			return fmt.Errorf("sse: set write deadline: %w", err)
 		}
 	}
-	return s.sendLocked(event)
+	return s.sendNow(event)
 }
 
-func (s *SSE) sendLocked(event Event) error {
+// SetWriteTimeout sets the write deadline used by Send and SendComment. A
+// non-positive value disables the deadline.
+func (s *SSE) SetWriteTimeout(timeout time.Duration) {
+	s.mu.Lock()
+	s.writeTimeout = timeout
+	s.mu.Unlock()
+}
+
+// sendWithWriteTimeout writes an event with a bounded write deadline so a
+// slow client cannot block the write indefinitely. Only one write runs at a
+// time; another sender gives up after timeout instead of waiting behind a
+// stalled write.
+func (s *SSE) sendWithWriteTimeout(event Event, timeout time.Duration) error {
+	if !s.acquireWrite(timeout) {
+		return fmt.Errorf("sse: write timed out")
+	}
+	defer s.releaseWrite()
+
+	s.setWriteDeadline(timeout)
+	return s.sendNow(event)
+}
+
+func (s *SSE) sendNow(event Event) error {
 	select {
 	case <-s.closed:
 		return fmt.Errorf("sse: connection closed")
@@ -158,7 +200,11 @@ func (s *SSE) sendLocked(event Event) error {
 	default:
 	}
 
-	payload, err := formatEvent(event, s.retry)
+	s.mu.Lock()
+	retry := s.retry
+	s.mu.Unlock()
+
+	payload, err := formatEvent(event, retry)
 	if err != nil {
 		return err
 	}
@@ -174,9 +220,30 @@ func (s *SSE) sendLocked(event Event) error {
 
 // SendComment sends a comment (heartbeat/keepalive).
 func (s *SSE) SendComment(comment string) error {
+	s.ensureWriteToken()
+	return s.sendCommentWithWriteTimeout(comment, s.currentWriteTimeout())
+}
+
+func (s *SSE) currentWriteTimeout() time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.writeTimeout
+}
 
+// sendCommentWithWriteTimeout is SendComment with an explicit write deadline.
+// Heartbeats take the same write token as events, so a stalled heartbeat cannot
+// hold the stream lock and delay hub broadcasts indefinitely.
+func (s *SSE) sendCommentWithWriteTimeout(comment string, timeout time.Duration) error {
+	if !s.acquireWrite(timeout) {
+		return fmt.Errorf("sse: write timed out")
+	}
+	defer s.releaseWrite()
+
+	s.setWriteDeadline(timeout)
+	return s.sendCommentNow(comment)
+}
+
+func (s *SSE) sendCommentNow(comment string) error {
 	select {
 	case <-s.closed:
 		return fmt.Errorf("sse: connection closed")
@@ -195,6 +262,77 @@ func (s *SSE) SendComment(comment string) error {
 	return nil
 }
 
+// ensureWriteToken initializes the write serialization state for an SSE value
+// that was not created by New. New initializes it eagerly; this keeps a
+// zero-constructed value from blocking forever on a nil channel. A zero
+// write timeout keeps the historical unbounded Send behavior.
+func (s *SSE) ensureWriteToken() {
+	s.writeInit.Do(func() {
+		if s.writeToken == nil {
+			s.writeToken = make(chan struct{}, 1)
+			s.writeToken <- struct{}{}
+		}
+	})
+}
+
+// acquireWrite takes the single write token, waiting at most timeout. A
+// non-positive timeout waits until the token is free or the connection closes.
+func (s *SSE) acquireWrite(timeout time.Duration) bool {
+	if !s.waitWriteToken(timeout) {
+		return false
+	}
+	s.mu.Lock()
+	closing := s.closing
+	s.mu.Unlock()
+	if closing {
+		s.releaseWrite()
+		return false
+	}
+	return true
+}
+
+func (s *SSE) waitWriteToken(timeout time.Duration) bool {
+	if timeout <= 0 {
+		select {
+		case <-s.writeToken:
+			return true
+		case <-s.closed:
+			return false
+		case <-s.ctx.Done():
+			return false
+		}
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-s.writeToken:
+		return true
+	case <-s.closed:
+		return false
+	case <-s.ctx.Done():
+		return false
+	case <-timer.C:
+		return false
+	}
+}
+
+func (s *SSE) releaseWrite() {
+	s.writeToken <- struct{}{}
+}
+
+// setWriteDeadline bounds the next write. The deadline is intentionally not
+// cleared afterward: clearing it would also clear http.Server.WriteTimeout.
+// The next write sets a fresh deadline, and Close clears it before net/http
+// performs its final flush.
+func (s *SSE) setWriteDeadline(timeout time.Duration) {
+	if timeout <= 0 {
+		return
+	}
+	rc := http.NewResponseController(s.w)
+	_ = rc.SetWriteDeadline(time.Now().Add(timeout))
+}
+
 // Done returns a channel that is closed when the connection is closed.
 // It is closed by Close, including a close initiated by a hub after a failed
 // broadcast, and when the request context is cancelled.
@@ -209,18 +347,32 @@ func (s *SSE) Done() <-chan struct{} {
 // response writer would race with net/http and can crash the process.
 func (s *SSE) Close() error {
 	s.closeOnce.Do(func() {
-		rc := http.NewResponseController(s.w)
-		// Abort a blocked write so it releases s.mu. Writers that do not
-		// support deadlines may delay Close until the send returns.
-		_ = rc.SetWriteDeadline(time.Now())
+		s.ensureWriteToken()
 
 		s.mu.Lock()
-		// Restore the deadline for net/http's final flush. Any send that
-		// starts after this point observes closed before writing.
-		_ = rc.SetWriteDeadline(time.Time{})
+		s.closing = true
+		s.mu.Unlock()
+
+		rc := http.NewResponseController(s.w)
+		// Abort a blocked write so it releases the write token. Writers that
+		// do not support deadlines may delay Close until the write returns.
+		_ = rc.SetWriteDeadline(time.Now())
+
+		// Wait for an in-flight write to finish before closing the connection.
+		// net/http finishes the response as soon as the handler returns, so a
+		// hub delivery goroutine still writing to the response writer would
+		// race with net/http and can crash the process. The immediate deadline
+		// bounds the wait.
+		<-s.writeToken
+
+		s.mu.Lock()
 		close(s.closed)
 		s.cancel()
 		s.mu.Unlock()
+
+		// Restore the deadline for net/http's final flush. The write token is
+		// consumed, and acquireWrite rejects later senders.
+		_ = rc.SetWriteDeadline(time.Time{})
 	})
 	return nil
 }

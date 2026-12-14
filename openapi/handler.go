@@ -4,11 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 
 	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 	"go.zerohttp.dev/zerohttp/v2/internal/bind"
 	"go.zerohttp.dev/zerohttp/v2/validator"
 )
@@ -150,6 +153,30 @@ var (
 	emptyStructType = reflect.TypeFor[struct{}]()
 )
 
+// requireJSONContentType rejects a request body that is not declared as JSON.
+// Without this check a typed handler would accept cross-site simple requests
+// carrying a text/plain or form body, which can reach a handler protected by
+// ambient credentials. A missing type is rejected when the request declares a
+// positive length. A chunked request with no type is allowed because an empty
+// body cannot be distinguished from a body before reading it.
+func requireJSONContentType(r *http.Request) error {
+	contentType := strings.TrimSpace(r.Header.Get(httpx.HeaderContentType))
+	if contentType == "" {
+		if r.ContentLength > 0 {
+			return &validator.UnsupportedMediaTypeError{ContentType: contentType}
+		}
+		return nil
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return &validator.UnsupportedMediaTypeError{ContentType: contentType}
+	}
+	if mediaType == httpx.MIMEApplicationJSON || strings.HasSuffix(mediaType, "+json") {
+		return nil
+	}
+	return &validator.UnsupportedMediaTypeError{ContentType: mediaType}
+}
+
 func (h *typedHandler[Req, Resp]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		reqType := reflect.TypeFor[Req]()
@@ -165,6 +192,9 @@ func (h *typedHandler[Req, Resp]) ServeHTTP(w http.ResponseWriter, r *http.Reque
 				}
 			}
 			if hasRequestBody(r.Method, reqType) && r.Body != nil && r.ContentLength != 0 {
+				if err := requireJSONContentType(r); err != nil {
+					return err
+				}
 				body := bind.NewRequestBody(r.Body, r.ContentLength)
 				if err := zh.Bind.JSON(body, &req); err != nil && !errors.Is(err, io.EOF) {
 					return bindError(err)

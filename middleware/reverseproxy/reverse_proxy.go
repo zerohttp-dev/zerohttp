@@ -25,6 +25,12 @@ import (
 // currently healthy.
 var ErrNoHealthyBackend = errors.New("reverse proxy: no healthy backend")
 
+// ErrInvalidPath is passed to the error handler when a request path contains
+// decoded dot segments, an encoded slash, a backslash, or a NUL byte. Such a
+// path can be normalized by the backend into a path that escapes the intended
+// prefix.
+var ErrInvalidPath = errors.New("reverse proxy: invalid request path")
+
 // Proxy is a reverse proxy middleware with load balancing and optional
 // background health checking.
 type Proxy struct {
@@ -166,6 +172,11 @@ func (p *Proxy) Handler(next http.Handler) http.Handler {
 			return
 		}
 
+		if err := validateProxyPath(r); err != nil {
+			p.handleError(w, r, err)
+			return
+		}
+
 		b := p.selectBackend()
 		if b == nil {
 			if cfg.FallbackHandler != nil {
@@ -193,6 +204,27 @@ func (p *Proxy) Handler(next http.Handler) http.Handler {
 		reg.Counter("proxy_requests_total", "target", "status").WithLabelValues(b.metricTarget, strconv.Itoa(rec.statusCode)).Inc()
 		reg.Histogram("proxy_request_duration_seconds", []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}, "target").WithLabelValues(b.metricTarget).Observe(duration)
 	})
+}
+
+// validateProxyPath rejects request paths that a backend may normalize into a
+// different path. net/url decodes dot segments and encoded slashes in
+// URL.Path, while the raw path preserves the original spelling. Checking both
+// closes the encoded traversal cases that ServeMux's literal-path cleaning
+// does not see.
+func validateProxyPath(r *http.Request) error {
+	for segment := range strings.SplitSeq(r.URL.Path, "/") {
+		if segment == "." || segment == ".." {
+			return ErrInvalidPath
+		}
+	}
+	if strings.ContainsAny(r.URL.Path, "\\\x00") {
+		return ErrInvalidPath
+	}
+	raw := strings.ToLower(r.URL.EscapedPath())
+	if strings.Contains(raw, "%2f") || strings.Contains(raw, "%5c") || strings.Contains(raw, "%00") {
+		return ErrInvalidPath
+	}
+	return nil
 }
 
 // initBackend initializes a single backend
@@ -592,6 +624,10 @@ func (p *Proxy) defaultErrorHandler(w http.ResponseWriter, r *http.Request, err 
 	if errors.Is(err, ErrNoHealthyBackend) {
 		status = http.StatusServiceUnavailable
 		detail = "Service Unavailable"
+	}
+	if errors.Is(err, ErrInvalidPath) {
+		status = http.StatusBadRequest
+		detail = "Bad Request"
 	}
 	_ = problem.NewDetail(status, detail).RenderAuto(w, r) // Best effort
 }

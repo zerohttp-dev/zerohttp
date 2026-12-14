@@ -129,8 +129,11 @@ func TestLogoutTokenHandler_InvalidToken(t *testing.T) {
 
 	handler.ServeHTTP(rr, req)
 
-	// An invalid refresh token is treated as an already-ended session.
+	// An invalid refresh token is treated as an already-ended session. A body
+	// token must not clear auth cookies: a cross-site form POST could send a
+	// simple text/plain body without a CORS preflight.
 	zhtest.AssertEqual(t, http.StatusNoContent, rr.Code)
+	zhtest.AssertEqual(t, 0, len(rr.Result().Cookies()))
 }
 
 func TestLogoutTokenHandler_NotRefreshToken(t *testing.T) {
@@ -270,8 +273,10 @@ func TestLogoutTokenHandler_InvalidTokenClearsCookies(t *testing.T) {
 		},
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/auth/logout", strings.NewReader(`{"refresh_token":"expired"}`))
-	req.Header.Set(httpx.HeaderContentType, httpx.MIMEApplicationJSON)
+	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	req.Host = "example.com"
+	req.AddCookie(&http.Cookie{Name: "refresh_token", Value: "expired"})
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	rr := httptest.NewRecorder()
 	LogoutTokenHandler(cfg).ServeHTTP(rr, req)
 
@@ -461,9 +466,10 @@ func TestLogoutTokenHandler_ConsumeAlreadyConsumed(t *testing.T) {
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 
-	// An already consumed token still ends the client session.
+	// An already consumed token still reports success. The token came from the
+	// body, so auth cookies are left untouched.
 	zhtest.AssertEqual(t, http.StatusNoContent, rr.Code)
-	zhtest.AssertEqual(t, 2, len(rr.Result().Cookies()))
+	zhtest.AssertEqual(t, 0, len(rr.Result().Cookies()))
 }
 
 func TestLogoutTokenHandler_ConsumeUnconsumable(t *testing.T) {

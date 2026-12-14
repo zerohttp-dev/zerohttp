@@ -544,3 +544,66 @@ func TestSSE_CloseAbortsBlockedSend(t *testing.T) {
 		t.Fatal("Send did not return after Close")
 	}
 }
+
+// releaseOnlyWriter blocks in Write until released and ignores write
+// deadlines, so a test can hold the write token without arming an abort.
+type releaseOnlyWriter struct {
+	header  http.Header
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newReleaseOnlyWriter() *releaseOnlyWriter {
+	return &releaseOnlyWriter{
+		header:  make(http.Header),
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (w *releaseOnlyWriter) Header() http.Header              { return w.header }
+func (w *releaseOnlyWriter) WriteHeader(int)                  {}
+func (w *releaseOnlyWriter) SetWriteDeadline(time.Time) error { return nil }
+func (w *releaseOnlyWriter) Flush()                           {}
+func (w *releaseOnlyWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.started) })
+	<-w.release
+	return len(p), nil
+}
+
+func TestSSE_BlockedWriteDoesNotBlockOtherSenders(t *testing.T) {
+	w := newReleaseOnlyWriter()
+	stream, err := New(w, httptest.NewRequest(http.MethodGet, "/sse", nil))
+	zhtest.AssertNoError(t, err)
+
+	sendDone := make(chan error, 1)
+	go func() {
+		sendDone <- stream.Send(Event{Data: []byte("blocked")})
+	}()
+
+	select {
+	case <-w.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Send did not reach Write")
+	}
+
+	// A heartbeat must not wait behind the stalled write indefinitely.
+	start := time.Now()
+	err = stream.sendCommentWithWriteTimeout("ping", 20*time.Millisecond)
+	if err == nil {
+		t.Fatal("SendComment succeeded while another write was stalled")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("SendComment blocked for %v behind a stalled write", elapsed)
+	}
+
+	close(w.release)
+	select {
+	case err := <-sendDone:
+		zhtest.AssertNoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Send did not finish after the writer was released")
+	}
+	zhtest.AssertNoError(t, stream.Close())
+}

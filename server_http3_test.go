@@ -745,3 +745,135 @@ func TestServer_Shutdown_BoundsBlockedHTTP3Close(t *testing.T) {
 
 	close(h3Server.release)
 }
+
+// limitRecordingServer records the limits zerohttp applies to a QUIC server.
+type limitRecordingServer struct {
+	readHeaderTimeout time.Duration
+	idleTimeout       time.Duration
+	maxHeaderBytes    int
+	called            bool
+}
+
+func (s *limitRecordingServer) SetLimits(readHeaderTimeout, idleTimeout time.Duration, maxHeaderBytes int) {
+	s.readHeaderTimeout = readHeaderTimeout
+	s.idleTimeout = idleTimeout
+	s.maxHeaderBytes = maxHeaderBytes
+	s.called = true
+}
+
+func TestServer_ApplyQUICLimitsUsesHTTPSValues(t *testing.T) {
+	app := New(Config{
+		TLS: TLSConfig{
+			Server: &http.Server{
+				ReadHeaderTimeout: 3 * time.Second,
+				IdleTimeout:       4 * time.Second,
+				MaxHeaderBytes:    8 << 10,
+			},
+		},
+	})
+
+	recorder := &limitRecordingServer{}
+	app.applyQUICLimits(recorder)
+	if !recorder.called {
+		t.Fatal("SetLimits was not called")
+	}
+	zhtest.AssertEqual(t, 3*time.Second, recorder.readHeaderTimeout)
+	zhtest.AssertEqual(t, 4*time.Second, recorder.idleTimeout)
+	zhtest.AssertEqual(t, 8<<10, recorder.maxHeaderBytes)
+}
+
+func TestServer_ApplyQUICLimitsUsesDefaults(t *testing.T) {
+	app := New(Config{
+		TLS: TLSConfig{Server: &http.Server{}}, //nolint:gosec // zero values test the fallback defaults
+	})
+
+	recorder := &limitRecordingServer{}
+	app.applyQUICLimits(recorder)
+	if !recorder.called {
+		t.Fatal("SetLimits was not called")
+	}
+	zhtest.AssertEqual(t, DefaultReadHeaderTimeout, recorder.readHeaderTimeout)
+	zhtest.AssertEqual(t, DefaultIdleTimeout, recorder.idleTimeout)
+	zhtest.AssertEqual(t, DefaultMaxHeaderBytes, recorder.maxHeaderBytes)
+}
+
+func TestServer_Start_RejectsQUICOnlyCertificateSource(t *testing.T) {
+	server := New(Config{
+		HTTP: HTTPConfig{Addr: "127.0.0.1:0"},
+		TLS:  TLSConfig{Addr: "127.0.0.1:0"},
+		Extensions: ExtensionsConfig{
+			HTTP3Server: &mockHTTP3ServerWithTLSConfig{
+				tlsConfig: &tls.Config{
+					GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+						return &tls.Certificate{}, nil
+					},
+				},
+			},
+		},
+	})
+
+	err := server.Start(context.Background())
+	if err == nil {
+		t.Fatal("Start returned nil, want an error about the missing HTTPS certificate source")
+	}
+	if !strings.Contains(err.Error(), "no HTTPS certificate source") {
+		t.Fatalf("Start error = %v", err)
+	}
+}
+
+// blockingShutdownHTTP3Server ignores its context and blocks in Shutdown,
+// matching quic-go's behavior when a handler never returns.
+type blockingShutdownHTTP3Server struct {
+	release chan struct{}
+}
+
+func (*blockingShutdownHTTP3Server) ListenAndServe() error                  { return nil }
+func (*blockingShutdownHTTP3Server) ListenAndServeTLS(string, string) error { return nil }
+func (s *blockingShutdownHTTP3Server) Shutdown(context.Context) error {
+	<-s.release
+	return nil
+}
+func (*blockingShutdownHTTP3Server) Close() error { return nil }
+
+func TestServer_ShutdownReturnsAtDeadlineWithBlockedHTTP3(t *testing.T) {
+	certFile, keyFile := writeTestCertFiles(t)
+	h3 := &blockingShutdownHTTP3Server{release: make(chan struct{})}
+	server := New(Config{
+		TLS: TLSConfig{
+			CertFile: certFile,
+			KeyFile:  keyFile,
+		},
+		Extensions: ExtensionsConfig{HTTP3Server: h3},
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := server.Shutdown(ctx)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("Shutdown returned nil, want the context error")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("Shutdown blocked for %v", elapsed)
+	}
+
+	// A later caller must not block on the first shutdown's sync.Once.
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel2()
+	start = time.Now()
+	err = server.Shutdown(ctx2)
+	if err == nil {
+		t.Fatal("second Shutdown returned nil, want the context error")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("second Shutdown blocked for %v", elapsed)
+	}
+
+	close(h3.release)
+	select {
+	case <-server.shutdownDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdown did not finish after the handler was released")
+	}
+}

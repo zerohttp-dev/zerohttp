@@ -1000,7 +1000,19 @@ func (r *defaultRouter) catchAllHandler() http.HandlerFunc {
 			// would return 401 where the router should return 405.
 			if req.Method == http.MethodOptions && isCORSPreflight(req) {
 				if chains := r.routeGroupChain[match.public]; chains != nil {
-					groupChain = slices.Clone(chains[firstMethod(match.methods)])
+					// Answer the preflight with the chain for the method the
+					// request asks about. Using the alphabetically first
+					// method would apply another method's CORS policy and
+					// could allow a credentialed write from an origin that
+					// only another method trusts.
+					requested := strings.ToUpper(strings.TrimSpace(
+						req.Header.Get(httpx.HeaderAccessControlRequestMethod)))
+					if requested == http.MethodHead && !match.methods[requested] {
+						requested = http.MethodGet
+					}
+					if requested != "" && match.methods[requested] {
+						groupChain = slices.Clone(chains[requested])
+					}
 				}
 			}
 		}
@@ -1089,19 +1101,6 @@ func isCORSPreflight(r *http.Request) bool {
 	return r.Method == http.MethodOptions &&
 		r.Header.Get(httpx.HeaderOrigin) != "" &&
 		r.Header.Get(httpx.HeaderAccessControlRequestMethod) != ""
-}
-
-// firstMethod returns the lexicographically first registered method, giving a
-// deterministic middleware chain for auto-generated OPTIONS/405 responses when
-// a path has routes registered with different middleware chains.
-func firstMethod(methods map[string]bool) string {
-	var first string
-	for method := range methods {
-		if first == "" || method < first {
-			first = method
-		}
-	}
-	return first
 }
 
 // applyMiddleware wraps h with chain, with the first middleware outermost.

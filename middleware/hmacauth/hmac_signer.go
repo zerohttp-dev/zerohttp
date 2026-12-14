@@ -119,7 +119,7 @@ func (s *Signer) SignRequest(req *http.Request) error {
 // SignRequestWithTime signs a request with a specific timestamp.
 // Useful for testing or creating pre-signed URLs with specific expiration.
 func (s *Signer) SignRequestWithTime(req *http.Request, timestamp time.Time) error {
-	signature, signedHeaders, err := s.sign(req, timestamp)
+	signature, signedHeaders, err := s.sign(req, timestamp, false)
 	if err != nil {
 		return err
 	}
@@ -130,7 +130,7 @@ func (s *Signer) SignRequestWithTime(req *http.Request, timestamp time.Time) err
 
 // sign computes the signature and returns the signed-header list so callers can
 // advertise exactly the headers that were signed.
-func (s *Signer) sign(req *http.Request, timestamp time.Time) ([]byte, []string, error) {
+func (s *Signer) sign(req *http.Request, timestamp time.Time, presigned bool) ([]byte, []string, error) {
 	if req.Host == "" && req.URL != nil {
 		req.Host = req.URL.Host
 	}
@@ -144,7 +144,7 @@ func (s *Signer) sign(req *http.Request, timestamp time.Time) ([]byte, []string,
 	signedHeaders := s.buildSignedHeadersList(req)
 	headers := canonicalHeaders(req, signedHeaders, httpx.HeaderXTimestamp, time.Time{})
 	credential := credentialString(s.accessKeyID, timestamp)
-	canonicalRequest := buildCanonicalRequest(req, req.URL.Query(), credential, headers, bodyHash)
+	canonicalRequest := buildCanonicalRequest(req, req.URL.Query(), credential, headers, bodyHash, presigned)
 
 	return s.computeSignature(canonicalRequest), signedHeaders, nil
 }
@@ -153,7 +153,7 @@ func (s *Signer) sign(req *http.Request, timestamp time.Time) ([]byte, []string,
 // The request Host is populated from the URL when it is empty.
 // Useful for pre-signed URLs or manual header management.
 func (s *Signer) GenerateSignature(req *http.Request, timestamp time.Time) (string, error) {
-	signature, _, err := s.sign(req, timestamp)
+	signature, _, err := s.sign(req, timestamp, false)
 	if err != nil {
 		return "", err
 	}
@@ -167,7 +167,7 @@ func (s *Signer) PresignURL(req *http.Request, expiry time.Duration) (string, er
 
 // PresignURLWithTime generates a pre-signed URL with specific expiration time
 func (s *Signer) PresignURLWithTime(req *http.Request, expiresAt time.Time) (string, error) {
-	signature, signedHeaders, err := s.sign(req, expiresAt)
+	signature, signedHeaders, err := s.sign(req, expiresAt, true)
 	if err != nil {
 		return "", err
 	}

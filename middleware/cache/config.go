@@ -96,6 +96,21 @@ type Config struct {
 	// Default: 10000
 	MaxEntries *int
 
+	// MaxBytes is the estimated maximum memory used by the in-memory cache,
+	// including keys, headers, and bodies. Nil uses the default; an explicit 0
+	// means unlimited (not recommended for production); a negative value
+	// panics.
+	// Use a pointer to distinguish between "not set" and an explicit 0.
+	// Default: 64 MiB
+	MaxBytes *int64
+
+	// MaxVariantsPerKey bounds how many Vary variants are stored for one base
+	// key. This stops a client from exhausting the cache with one URL and many
+	// Accept-Language or Accept-Encoding values. Nil uses the default; an
+	// explicit 0 means unlimited; a negative value panics.
+	// Default: 64
+	MaxVariantsPerKey *int
+
 	// ETag enables automatic ETag generation (SHA256 hash of body).
 	// Use a pointer to distinguish between "not set" and "explicitly false".
 	// Default: true
@@ -199,6 +214,14 @@ type Config struct {
 // cache.
 const DefaultMaxEntries = 10000
 
+// DefaultMaxBytes is the default estimated memory budget for the in-memory
+// cache.
+const DefaultMaxBytes = 64 << 20
+
+// DefaultMaxVariantsPerKey is the default maximum number of Vary variants
+// stored for one base key.
+const DefaultMaxVariantsPerKey = 64
+
 // DefaultRefreshTimeout bounds a background stale-while-revalidate refresh.
 const DefaultRefreshTimeout = 30 * time.Second
 
@@ -212,6 +235,8 @@ func DefaultConfig() Config {
 		Singleflight:         new(true),
 		MaxBodySize:          new(int64(10 * 1024 * 1024)),
 		MaxEntries:           new(DefaultMaxEntries),
+		MaxBytes:             new(int64(DefaultMaxBytes)),
+		MaxVariantsPerKey:    new(DefaultMaxVariantsPerKey),
 		ETag:                 new(true),
 		LastModified:         new(true),
 		Vary:                 []string{httpx.HeaderAccept, httpx.HeaderAcceptEncoding, httpx.HeaderAcceptLanguage},
@@ -252,6 +277,12 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxEntries != nil {
 		d.MaxEntries = zconfig.ClonePtr(c.MaxEntries)
+	}
+	if c.MaxBytes != nil {
+		d.MaxBytes = zconfig.ClonePtr(c.MaxBytes)
+	}
+	if c.MaxVariantsPerKey != nil {
+		d.MaxVariantsPerKey = zconfig.ClonePtr(c.MaxVariantsPerKey)
 	}
 	if c.ETag != nil {
 		d.ETag = zconfig.ClonePtr(c.ETag)

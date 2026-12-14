@@ -562,7 +562,7 @@ func (w *signalRecorder) WriteString(s string) (int, error) {
 	return w.ResponseRecorder.WriteString(s)
 }
 
-func TestHub_BroadcastClearsWriteDeadline(t *testing.T) {
+func TestHub_BroadcastSetsBoundedWriteDeadline(t *testing.T) {
 	hub := NewHub()
 	hub.WriteTimeout = time.Second
 
@@ -575,6 +575,14 @@ func TestHub_BroadcastClearsWriteDeadline(t *testing.T) {
 	hub.Broadcast(context.Background(), Event{Data: []byte("hello")})
 
 	zhtest.AssertEqual(t, 1, hub.ConnectionCount())
+	// The broadcast leaves a bounded deadline in place so a later write does
+	// not clear http.Server.WriteTimeout.
+	deadline := w.currentDeadline()
+	zhtest.AssertFalse(t, deadline.IsZero())
+	zhtest.AssertTrue(t, deadline.Before(time.Now().Add(2*time.Second)))
+
+	// Close restores the zero deadline for net/http's final flush.
+	zhtest.AssertNoError(t, stream.Close())
 	zhtest.AssertTrue(t, w.currentDeadline().IsZero())
 }
 

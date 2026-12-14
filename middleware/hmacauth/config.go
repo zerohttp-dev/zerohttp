@@ -17,6 +17,10 @@ const (
 	SHA512 HashAlgorithm = "SHA512"
 )
 
+// DefaultMaxPresignLifetime is the default upper bound on how far in the
+// future a presigned URL may expire.
+const DefaultMaxPresignLifetime = 7 * 24 * time.Hour
+
 // valid reports whether a is a supported HMAC hash algorithm.
 func (a HashAlgorithm) valid() bool {
 	switch a {
@@ -106,6 +110,14 @@ type Config struct {
 	// Default: false
 	AllowPresignedURLs bool
 
+	// MaxPresignLifetime bounds how far in the future a presigned URL may
+	// expire. A URL whose expiry is beyond this limit is rejected, so a
+	// presigned URL cannot be issued with an effectively permanent lifetime.
+	// The check uses the remaining lifetime at verification time. Zero uses
+	// the default; a negative value panics.
+	// Default: 7 days
+	MaxPresignLifetime time.Duration
+
 	// AuditLogger is called for every HMAC authentication attempt.
 	// Use this for logging auth successes and failures to a security log.
 	// Default: nil (no audit logging)
@@ -159,6 +171,7 @@ func DefaultConfig() Config {
 		AllowUnsignedPayload: false,
 		MaxBodySize:          10 * 1024 * 1024, // 10MB default
 		PreAuthMaxBodySize:   1 * 1024 * 1024,  // 1MB default
+		MaxPresignLifetime:   DefaultMaxPresignLifetime,
 	}
 }
 
@@ -214,6 +227,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.PreAuthMaxBodySize != 0 {
 		d.PreAuthMaxBodySize = c.PreAuthMaxBodySize
+	}
+	if c.MaxPresignLifetime != 0 {
+		d.MaxPresignLifetime = c.MaxPresignLifetime
 	}
 	return d
 }

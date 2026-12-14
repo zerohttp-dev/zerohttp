@@ -56,17 +56,25 @@ func canonicalHeaders(r *http.Request, headerNames []string, timestampHeader str
 }
 
 // buildCanonicalRequest builds the canonical request shared by the signer and
-// the verifier. The escaped path is written as-is, so an encoded slash keeps a
-// distinct signature from the decoded path. The credential line binds the
-// access key ID and timestamp, and every signed header is included by name and
-// value.
-func buildCanonicalRequest(r *http.Request, query url.Values, credential string, headers []canonicalHeader, bodyHash string) string {
+// the verifier. The first line binds the authentication mode, so a signature
+// created for a presigned URL cannot be replayed as header authentication
+// after the URL expires. The escaped path is written as-is, so an encoded
+// slash keeps a distinct signature from the decoded path. The credential line
+// binds the access key ID and timestamp, and every signed header is included
+// by name and value.
+func buildCanonicalRequest(r *http.Request, query url.Values, credential string, headers []canonicalHeader, bodyHash string, presigned bool) string {
 	queryString := buildCanonicalQueryString(query)
 	path := mwutil.EscapedPath(r)
 
 	var b strings.Builder
-	b.Grow(len(r.Method) + len(path) + len(queryString) + len(credential) + len(bodyHash) + 8)
+	b.Grow(len(r.Method) + len(path) + len(queryString) + len(credential) + len(bodyHash) + 16)
 
+	if presigned {
+		b.WriteString("PRESIGNED")
+	} else {
+		b.WriteString("HEADER")
+	}
+	b.WriteByte('\n')
 	b.WriteString(strings.ToUpper(r.Method))
 	b.WriteByte('\n')
 	b.WriteString(path)

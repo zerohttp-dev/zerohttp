@@ -23,7 +23,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 	extractor := c.IPExtractor
 	if extractor == nil {
 		if len(c.TrustedProxies) > 0 {
-			extractor = NewTrustedProxiesExtractor(c.TrustedProxies)
+			extractor = newTrustedProxiesExtractor(c.TrustedProxies, c.TrustedHeader)
 		} else {
 			extractor = RemoteAddrIPExtractor
 		}

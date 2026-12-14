@@ -280,6 +280,34 @@ func TestStorageAdapter_Set(t *testing.T) {
 }
 
 func TestStorageAdapter_Lock(t *testing.T) {
+	t.Run("uses a lock namespace separate from records", func(t *testing.T) {
+		s := newMockStorageWithLocker()
+		adapter, err := NewStorageAdapter(s)
+		zhtest.AssertNoError(t, err)
+
+		ctx := context.Background()
+		_, locked, err := adapter.Lock(ctx, "shared-key")
+		zhtest.AssertNoError(t, err)
+		zhtest.AssertTrue(t, locked)
+
+		if err := adapter.Set(ctx, "shared-key", Record{StatusCode: 200, BodyHash: "hash"}, time.Minute); err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+
+		s.mu.Lock()
+		_, lockAtRecordKey := s.locks["idemp:shared-key"]
+		_, lockAtLockKey := s.locks["idemp:lock:shared-key"]
+		s.mu.Unlock()
+		if lockAtRecordKey {
+			t.Fatal("lock was stored under the record key")
+		}
+		zhtest.AssertTrue(t, lockAtLockKey)
+
+		if _, ok := s.data["idemp:shared-key"]; !ok {
+			t.Fatal("record was not stored under the record key")
+		}
+	})
+
 	ctx := context.Background()
 
 	t.Run("with locker", func(t *testing.T) {
@@ -331,7 +359,7 @@ func TestStorageAdapter_ExpiredLeaseCannotBeReleasedByOldHolder(t *testing.T) {
 	zhtest.AssertTrue(t, acquired)
 
 	// Simulate the lease TTL expiring while the original handler still runs.
-	s.expire("idemp:key")
+	s.expire("idemp:lock:key")
 
 	// Another request takes over the expired lease.
 	freshToken, acquired, err := adapter.Lock(ctx, "key")

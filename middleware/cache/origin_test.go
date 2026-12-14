@@ -77,36 +77,60 @@ func TestCache_OriginExpires(t *testing.T) {
 }
 
 func TestCache_LegacyModeIgnoresOrigin(t *testing.T) {
-	var calls atomic.Int32
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		w.Header().Set(httpx.HeaderCacheControl, "no-store, max-age=0")
-		_, _ = w.Write([]byte("body"))
+	t.Run("no-store is always honored", func(t *testing.T) {
+		var calls atomic.Int32
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set(httpx.HeaderCacheControl, httpx.CacheControlNoStore)
+			_, _ = w.Write([]byte("body"))
+		})
+
+		h := New(Config{
+			DefaultTTL:    time.Minute,
+			RespectOrigin: new(false),
+		})(handler)
+
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/legacy-no-store", nil))
+		assertCacheStatus(t, w.Header(), "fwd=miss")
+
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/legacy-no-store", nil))
+		assertCacheStatus(t, w.Header(), "fwd=miss")
+		zhtest.AssertEqual(t, int32(2), calls.Load())
 	})
 
-	h := New(Config{
-		DefaultTTL:    time.Minute,
-		RespectOrigin: new(false),
-	})(handler)
+	t.Run("freshness directives are ignored", func(t *testing.T) {
+		var calls atomic.Int32
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.Header().Set(httpx.HeaderCacheControl, "max-age=0")
+			_, _ = w.Write([]byte("body"))
+		})
 
-	req := httptest.NewRequest(http.MethodGet, "/legacy", nil)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	assertCacheStatus(t, w.Header(), "fwd=miss", "stored")
+		h := New(Config{
+			DefaultTTL:    time.Minute,
+			RespectOrigin: new(false),
+		})(handler)
 
-	// Legacy mode ignores the origin's no-store and uses the configured TTL.
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/legacy", nil))
-	assertCacheStatus(t, w.Header(), "hit")
-	zhtest.AssertEqual(t, int32(1), calls.Load())
-	zhtest.AssertEqual(t, DefaultConfig().CacheControl, w.Header().Get(httpx.HeaderCacheControl))
+		req := httptest.NewRequest(http.MethodGet, "/legacy", nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		assertCacheStatus(t, w.Header(), "fwd=miss", "stored")
 
-	// Request no-cache still bypasses in legacy mode.
-	req.Header.Set(httpx.HeaderCacheControl, httpx.CacheControlNoCache)
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, req)
-	assertCacheStatus(t, w.Header(), "fwd=bypass")
-	zhtest.AssertEqual(t, int32(2), calls.Load())
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/legacy", nil))
+		assertCacheStatus(t, w.Header(), "hit")
+		zhtest.AssertEqual(t, int32(1), calls.Load())
+		zhtest.AssertEqual(t, DefaultConfig().CacheControl, w.Header().Get(httpx.HeaderCacheControl))
+
+		// Request no-cache still bypasses in legacy mode.
+		req.Header.Set(httpx.HeaderCacheControl, httpx.CacheControlNoCache)
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		assertCacheStatus(t, w.Header(), "fwd=bypass")
+		zhtest.AssertEqual(t, int32(2), calls.Load())
+	})
 }
 
 func TestCache_ResponseVary(t *testing.T) {

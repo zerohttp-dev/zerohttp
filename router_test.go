@@ -1280,3 +1280,51 @@ func TestRouter_Handle(t *testing.T) {
 		return route.Method == "PROPFIND" && route.Pattern == "/dav"
 	}))
 }
+
+func TestRouter_CORSPreflightUsesRequestedMethodChain(t *testing.T) {
+	router := NewRouter()
+	routeMarker := func(name string) MiddlewareFunc {
+		return func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Route-Chain", name)
+				next.ServeHTTP(w, r)
+			})
+		}
+	}
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// Register GET first so an alphabetical choice would select the GET chain.
+	router.Group(func(g Router) {
+		g.Use(routeMarker("GET"))
+		g.GET("/resource", ok)
+	})
+	router.Group(func(g Router) {
+		g.Use(routeMarker("POST"))
+		g.POST("/resource", ok)
+	})
+
+	preflight := func(requested string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodOptions, "/resource", nil)
+		req.Header.Set(httpx.HeaderOrigin, "https://partner.example")
+		req.Header.Set(httpx.HeaderAccessControlRequestMethod, requested)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	post := preflight(http.MethodPost)
+	zhtest.AssertEqual(t, http.StatusNoContent, post.Code)
+	zhtest.AssertEqual(t, "POST", post.Header().Get("X-Route-Chain"))
+
+	get := preflight(http.MethodGet)
+	zhtest.AssertEqual(t, http.StatusNoContent, get.Code)
+	zhtest.AssertEqual(t, "GET", get.Header().Get("X-Route-Chain"))
+
+	// An unregistered requested method falls back to the router chain instead
+	// of borrowing another method's policy.
+	unregistered := preflight(http.MethodDelete)
+	zhtest.AssertEqual(t, http.StatusNoContent, unregistered.Code)
+	zhtest.AssertEmpty(t, unregistered.Header().Get("X-Route-Chain"))
+}

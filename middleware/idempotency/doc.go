@@ -56,10 +56,13 @@
 //
 // # Behavior
 //
-// Only responses with a final 2xx status are recorded. A replayed response
-// carries the X-Idempotency-Replay header, and reusing an idempotency key with
-// a different request body returns 422 Unprocessable Entity without executing
-// the handler again. The record is persisted before the buffered response is
+// Only responses with a final 2xx status are recorded, plus 504 Gateway
+// Timeout. A 504 can be produced by an inner timeout middleware while the
+// handler goroutine keeps running, so it is stored as an in-doubt result and
+// replayed instead of letting a retry execute the handler again. A replayed
+// response carries the X-Idempotency-Replay header, and reusing an
+// idempotency key with a different request body returns 422 Unprocessable
+// Entity without executing the handler again. The record is persisted before the buffered response is
 // written to the client, so a client that saw success can retry safely. A
 // response larger than MaxResponseSize, or one that flushes, is streamed and
 // not recorded. Store failures fail open: the request is processed without
