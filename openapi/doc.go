@@ -125,10 +125,12 @@
 //
 // [SchemaSet] converts Go types into JSON Schema 2020-12 schemas. Named
 // struct types are registered as components and referenced with $ref, so
-// recursive types work. Anonymous structs are inlined. Component names depend
-// only on the Go types, not on the order they are registered: a name collision
-// renames both participants with package-qualified names, or with a stable
-// hash suffix when two packages share a name.
+// recursive types work. Anonymous structs are inlined. Instantiated generic
+// types are named after their origin type and shortened type arguments, so
+// DataResponse[example.com/api.Widget] becomes DataResponse_Widget. Component
+// names depend only on the Go types, not on the order they are registered: a
+// name collision renames both participants with package-qualified names, or
+// with a stable hash suffix when two packages share a name.
 //
 // Struct fields are mapped using their json tags. Validation constraints from
 // validate tags are reflected in the schema where a direct JSON Schema

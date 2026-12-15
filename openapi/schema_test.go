@@ -139,6 +139,11 @@ type testBox[T any] struct {
 	Value T `json:"value"`
 }
 
+type testPair[A, B any] struct {
+	First  A `json:"first"`
+	Second B `json:"second"`
+}
+
 type testFormats struct {
 	UUID   string `json:"uuid" validate:"uuid"`
 	DT     string `json:"dt" validate:"datetime"`
@@ -722,14 +727,51 @@ func TestSchema_ComponentNameCollision(t *testing.T) {
 }
 
 func TestSchema_GenericComponentName(t *testing.T) {
-	set := NewSchemaSet()
-	got := schemaOf(t, set, testBox[string]{})
-
-	if got.Ref != Ref("testBox_string_") {
-		t.Fatalf("generic ref = %q", got.Ref)
+	tests := []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"builtin argument", testBox[string]{}, "testBox_string"},
+		{"qualified argument", testBox[alpha.Thing]{}, "testBox_Thing"},
+		{"nested instantiation", testBox[testBox[alpha.Thing]]{}, "testBox_testBox_Thing"},
+		{"multiple arguments", testPair[string, alpha.Thing]{}, "testPair_string_Thing"},
+		{"map argument", testBox[map[string]alpha.Thing]{}, "testBox_map_string_Thing"},
 	}
-	if _, ok := set.Schemas()["testBox_string_"]; !ok {
-		t.Fatal("generic component missing")
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			set := NewSchemaSet()
+			got := schemaOf(t, set, tt.value)
+
+			if got.Ref != Ref(tt.want) {
+				t.Fatalf("generic ref = %q, want %q", got.Ref, tt.want)
+			}
+			if _, ok := set.Schemas()[tt.want]; !ok {
+				t.Fatalf("component %q missing", tt.want)
+			}
+			for name := range set.Schemas() {
+				if strings.Contains(name, "testdata") {
+					t.Fatalf("component name %q contains an import path", name)
+				}
+			}
+		})
+	}
+}
+
+func TestSchema_GenericComponentName_Collision(t *testing.T) {
+	set := NewSchemaSet()
+
+	first := schemaOf(t, set, testBox[alpha.Thing]{})
+	second := schemaOf(t, set, testBox[beta.Thing]{})
+
+	if first.Ref == second.Ref {
+		t.Fatalf("generic refs collided: %q", first.Ref)
+	}
+	for _, ref := range []string{first.Ref, second.Ref} {
+		if !strings.HasPrefix(ref, Ref("openapi.testBox_Thing_")) {
+			t.Fatalf("generic ref = %q, want openapi.testBox_Thing_<hash>", ref)
+		}
 	}
 }
 

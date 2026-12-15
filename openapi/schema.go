@@ -369,12 +369,13 @@ func (s *SchemaSet) componentRef(name string) *Schema {
 }
 
 // componentName returns the component name for t. Types without a collision
-// use their bare type name. A collision on that name renames both participants
-// (using package-qualified names when they differ, hash-derived names when
-// they do not), so names depend only on the registered types, never on the
-// order they were registered.
+// use their bare type name; instantiated generic types use their origin type
+// name and shortened type arguments. A collision on that name renames both
+// participants (using package-qualified names when they differ, hash-derived
+// names when they do not), so names depend only on the registered types,
+// never on the order they were registered.
 func (s *SchemaSet) componentName(t reflect.Type) (string, error) {
-	base := sanitizeComponentName(t.Name())
+	base := componentBaseName(t)
 	if base == "" {
 		base = "Schema"
 	}
@@ -592,6 +593,79 @@ func parseJSONTag(tag string) (string, map[string]bool) {
 		opts[opt] = true
 	}
 	return parts[0], opts
+}
+
+// componentBaseName returns the base component name for t. Instantiated
+// generic types are named after their origin type and shortened type
+// arguments, so DataResponse[go.example.com/api.Widget] becomes
+// DataResponse_Widget instead of embedding an import path in the component
+// name. Distinct instantiations that reduce to the same base are separated by
+// the usual collision handling.
+func componentBaseName(t reflect.Type) string {
+	name := t.Name()
+	if !strings.ContainsRune(name, '[') {
+		return sanitizeComponentName(name)
+	}
+	return sanitizeInstantiationName(shortenTypeQualifiers(name))
+}
+
+// shortenTypeQualifiers removes package qualifiers from a type name, leaving
+// only the bare type name. reflect renders the type arguments of an
+// instantiated generic type with their full import paths, so
+// "DataResponse[go.example.com/api.Widget]" becomes
+// "DataResponse[Widget]".
+func shortenTypeQualifiers(name string) string {
+	out := make([]byte, 0, len(name))
+	for i := 0; i < len(name); i++ {
+		if name[i] != '.' {
+			out = append(out, name[i])
+			continue
+		}
+		// A dot separates a package qualifier from the type name. Import paths
+		// contain dots of their own, so remove every qualifier byte back to the
+		// nearest type delimiter.
+		j := len(out)
+		for j > 0 && isQualifierByte(out[j-1]) {
+			j--
+		}
+		out = out[:j]
+	}
+	return string(out)
+}
+
+// isQualifierByte reports whether c can appear in a package path or package
+// name that qualifies a type name. Bytes at or above 0x80 are accepted so
+// identifiers containing non-ASCII letters keep their full qualifier.
+func isQualifierByte(c byte) bool {
+	switch {
+	case c >= 0x80, c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	case c == '_', c == '.', c == '-', c == '/', c == '~':
+		return true
+	default:
+		return false
+	}
+}
+
+// sanitizeInstantiationName converts a shortened generic type name into a
+// component name. Type punctuation becomes a single underscore separator, so
+// "testBox[map[string]Widget]" becomes "testBox_map_string_Widget".
+func sanitizeInstantiationName(name string) string {
+	var b strings.Builder
+	b.Grow(len(name))
+	separator := false
+	for _, r := range name {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '.' || r == '-' {
+			if separator && b.Len() > 0 {
+				b.WriteByte('_')
+			}
+			separator = false
+			b.WriteRune(r)
+			continue
+		}
+		separator = true
+	}
+	return b.String()
 }
 
 func sanitizeComponentName(s string) string {
