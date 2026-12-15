@@ -1,8 +1,11 @@
 package etag
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
@@ -267,4 +270,134 @@ func TestETag_ValidatorMetrics(t *testing.T) {
 	}
 	zhtest.AssertEqual(t, 1, hits)
 	zhtest.AssertEqual(t, 1, misses)
+}
+
+func TestETag_ValidatorVary(t *testing.T) {
+	handler := New(Config{
+		Validator: func(r *http.Request) (string, bool) {
+			return `"v1"`, true
+		},
+		Vary: []string{httpx.HeaderAcceptEncoding},
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("hello"))
+	}))
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
+	zhtest.AssertEqual(t, httpx.HeaderAcceptEncoding, rec.Header().Get(httpx.HeaderVary))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfNoneMatch, `"v1"`)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).
+		Status(http.StatusNotModified).
+		BodyEmpty()
+	zhtest.AssertEqual(t, httpx.HeaderAcceptEncoding, rec.Header().Get(httpx.HeaderVary))
+}
+
+func TestETag_ValidatorVaryDoesNotDuplicate(t *testing.T) {
+	inner := New(Config{
+		Validator: func(r *http.Request) (string, bool) {
+			return `"v1"`, true
+		},
+		Vary: []string{httpx.HeaderAcceptEncoding},
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("hello"))
+	}))
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add(httpx.HeaderVary, httpx.HeaderAcceptEncoding+", Accept-Language")
+		inner.ServeHTTP(w, r)
+	})
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	values := rec.Header().Values(httpx.HeaderVary)
+	zhtest.AssertEqual(t, 1, len(values))
+	zhtest.AssertEqual(t, httpx.HeaderAcceptEncoding+", Accept-Language", values[0])
+}
+
+func TestETag_ValidatorVaryNotAddedWhenValidatorDeclines(t *testing.T) {
+	handler := New(Config{
+		Validator: func(r *http.Request) (string, bool) {
+			return "", false
+		},
+		Vary: []string{httpx.HeaderAcceptEncoding},
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("hello"))
+	}))
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	zhtest.AssertEmpty(t, rec.Header().Get(httpx.HeaderVary))
+	zhtest.AssertNotEmpty(t, rec.Header().Get(httpx.HeaderETag))
+}
+
+func TestByPath(t *testing.T) {
+	tags := map[string]string{
+		"/":      `"home"`,
+		"/about": `"about"`,
+	}
+	validator := ByPath(tags)
+	tags["/"] = `"mutated"`
+
+	tag, ok := validator(httptest.NewRequest(http.MethodGet, "/", nil))
+	zhtest.AssertTrue(t, ok)
+	zhtest.AssertEqual(t, `"home"`, tag)
+
+	tag, ok = validator(httptest.NewRequest(http.MethodGet, "/about?ref=1", nil))
+	zhtest.AssertTrue(t, ok)
+	zhtest.AssertEqual(t, `"about"`, tag)
+
+	_, ok = validator(httptest.NewRequest(http.MethodGet, "/missing", nil))
+	zhtest.AssertFalse(t, ok)
+}
+
+func TestByPath_NilMap(t *testing.T) {
+	_, ok := ByPath(nil)(httptest.NewRequest(http.MethodGet, "/", nil))
+	zhtest.AssertFalse(t, ok)
+}
+
+func TestWeakTag(t *testing.T) {
+	zhtest.AssertEqual(t, `W/"v1"`, WeakTag("v1"))
+}
+
+func TestWeakETag(t *testing.T) {
+	render := func(content string) func(io.Writer) error {
+		return func(w io.Writer) error {
+			_, err := io.WriteString(w, content)
+			return err
+		}
+	}
+
+	first, err := WeakETag(render("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := WeakETag(render("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := WeakETag(render("world"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	zhtest.AssertEqual(t, first, second)
+	zhtest.AssertNotEqual(t, first, other)
+	zhtest.AssertTrue(t, strings.HasPrefix(first, `W/"`))
+	zhtest.AssertTrue(t, strings.HasSuffix(first, `"`))
+}
+
+func TestWeakETag_RenderError(t *testing.T) {
+	wantErr := errors.New("render failed")
+
+	_, err := WeakETag(func(io.Writer) error { return wantErr })
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("expected %v, got %v", wantErr, err)
+	}
 }

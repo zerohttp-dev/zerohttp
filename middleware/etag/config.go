@@ -87,6 +87,17 @@ type Config struct {
 	//
 	// Default: nil (generate the validator from the buffered response body)
 	Validator func(r *http.Request) (tag string, ok bool)
+
+	// Vary lists header field names to add to the Vary response header when
+	// Validator supplies a tag, including when the middleware answers
+	// If-None-Match with 304 without calling the handler. It describes a
+	// precomputed validator's response that varies on request headers, such as
+	// Accept-Encoding when compression runs outside this middleware.
+	//
+	// Vary is not applied when Validator is nil or returns ok = false.
+	//
+	// Default: nil
+	Vary []string
 }
 
 // DefaultConfig returns the default values for ETag configuration
@@ -152,6 +163,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Validator != nil {
 		d.Validator = c.Validator
+	}
+	if c.Vary != nil {
+		d.Vary = slices.Clone(c.Vary)
 	}
 	return d
 }
