@@ -13,6 +13,27 @@ import (
 )
 
 func main() {
+	app, hub, replayer := newApp()
+
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		counter := 0
+		for range ticker.C {
+			counter++
+			event := sse.Event{
+				Name: "auto",
+				Data: fmt.Appendf(nil, "Auto notification #%d", counter),
+			}
+			event = replayer.StoreTopic("notifications", event)
+			hub.BroadcastTo(context.Background(), "notifications", event)
+		}
+	}()
+
+	log.Fatal(app.ListenAndServe())
+}
+
+func newApp() (*zh.Server, *sse.Hub, *sse.MemoryReplayer) {
 	customServer := &http.Server{
 		Addr:         "localhost:8080",
 		ReadTimeout:  10 * time.Second,
@@ -180,20 +201,5 @@ func main() {
 		return err
 	}))
 
-	go func() {
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-		counter := 0
-		for range ticker.C {
-			counter++
-			event := sse.Event{
-				Name: "auto",
-				Data: fmt.Appendf(nil, "Auto notification #%d", counter),
-			}
-			event = replayer.StoreTopic("notifications", event)
-			hub.BroadcastTo(context.Background(), "notifications", event)
-		}
-	}()
-
-	log.Fatal(app.ListenAndServe())
+	return app, hub, replayer
 }

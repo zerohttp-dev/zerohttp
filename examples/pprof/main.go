@@ -10,8 +10,6 @@ import (
 )
 
 func main() {
-	app := zh.New()
-
 	// Load credentials from the environment so the example never logs a
 	// password. In production, load them from a secret manager.
 	username := os.Getenv("PPROF_USERNAME")
@@ -19,6 +17,12 @@ func main() {
 	if username == "" || password == "" {
 		log.Fatal("set PPROF_USERNAME and PPROF_PASSWORD to enable pprof authentication")
 	}
+
+	log.Fatal(newApp(username, password).Start(context.Background()))
+}
+
+func newApp(username, password string) *zh.Server {
+	app := zh.New()
 
 	pp := pprof.New(app, pprof.Config{
 		Auth: &pprof.AuthConfig{
@@ -28,5 +32,5 @@ func main() {
 	})
 	log.Printf("pprof endpoints available at http://localhost:8080%s/", pp.Config.Prefix)
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
