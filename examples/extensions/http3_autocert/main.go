@@ -65,11 +65,15 @@ func main() {
 		log.Fatal("Please provide a domain name with -domain flag")
 	}
 
+	log.Fatal(newApp(*domain).Start(context.Background()))
+}
+
+func newApp(domain string) *zh.Server {
 	// Create autocert manager for automatic certificates
 	manager := &autocert.Manager{
 		Cache:      autocert.DirCache("/var/cache/certs"),
 		Prompt:     autocert.AcceptTOS,
-		HostPolicy: autocert.HostWhitelist(*domain),
+		HostPolicy: autocert.HostWhitelist(domain),
 	}
 
 	// Create HTTP/3 server with autocert support. The handler is set after
@@ -84,7 +88,7 @@ func main() {
 				Addr: ":443",
 				// The x/crypto manager does not report its hostnames, so list
 				// them here. The HTTP to HTTPS redirect rejects any other Host.
-				RedirectHosts: []string{*domain},
+				RedirectHosts: []string{domain},
 			},
 			Extensions: zh.ExtensionsConfig{
 				AutocertManager: manager,
@@ -109,5 +113,5 @@ func main() {
 	// - HTTP server on :80 (for ACME challenges and redirects)
 	// - HTTPS server on :443 (HTTP/1 and HTTP/2 with AutoTLS)
 	// - HTTP/3 server on :443 (if HTTP3Server implements HTTP3ServerWithAutocert)
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

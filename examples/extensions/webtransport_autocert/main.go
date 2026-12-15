@@ -64,11 +64,15 @@ func main() {
 		log.Fatal("Please provide a domain name with -domain flag")
 	}
 
+	log.Fatal(newApp(*domain).Start(context.Background()))
+}
+
+func newApp(domain string) *zh.Server {
 	// Create autocert manager for Let's Encrypt
 	mgr := &autocert.Manager{
 		Cache:      autocert.DirCache("/var/cache/certs"),
 		Prompt:     autocert.AcceptTOS,
-		HostPolicy: autocert.HostWhitelist(*domain),
+		HostPolicy: autocert.HostWhitelist(domain),
 	}
 
 	// Create HTTP/3 server
@@ -96,7 +100,7 @@ func main() {
 				Addr: ":443", // HTTPS port
 				// The x/crypto manager does not report its hostnames, so list
 				// them here. The HTTP to HTTPS redirect rejects any other Host.
-				RedirectHosts: []string{*domain},
+				RedirectHosts: []string{domain},
 			},
 			Extensions: zh.ExtensionsConfig{
 				AutocertManager:    mgr,
@@ -123,7 +127,7 @@ func main() {
 	}))
 
 	// Start with AutoTLS - WebTransport starts automatically with Let's Encrypt!
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func handleSession(sess *webtransport.Session) {

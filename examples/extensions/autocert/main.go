@@ -19,6 +19,10 @@ var hosts = []string{
 var _ zautocert.Manager = (*autocert.Manager)(nil)
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	// Create autocert manager for automatic Let's Encrypt certificates.
 	// This requires the golang.org/x/crypto/acme/autocert package.
 	manager := &autocert.Manager{
@@ -52,5 +56,5 @@ func main() {
 	}))
 
 	// Start handles both HTTP (for ACME challenges + redirects) and HTTPS
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

@@ -20,6 +20,10 @@ import (
 var _ zwebtransport.Server = (*webtransport.Server)(nil)
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	certFile, keyFile := "localhost+2.pem", "localhost+2-key.pem"
 
 	h3 := &http3.Server{
@@ -67,9 +71,7 @@ func main() {
 		return nil
 	}))
 
-	if err := app.Start(context.Background()); err != nil {
-		log.Fatal(err)
-	}
+	return app
 }
 
 func handleSession(sess *webtransport.Session) {
