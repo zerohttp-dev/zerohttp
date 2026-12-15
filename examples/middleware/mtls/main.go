@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -14,14 +15,22 @@ import (
 )
 
 func main() {
-	caPEM, err := os.ReadFile("certs/ca.pem")
+	app, err := newApp()
 	if err != nil {
 		log.Fatal(err)
+	}
+	log.Fatal(app.Start(context.Background()))
+}
+
+func newApp() (*zh.Server, error) {
+	caPEM, err := os.ReadFile("certs/ca.pem")
+	if err != nil {
+		return nil, err
 	}
 
 	clientCAs := x509.NewCertPool()
 	if !clientCAs.AppendCertsFromPEM(caPEM) {
-		log.Fatal("failed to load CA certificates")
+		return nil, errors.New("failed to load CA certificates")
 	}
 
 	app := zh.New(zh.Config{
@@ -43,8 +52,10 @@ func main() {
 	// Enforce the certificate in the middleware, check the CRL, and reload
 	// the CRL when the file changes.
 	app.Use(mtls.New(mtls.Config{
-		CRLFile:           "certs/crl.pem",
-		CRLReloadInterval: 5 * time.Second,
+		CRLFile: "certs/crl.pem",
+		// The example CRL is a local test file, so skip signature verification.
+		AllowUnverifiedCRL: true,
+		CRLReloadInterval:  5 * time.Second,
 	}))
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
@@ -60,5 +71,5 @@ func main() {
 		})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app, nil
 }

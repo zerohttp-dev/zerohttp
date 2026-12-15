@@ -35,8 +35,10 @@ func (s *SimpleSpan) RecordError(err error, opts ...trace.ErrorOption) {
 }
 
 func main() {
-	t := &SimpleTracer{}
+	log.Fatal(newApp(&SimpleTracer{}).Start(context.Background()))
+}
 
+func newApp(t trace.Tracer) *zh.Server {
 	app := zh.New(zh.Config{
 		Tracer: tracer.Config{TracerField: t},
 	})
@@ -49,5 +51,5 @@ func main() {
 		return zh.Render.JSON(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong"})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

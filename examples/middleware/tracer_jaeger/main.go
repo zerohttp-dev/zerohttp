@@ -95,7 +95,11 @@ func main() {
 	otel.SetTracerProvider(provider)
 	oTelTracer := NewOTelTracer(provider.Tracer("zerohttp"))
 
-	app := zh.New(zh.Config{Tracer: tracer.Config{TracerField: oTelTracer}})
+	log.Fatal(newApp(oTelTracer).Start(context.Background()))
+}
+
+func newApp(t trace.Tracer) *zh.Server {
+	app := zh.New(zh.Config{Tracer: tracer.Config{TracerField: t}})
 
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		return zh.Render.JSON(w, http.StatusOK, map[string]string{"message": "Hello!"})
@@ -105,5 +109,5 @@ func main() {
 		return zh.Render.JSON(w, http.StatusInternalServerError, map[string]string{"error": "Oops"})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

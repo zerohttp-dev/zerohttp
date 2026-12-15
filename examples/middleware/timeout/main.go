@@ -12,10 +12,14 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp(2 * time.Second).Start(context.Background()))
+}
+
+func newApp(duration time.Duration) *zh.Server {
 	app := zh.New()
 
 	app.Use(timeout.New(timeout.Config{
-		Duration: 2 * time.Second,
+		Duration: duration,
 		Message:  "Request timeout",
 	}))
 
@@ -39,5 +43,5 @@ func main() {
 		}
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
