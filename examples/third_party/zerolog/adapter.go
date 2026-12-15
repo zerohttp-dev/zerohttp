@@ -28,8 +28,23 @@ func NewZerologAdapterDefault() *ZerologAdapter {
 }
 
 // Enabled reports whether the handler handles records at the given level.
+// Zerolog and slog use different level scales, so map the zerolog minimum to
+// the equivalent slog minimum before comparing.
 func (z *ZerologAdapter) Enabled(_ context.Context, level slog.Level) bool {
-	return level >= slog.Level(z.logger.GetLevel())
+	var minimum slog.Level
+	switch {
+	case z.logger.GetLevel() <= zerolog.DebugLevel:
+		minimum = slog.LevelDebug
+	case z.logger.GetLevel() <= zerolog.InfoLevel:
+		minimum = slog.LevelInfo
+	case z.logger.GetLevel() <= zerolog.WarnLevel:
+		minimum = slog.LevelWarn
+	case z.logger.GetLevel() <= zerolog.ErrorLevel:
+		minimum = slog.LevelError
+	default:
+		return false
+	}
+	return level >= minimum
 }
 
 // Handle writes the record to zerolog.

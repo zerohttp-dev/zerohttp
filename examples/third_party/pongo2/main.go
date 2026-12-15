@@ -50,6 +50,10 @@ func (loader *EmbedFSLoader) Abs(base, name string) string {
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	renderer := NewPongo2Renderer(templatesFS)
 
 	app := zh.New()
@@ -81,5 +85,5 @@ func main() {
 		return renderer.Render(w, http.StatusNotFound, "404.html", ctx)
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
