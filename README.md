@@ -208,10 +208,9 @@ app.POST("/users", openapi.Handler[CreateUserRequest, User](
     },
 ))
 
-doc, _ := openapi.Collect(app, openapi.Config{
+_, _ = openapi.Collect(app, openapi.Config{
     Info: openapi.Info{Title: "Users API", Version: "1.0.0"},
 })
-app.GET("/openapi.json", doc.Handler())
 ```
 
 JSON only: no UI, no YAML. Schemas are derived from the same structs and `validate` tags used for binding. See [`examples/core/openapi`](examples/core/openapi).

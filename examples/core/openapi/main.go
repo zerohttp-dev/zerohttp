@@ -149,7 +149,7 @@ func newApp(store *UserStore) (*zh.Server, error) {
 		},
 	))
 
-	doc, err := openapi.Collect(app, openapi.Config{
+	_, err := openapi.Collect(app, openapi.Config{
 		Info: openapi.Info{
 			Title:       "Users API",
 			Description: "Example API generated from typed handlers.",
@@ -161,7 +161,6 @@ func newApp(store *UserStore) (*zh.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	app.GET("/openapi.json", doc.Handler())
 
 	return app, nil
 }
