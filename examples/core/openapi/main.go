@@ -155,8 +155,9 @@ func newApp(store *UserStore) (*zh.Server, error) {
 			Description: "Example API generated from typed handlers.",
 			Version:     "1.0.0",
 		},
-		Servers: []openapi.Server{{URL: "http://localhost:8080"}},
-		Tags:    []openapi.Tag{{Name: "users", Description: "User management"}},
+		Servers:       []openapi.Server{{URL: "http://localhost:8080"}},
+		Tags:          []openapi.Tag{{Name: "users", Description: "User management"}},
+		ServeDocument: true,
 	})
 	if err != nil {
 		return nil, err

@@ -33,11 +33,14 @@ func serveDocument(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
 	return rec
 }
 
-func TestCollectRegistersDefaultDocument(t *testing.T) {
+func TestCollectServesDocument(t *testing.T) {
 	router := zh.NewRouter()
 	addTypedRoute(router, "/users")
 
-	if _, err := Collect(router, Config{Info: Info{Title: "Users API", Version: "1.0.0"}}); err != nil {
+	if _, err := Collect(router, Config{
+		Info:          Info{Title: "Users API", Version: "1.0.0"},
+		ServeDocument: true,
+	}); err != nil {
 		t.Fatalf("Collect() error = %v", err)
 	}
 
@@ -60,7 +63,10 @@ func TestCollectDerivesDocumentPathFromMount(t *testing.T) {
 	addTypedRoute(router, "/api/widgets")
 	addTypedRoute(router, "/api/widgets/{id}")
 
-	if _, err := Collect(router, Config{Info: Info{Title: "Widgets API", Version: "1.0.0"}}); err != nil {
+	if _, err := Collect(router, Config{
+		Info:          Info{Title: "Widgets API", Version: "1.0.0"},
+		ServeDocument: true,
+	}); err != nil {
 		t.Fatalf("Collect() error = %v", err)
 	}
 
@@ -86,7 +92,10 @@ func TestCollectInferenceIgnoresPlainRoutes(t *testing.T) {
 	addTypedRoute(router, "/users")
 	router.GET("/api/health", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 
-	if _, err := Collect(router, Config{Info: Info{Title: "Users API", Version: "1.0.0"}}); err != nil {
+	if _, err := Collect(router, Config{
+		Info:          Info{Title: "Users API", Version: "1.0.0"},
+		ServeDocument: true,
+	}); err != nil {
 		t.Fatalf("Collect() error = %v", err)
 	}
 
@@ -101,8 +110,9 @@ func TestCollectRejectsRelativeDocumentPath(t *testing.T) {
 	addTypedRoute(router, "/users")
 
 	_, err := Collect(router, Config{
-		Info:         Info{Title: "Users API", Version: "1.0.0"},
-		DocumentPath: "openapi.json",
+		Info:          Info{Title: "Users API", Version: "1.0.0"},
+		ServeDocument: true,
+		DocumentPath:  "openapi.json",
 	})
 	if err == nil {
 		t.Fatal("Collect() accepted a relative document path")
@@ -117,8 +127,9 @@ func TestCollectExplicitDocumentPath(t *testing.T) {
 	addTypedRoute(router, "/widgets")
 
 	_, err := Collect(router, Config{
-		Info:         Info{Title: "Widgets API", Version: "1.0.0"},
-		DocumentPath: "/docs/openapi.json",
+		Info:          Info{Title: "Widgets API", Version: "1.0.0"},
+		ServeDocument: true,
+		DocumentPath:  "/docs/openapi.json",
 	})
 	if err != nil {
 		t.Fatalf("Collect() error = %v", err)
@@ -126,23 +137,22 @@ func TestCollectExplicitDocumentPath(t *testing.T) {
 	documentRoute(t, router, "/docs/openapi.json")
 }
 
-func TestCollectDisableDocumentRoute(t *testing.T) {
+func TestCollectDoesNotServeDocumentByDefault(t *testing.T) {
 	router := zh.NewRouter()
 	addTypedRoute(router, "/widgets")
 
 	_, err := Collect(router, Config{
-		Info:                 Info{Title: "Widgets API", Version: "1.0.0"},
-		DocumentPath:         "/docs/openapi.json",
-		DisableDocumentRoute: true,
+		Info:         Info{Title: "Widgets API", Version: "1.0.0"},
+		DocumentPath: "/docs/openapi.json",
 	})
 	if err != nil {
 		t.Fatalf("Collect() error = %v", err)
 	}
 	if _, ok := router.RouteHandler(http.MethodGet, "/openapi.json"); ok {
-		t.Error("document route registered when disabled")
+		t.Error("document route registered without ServeDocument")
 	}
 	if _, ok := router.RouteHandler(http.MethodGet, "/docs/openapi.json"); ok {
-		t.Error("explicit document route registered when disabled")
+		t.Error("explicit document route registered without ServeDocument")
 	}
 }
 
@@ -153,7 +163,10 @@ func TestCollectKeepsExistingDocumentRoute(t *testing.T) {
 		_, _ = w.Write([]byte("custom"))
 	}))
 
-	if _, err := Collect(router, Config{Info: Info{Title: "Widgets API", Version: "1.0.0"}}); err != nil {
+	if _, err := Collect(router, Config{
+		Info:          Info{Title: "Widgets API", Version: "1.0.0"},
+		ServeDocument: true,
+	}); err != nil {
 		t.Fatalf("Collect() error = %v", err)
 	}
 

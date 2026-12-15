@@ -209,7 +209,8 @@ app.POST("/users", openapi.Handler[CreateUserRequest, User](
 ))
 
 _, _ = openapi.Collect(app, openapi.Config{
-    Info: openapi.Info{Title: "Users API", Version: "1.0.0"},
+    Info:          openapi.Info{Title: "Users API", Version: "1.0.0"},
+    ServeDocument: true,
 })
 ```
 

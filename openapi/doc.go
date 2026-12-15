@@ -1,9 +1,9 @@
 // Package openapi generates OpenAPI 3.1 documents from zerohttp routes and
 // typed handlers.
 //
-// JSON only: there is no UI and no YAML output. [Collect] registers a route
-// that serves the generated document. Use [Document.Handler] directly when you
-// manage the route yourself.
+// JSON only: there is no UI and no YAML output. Set Config.ServeDocument to
+// have [Collect] register a route that serves the generated document. Use
+// [Document.Handler] directly when you manage the route yourself.
 //
 // # Typed Handlers
 //
@@ -29,18 +29,18 @@
 //
 // [Collect] walks the registered routes and builds the document:
 //
-//	doc, err := openapi.Collect(app, openapi.Config{
-//	    Info: openapi.Info{Title: "Users API", Version: "1.0.0"},
+//	_, err := openapi.Collect(app, openapi.Config{
+//	    Info:          openapi.Info{Title: "Users API", Version: "1.0.0"},
+//	    ServeDocument: true,
 //	})
 //	if err != nil {
 //	    return err
 //	}
-//	_ = doc
 //
-// Collect registers the document route for you. With routes under /api the
-// document is served at /api/openapi.json; otherwise it is served at
-// /openapi.json. Set Config.DocumentPath to override the path, or
-// Config.DisableDocumentRoute to serve the document yourself.
+// With ServeDocument set, Collect registers the document route for you. With
+// routes under /api the document is served at /api/openapi.json; otherwise it
+// is served at /openapi.json. Set Config.DocumentPath to override the path.
+// Without ServeDocument, serve Document.Handler yourself.
 //
 // Routes registered with a plain http.Handler are ignored. Middleware applied
 // by manually wrapping a typed handler also hides it unless the wrapping is
