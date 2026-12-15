@@ -111,7 +111,7 @@ func addVary(h http.Header, name string) {
 		return
 	}
 	for _, value := range h.Values(httpx.HeaderVary) {
-		for _, existing := range strings.Split(value, ",") {
+		for existing := range strings.SplitSeq(value, ",") {
 			if strings.EqualFold(strings.TrimSpace(existing), name) {
 				return
 			}
