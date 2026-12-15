@@ -54,6 +54,20 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
+			// A precomputed validator is known before the handler runs, so the
+			// response can stream and conditional requests can be answered
+			// without calling the handler or buffering the body.
+			if c.Validator != nil {
+				if tag, ok := c.Validator(r); ok {
+					if applyPrecomputed(w, r, tag, reg) {
+						return
+					}
+					reg.Counter("etag_requests_total", "result").WithLabelValues("miss").Inc()
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+
 			ew := newETagResponseWriter(w, c, r, reg)
 			defer ew.release()
 
@@ -62,6 +76,29 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			ew.finalize()
 		})
 	}
+}
+
+// applyPrecomputed sets a precomputed validator and evaluates the request's
+// preconditions against it. It reports whether the response is complete.
+func applyPrecomputed(w http.ResponseWriter, r *http.Request, tag string, reg metrics.Registry) bool {
+	w.Header().Set(httpx.HeaderETag, tag)
+
+	// If-Match uses the strong comparison required by RFC 9110, so a weak tag
+	// never satisfies it. If-Match: * matches any existing representation.
+	if ifMatch := r.Header.Get(httpx.HeaderIfMatch); ifMatch != "" && ifMatch != "*" &&
+		!conditional.StrongMatch(ifMatch, tag) {
+		reg.Counter("etag_requests_total", "result").WithLabelValues("miss").Inc()
+		w.WriteHeader(http.StatusPreconditionFailed)
+		return true
+	}
+
+	if conditional.ETagMatches(r.Header.Get(httpx.HeaderIfNoneMatch), tag) {
+		reg.Counter("etag_requests_total", "result").WithLabelValues("hit").Inc()
+		w.WriteHeader(http.StatusNotModified)
+		return true
+	}
+
+	return false
 }
 
 // GenerateFromFile generates an etag for a file based on its modification time and size.
