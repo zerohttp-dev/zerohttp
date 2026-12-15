@@ -67,3 +67,7 @@ require (
 	google.golang.org/grpc v1.85.1 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
+
+// Temporary scaffolding until the next core release. CI needs this replace to
+// build the examples against the core checkout; remove it after the release.
+replace go.zerohttp.dev/zerohttp/v2 => ../
