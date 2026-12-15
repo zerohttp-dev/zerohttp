@@ -23,7 +23,7 @@ require (
 	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	go.zerohttp.dev/zerohttp/v2 v2.0.0
+	go.zerohttp.dev/zerohttp/v2 v2.0.1
 	golang.org/x/crypto v0.61.0
 )
 
