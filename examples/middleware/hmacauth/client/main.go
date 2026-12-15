@@ -4,75 +4,89 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"time"
 
 	"go.zerohttp.dev/zerohttp/v2/middleware/hmacauth"
 )
 
-func main() {
-	// Credentials
-	accessKey := "service-a"
-	secretKey := "super-secret-key-at-least-32-bytes-long!!"
+const (
+	accessKeyID = "service-a"
+	secretKey   = "super-secret-key-at-least-32-bytes-long!!"
+)
 
-	// Create signer
-	signer := hmacauth.NewSigner(accessKey, secretKey)
-
-	// Example 1: Request without authentication (fails)
-	fmt.Println("1. Request WITHOUT authentication:")
-	makeRequest("http://localhost:8080/api/data", nil)
-
-	// Example 2: Request with authentication (succeeds)
-	fmt.Println("\n2. Request WITH authentication:")
-	makeRequest("http://localhost:8080/api/data", signer)
-
-	// Example 3: Presigned URL (valid for 5 minutes)
-	fmt.Println("\n3. Presigned URL request:")
-	downloadURL, _ := url.Parse("http://localhost:8080/api/download")
-	req, _ := http.NewRequest(http.MethodGet, downloadURL.String(), nil)
-	presignedURL, err := signer.PresignURL(req, 5*time.Minute)
-	if err != nil {
-		fmt.Printf("  Error presigning: %v\n", err)
-		return
-	}
-	makePresignedRequest(presignedURL)
+type response struct {
+	label  string
+	status int
+	body   string
+	err    error
 }
 
-func makeRequest(url string, signer *hmacauth.Signer) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		fmt.Printf("  Error: %v\n", err)
-		return
+func main() {
+	for i, result := range run("http://localhost:8080") {
+		if i > 0 {
+			fmt.Println()
+		}
+		fmt.Printf("%d. %s:\n", i+1, result.label)
+		if result.err != nil {
+			fmt.Printf("  Error: %v\n", result.err)
+			continue
+		}
+		fmt.Printf("  Status: %d\n  Response: %s\n", result.status, result.body)
+	}
+}
+
+func run(baseURL string) []response {
+	signer := hmacauth.NewSigner(accessKeyID, secretKey)
+
+	results := []response{
+		request(baseURL+"/api/data", "Request WITHOUT authentication", nil),
+		request(baseURL+"/api/data", "Request WITH authentication", signer),
 	}
 
+	req, err := http.NewRequest(http.MethodGet, baseURL+"/api/download", nil)
+	if err != nil {
+		return append(results, response{label: "Presigned URL request", err: err})
+	}
+	presignedURL, err := signer.PresignURL(req, 5*time.Minute)
+	if err != nil {
+		return append(results, response{label: "Presigned URL request", err: err})
+	}
+
+	return append(results, presignedRequest(presignedURL, "Presigned URL request"))
+}
+
+func request(rawURL, label string, signer *hmacauth.Signer) response {
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		return response{label: label, err: err}
+	}
 	if signer != nil {
 		if err := signer.SignRequest(req); err != nil {
-			fmt.Printf("  Error signing: %v\n", err)
-			return
+			return response{label: label, err: err}
 		}
 	}
+	return send(req, label)
+}
 
+func presignedRequest(presignedURL, label string) response {
+	req, err := http.NewRequest(http.MethodGet, presignedURL, nil)
+	if err != nil {
+		return response{label: label, err: err}
+	}
+	return send(req, label)
+}
+
+func send(req *http.Request, label string) response {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		fmt.Printf("  Error: %v\n", err)
-		return
+		return response{label: label, err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, _ := io.ReadAll(resp.Body)
-	fmt.Printf("  Status: %d\n  Response: %s\n", resp.StatusCode, string(body))
-}
-
-func makePresignedRequest(presignedURL string) {
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get(presignedURL)
+	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		fmt.Printf("  Error: %v\n", err)
-		return
+		return response{label: label, status: resp.StatusCode, err: err}
 	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, _ := io.ReadAll(resp.Body)
-	fmt.Printf("  Status: %d\n  Response: %s\n", resp.StatusCode, string(body))
+	return response{label: label, status: resp.StatusCode, body: string(body)}
 }
