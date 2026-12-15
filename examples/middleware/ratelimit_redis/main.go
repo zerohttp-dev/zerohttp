@@ -90,6 +90,10 @@ func main() {
 		log.Fatalf("Failed to connect to Redis: %v\nMake sure Redis is running: docker run -d --name redis -p 6379:6379 redis:7-alpine", err)
 	}
 
+	log.Fatal(newApp(client).Start(context.Background()))
+}
+
+func newApp(client *redis.Client) *zh.Server {
 	// Create Redis-backed rate limit store
 	rate := 10
 	window := time.Minute
@@ -104,6 +108,7 @@ func main() {
 		Window:         window,
 		Algorithm:      ratelimit.SlidingWindow,
 		IncludeHeaders: new(true),
+		HeaderStyle:    ratelimit.HeaderStyleBoth,
 		FailOpen:       new(true),
 	}))
 
@@ -120,5 +125,5 @@ func main() {
 		})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
