@@ -59,6 +59,9 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			// without calling the handler or buffering the body.
 			if c.Validator != nil {
 				if tag, ok := c.Validator(r); ok {
+					for _, name := range c.Vary {
+						addVary(w.Header(), name)
+					}
 					if applyPrecomputed(w, r, tag, reg) {
 						return
 					}
@@ -99,6 +102,22 @@ func applyPrecomputed(w http.ResponseWriter, r *http.Request, tag string, reg me
 	}
 
 	return false
+}
+
+// addVary adds name to the Vary header unless an equivalent field name is
+// already present.
+func addVary(h http.Header, name string) {
+	if name == "" {
+		return
+	}
+	for _, value := range h.Values(httpx.HeaderVary) {
+		for existing := range strings.SplitSeq(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(existing), name) {
+				return
+			}
+		}
+	}
+	h.Add(httpx.HeaderVary, name)
 }
 
 // GenerateFromFile generates an etag for a file based on its modification time and size.

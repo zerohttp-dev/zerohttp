@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
@@ -25,6 +26,8 @@ func TestDefaultETagConfig(t *testing.T) {
 	zhtest.AssertEqual(t, 0, len(cfg.ExcludedPaths))
 	zhtest.AssertEqual(t, 0, len(cfg.IncludedPaths))
 	zhtest.AssertNil(t, cfg.ExcludedFunc)
+	zhtest.AssertNil(t, cfg.Validator)
+	zhtest.AssertEqual(t, 0, len(cfg.Vary))
 
 	// Check some specific skip status codes
 	_, ok := cfg.SkipStatusCodes[http.StatusNoContent]
@@ -154,4 +157,14 @@ func TestETagConfig_MultipleFields(t *testing.T) {
 	zhtest.AssertEqual(t, int64(2*1024*1024), *cfg.MaxBufferSize)
 	zhtest.AssertEqual(t, 1, len(cfg.ExcludedPaths))
 	zhtest.AssertEqual(t, 1, len(cfg.IncludedPaths))
+}
+
+func TestETagConfig_VaryIsCloned(t *testing.T) {
+	vary := []string{httpx.HeaderAcceptEncoding}
+	cfg := Config{Vary: vary}.withDefaults()
+
+	vary[0] = "changed"
+
+	zhtest.AssertEqual(t, 1, len(cfg.Vary))
+	zhtest.AssertEqual(t, httpx.HeaderAcceptEncoding, cfg.Vary[0])
 }

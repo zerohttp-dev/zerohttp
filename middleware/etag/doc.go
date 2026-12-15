@@ -39,14 +39,22 @@
 // without calling the handler. Return a validator only when the handler
 // deterministically produces the representation it describes.
 //
-//	staticETags := map[string]string{"/": `"v1"`}
+//	// Hash each static page once at startup.
+//	homeETag, err := etag.WeakETag(func(w io.Writer) error {
+//	    return homePage.Render(context.Background(), w)
+//	})
+//	if err != nil {
+//	    log.Fatal(err)
+//	}
 //
 //	app.Use(etag.New(etag.Config{
-//	    Validator: func(r *http.Request) (string, bool) {
-//	        tag, ok := staticETags[r.URL.Path]
-//	        return tag, ok
-//	    },
+//	    Validator: etag.ByPath(map[string]string{"/": homeETag}),
+//	    Vary:      []string{httpx.HeaderAcceptEncoding},
 //	}))
+//
+// WeakTag formats a validator known out of band, such as a build version. Set
+// Vary for request headers that select the representation, so that a 304
+// carries the same Vary as the 200 it replaces.
 //
 // # Ranges
 //
