@@ -14,11 +14,6 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 )
 
-// jwtSecret is the HS256 signing key, loaded from JWT_SECRET. Set it to a
-// random value of at least 32 bytes for local development; never commit a
-// real secret.
-var jwtSecret = []byte(os.Getenv("JWT_SECRET"))
-
 // GolangJWTTokenStore implements jwtauth.Store using github.com/golang-jwt/jwt
 type GolangJWTTokenStore struct {
 	secret   []byte
@@ -104,11 +99,14 @@ func (s *GolangJWTTokenStore) IsRevoked(ctx context.Context, claims map[string]a
 	return key != "" && s.revoked[key], nil
 }
 
-// Consume atomically checks and revokes a token and its session.
+// Consume atomically checks and revokes a token by its jti. The access and
+// refresh token in a pair share a jti, so consuming the refresh token also
+// invalidates its access token. Freshly refreshed tokens carry a new jti and
+// stay valid. Session revocation remains the job of Revoke.
 func (s *GolangJWTTokenStore) Consume(_ context.Context, claims map[string]any) (bool, error) {
 	key := revocationKey(claims)
 	sid, _ := claims["sid"].(string)
-	if key == "" && sid == "" {
+	if key == "" {
 		return false, jwtauth.ErrTokenNotConsumable
 	}
 
@@ -117,15 +115,10 @@ func (s *GolangJWTTokenStore) Consume(_ context.Context, claims map[string]any) 
 	if sid != "" && s.sessions[sid] {
 		return false, nil
 	}
-	if key != "" && s.revoked[key] {
+	if s.revoked[key] {
 		return false, nil
 	}
-	if key != "" {
-		s.revoked[key] = true
-	}
-	if sid != "" {
-		s.sessions[sid] = true
-	}
+	s.revoked[key] = true
 	return true, nil
 }
 
@@ -157,22 +150,31 @@ func (s *GolangJWTTokenStore) Close() error {
 }
 
 func main() {
-	if len(jwtSecret) < 32 {
+	secret := []byte(os.Getenv("JWT_SECRET"))
+	if len(secret) < 32 {
 		log.Fatal("JWT_SECRET must be set to a random value of at least 32 bytes")
 	}
 
+	log.Fatal(newApp(secret).Start(context.Background()))
+}
+
+func newApp(secret []byte) *zh.Server {
 	app := zh.New()
 
 	// Create TokenStore using golang-jwt/jwt
-	tokenStore := NewGolangJWTTokenStore(jwtSecret)
+	tokenStore := NewGolangJWTTokenStore(secret)
 
 	jwtCfg := jwtauth.Config{
 		Store:           tokenStore,
 		RequiredClaims:  []string{"sub"},
-		ExcludedPaths:   []string{"/login"},
+		ExcludedPaths:   []string{"/login", "/auth/refresh"},
 		AccessTokenTTL:  15 * time.Minute,
 		RefreshTokenTTL: 7 * 24 * time.Hour,
 	}
+
+	// Authenticate all routes; ExcludedPaths keeps the public endpoints
+	// open without authentication.
+	app.Use(jwtauth.New(jwtCfg))
 
 	// Public login endpoint
 	app.POST("/login", loginHandlerGolangJWT(jwtCfg))
@@ -180,12 +182,9 @@ func main() {
 	// Refresh token endpoint
 	app.POST("/auth/refresh", jwtauth.RefreshTokenHandler(jwtCfg))
 
-	// Protected endpoints
-	app.Use(jwtauth.New(jwtCfg))
-
 	app.GET("/api/profile", zh.HandlerFunc(profileHandlerGolangJWT))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func loginHandlerGolangJWT(cfg jwtauth.Config) zh.HandlerFunc {

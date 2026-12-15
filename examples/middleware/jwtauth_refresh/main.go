@@ -13,11 +13,6 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 )
 
-// refreshJWTSecret is the HS256 signing key, loaded from JWT_SECRET. Set it
-// to a random value of at least 32 bytes for local development; never commit
-// a real secret.
-var refreshJWTSecret = []byte(os.Getenv("JWT_SECRET"))
-
 // JWTTokenStore implements jwtauth.Store with HS256 and in-memory revocation.
 // In production, use Redis or database for revocation storage.
 type JWTTokenStore struct {
@@ -99,10 +94,16 @@ func getJTI(claims map[string]any) string {
 }
 
 func main() {
-	if len(refreshJWTSecret) < 32 {
+	secret := []byte(os.Getenv("JWT_SECRET"))
+	if len(secret) < 32 {
 		log.Fatal("JWT_SECRET must be set to a random value of at least 32 bytes")
 	}
 
+	fmt.Println("Server starting on http://localhost:8080")
+	log.Fatal(newApp(secret).Start(context.Background()))
+}
+
+func newApp(secret []byte) *zh.Server {
 	app := zh.New()
 
 	// HS256 configuration using zero-dependency built-in implementation
@@ -111,15 +112,19 @@ func main() {
 	}
 
 	// Create TokenStore with HS256 and revocation support
-	tokenStore := NewJWTTokenStore(refreshJWTSecret, hp)
+	tokenStore := NewJWTTokenStore(secret, hp)
 
 	jwtCfg := jwtauth.Config{
 		Store:           tokenStore,
 		RequiredClaims:  []string{"sub"},
-		ExcludedPaths:   []string{"/login", "/register"},
+		ExcludedPaths:   []string{"/login", "/register", "/logout", "/auth/refresh"},
 		AccessTokenTTL:  15 * time.Minute,
 		RefreshTokenTTL: 7 * 24 * time.Hour,
 	}
+
+	// Authenticate all routes; ExcludedPaths keeps the public endpoints
+	// open without authentication.
+	app.Use(jwtauth.New(jwtCfg))
 
 	// Public endpoints (no auth required)
 	app.POST("/login", refreshLoginHandler(jwtCfg))
@@ -133,14 +138,10 @@ func main() {
 	// Refresh token endpoint
 	app.POST("/auth/refresh", jwtauth.RefreshTokenHandler(jwtCfg))
 
-	// Protected endpoints (JWT required)
-	app.Use(jwtauth.New(jwtCfg))
-
 	app.GET("/api/profile", zh.HandlerFunc(refreshProfileHandler))
 	app.GET("/api/admin", zh.HandlerFunc(refreshAdminHandler))
 
-	fmt.Println("Server starting on http://localhost:8080")
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 // refreshLoginHandler authenticates users and returns JWT tokens

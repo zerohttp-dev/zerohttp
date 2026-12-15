@@ -202,11 +202,14 @@ func (s *LestrratTokenStore) IsRevoked(_ context.Context, claims map[string]any)
 	return key != "" && s.revoked[key], nil
 }
 
-// Consume atomically checks and revokes a token and its session.
+// Consume atomically checks and revokes a token by its jti. The access and
+// refresh token in a pair share a jti, so consuming the refresh token also
+// invalidates its access token. Freshly refreshed tokens carry a new jti and
+// stay valid. Session revocation remains the job of Revoke.
 func (s *LestrratTokenStore) Consume(_ context.Context, claims map[string]any) (bool, error) {
 	key := revocationKey(claims)
 	sid, _ := claims["sid"].(string)
-	if key == "" && sid == "" {
+	if key == "" {
 		return false, jwtauth.ErrTokenNotConsumable
 	}
 
@@ -215,15 +218,10 @@ func (s *LestrratTokenStore) Consume(_ context.Context, claims map[string]any) (
 	if sid != "" && s.sessions[sid] {
 		return false, nil
 	}
-	if key != "" && s.revoked[key] {
+	if s.revoked[key] {
 		return false, nil
 	}
-	if key != "" {
-		s.revoked[key] = true
-	}
-	if sid != "" {
-		s.sessions[sid] = true
-	}
+	s.revoked[key] = true
 	return true, nil
 }
 
@@ -255,21 +253,24 @@ func (s *LestrratTokenStore) Close() error {
 }
 
 func main() {
-	app := zh.New()
-
-	// Create a symmetric key for HS256. Load the key from JWT_SECRET; set it
-	// to a random value of at least 32 bytes for local development and never
-	// commit a real secret.
+	// Load the symmetric key from JWT_SECRET; set it to a random value of at
+	// least 32 bytes for local development and never commit a real secret.
 	rawKey := []byte(os.Getenv("JWT_SECRET"))
 	if len(rawKey) < 32 {
 		log.Fatal("JWT_SECRET must be set to a random value of at least 32 bytes")
 	}
+	log.Fatal(newApp(rawKey).Start(context.Background()))
+}
+
+func newApp(rawKey []byte) *zh.Server {
 	key, err := jwk.Import(rawKey)
 	if err != nil {
-		log.Fatalf("failed to import key: %s", err)
+		panic("failed to import key: " + err.Error())
 	}
 	keySet := jwk.NewSet()
 	keySet.AddKey(key)
+
+	app := zh.New()
 
 	// Create TokenStore using lestrrat-go/jwx
 	tokenStore := NewLestrratTokenStore(keySet)
@@ -277,10 +278,14 @@ func main() {
 	jwtCfg := jwtauth.Config{
 		Store:           tokenStore,
 		RequiredClaims:  []string{"sub"},
-		ExcludedPaths:   []string{"/login"},
+		ExcludedPaths:   []string{"/login", "/auth/refresh"},
 		AccessTokenTTL:  15 * time.Minute,
 		RefreshTokenTTL: 7 * 24 * time.Hour,
 	}
+
+	// Authenticate all routes; ExcludedPaths keeps the public endpoints
+	// open without authentication.
+	app.Use(jwtauth.New(jwtCfg))
 
 	// Public login endpoint
 	app.POST("/login", loginHandlerLestrrat(jwtCfg, key))
@@ -288,12 +293,9 @@ func main() {
 	// Refresh token endpoint
 	app.POST("/auth/refresh", jwtauth.RefreshTokenHandler(jwtCfg))
 
-	// Protected endpoints
-	app.Use(jwtauth.New(jwtCfg))
-
 	app.GET("/api/profile", zh.HandlerFunc(profileHandlerLestrrat))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func loginHandlerLestrrat(cfg jwtauth.Config, _ jwk.Key) zh.HandlerFunc {
