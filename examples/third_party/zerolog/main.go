@@ -19,6 +19,13 @@ func main() {
 		Logger()
 	logger := slog.New(NewZerologAdapter(zl))
 
+	if err := newApp(logger).Start(context.Background()); err != nil {
+		logger.Error("server stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func newApp(logger *slog.Logger) *zh.Server {
 	app := zh.New(zh.Config{
 		Logger: logger,
 	})
@@ -28,8 +35,5 @@ func main() {
 		return zh.Render.JSON(w, 200, zh.M{"message": "Hello, World!"})
 	}))
 
-	if err := app.Start(context.Background()); err != nil {
-		logger.Error("server stopped", "error", err)
-		os.Exit(1)
-	}
+	return app
 }

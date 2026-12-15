@@ -24,6 +24,10 @@ func init() {
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	// Setup session manager with cookie configuration
 	sessionManager = scs.New()
 	sessionManager.Lifetime = 24 * time.Hour
@@ -63,7 +67,7 @@ func main() {
 	app.GET("/profile", zh.HandlerFunc(profileHandler), authMiddleware)
 	app.GET("/logout", zh.HandlerFunc(logoutHandler))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func sessionMiddleware(next http.Handler) http.Handler {

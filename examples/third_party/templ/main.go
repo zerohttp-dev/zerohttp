@@ -17,6 +17,10 @@ type PageData struct {
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	tm := NewTemplTemplateManager()
 
 	tm.RegisterComponent("home", ComponentFactory(HomePage))
@@ -52,5 +56,5 @@ func main() {
 		return tm.Render(w, r, http.StatusNotFound, "404", data)
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
