@@ -10,6 +10,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	app := zh.New()
 
 	// Using custom configuration
@@ -20,7 +24,7 @@ func main() {
 	cfg.StartupEndpoint = "/health/startup"
 	healthcheck.New(app, cfg)
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 func customReadinessHandler(w http.ResponseWriter, _ *http.Request) error {

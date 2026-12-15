@@ -49,7 +49,7 @@ func (s *ProductStore) ListProducts(w http.ResponseWriter, r *http.Request) erro
 	params := req.Request.Params().Defaults()
 
 	// Calculate slice bounds
-	start := params.Offset()
+	start := min(params.Offset(), len(s.products))
 	end := min(start+params.PerPage, len(s.products))
 
 	// Get the page of products
@@ -87,11 +87,8 @@ func (s *ProductStore) SearchProducts(w http.ResponseWriter, r *http.Request) er
 	}
 
 	// Calculate slice bounds
-	start := params.Offset()
+	start := min(params.Offset(), len(filtered))
 	end := min(start+params.PerPage, len(filtered))
-	if start > len(filtered) {
-		start = len(filtered)
-	}
 
 	// Get the page of products
 	items := filtered[start:end]
@@ -107,6 +104,10 @@ func (s *ProductStore) SearchProducts(w http.ResponseWriter, r *http.Request) er
 }
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	store := NewProductStore()
 
 	app := zh.New()
@@ -114,5 +115,5 @@ func main() {
 	app.GET("/products", zh.HandlerFunc(store.ListProducts))
 	app.GET("/products/search", zh.HandlerFunc(store.SearchProducts))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

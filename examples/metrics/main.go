@@ -18,6 +18,10 @@ import (
 var numericIDPattern = regexp.MustCompile(`^/users/\d+`)
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	// Create server with metrics enabled (default)
 	// By default, metrics are served on a separate localhost-bound port (localhost:9090)
 	// for security. This prevents exposing metrics to the public internet.
@@ -66,7 +70,7 @@ func main() {
 
 	// User detail endpoint - demonstrates path normalization in metrics
 	// Both /users/123 and /users/456 will be recorded as /users/{id}
-	app.GET("/users/:id", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+	app.GET("/users/{id}", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		id := r.PathValue("id")
 		return zh.Render.JSON(w, http.StatusOK, zh.M{"id": id, "name": "user-" + id})
 	}))
@@ -130,5 +134,5 @@ func main() {
 		}))
 	})
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }

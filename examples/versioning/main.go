@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	v := versioning.New(versioning.Config{
 		Current:   "v2",
 		MediaType: "application/vnd.example.{version}+json",
@@ -64,5 +68,5 @@ func main() {
 		return zh.Render.JSON(w, http.StatusOK, zh.M{"version": "v3"})
 	}))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
