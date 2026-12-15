@@ -25,20 +25,34 @@ type Config struct {
 	// each one. Collect adds the schemes to the document and marks operations
 	// whose routes use the middleware as requiring them.
 	Security []Security
+
+	// DocumentPath is the path where Collect registers the generated document.
+	// An empty value uses a conventional path: /openapi.json, or the API mount
+	// prefix plus /openapi.json when every documented route shares a leading
+	// /api, /api/vN, or /vN prefix.
+	DocumentPath string
+
+	// DisableDocumentRoute disables registering the document route. Set it when
+	// serving the document yourself with Document.Handler.
+	DisableDocumentRoute bool
 }
 
 // Collect builds an OpenAPI document from the typed handlers registered on r.
 // Routes registered with a plain http.Handler are ignored.
 //
+// Collect also registers a GET route that serves the document. The default
+// path is /openapi.json, or the API mount prefix plus /openapi.json when every
+// documented route shares a leading /api, /api/vN, or /vN prefix. Set
+// Config.DocumentPath to override the path, or Config.DisableDocumentRoute to
+// serve the document yourself.
+//
 // Example:
 //
-//	doc, err := openapi.Collect(app, openapi.Config{
+//	if _, err := openapi.Collect(app, openapi.Config{
 //	    Info: openapi.Info{Title: "Users API", Version: "1.0.0"},
-//	})
-//	if err != nil {
+//	}); err != nil {
 //	    return err
 //	}
-//	app.GET("/openapi.json", doc.Handler())
 func Collect(r zh.Router, cfg Config) (*Document, error) {
 	doc := New(cfg.Info)
 	doc.Servers = cfg.Servers
@@ -48,6 +62,7 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 	b := &builder{set: NewSchemaSet()}
 	security := newSecurityIndex(cfg.Security)
 	declared := make(map[string]bool, len(cfg.Security))
+	var documented []string
 
 	if len(cfg.Security) > 0 {
 		doc.Components.SecuritySchemes = make(map[string]*SecurityScheme, len(cfg.Security))
@@ -86,6 +101,7 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 		}
 
 		path := pathTemplate(route.Pattern)
+		documented = append(documented, path)
 		item := doc.Paths[path]
 		if item == nil {
 			item = &PathItem{}
@@ -111,7 +127,93 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 	if schemas := b.set.Schemas(); len(schemas) > 0 {
 		doc.Components.Schemas = schemas
 	}
+	if !cfg.DisableDocumentRoute {
+		path := cfg.DocumentPath
+		if path == "" {
+			path = inferredDocumentPath(documented)
+		}
+		if path != "" && !strings.HasPrefix(path, "/") {
+			return nil, fmt.Errorf("openapi: document path %q must start with /", path)
+		}
+		if _, exists := r.RouteHandler(http.MethodGet, path); !exists {
+			r.GET(path, doc.Handler())
+		}
+	}
 	return doc, nil
+}
+
+// inferredDocumentPath returns the default document path for the documented
+// route patterns. It only strips a leading mount prefix when every route shares
+// conventional mount segments such as /api or /api/v1.
+func inferredDocumentPath(paths []string) string {
+	segments := commonLeadingSegments(paths)
+	if len(segments) == 0 || !isMountSegment(segments[0]) {
+		return "/openapi.json"
+	}
+
+	n := 1
+	for n < len(segments) && isVersionSegment(segments[n]) {
+		n++
+	}
+	return "/" + strings.Join(segments[:n], "/") + "/openapi.json"
+}
+
+// commonLeadingSegments returns the static path segments shared by every
+// pattern, stopping at the first parameter or difference.
+func commonLeadingSegments(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+
+	var common []string
+	for i := 0; ; i++ {
+		segment := ""
+		for j, path := range paths {
+			segments := pathSegments(path)
+			if i >= len(segments) {
+				return common
+			}
+			current := segments[i]
+			if strings.ContainsAny(current, "{}") {
+				return common
+			}
+			if j == 0 {
+				segment = current
+				continue
+			}
+			if current != segment {
+				return common
+			}
+		}
+		common = append(common, segment)
+	}
+}
+
+// pathSegments splits a route pattern into non-empty path segments.
+func pathSegments(pattern string) []string {
+	pattern = strings.Trim(pattern, "/")
+	if pattern == "" {
+		return nil
+	}
+	return strings.Split(pattern, "/")
+}
+
+// isMountSegment reports whether segment looks like an API mount prefix.
+func isMountSegment(segment string) bool {
+	return segment == "api" || isVersionSegment(segment)
+}
+
+// isVersionSegment reports whether segment is a version such as v1 or v2.
+func isVersionSegment(segment string) bool {
+	if len(segment) < 2 || segment[0] != 'v' {
+		return false
+	}
+	for _, c := range segment[1:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // validateSecurityNames reports an error when a requirement references a
