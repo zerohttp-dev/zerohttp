@@ -23,7 +23,7 @@ require (
 	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	go.zerohttp.dev/zerohttp/v2 v2.0.0-rc.1
+	go.zerohttp.dev/zerohttp/v2 v2.0.0
 	golang.org/x/crypto v0.61.0
 )
 
@@ -67,8 +67,3 @@ require (
 	google.golang.org/grpc v1.85.1 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-// Temporary scaffolding until go.zerohttp.dev/zerohttp/v2 is published. CI
-// needs this replace to build the examples against the core checkout; remove
-// it once the module resolves from the proxy.
-replace go.zerohttp.dev/zerohttp/v2 => ../

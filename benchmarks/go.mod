@@ -8,7 +8,7 @@ require (
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/labstack/echo/v4 v4.16.6
 	github.com/valyala/fasthttp v1.82.0
-	go.zerohttp.dev/zerohttp/v2 v2.0.0-rc.1
+	go.zerohttp.dev/zerohttp/v2 v2.0.0
 )
 
 require (
@@ -53,8 +53,3 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-// Temporary scaffolding until go.zerohttp.dev/zerohttp/v2 is published. CI
-// needs this replace to build the benchmarks against the core checkout; remove
-// it once the module resolves from the proxy.
-replace go.zerohttp.dev/zerohttp/v2 => ../
