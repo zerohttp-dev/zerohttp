@@ -64,9 +64,51 @@ func TestCollectDerivesDocumentPathFromMount(t *testing.T) {
 		t.Fatalf("Collect() error = %v", err)
 	}
 
-	documentRoute(t, router, "/api/openapi.json")
+	rec := serveDocument(t, documentRoute(t, router, "/api/openapi.json"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+
+	var doc Document
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("decode document: %v", err)
+	}
+	if _, exists := doc.Paths["/api/openapi.json"]; exists {
+		t.Error("document route appeared in the document")
+	}
 	if _, ok := router.RouteHandler(http.MethodGet, "/openapi.json"); ok {
 		t.Error("registered document at the root instead of the mount prefix")
+	}
+}
+
+func TestCollectInferenceIgnoresPlainRoutes(t *testing.T) {
+	router := zh.NewRouter()
+	addTypedRoute(router, "/users")
+	router.GET("/api/health", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	if _, err := Collect(router, Config{Info: Info{Title: "Users API", Version: "1.0.0"}}); err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+
+	documentRoute(t, router, "/openapi.json")
+	if _, ok := router.RouteHandler(http.MethodGet, "/api/openapi.json"); ok {
+		t.Error("plain route influenced document path inference")
+	}
+}
+
+func TestCollectRejectsRelativeDocumentPath(t *testing.T) {
+	router := zh.NewRouter()
+	addTypedRoute(router, "/users")
+
+	_, err := Collect(router, Config{
+		Info:         Info{Title: "Users API", Version: "1.0.0"},
+		DocumentPath: "openapi.json",
+	})
+	if err == nil {
+		t.Fatal("Collect() accepted a relative document path")
+	}
+	if _, ok := router.RouteHandler(http.MethodGet, "openapi.json"); ok {
+		t.Error("registered a route for an invalid document path")
 	}
 }
 
@@ -90,6 +132,7 @@ func TestCollectDisableDocumentRoute(t *testing.T) {
 
 	_, err := Collect(router, Config{
 		Info:                 Info{Title: "Widgets API", Version: "1.0.0"},
+		DocumentPath:         "/docs/openapi.json",
 		DisableDocumentRoute: true,
 	})
 	if err != nil {
@@ -97,6 +140,9 @@ func TestCollectDisableDocumentRoute(t *testing.T) {
 	}
 	if _, ok := router.RouteHandler(http.MethodGet, "/openapi.json"); ok {
 		t.Error("document route registered when disabled")
+	}
+	if _, ok := router.RouteHandler(http.MethodGet, "/docs/openapi.json"); ok {
+		t.Error("explicit document route registered when disabled")
 	}
 }
 
@@ -132,6 +178,12 @@ func TestInferredDocumentPath(t *testing.T) {
 		{name: "versioned mount", paths: []string{"/v2/users", "/v2/orders"}, want: "/v2/openapi.json"},
 		{name: "different mounts", paths: []string{"/api/users", "/v1/users"}, want: "/openapi.json"},
 		{name: "shared api only", paths: []string{"/api/health", "/api/v1/users"}, want: "/api/openapi.json"},
+		{name: "different versions", paths: []string{"/api/v1/users", "/api/v2/orders"}, want: "/api/openapi.json"},
+		{name: "uppercase api", paths: []string{"/API/users"}, want: "/openapi.json"},
+		{name: "plain version letter", paths: []string{"/v/users"}, want: "/openapi.json"},
+		{name: "non-numeric version suffix", paths: []string{"/v1beta1/users"}, want: "/openapi.json"},
+		{name: "api with non-numeric version suffix", paths: []string{"/api/v1beta1/users"}, want: "/api/openapi.json"},
+		{name: "numeric version", paths: []string{"/v10/users"}, want: "/v10/openapi.json"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
