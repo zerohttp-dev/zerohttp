@@ -11,16 +11,16 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 )
 
-// jwtSecret is the HS256 signing key, loaded from JWT_SECRET. Set it to a
-// random value of at least 32 bytes for local development; never commit a
-// real secret.
-var jwtSecret = []byte(os.Getenv("JWT_SECRET"))
-
 func main() {
-	if len(jwtSecret) < 32 {
+	secret := []byte(os.Getenv("JWT_SECRET"))
+	if len(secret) < 32 {
 		log.Fatal("JWT_SECRET must be set to a random value of at least 32 bytes")
 	}
 
+	log.Fatal(newApp(secret).Start(context.Background()))
+}
+
+func newApp(secret []byte) *zh.Server {
 	app := zh.New()
 
 	// Simple HS256 token store (no refresh tokens, just access tokens)
@@ -29,12 +29,16 @@ func main() {
 	}
 
 	jwtCfg := jwtauth.Config{
-		Store:          jwtauth.NewHS256Store(jwtSecret, hp),
+		Store:          jwtauth.NewHS256Store(secret, hp),
 		RequiredClaims: []string{"sub"},
 		ExcludedPaths:  []string{"/login", "/register"},
 		// Long expiry - 30 days (or use 0 for no expiry)
 		AccessTokenTTL: 30 * 24 * time.Hour,
 	}
+
+	// Authenticate all routes; ExcludedPaths keeps the public endpoints
+	// open without authentication.
+	app.Use(jwtauth.New(jwtCfg))
 
 	// Public endpoints (no auth required)
 	app.POST("/login", loginHandler(jwtCfg))
@@ -44,13 +48,10 @@ func main() {
 		})
 	}))
 
-	// Protected endpoints (JWT required)
-	app.Use(jwtauth.New(jwtCfg))
-
 	app.GET("/api/profile", zh.HandlerFunc(profileHandler))
 	app.GET("/api/admin", zh.HandlerFunc(adminHandler))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 // loginHandler authenticates users and returns a JWT token

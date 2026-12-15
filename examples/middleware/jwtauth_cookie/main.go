@@ -16,11 +16,6 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/securityheaders"
 )
 
-// jwtSecret is the HS256 signing key, loaded from JWT_SECRET. Set it to a
-// random value of at least 32 bytes for local development; never commit a
-// real secret.
-var jwtSecret = []byte(os.Getenv("JWT_SECRET"))
-
 // TokenStore implements jwtauth.Store with HS256 and in-memory revocation.
 // In production, use Redis or database for revocation storage.
 type TokenStore struct {
@@ -104,10 +99,15 @@ func getJTI(claims map[string]any) string {
 var indexHTML string
 
 func main() {
-	if len(jwtSecret) < 32 {
+	secret := []byte(os.Getenv("JWT_SECRET"))
+	if len(secret) < 32 {
 		log.Fatal("JWT_SECRET must be set to a random value of at least 32 bytes")
 	}
 
+	log.Fatal(newApp(secret).Start(context.Background()))
+}
+
+func newApp(secret []byte) *zh.Server {
 	app := zh.New()
 
 	// Add security headers with CSP nonce generation
@@ -127,7 +127,7 @@ func main() {
 	}
 
 	// Create TokenStore with HS256 and revocation support
-	tokenStore := NewTokenStore(jwtSecret, hp)
+	tokenStore := NewTokenStore(secret, hp)
 
 	jwtCfg := jwtauth.Config{
 		Store:           tokenStore,
@@ -150,6 +150,10 @@ func main() {
 		},
 	}
 
+	// Authenticate all routes; ExcludedPaths keeps the public endpoints
+	// open without authentication.
+	app.Use(jwtauth.New(jwtCfg))
+
 	// Serve HTML demo with CSP nonce
 	app.GET("/", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		nonce := securityheaders.GetCSPNonce(r)
@@ -169,13 +173,10 @@ func main() {
 	app.POST("/auth/refresh", jwtauth.RefreshTokenHandler(jwtCfg))
 	app.POST("/auth/logout", jwtauth.LogoutTokenHandler(jwtCfg))
 
-	// Protected endpoints
-	app.Use(jwtauth.New(jwtCfg))
-
 	app.GET("/api/profile", zh.HandlerFunc(profileHandler))
 	app.GET("/api/admin", zh.HandlerFunc(adminHandler))
 
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
 
 // loginHandler authenticates users and sets JWT tokens
