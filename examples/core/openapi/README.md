@@ -79,6 +79,7 @@ includes it as a typed path parameter. `CreateUserRequest` uses `json` and
 
 ```go
 _, err := openapi.Collect(app, openapi.Config{
-    Info: openapi.Info{Title: "Users API", Version: "1.0.0"},
+    Info:          openapi.Info{Title: "Users API", Version: "1.0.0"},
+    ServeDocument: true,
 })
 ```

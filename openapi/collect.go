@@ -26,30 +26,32 @@ type Config struct {
 	// whose routes use the middleware as requiring them.
 	Security []Security
 
-	// DocumentPath is the path where Collect registers the generated document.
-	// An empty value uses a conventional path: /openapi.json, or the API mount
-	// prefix plus /openapi.json when every documented route shares a leading
-	// /api, /api/vN, or /vN prefix.
-	DocumentPath string
+	// ServeDocument registers a GET route that serves the generated document.
+	// The path comes from DocumentPath, or is inferred from the documented
+	// routes when DocumentPath is empty.
+	// Default: false.
+	ServeDocument bool
 
-	// DisableDocumentRoute disables registering the document route. Set it when
-	// serving the document yourself with Document.Handler.
-	DisableDocumentRoute bool
+	// DocumentPath overrides the path used when ServeDocument is true. An empty
+	// value uses a conventional path: /openapi.json, or the API mount prefix
+	// plus /openapi.json when every documented route shares a leading /api,
+	// /api/vN, or /vN prefix.
+	DocumentPath string
 }
 
 // Collect builds an OpenAPI document from the typed handlers registered on r.
 // Routes registered with a plain http.Handler are ignored.
 //
-// Collect also registers a GET route that serves the document. The default
-// path is /openapi.json, or the API mount prefix plus /openapi.json when every
-// documented route shares a leading /api, /api/vN, or /vN prefix. Set
-// Config.DocumentPath to override the path, or Config.DisableDocumentRoute to
-// serve the document yourself.
+// Set Config.ServeDocument to register a GET route that serves the document.
+// The path comes from Config.DocumentPath, or is inferred from the documented
+// routes: /openapi.json by default, or the API mount prefix plus /openapi.json
+// when every documented route shares a leading /api, /api/vN, or /vN prefix.
 //
 // Example:
 //
 //	if _, err := openapi.Collect(app, openapi.Config{
-//	    Info: openapi.Info{Title: "Users API", Version: "1.0.0"},
+//	    Info:          openapi.Info{Title: "Users API", Version: "1.0.0"},
+//	    ServeDocument: true,
 //	}); err != nil {
 //	    return err
 //	}
@@ -127,12 +129,12 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 	if schemas := b.set.Schemas(); len(schemas) > 0 {
 		doc.Components.Schemas = schemas
 	}
-	if !cfg.DisableDocumentRoute {
+	if cfg.ServeDocument {
 		path := cfg.DocumentPath
 		if path == "" {
 			path = inferredDocumentPath(documented)
 		}
-		if path != "" && !strings.HasPrefix(path, "/") {
+		if !strings.HasPrefix(path, "/") {
 			return nil, fmt.Errorf("openapi: document path %q must start with /", path)
 		}
 		if _, exists := r.RouteHandler(http.MethodGet, path); !exists {
