@@ -16,6 +16,10 @@ import (
 var _ zhttp3.Server = (*http3.Server)(nil)
 
 func main() {
+	log.Fatal(newApp().Start(context.Background()))
+}
+
+func newApp() *zh.Server {
 	certFile, keyFile := "localhost+2.pem", "localhost+2-key.pem"
 
 	h3Server := &http3.Server{Addr: ":8443"}
@@ -44,5 +48,5 @@ func main() {
 	}))
 
 	// Start HTTPS server - HTTP/3 starts automatically!
-	log.Fatal(app.Start(context.Background()))
+	return app
 }
