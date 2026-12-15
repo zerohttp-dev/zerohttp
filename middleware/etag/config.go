@@ -63,6 +63,30 @@ type Config struct {
 
 	// ExcludedFunc is a custom function to determine if ETag generation should be skipped for a request
 	ExcludedFunc func(r *http.Request) bool
+
+	// Validator supplies a precomputed validator for the response before the
+	// handler runs. It is consulted only for GET and HEAD requests, after the
+	// path filters and ExcludedFunc, and only when it returns ok.
+	//
+	// When ok is true, the middleware sets the ETag to tag, evaluates If-Match
+	// and If-None-Match against it, and calls the handler without buffering the
+	// response. This lets handlers stream with http.Flusher while still
+	// answering conditional requests. A matching If-None-Match is answered with
+	// 304 without calling the handler.
+	//
+	// The value must be a complete entity-tag, including quotes and an optional
+	// W/ prefix. Return ok only when the handler deterministically produces the
+	// representation the tag identifies; the middleware cannot verify it
+	// against the body without buffering. A weak tag never satisfies If-Match,
+	// per RFC 9110.
+	//
+	// On this path the validator is authoritative: Weak, Algorithm,
+	// SkipStatusCodes, SkipContentTypes, and MaxBufferSize do not apply, and the
+	// handler must not set a different ETag. Range requests are left to the
+	// handler.
+	//
+	// Default: nil (generate the validator from the buffered response body)
+	Validator func(r *http.Request) (tag string, ok bool)
 }
 
 // DefaultConfig returns the default values for ETag configuration
@@ -125,6 +149,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.ExcludedFunc != nil {
 		d.ExcludedFunc = c.ExcludedFunc
+	}
+	if c.Validator != nil {
+		d.Validator = c.Validator
 	}
 	return d
 }

@@ -28,6 +28,26 @@
 // handler runs, so a conditional write must be enforced by the handler before
 // it mutates state.
 //
+// # Precomputed validators
+//
+// A streamed response cannot receive a body-derived ETag because the headers
+// are sent before the complete representation is known. Config.Validator
+// supplies a validator that is known before the handler runs. When it returns
+// ok, the middleware sets the ETag, evaluates If-Match and If-None-Match, and
+// calls the handler without buffering, so the handler may stream with
+// http.Flusher. A matching If-None-Match is answered with 304 Not Modified
+// without calling the handler. Return a validator only when the handler
+// deterministically produces the representation it describes.
+//
+//	staticETags := map[string]string{"/": `"v1"`}
+//
+//	app.Use(etag.New(etag.Config{
+//	    Validator: func(r *http.Request) (string, bool) {
+//	        tag, ok := staticETags[r.URL.Path]
+//	        return tag, ok
+//	    },
+//	}))
+//
 // # Ranges
 //
 // GET and HEAD responses with a Range header are served as 206 Partial Content
@@ -42,7 +62,9 @@
 //
 // A Flush commits the response without an ETag because the complete
 // representation is no longer available; hashing only the flushed prefix would
-// produce a validator for the wrong bytes. A HEAD response whose handler writes
+// produce a validator for the wrong bytes. A precomputed validator from
+// Config.Validator is unaffected by flushes because it is set before the
+// handler runs. A HEAD response whose handler writes
 // the GET body receives the same content ETag as GET. A HEAD handler that writes
 // no body receives a weak ETag derived from the response metadata; write the
 // same body as GET when an exact validator is required.
