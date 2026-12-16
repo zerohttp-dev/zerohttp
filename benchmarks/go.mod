@@ -8,7 +8,7 @@ require (
 	github.com/gofiber/fiber/v3 v3.7.0
 	github.com/labstack/echo/v4 v4.16.6
 	github.com/valyala/fasthttp v1.82.0
-	go.zerohttp.dev/zerohttp/v2 v2.1.0
+	go.zerohttp.dev/zerohttp/v2 v2.2.0
 )
 
 require (
