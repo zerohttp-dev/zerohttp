@@ -99,6 +99,9 @@ const (
 type Config struct {
 	// ContentSecurityPolicy sets the `Content-Security-Policy` header.
 	// Use "{{nonce}}" placeholder to enable nonce generation (e.g., script-src 'nonce-{{nonce}}').
+	// Use DefaultCSP and CSPBuilder to customize the default policy without
+	// copying the full string, for example
+	// DefaultCSP().Add(DirectiveImgSrc, "https://cdn.example.com").String().
 	// Default: "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'; form-action 'self';"
 	ContentSecurityPolicy string
 
@@ -183,7 +186,7 @@ type Config struct {
 // DefaultConfig returns the default values for security headers configuration.
 func DefaultConfig() Config {
 	return Config{
-		ContentSecurityPolicy:                "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'; form-action 'self';",
+		ContentSecurityPolicy:                DefaultCSP().String(),
 		ContentSecurityPolicyNonceContextKey: CSPNonceContextKey,
 		CrossOriginEmbedderPolicy:            "require-corp",
 		CrossOriginOpenerPolicy:              "same-origin",

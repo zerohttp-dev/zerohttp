@@ -23,12 +23,36 @@
 //	    },
 //	}))
 //
+// # CSP Builder
+//
+// Customize the default policy without copying the full directive string:
+//
+//	app.Use(securityheaders.New(securityheaders.Config{
+//	    ContentSecurityPolicy: securityheaders.DefaultCSP().
+//	        Add(securityheaders.DirectiveImgSrc, "https://cdn.example.com").
+//	        Add(securityheaders.DirectiveScriptSrc, "https://cdn.example.com").
+//	        String(),
+//	}))
+//
+// Named directive methods replace a directive's sources, while Add appends to
+// an existing directive. Start from an empty policy with NewCSP. Directive
+// names and source expressions are exported as constants such as
+// DirectiveImgSrc and CSPSelf, so policies can be built without string
+// literals:
+//
+//	policy := securityheaders.NewCSP().
+//	    DefaultSrc(securityheaders.CSPSelf).
+//	    ScriptSrc(securityheaders.CSPSelf, securityheaders.CSPUnsafeInline).
+//	    String()
+//
 // # CSP Nonces
 //
 // Enable nonce generation for inline scripts:
 //
 //	app.Use(securityheaders.New(securityheaders.Config{
-//	    ContentSecurityPolicy:             "script-src 'nonce-{{nonce}}'",
+//	    ContentSecurityPolicy:             securityheaders.NewCSP().
+//	        ScriptSrc(securityheaders.CSPNonceSource).
+//	        String(),
 //	    ContentSecurityPolicyNonceEnabled: true,
 //	}))
 //

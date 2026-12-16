@@ -12,14 +12,21 @@ linters:
     - unconvert
     - unparam
   exclusions:
-    # Test fixtures intentionally use insecure cookies, echo request input,
-    # and hold credential-looking constants. Production findings are triaged
-    # inline instead.
     rules:
+      # Test fixtures intentionally use insecure cookies, echo request input,
+      # and hold credential-looking constants. Production findings are triaged
+      # inline instead.
       - path: _test\.go
         linters:
           - gosec
         text: "G101|G124|G705"
+      # G101's case-insensitive "pw" pattern matches CSPWasmUnsafeEval, and its
+      # entropy check matches the CSP keyword values. These are constants for
+      # header syntax, not credentials.
+      - path: middleware/securityheaders/csp\.go
+        linters:
+          - gosec
+        text: "G101"
 
 formatters:
   enable:
