@@ -10,12 +10,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"go.zerohttp.dev/zerohttp/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/go-chi/chi/v5"
 	"github.com/gofiber/fiber/v3"
 	"github.com/labstack/echo/v4"
 	"github.com/valyala/fasthttp"
+	"go.zerohttp.dev/zerohttp/v2"
 )
 
 var (
@@ -26,10 +26,10 @@ var (
 
 type nopWriter struct{ h http.Header }
 
-func newNopWriter() *nopWriter             { return &nopWriter{h: make(http.Header)} }
-func (w *nopWriter) Header() http.Header   { return w.h }
+func newNopWriter() *nopWriter                   { return &nopWriter{h: make(http.Header)} }
+func (w *nopWriter) Header() http.Header         { return w.h }
 func (w *nopWriter) Write(p []byte) (int, error) { return len(p), nil }
-func (w *nopWriter) WriteHeader(int)       {}
+func (w *nopWriter) WriteHeader(int)             {}
 
 // resetReader is a zero-allocation request body that can be rewound.
 type resetReader struct {

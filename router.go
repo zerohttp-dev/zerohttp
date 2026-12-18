@@ -347,7 +347,8 @@ type ErrorHandlerRegisterer interface {
 type StaticRegisterer interface {
 	// FilesFS serves files from fsys at the specified prefix. dir selects a
 	// subdirectory within fsys; an empty dir or "." serves the root.
-	// Files are served with file-based ETags and range support.
+	// Files are served with file-based ETags and range support. Content-Type is
+	// derived from the file extension; see Config.StaticContentTypes.
 	//
 	// The caller owns the filesystem's confinement: pass a confined
 	// filesystem such as os.Root.FS() when serving disk-backed content.
@@ -384,7 +385,8 @@ type StaticRegisterer interface {
 	//
 	// Files are served with file-based ETags and range support. The
 	// Cache-Control header for successful responses can be set with
-	// Config.StaticCacheControl.
+	// Config.StaticCacheControl, and content types can be overridden with
+	// Config.StaticContentTypes.
 	StaticFS(fsys fs.FS, dir string, cfg StaticConfig)
 
 	// StaticDir serves a single-page application from a directory at the root.

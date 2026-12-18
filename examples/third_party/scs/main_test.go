@@ -19,7 +19,8 @@ func loginRequest(username, password string) *http.Request {
 
 func sessionCookie(t *testing.T, w interface {
 	Result() *http.Response
-}) *http.Cookie {
+},
+) *http.Cookie {
 	t.Helper()
 	for _, cookie := range w.Result().Cookies() {
 		if cookie.Name == "session_id" && cookie.Value != "" {
