@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path"
@@ -35,9 +36,26 @@ type StaticConfig struct {
 	APIPrefixes []string
 }
 
+// defaultStaticContentTypes maps common web assets that Go's mime package does
+// not know. Minimal container images usually have no mime.types file, so these
+// would otherwise be served as application/octet-stream or text/plain.
+var defaultStaticContentTypes = map[string]string{
+	".webmanifest": httpx.MIMEApplicationManifestJSON,
+	".woff":        httpx.MIMEFontWOFF,
+	".woff2":       httpx.MIMEFontWOFF2,
+	".ttf":         httpx.MIMEFontTTF,
+	".otf":         httpx.MIMEFontOTF,
+	".eot":         httpx.MIMEApplicationVndMSFontObject,
+	".map":         httpx.MIMEApplicationJSON,
+	".rss":         httpx.MIMEApplicationRSSXML,
+	".atom":        httpx.MIMEApplicationAtomXML,
+}
+
 // FilesFS serves files from fsys at the specified prefix. dir selects a
 // subdirectory within fsys; an empty dir or "." serves the filesystem root.
-// Files are served with file-based ETags and range support.
+// Files are served with file-based ETags and range support. Content-Type is
+// derived from the file extension, with built-in mappings for common web
+// assets and overrides from Config.StaticContentTypes.
 //
 // The caller owns the filesystem's confinement. fsys may be an embed.FS, a
 // testing filesystem, or a disk-backed filesystem. When it is disk-backed, pass
@@ -112,7 +130,8 @@ func (r *defaultRouter) FilesDir(prefix, dir string) {
 //
 // Directory listings are never served by StaticFS. Files are served with
 // file-based ETags and range support. The Cache-Control header for responses
-// served by the static handler can be set with Config.StaticCacheControl.
+// served by the static handler can be set with Config.StaticCacheControl, and
+// content types can be overridden with Config.StaticContentTypes.
 func (r *defaultRouter) StaticFS(fsys fs.FS, dir string, cfg StaticConfig) {
 	sub, err := subFS(fsys, dir)
 	if err != nil {
@@ -190,6 +209,7 @@ type staticHandler struct {
 	allowListings bool
 
 	cacheControl func(string, bool) string
+	contentTypes map[string]string
 	notFound     func(http.ResponseWriter, *http.Request)
 	etags        *staticETagCache
 }
@@ -204,6 +224,7 @@ func (r *defaultRouter) newStaticHandler(cfg staticHandlerConfig) *staticHandler
 		apiPrefixes:   cfg.apiPrefixes,
 		allowListings: cfg.allowListings && r.staticDirectoryListings(),
 		cacheControl:  r.staticCacheControl(),
+		contentTypes:  r.staticContentTypes(),
 		notFound:      r.serveNotFound,
 		etags:         newStaticETagCache(),
 	}
@@ -213,6 +234,18 @@ func (r *defaultRouter) newStaticHandler(cfg staticHandlerConfig) *staticHandler
 // so requests do not copy the whole Config.
 func (r *defaultRouter) staticCacheControl() func(string, bool) string {
 	return r.config.get().StaticCacheControl
+}
+
+// staticContentTypes snapshots the router's content-type overrides at
+// registration time and layers them over the built-in web-asset mappings.
+func (r *defaultRouter) staticContentTypes() map[string]string {
+	configured := r.config.get().StaticContentTypes
+	types := make(map[string]string, len(defaultStaticContentTypes)+len(configured))
+	maps.Copy(types, defaultStaticContentTypes)
+	for ext, contentType := range configured {
+		types[strings.ToLower(ext)] = contentType
+	}
+	return types
 }
 
 // staticDirectoryListings snapshots the router's directory listing policy.
@@ -400,8 +433,9 @@ func (h *staticHandler) serveRootError(w http.ResponseWriter, r *http.Request, e
 	}
 }
 
-// serveFile sets ETag and Cache-Control, then lets ServeContent handle ranges,
-// conditional requests, HEAD, content type, and size.
+// serveFile sets ETag, Cache-Control, and any configured Content-Type, then
+// lets ServeContent handle ranges, conditional requests, HEAD, content type,
+// and size.
 func (h *staticHandler) serveFile(w http.ResponseWriter, r *http.Request, name string, info fs.FileInfo, file fs.File, fallback bool) {
 	content, err := staticContent(file)
 	if err != nil {
@@ -413,6 +447,9 @@ func (h *staticHandler) serveFile(w http.ResponseWriter, r *http.Request, name s
 		w.Header().Set(httpx.HeaderETag, tag)
 	}
 	setStaticCacheControl(w, h.cacheControl, name, fallback)
+	if contentType := h.contentTypes[strings.ToLower(path.Ext(name))]; contentType != "" {
+		w.Header().Set(httpx.HeaderContentType, contentType)
+	}
 	http.ServeContent(w, r, name, info.ModTime(), content)
 }
 

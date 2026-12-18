@@ -63,6 +63,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"reflect"
@@ -177,6 +178,17 @@ type Config struct {
 	// responses, not only for 200 OK.
 	// Default: nil (no Cache-Control header)
 	StaticCacheControl func(name string, fallback bool) string
+
+	// StaticContentTypes maps file extensions to Content-Type values for
+	// files served by FilesFS, FilesDir, StaticFS, and StaticDir. Keys must
+	// include the leading dot and are matched case-insensitively. Values are
+	// written verbatim, so include any charset parameter. Entries override
+	// both the framework's built-in web-asset mappings (for example
+	// .webmanifest and .woff2) and the type derived from the file extension
+	// or content sniffing. Set a value to "" to disable a built-in mapping
+	// for that extension.
+	// Default: nil
+	StaticContentTypes map[string]string
 
 	// StaticDirectoryListings enables directory listings for on-disk and
 	// embedded directories served by FilesFS and FilesDir when the directory
@@ -530,6 +542,9 @@ func (c Config) withDefaults() Config {
 	d.SecurityHeaders = c.SecurityHeaders.WithDefaults()
 	if c.StaticCacheControl != nil {
 		d.StaticCacheControl = c.StaticCacheControl
+	}
+	if c.StaticContentTypes != nil {
+		d.StaticContentTypes = maps.Clone(c.StaticContentTypes)
 	}
 	if c.StaticDirectoryListings {
 		d.StaticDirectoryListings = true

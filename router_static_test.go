@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
@@ -633,6 +634,70 @@ func TestRouter_FilesCacheControl(t *testing.T) {
 	router.ServeHTTP(w, req)
 	zhtest.AssertWith(t, w).Status(http.StatusOK)
 	zhtest.AssertEqual(t, "public, max-age=60", w.Header().Get(httpx.HeaderCacheControl))
+}
+
+func TestRouter_StaticContentTypes(t *testing.T) {
+	files := fstest.MapFS{
+		"site.webmanifest": &fstest.MapFile{Data: []byte(`{"name":"test"}`)},
+		"font.woff2":       &fstest.MapFile{Data: []byte("wOF2")},
+		"custom.thing":     &fstest.MapFile{Data: []byte("thing")},
+		"plain.txt":        &fstest.MapFile{Data: []byte("plain")},
+	}
+
+	t.Run("built-in web asset mappings", func(t *testing.T) {
+		router := NewRouter()
+		router.FilesFS("/static/", files, "")
+
+		for path, want := range map[string]string{
+			"/static/site.webmanifest": "application/manifest+json",
+			"/static/font.woff2":       "font/woff2",
+		} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			zhtest.AssertWith(t, w).Status(http.StatusOK)
+			zhtest.AssertEqual(t, want, w.Header().Get(httpx.HeaderContentType))
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "/static/plain.txt", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		zhtest.AssertEqual(t, httpx.MIMETextPlainCharset, w.Header().Get(httpx.HeaderContentType))
+	})
+
+	t.Run("configured overrides are case-insensitive", func(t *testing.T) {
+		router := newRouterWithConfig(slog.Default(), Config{
+			StaticContentTypes: map[string]string{
+				".THING":       "application/x-thing",
+				".webmanifest": "application/x-manifest",
+			},
+		})
+		router.FilesFS("/static/", files, "")
+
+		for path, want := range map[string]string{
+			"/static/custom.thing":     "application/x-thing",
+			"/static/site.webmanifest": "application/x-manifest",
+		} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			zhtest.AssertWith(t, w).Status(http.StatusOK)
+			zhtest.AssertEqual(t, want, w.Header().Get(httpx.HeaderContentType))
+		}
+	})
+
+	t.Run("empty override restores detection", func(t *testing.T) {
+		router := newRouterWithConfig(slog.Default(), Config{
+			StaticContentTypes: map[string]string{".webmanifest": ""},
+		})
+		router.FilesFS("/static/", files, "")
+
+		req := httptest.NewRequest(http.MethodGet, "/static/site.webmanifest", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		zhtest.AssertWith(t, w).Status(http.StatusOK)
+		zhtest.AssertEqual(t, httpx.MIMETextPlainCharset, w.Header().Get(httpx.HeaderContentType))
+	})
 }
 
 func TestRouter_StaticAPIPrefixSegments(t *testing.T) {
