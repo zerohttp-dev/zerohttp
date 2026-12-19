@@ -2,6 +2,6 @@ module go.zerohttp.dev/secprobe
 
 go 1.27.0
 
-require go.zerohttp.dev/zerohttp/v2 v2.4.0
+require go.zerohttp.dev/zerohttp/v2 v2.4.1
 
 replace go.zerohttp.dev/zerohttp/v2 => ..
