@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "basicauth-scheme-case-001",
+  "name": "The Basic scheme is matched case-insensitively",
+  "group": "basicauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7235 section 2.1"
+  ],
+  "endpoint": "/tests/basicauth/basic",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "basic YWxpY2U6d29uZGVybGFuZA=="
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "user": "alice",
+        "auth": true
+      }
+    }
+  }
+}

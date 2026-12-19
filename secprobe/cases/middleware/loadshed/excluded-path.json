@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "loadshed-excluded-path-001",
+  "name": "Excluded paths are not shed",
+  "group": "loadshed",
+  "profiles": [
+    "http"
+  ],
+  "severity": "low",
+  "references": [
+    "CWE-400"
+  ],
+  "endpoint": "/tests/loadshed/excluded",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/loadshed/excluded"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "inner_status": 200
+          }
+        }
+      }
+    }
+  ]
+}

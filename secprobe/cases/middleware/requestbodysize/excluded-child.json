@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestbodysize-excluded-child-001",
+  "name": "An exact exclusion does not cover child paths",
+  "group": "requestbodysize",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.5.14"
+  ],
+  "endpoint": "/tests/requestbodysize/excluded/child",
+  "request": {
+    "method": "POST",
+    "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "expect": {
+    "status": 413,
+    "body": {
+      "json": {
+        "status": 413,
+        "detail": "Request body exceeds maximum allowed size"
+      }
+    }
+  }
+}

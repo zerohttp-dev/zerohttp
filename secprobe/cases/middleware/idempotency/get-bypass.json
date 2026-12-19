@@ -1,0 +1,61 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-get-bypass-001",
+  "name": "GET requests skip idempotency handling",
+  "group": "idempotency",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
+  "endpoint": "/tests/idempotency/get",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Idempotency-Key": "get-1"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1,
+            "method": "GET"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Idempotency-Key": "get-1"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "call": 2
+          }
+        }
+      }
+    }
+  ]
+}

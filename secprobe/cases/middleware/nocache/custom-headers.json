@@ -1,0 +1,39 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "nocache-custom-headers-001",
+  "name": "A custom header map replaces the defaults",
+  "group": "nocache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111 section 5.2.2.4"
+  ],
+  "endpoint": "/tests/nocache/custom",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Cache-Control": {
+        "equals": "no-store"
+      },
+      "X-Custom": {
+        "equals": "on"
+      },
+      "Pragma": {
+        "absent": true
+      },
+      "Expires": {
+        "absent": true
+      },
+      "ETag": {
+        "absent": true
+      }
+    }
+  }
+}

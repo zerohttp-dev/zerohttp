@@ -1,0 +1,46 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "signedurl-host-binding-001",
+  "name": "A host-bound signature only validates for the signed host",
+  "group": "signedurl",
+  "severity": "high",
+  "references": [
+    "RFC 2104",
+    "CWE-346"
+  ],
+  "endpoint": "/tests/signedurl/bound",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "host": "signed.example",
+        "path": "/tests/signedurl/bound?exp=4102444800&sig=C606iRcdaDPROxfdfNK4xN-pmqbhIF8LHx8tsCe5YEU"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "evil.example",
+        "path": "/tests/signedurl/bound?exp=4102444800&sig=C606iRcdaDPROxfdfNK4xN-pmqbhIF8LHx8tsCe5YEU"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "json": {
+            "status": 403,
+            "detail": "invalid or expired signature"
+          }
+        }
+      }
+    }
+  ]
+}

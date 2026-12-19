@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "basicauth-realm-escaping-001",
+  "name": "Quotes and backslashes in the realm are escaped in the challenge",
+  "group": "basicauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7235 section 2.2",
+    "CWE-116"
+  ],
+  "endpoint": "/tests/basicauth/realm",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {
+        "equals": "Basic realm=\"Probe \\\"Realm\\\" \\\\\""
+      }
+    }
+  }
+}

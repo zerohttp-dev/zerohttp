@@ -1,0 +1,36 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-origin-default-port-001",
+  "name": "An explicit default port normalizes to the allowed origin",
+  "group": "cors",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 6454 section 4",
+    "RFC 9110 section 7.2"
+  ],
+  "endpoint": "/tests/cors/explicit/echo",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Origin": "https://app.example:443"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example:443"
+      }
+    },
+    "body": {
+      "json": {
+        "allowed": true
+      }
+    }
+  }
+}

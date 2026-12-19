@@ -1,0 +1,36 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-invalid-format-001",
+  "name": "A malformed token is rejected as invalid_token",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 6750 section 3.1"
+  ],
+  "endpoint": "/tests/jwtauth/protected",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "Bearer not-a-jwt"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {
+        "equals": "Bearer error=\"invalid_token\""
+      }
+    },
+    "body": {
+      "json": {
+        "title": "Invalid Token",
+        "status": 401
+      }
+    }
+  }
+}

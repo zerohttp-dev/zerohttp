@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "servertiming-excluded-001",
+  "name": "An excluded path emits no Server-Timing header",
+  "group": "servertiming",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "W3C Server-Timing"
+  ],
+  "endpoint": "/tests/servertiming/excluded",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Server-Timing": {
+        "absent": true
+      }
+    }
+  }
+}

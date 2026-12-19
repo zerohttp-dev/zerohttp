@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-xreal-port-001",
+  "name": "A port in X-Real-IP is stripped",
+  "group": "realip",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7239 section 6.2"
+  ],
+  "endpoint": "/tests/realip/xreal",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Real-IP": "203.0.113.9:4711"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "203.0.113.9"
+      }
+    }
+  }
+}

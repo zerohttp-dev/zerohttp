@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "signedurl-expired-001",
+  "name": "An expired signature is rejected even when the HMAC is valid",
+  "group": "signedurl",
+  "severity": "high",
+  "references": [
+    "RFC 2104",
+    "CWE-613"
+  ],
+  "endpoint": "/tests/signedurl/static",
+  "request": {
+    "method": "GET",
+    "path": "/tests/signedurl/static?exp=1430000000&sig=cI1yElZ1BOfZmWu1tiLvRJ1LGYEoYp5YKiLQ3Sv4lXU"
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "invalid or expired signature"
+      }
+    }
+  }
+}

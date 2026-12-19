@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-options-without-acrm-001",
+  "name": "An OPTIONS with Origin but no requested method is treated as preflight",
+  "group": "cors",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "Fetch Standard, CORS-preflight fetch"
+  ],
+  "endpoint": "/tests/cors/explicit/echo",
+  "request": {
+    "method": "OPTIONS",
+    "headers": {
+      "Origin": "https://app.example"
+    }
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example"
+      },
+      "Access-Control-Allow-Credentials": {
+        "equals": "true"
+      },
+      "Access-Control-Allow-Methods": {
+        "equals": "GET, POST, OPTIONS"
+      },
+      "Access-Control-Allow-Headers": {
+        "equals": "Content-Type"
+      },
+      "Access-Control-Max-Age": {
+        "equals": "3600"
+      },
+      "Vary": {
+        "contains": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+      }
+    },
+    "body": {
+      "equals": ""
+    }
+  }
+}

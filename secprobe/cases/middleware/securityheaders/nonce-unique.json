@@ -1,0 +1,60 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "securityheaders-nonce-unique-001",
+  "name": "Each response receives a fresh CSP nonce",
+  "group": "securityheaders",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CSP Level 3"
+  ],
+  "endpoint": "/tests/securityheaders/nonce",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Security-Policy": {
+            "matches": "script-src 'self' 'nonce-[A-Za-z0-9+/=]+'"
+          }
+        },
+        "body": {
+          "json": {
+            "in_csp": true,
+            "nonce_ok": true,
+            "nonce_len": 24,
+            "repeated": false
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Security-Policy": {
+            "matches": "script-src 'self' 'nonce-[A-Za-z0-9+/=]+'"
+          }
+        },
+        "body": {
+          "json": {
+            "in_csp": true,
+            "nonce_ok": true,
+            "nonce_len": 24,
+            "repeated": false
+          }
+        }
+      }
+    }
+  ]
+}

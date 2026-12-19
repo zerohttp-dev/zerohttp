@@ -1,0 +1,72 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-origin-userinfo-001",
+  "name": "Origins with userinfo are never accepted",
+  "group": "cors",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "Fetch Standard, CORS protocol",
+    "RFC 6454"
+  ],
+  "endpoint": "/tests/cors/explicit/echo",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Origin": "https://app.example@evil.example"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Access-Control-Allow-Origin": {
+            "absent": true
+          },
+          "Access-Control-Allow-Credentials": {
+            "absent": true
+          },
+          "Vary": {
+            "contains": "Origin"
+          }
+        },
+        "body": {
+          "json": {
+            "origin": "https://app.example@evil.example",
+            "allowed": false
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Origin": "https://evil.example@app.example"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Access-Control-Allow-Origin": {
+            "absent": true
+          },
+          "Access-Control-Allow-Credentials": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "origin": "https://evil.example@app.example",
+            "allowed": false
+          }
+        }
+      }
+    }
+  ]
+}

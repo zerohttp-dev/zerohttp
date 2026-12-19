@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "trailingslash-redirect-308-001",
+  "name": "Redirect action sends a 308 to the canonical path",
+  "group": "trailingslash",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.4.9",
+    "RFC 3986 section 6.2.2"
+  ],
+  "endpoint": "/tests/trailingslash/redirect/child/",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/trailingslash/redirect/child/ HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 308,
+    "headers": {
+      "Location": {
+        "equals": "/tests/trailingslash/redirect/child"
+      }
+    },
+    "close": true
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestid-space-rejected-001",
+  "name": "A client request ID containing a space is replaced",
+  "group": "requestid",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-117"
+  ],
+  "endpoint": "/tests/requestid/fixed",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Request-Id": "bad id"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Request-Id": {
+        "equals": "generated-0001"
+      }
+    },
+    "body": {
+      "json": {
+        "id": "generated-0001"
+      }
+    }
+  }
+}

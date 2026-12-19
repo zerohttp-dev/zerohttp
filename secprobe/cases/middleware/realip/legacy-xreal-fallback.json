@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-legacy-xreal-fallback-001",
+  "name": "The legacy order falls back to X-Real-IP",
+  "group": "realip",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7239 section 6.2"
+  ],
+  "endpoint": "/tests/realip/trusted",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Real-IP": "203.0.113.9"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "203.0.113.9"
+      }
+    }
+  }
+}

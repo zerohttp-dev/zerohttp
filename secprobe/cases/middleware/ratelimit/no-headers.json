@@ -1,0 +1,66 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "ratelimit-no-headers-001",
+  "name": "Header emission can be disabled while enforcement continues",
+  "group": "ratelimit",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 6585 section 4"
+  ],
+  "endpoint": "/tests/ratelimit/no-headers",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "RateLimit": {
+            "absent": true
+          },
+          "X-RateLimit-Limit": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "RateLimit": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 429,
+        "headers": {
+          "RateLimit": {
+            "absent": true
+          },
+          "X-RateLimit-Limit": {
+            "absent": true
+          },
+          "Retry-After": {
+            "matches": "^[0-9]+$"
+          }
+        }
+      }
+    }
+  ]
+}

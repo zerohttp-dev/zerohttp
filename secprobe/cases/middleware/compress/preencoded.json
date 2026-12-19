@@ -1,0 +1,36 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "compress-preencoded-001",
+  "name": "An already encoded response is not compressed again",
+  "group": "compress",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.4.1"
+  ],
+  "endpoint": "/tests/compress/preencoded",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept-Encoding": "identity"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Encoding": {
+        "equals": "gzip"
+      },
+      "Vary": {
+        "absent": true
+      }
+    },
+    "body": {
+      "equals": "PRECOMPRESSED"
+    }
+  }
+}

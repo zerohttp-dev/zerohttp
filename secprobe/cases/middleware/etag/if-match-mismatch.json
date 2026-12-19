@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-if-match-mismatch-001",
+  "name": "A mismatched If-Match gets 412",
+  "group": "etag",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 13.1.1",
+    "RFC 9110 section 15.5.8"
+  ],
+  "endpoint": "/tests/etag/precomputed",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "If-Match": "\"other\""
+    }
+  },
+  "expect": {
+    "status": 412,
+    "headers": {
+      "ETag": {
+        "equals": "\"pre-v1\""
+      }
+    }
+  }
+}

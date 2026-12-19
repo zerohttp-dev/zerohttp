@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-forward-proto-tls-001",
+  "name": "X-Forwarded-Proto is https for a TLS request",
+  "group": "reverseproxy",
+  "profiles": [
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.6.1",
+    "RFC 7239 section 5"
+  ],
+  "endpoint": "/tests/reverseproxy/default",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "xfp": "https",
+        "xff": "127.0.0.1"
+      }
+    }
+  }
+}

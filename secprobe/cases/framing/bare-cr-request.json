@@ -1,0 +1,20 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-bare-cr-request-001",
+  "name": "A CR without a following LF in the request line is rejected",
+  "group": "framing",
+  "severity": "medium",
+  "references": [
+    "RFC 9112 section 2.2"
+  ],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/meta HTTP/1.1\rHost: {{authority}}\rConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true
+  }
+}

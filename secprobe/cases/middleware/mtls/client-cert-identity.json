@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mtls-client-cert-identity-001",
+  "name": "A verified client certificate reaches the handler",
+  "group": "mtls",
+  "profiles": [
+    "mtls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 8446 section 4.4.2",
+    "RFC 8705 section 3"
+  ],
+  "endpoint": "/tests/mtls/protected",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "cert": true,
+        "subject": "secprobe-client"
+      }
+    }
+  }
+}

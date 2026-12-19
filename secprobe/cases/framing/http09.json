@@ -1,0 +1,20 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-http09-001",
+  "name": "A simple-request HTTP/0.9 line is rejected",
+  "group": "framing",
+  "severity": "low",
+  "references": [
+    "RFC 9112 section 2.3"
+  ],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/meta\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true
+  }
+}

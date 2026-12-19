@@ -1,0 +1,84 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-vary-001",
+  "name": "Vary keeps Accept-Language variants separate",
+  "group": "cache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111 section 4.1"
+  ],
+  "endpoint": "/tests/cache/vary",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Language": "en"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
+        },
+        "body": {
+          "json": {
+            "lang": "en",
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Language": "fr"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
+        },
+        "body": {
+          "json": {
+            "lang": "fr",
+            "call": 2
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Language": "en"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {
+            "matches": "^zerohttp; hit"
+          }
+        },
+        "body": {
+          "json": {
+            "lang": "en",
+            "call": 1
+          }
+        }
+      }
+    }
+  ]
+}

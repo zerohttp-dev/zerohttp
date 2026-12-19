@@ -1,0 +1,76 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-func-preflight-001",
+  "name": "AllowOriginFunc decides preflight responses too",
+  "group": "cors",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "Fetch Standard, CORS-preflight fetch"
+  ],
+  "endpoint": "/tests/cors/func/echo",
+  "steps": [
+    {
+      "request": {
+        "method": "OPTIONS",
+        "headers": {
+          "Origin": "https://func.example",
+          "Access-Control-Request-Method": "GET"
+        }
+      },
+      "expect": {
+        "status": 204,
+        "headers": {
+          "Access-Control-Allow-Origin": {
+            "equals": "*"
+          },
+          "Access-Control-Allow-Methods": {
+            "equals": "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS"
+          },
+          "Access-Control-Allow-Headers": {
+            "contains": "Content-Type"
+          },
+          "Access-Control-Max-Age": {
+            "equals": "86400"
+          },
+          "Vary": {
+            "contains": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+          }
+        },
+        "body": {
+          "equals": ""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "OPTIONS",
+        "headers": {
+          "Origin": "https://evil.example",
+          "Access-Control-Request-Method": "GET"
+        }
+      },
+      "expect": {
+        "status": 204,
+        "headers": {
+          "Access-Control-Allow-Origin": {
+            "absent": true
+          },
+          "Access-Control-Allow-Methods": {
+            "absent": true
+          },
+          "Vary": {
+            "contains": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+          }
+        },
+        "body": {
+          "equals": ""
+        }
+      }
+    }
+  ]
+}

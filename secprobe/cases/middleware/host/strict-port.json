@@ -1,0 +1,55 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-strict-port-001",
+  "name": "StrictPort rejects a Host without the configured port",
+  "group": "host",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
+  "endpoint": "/tests/host/strict",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "host": "example.com"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "example.com:8080"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "example.com:9090"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400
+          }
+        }
+      }
+    }
+  ]
+}

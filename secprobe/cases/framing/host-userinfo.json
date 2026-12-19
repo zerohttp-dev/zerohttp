@@ -1,0 +1,21 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-host-userinfo-001",
+  "name": "A Host header with userinfo is rejected",
+  "group": "framing",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.2",
+    "RFC 3986 section 3.2.1"
+  ],
+  "endpoint": "/tests/host/exact",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/host/exact HTTP/1.1\r\nHost: user@example.com\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true
+  }
+}

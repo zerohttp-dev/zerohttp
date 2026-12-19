@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-xff-ipv6-port-001",
+  "name": "A bracketed IPv6 entry with a port is normalized",
+  "group": "realip",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7239 section 6.2"
+  ],
+  "endpoint": "/tests/realip/trusted",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Forwarded-For": "[2001:db8::1]:443, 10.0.0.1"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "2001:db8::1"
+      }
+    }
+  }
+}

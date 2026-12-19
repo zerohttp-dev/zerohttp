@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-forwarded-unknown-001",
+  "name": "The unknown Forwarded identifier falls back to the peer",
+  "group": "realip",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7239 section 6.2"
+  ],
+  "endpoint": "/tests/realip/forwarded-header",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Forwarded": "for=unknown"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "127.0.0.1"
+      }
+    }
+  }
+}

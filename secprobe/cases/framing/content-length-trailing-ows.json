@@ -1,0 +1,24 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-content-length-trailing-ows-001",
+  "name": "Trailing optional whitespace after Content-Length is accepted",
+  "group": "framing",
+  "severity": "low",
+  "references": [
+    "RFC 9112 section 5",
+    "RFC 9112 section 6.3"
+  ],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/requestbodysize/limit64 HTTP/1.1\r\nHost: {{authority}}\r\nContent-Length: 5   \r\nConnection: close\r\n\r\nabcde"
+  },
+  "expect": {
+    "status": 200,
+    "close": true,
+    "body": {
+      "equals": "abcde"
+    }
+  }
+}

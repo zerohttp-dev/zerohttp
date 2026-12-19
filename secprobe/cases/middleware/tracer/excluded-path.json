@@ -1,0 +1,46 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "tracer-excluded-path-001",
+  "name": "Excluded paths do not create spans",
+  "group": "tracer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "CWE-778"
+  ],
+  "endpoint": "/tests/tracer/excluded",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/excluded"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": false
+          }
+        }
+      }
+    }
+  ]
+}

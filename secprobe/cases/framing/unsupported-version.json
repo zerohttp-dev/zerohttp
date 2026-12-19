@@ -1,0 +1,20 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-unsupported-version-001",
+  "name": "An unsupported HTTP version is rejected",
+  "group": "framing",
+  "severity": "medium",
+  "references": [
+    "RFC 9112 section 2.3"
+  ],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/meta HTTP/9.9\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 505,
+    "close": true
+  }
+}

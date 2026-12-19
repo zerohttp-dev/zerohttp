@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-presigned-unknown-key-001",
+  "name": "A presigned URL with an unknown access key is rejected",
+  "group": "hmacauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 2104",
+    "CWE-798"
+  ],
+  "endpoint": "/tests/hmacauth/presigned",
+  "request": {
+    "method": "GET",
+    "path": "/tests/hmacauth/presigned?X-HMAC-Algorithm=HMAC-SHA256&X-HMAC-Credential=bob%2F2099-12-31T19%3A00%3A00-05%3A00&X-HMAC-Signature=Wm1j4S0qdcqtiJVu0IaTpivnwCadjLE4TKQ12cCfIn0%3D&X-HMAC-SignedHeaders=x-timestamp"
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "title": "Invalid Credentials"
+      }
+    }
+  }
+}

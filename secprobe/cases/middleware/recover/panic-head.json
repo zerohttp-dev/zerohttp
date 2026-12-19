@@ -1,0 +1,22 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "recover-panic-head-001",
+  "name": "A panic on a HEAD request still produces a 500 status",
+  "group": "recover",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 9.3.2"
+  ],
+  "endpoint": "/tests/recover/panic",
+  "request": {
+    "method": "HEAD"
+  },
+  "expect": {
+    "status": 500
+  }
+}

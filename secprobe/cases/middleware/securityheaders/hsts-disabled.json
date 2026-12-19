@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "securityheaders-hsts-disabled-001",
+  "name": "HSTS with MaxAge zero stays disabled behind a trusted proxy",
+  "group": "securityheaders",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 6797 section 6.1"
+  ],
+  "endpoint": "/tests/securityheaders/hsts-disabled",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Forwarded-Proto": "https"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Strict-Transport-Security": {
+        "absent": true
+      }
+    }
+  }
+}

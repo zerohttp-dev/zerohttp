@@ -1,0 +1,20 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-header-nul-001",
+  "name": "A NUL byte in a header value is rejected",
+  "group": "framing",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 5.5"
+  ],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/meta HTTP/1.1\r\nHost: {{authority}}\r\nX-Test: a\u0000b\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true
+  }
+}

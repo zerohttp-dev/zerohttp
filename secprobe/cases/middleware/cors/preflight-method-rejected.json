@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-preflight-method-rejected-001",
+  "name": "Rejected preflight method returns status and problem body",
+  "group": "cors",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110",
+    "RFC 9457"
+  ],
+  "endpoint": "/tests/cors/explicit/echo",
+  "request": {
+    "method": "OPTIONS",
+    "headers": {
+      "Origin": "https://app.example",
+      "Access-Control-Request-Method": "TRACE"
+    }
+  },
+  "expect": {
+    "status": 405,
+    "headers": {
+      "Allow": {
+        "equals": "GET, POST, OPTIONS"
+      },
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example"
+      },
+      "Access-Control-Allow-Methods": {
+        "absent": true
+      },
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "title": "Method Not Allowed",
+        "status": 405,
+        "detail": "Method not allowed"
+      }
+    }
+  }
+}

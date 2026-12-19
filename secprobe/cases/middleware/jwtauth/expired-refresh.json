@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-expired-refresh-001",
+  "name": "An expired refresh token cannot mint a new pair",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 6749 section 6",
+    "RFC 7519 section 4.1.4"
+  ],
+  "endpoint": "/tests/jwtauth/refresh",
+  "request": {
+    "method": "POST",
+    "body": "{\"refresh_token\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImlzcyI6InNlY3Byb2JlIiwic3ViIjoiYWxpY2UiLCJleHAiOjk0NjY4NDgwMCwidHlwZSI6InJlZnJlc2gifQ.6wNb0K8tN0vObWvnFjPkusDb0o5dd2jvQsV8bKBtH9M\"}"
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "title": "Invalid Token",
+        "status": 401,
+        "detail": "The provided token is invalid or has expired"
+      }
+    }
+  }
+}

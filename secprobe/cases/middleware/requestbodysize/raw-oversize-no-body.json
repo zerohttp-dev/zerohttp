@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestbodysize-raw-oversize-no-body-001",
+  "name": "Declared oversize body is rejected before any body arrives",
+  "group": "requestbodysize",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.5.14"
+  ],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/requestbodysize/limit64 HTTP/1.1\r\nHost: {{authority}}\r\nContent-Length: 65\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 413,
+    "close": true,
+    "body": {
+      "json": {
+        "status": 413
+      }
+    }
+  }
+}

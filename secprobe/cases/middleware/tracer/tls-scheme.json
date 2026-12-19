@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "tracer-tls-scheme-001",
+  "name": "The traced scheme is https for a TLS connection",
+  "group": "tracer",
+  "profiles": [
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "CWE-319"
+  ],
+  "endpoint": "/tests/tracer/recorded",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/recorded"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "attributes": {
+              "http.scheme": "https"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

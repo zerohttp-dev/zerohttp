@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "setheader-handler-override-001",
+  "name": "A handler can override a configured header",
+  "group": "setheader",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 5.5"
+  ],
+  "endpoint": "/tests/setheader/override",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Frame-Options": {
+        "equals": "SAMEORIGIN"
+      }
+    },
+    "body": {
+      "json": {
+        "frame": "SAMEORIGIN"
+      }
+    }
+  }
+}

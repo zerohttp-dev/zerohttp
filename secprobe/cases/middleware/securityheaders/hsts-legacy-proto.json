@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "securityheaders-hsts-legacy-proto-001",
+  "name": "HSTS honors the legacy X-Forwarded-Protocol when trusted",
+  "group": "securityheaders",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 6797 section 6.1.1"
+  ],
+  "endpoint": "/tests/securityheaders/trusted-proto",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Forwarded-Protocol": "https"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Strict-Transport-Security": {
+        "equals": "max-age=31536000"
+      }
+    }
+  }
+}

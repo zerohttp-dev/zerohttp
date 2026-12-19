@@ -1,0 +1,56 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-dynamic-token-flow-001",
+  "name": "A token captured from Set-Cookie and replayed through the jar is accepted",
+  "group": "csrf",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet",
+    "RFC 6265 section 5.3"
+  ],
+  "cookies": true,
+  "endpoint": "/tests/csrf/protected",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "token_set": true
+          }
+        }
+      },
+      "capture": {
+        "csrf": {
+          "cookie": "__Host-csrf_token"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "X-CSRF-Token": "{{csrf}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "token_set": true
+          }
+        }
+      }
+    }
+  ]
+}

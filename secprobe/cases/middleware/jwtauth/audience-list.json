@@ -1,0 +1,58 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-audience-list-001",
+  "name": "An audience list is accepted only when it contains the expected value",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7519 section 4.1.3",
+    "RFC 6750 section 3.1"
+  ],
+  "endpoint": "/tests/jwtauth/protected",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOlsib3RoZXIiLCJzZWNwcm9iZS10ZXN0cyJdLCJleHAiOjQxMDI0NDQ4MDAsImlzcyI6InNlY3Byb2JlIiwic3ViIjoiYWxpY2UifQ.YZDUuakG5xfJ1UGzSf_tYjx68DO34gNoDeH6brkhGLU"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "sub": "alice",
+            "iss": "secprobe"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOlsib3RoZXIiLCJzZWNvbmQiXSwiZXhwIjo0MTAyNDQ0ODAwLCJpc3MiOiJzZWNwcm9iZSIsInN1YiI6ImFsaWNlIn0.MAm2F1iEjFCJhSVNTr9ZN9ZEp9D-_aGjCmupyDS74_s"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Bearer error=\"invalid_token\""
+          }
+        },
+        "body": {
+          "json": {
+            "title": "Invalid Token",
+            "status": 401
+          }
+        }
+      }
+    }
+  ]
+}

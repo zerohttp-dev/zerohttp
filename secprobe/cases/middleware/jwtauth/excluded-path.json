@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-excluded-path-001",
+  "name": "An excluded path skips JWT authentication",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 6750 section 2"
+  ],
+  "endpoint": "/tests/jwtauth/excluded",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "sub": "",
+        "iss": ""
+      }
+    }
+  }
+}

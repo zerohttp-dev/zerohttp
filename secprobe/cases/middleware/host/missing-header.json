@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-missing-header-001",
+  "name": "Host validation rejects a missing Host on HTTP/1.0",
+  "group": "host",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
+  "endpoint": "/tests/host/exact",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/host/exact HTTP/1.0\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true,
+    "body": {
+      "json": {
+        "status": 400,
+        "detail": "Invalid Host header"
+      }
+    }
+  }
+}

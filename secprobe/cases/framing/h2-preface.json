@@ -1,0 +1,24 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-h2-preface-001",
+  "name": "An HTTP/2 preface on a cleartext HTTP/1 connection is rejected",
+  "group": "framing",
+  "severity": "low",
+  "references": [
+    "RFC 9113 section 3.4",
+    "RFC 9112 section 2.3"
+  ],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true,
+    "body": {
+      "equals": ""
+    }
+  }
+}

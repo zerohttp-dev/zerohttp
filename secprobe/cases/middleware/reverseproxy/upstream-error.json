@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-upstream-error-001",
+  "name": "An upstream transport failure becomes a 502 problem",
+  "group": "reverseproxy",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.6.3"
+  ],
+  "endpoint": "/tests/reverseproxy/error",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 502,
+    "body": {
+      "json": {
+        "status": 502,
+        "detail": "Bad Gateway"
+      }
+    }
+  }
+}

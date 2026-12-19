@@ -1,0 +1,24 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-absolute-form-001",
+  "name": "An absolute-form request target is accepted",
+  "group": "framing",
+  "severity": "medium",
+  "references": [
+    "RFC 9112 section 3.2.1",
+    "RFC 9110 section 7.2"
+  ],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET http://{{authority}}/tests/meta HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 200,
+    "close": true,
+    "body": {
+      "matches": "\"groups\":\\[\"cors\""
+    }
+  }
+}

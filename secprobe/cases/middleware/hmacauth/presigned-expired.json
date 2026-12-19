@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-presigned-expired-001",
+  "name": "An expired presigned URL is rejected",
+  "group": "hmacauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 2104",
+    "CWE-613"
+  ],
+  "endpoint": "/tests/hmacauth/presigned",
+  "request": {
+    "method": "GET",
+    "path": "/tests/hmacauth/presigned?X-HMAC-Algorithm=HMAC-SHA256&X-HMAC-Credential=alice%2F2015-04-25T18%3A13%3A20-04%3A00&X-HMAC-Signature=zBNDK0YEdOWK64rlLsVJowIQOKMXI%2FzZUTm00btIZ94%3D&X-HMAC-SignedHeaders=x-timestamp"
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "title": "Request Expired"
+      }
+    }
+  }
+}

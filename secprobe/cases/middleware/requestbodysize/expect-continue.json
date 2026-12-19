@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestbodysize-expect-continue-001",
+  "name": "An oversize Expect request is rejected without 100 Continue",
+  "group": "requestbodysize",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 10.1.1",
+    "RFC 9110 section 15.5.14"
+  ],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/requestbodysize/limit64 HTTP/1.1\r\nHost: {{authority}}\r\nContent-Length: 80\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 413,
+    "close": true,
+    "body": {
+      "json": {
+        "status": 413,
+        "detail": "Request body exceeds maximum allowed size"
+      }
+    }
+  }
+}

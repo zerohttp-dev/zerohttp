@@ -1,0 +1,58 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-put-replay-001",
+  "name": "PUT responses are replayed by idempotency key",
+  "group": "idempotency",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
+  "endpoint": "/tests/idempotency/put",
+  "steps": [
+    {
+      "request": {
+        "method": "PUT",
+        "headers": {
+          "Idempotency-Key": "put-1"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "call": 1,
+            "method": "PUT"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "headers": {
+          "Idempotency-Key": "put-1"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {
+            "equals": "true"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    }
+  ]
+}

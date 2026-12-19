@@ -1,0 +1,61 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-subdomain-normalization-001",
+  "name": "Subdomain matching normalizes trailing dots and ports",
+  "group": "host",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
+  "endpoint": "/tests/host/subdomains",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "host": "api.example.com."
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "host": "api.example.com."
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "api.example.com:8080"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "host": "api.example.com:8080"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "notexample.com."
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid Host header"
+          }
+        }
+      }
+    }
+  ]
+}

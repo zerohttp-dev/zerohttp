@@ -1,0 +1,20 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-malformed-request-line-001",
+  "name": "Request line without an HTTP version is rejected",
+  "group": "framing",
+  "severity": "medium",
+  "references": [
+    "RFC 9112 section 3"
+  ],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/meta\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true
+  }
+}

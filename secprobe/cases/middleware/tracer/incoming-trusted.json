@@ -1,0 +1,56 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "tracer-incoming-trusted-001",
+  "name": "A valid traceparent is used as the parent trace context by default",
+  "group": "tracer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-345"
+  ],
+  "endpoint": "/tests/tracer/recorded",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/recorded",
+        "headers": {
+          "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "incoming": true,
+            "incoming_trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+            "attributes": {
+              "trace.id": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "span.parent_id": "00f067aa0ba902b7",
+              "trace.sampled": true
+            }
+          }
+        }
+      }
+    }
+  ]
+}

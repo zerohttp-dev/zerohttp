@@ -1,0 +1,47 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-multiple-allowed-001",
+  "name": "Any host in the allowed list is accepted",
+  "group": "host",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
+  "endpoint": "/tests/host/multiple",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "host": "api.example.net"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "host": "api.example.net"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "other.example"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid Host header"
+          }
+        }
+      }
+    }
+  ]
+}

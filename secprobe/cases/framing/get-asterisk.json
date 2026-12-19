@@ -1,0 +1,24 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-get-asterisk-001",
+  "name": "Asterisk-form is rejected for methods other than OPTIONS",
+  "group": "framing",
+  "severity": "low",
+  "references": [
+    "RFC 9112 section 3.2.4",
+    "RFC 9110 section 9.3.7"
+  ],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET * HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true,
+    "body": {
+      "equals": ""
+    }
+  }
+}

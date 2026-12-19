@@ -1,0 +1,38 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestid-custom-header-001",
+  "name": "A custom request ID header is read and echoed",
+  "group": "requestid",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 10.1"
+  ],
+  "endpoint": "/tests/requestid/custom-header",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Correlation-Id": "corr-7",
+      "X-Request-Id": "wrong-default"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Correlation-Id": {
+        "equals": "corr-7"
+      }
+    },
+    "body": {
+      "json": {
+        "id": "corr-7",
+        "correlation_id": "corr-7",
+        "request_id": "wrong-default"
+      }
+    }
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-lookup-001",
+  "name": "Dynamic lookup distinguishes a miss from a backend failure",
+  "group": "apikeyauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-306",
+    "CWE-755"
+  ],
+  "endpoint": "/tests/apikeyauth/lookup",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-API-Key": "lookup-alpha"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "id": "alice",
+            "scopes": [
+              "read"
+            ],
+            "auth": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-API-Key": "lookup-missing"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "json": {
+            "status": 401,
+            "detail": "Authentication required"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-API-Key": "lookup-error"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "json": {
+            "status": 500,
+            "detail": "Authentication unavailable"
+          }
+        }
+      }
+    }
+  ]
+}

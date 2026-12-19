@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-excluded-path-001",
+  "name": "An excluded path skips Host validation",
+  "group": "host",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
+  "endpoint": "/tests/host/excluded",
+  "request": {
+    "method": "GET",
+    "host": "evil.example"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "host": "evil.example"
+      }
+    }
+  }
+}

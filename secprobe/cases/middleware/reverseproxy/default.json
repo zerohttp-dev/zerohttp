@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-default-001",
+  "name": "A request is forwarded with its path intact",
+  "group": "reverseproxy",
+  "profiles": [
+    "http"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 7.6.1",
+    "RFC 7239 section 5"
+  ],
+  "endpoint": "/tests/reverseproxy/default",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "method": "GET",
+        "path": "/tests/reverseproxy/default",
+        "xff": "127.0.0.1",
+        "xfp": "http"
+      }
+    }
+  }
+}

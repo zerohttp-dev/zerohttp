@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestid-control-rejected-001",
+  "name": "A client request ID containing a tab is replaced",
+  "group": "requestid",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-117"
+  ],
+  "endpoint": "/tests/requestid/fixed",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Request-Id": "bad\tid"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Request-Id": {
+        "equals": "generated-0001"
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-te-and-content-length-001",
+  "name": "Transfer-Encoding takes precedence over Content-Length",
+  "group": "framing",
+  "severity": "high",
+  "references": [
+    "RFC 9112 section 6.3"
+  ],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/requestbodysize/limit64 HTTP/1.1\r\nHost: {{authority}}\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\nConnection: close\r\n\r\n5\r\nabcde\r\n0\r\n\r\n"
+  },
+  "expect": {
+    "status": 200,
+    "close": true,
+    "body": {
+      "equals": "abcde"
+    }
+  }
+}

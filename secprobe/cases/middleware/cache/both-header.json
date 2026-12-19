@@ -1,0 +1,60 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-both-header-001",
+  "name": "Both header style sends X-Cache and Cache-Status",
+  "group": "cache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9211"
+  ],
+  "endpoint": "/tests/cache/both",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Cache": {
+            "equals": "MISS"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Cache": {
+            "equals": "HIT"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; hit; ttl=[0-9]+$"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    }
+  ]
+}

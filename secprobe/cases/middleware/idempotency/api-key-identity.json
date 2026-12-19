@@ -1,0 +1,82 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-api-key-identity-001",
+  "name": "API keys scope the idempotency record to one principal",
+  "group": "idempotency",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
+  "endpoint": "/tests/idempotency/one",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "ak-1",
+          "X-API-Key": "key-alpha"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "ak-1",
+          "X-API-Key": "key-beta"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "call": 2
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "ak-1",
+          "X-API-Key": "key-alpha"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {
+            "equals": "true"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    }
+  ]
+}

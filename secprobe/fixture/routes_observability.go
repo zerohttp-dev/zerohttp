@@ -1,0 +1,121 @@
+package fixture
+
+import (
+	"net/http"
+	"time"
+
+	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/circuitbreaker"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestlogger"
+	"go.zerohttp.dev/zerohttp/v2/middleware/servertiming"
+	tracermw "go.zerohttp.dev/zerohttp/v2/middleware/tracer"
+)
+
+func (s *State) registerObservability(app *zh.Server) {
+	// Circuit breaker. Failures are counted per request path.
+	breakerMW := func(cfg circuitbreaker.Config, keys ...string) zh.MiddlewareFunc {
+		breaker := circuitbreaker.NewBreaker(cfg)
+		s.breakerResets = append(s.breakerResets, breakerReset{breaker: breaker, keys: keys})
+		return s.middleware("circuitbreaker", breaker.Handler)
+	}
+	breakerConfig := circuitbreaker.Config{
+		FailureThreshold:    2,
+		RecoveryTimeout:     time.Hour,
+		SuccessThreshold:    1,
+		MaxHalfOpenRequests: 1,
+		OpenStatusCode:      http.StatusServiceUnavailable,
+		OpenMessage:         "circuit open",
+		KeyExtractor:        breakerKey,
+	}
+	app.GET(
+		"/tests/circuitbreaker/failing",
+		http.HandlerFunc(s.circuitFail),
+		breakerMW(breakerConfig,
+			"/tests/circuitbreaker/failing|open-case",
+			"/tests/circuitbreaker/failing|healthy-case",
+		),
+	)
+	app.GET(
+		"/tests/circuitbreaker/healthy",
+		http.HandlerFunc(s.ok),
+		breakerMW(breakerConfig, "/tests/circuitbreaker/healthy|healthy-case"),
+	)
+	app.GET("/tests/circuitbreaker/excluded", http.HandlerFunc(s.circuitFail), breakerMW(circuitbreaker.Config{
+		FailureThreshold:    1,
+		RecoveryTimeout:     time.Hour,
+		SuccessThreshold:    1,
+		MaxHalfOpenRequests: 1,
+		OpenStatusCode:      http.StatusServiceUnavailable,
+		OpenMessage:         "circuit open",
+		ExcludedPaths:       []string{"/tests/circuitbreaker/excluded"},
+		KeyExtractor:        breakerKey,
+	}, "/tests/circuitbreaker/excluded|excluded-case"))
+	app.GET("/tests/circuitbreaker/custom-open", http.HandlerFunc(s.circuitFail), breakerMW(circuitbreaker.Config{
+		FailureThreshold:    1,
+		RecoveryTimeout:     time.Hour,
+		SuccessThreshold:    1,
+		MaxHalfOpenRequests: 1,
+		OpenStatusCode:      http.StatusTooManyRequests,
+		OpenMessage:         "slow down",
+		KeyExtractor:        breakerKey,
+	}, "/tests/circuitbreaker/custom-open|custom-case"))
+
+	// Server-Timing metrics.
+	timingMW := func(cfg servertiming.Config) zh.MiddlewareFunc {
+		return s.middleware("servertiming", servertiming.New(cfg))
+	}
+	app.GET("/tests/servertiming/default", http.HandlerFunc(s.serverTimingEcho), timingMW(servertiming.Config{}))
+	app.GET("/tests/servertiming/no-total", http.HandlerFunc(s.serverTimingEcho), timingMW(servertiming.Config{
+		IncludeTotal: new(false),
+	}))
+	app.GET("/tests/servertiming/empty", http.HandlerFunc(s.ok), timingMW(servertiming.Config{
+		IncludeTotal: new(false),
+	}))
+	app.GET("/tests/servertiming/invalid-name", http.HandlerFunc(s.serverTimingInvalidName), timingMW(servertiming.Config{
+		IncludeTotal: new(false),
+	}))
+	app.GET("/tests/servertiming/escaped-desc", http.HandlerFunc(s.serverTimingEscaped), timingMW(servertiming.Config{
+		IncludeTotal: new(false),
+	}))
+	app.GET("/tests/servertiming/excluded", http.HandlerFunc(s.serverTimingEcho), timingMW(servertiming.Config{
+		IncludeTotal:  new(false),
+		ExcludedPaths: []string{"/tests/servertiming/excluded"},
+	}))
+
+	// Request logging. Records are captured by the fixture logger and exposed
+	// by /tests/requestlogger/last, which is not itself logged.
+	loggerConfig := requestlogger.DefaultConfig()
+	loggerConfig.Fields = append(loggerConfig.Fields, requestlogger.FieldRequestBody)
+	loggerConfig.LogRequestBody = true
+	loggerMW := func(cfg requestlogger.Config) zh.MiddlewareFunc {
+		return s.middleware("requestlogger", requestlogger.New(cfg))
+	}
+	app.GET("/tests/requestlogger/default", http.HandlerFunc(s.requestLoggerEcho), loggerMW(loggerConfig))
+	app.POST("/tests/requestlogger/default", http.HandlerFunc(s.requestLoggerEcho), loggerMW(loggerConfig))
+	app.GET("/tests/requestlogger/excluded", http.HandlerFunc(s.requestLoggerEcho), loggerMW(requestlogger.Config{
+		ExcludedPaths: []string{"/tests/requestlogger/excluded"},
+	}))
+	app.GET("/tests/requestlogger/fail", http.HandlerFunc(s.requestLoggerFail), loggerMW(requestlogger.DefaultConfig()))
+	app.GET("/tests/requestlogger/last", http.HandlerFunc(s.requestLoggerLast))
+	// Tracing. Spans are recorded in-process and exposed by
+	// /tests/tracer/last, which is not itself traced.
+	recordingTracer := &recordingTracer{sink: s.traceSink}
+	tracerMW := func(cfg tracermw.Config) zh.MiddlewareFunc {
+		cfg.TracerField = recordingTracer
+		return s.middleware("tracer", tracermw.New(cfg))
+	}
+	recordedTraceMW := tracerMW(tracermw.Config{})
+	app.GET("/tests/tracer/recorded", http.HandlerFunc(s.ok), recordedTraceMW)
+	app.GET("/tests/tracer/error", http.HandlerFunc(s.circuitFail), recordedTraceMW)
+	app.GET("/tests/tracer/forwarded-untrusted", http.HandlerFunc(s.ok), recordedTraceMW)
+	app.GET("/tests/tracer/untrusted", http.HandlerFunc(s.ok), tracerMW(tracermw.Config{
+		TrustIncomingTraceContext: new(false),
+	}))
+	app.GET("/tests/tracer/forwarded", http.HandlerFunc(s.ok), tracerMW(tracermw.Config{
+		TrustForwardedProto: new(true),
+	}))
+	app.GET("/tests/tracer/excluded", http.HandlerFunc(s.ok), tracerMW(tracermw.Config{
+		ExcludedPaths: []string{"/tests/tracer/excluded"},
+	}))
+	app.GET("/tests/tracer/last", http.HandlerFunc(s.traceLast))
+}

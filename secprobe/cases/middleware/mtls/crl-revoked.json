@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mtls-crl-revoked-001",
+  "name": "A revoked client certificate is rejected",
+  "group": "mtls",
+  "profiles": [
+    "mtls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 5280 section 5",
+    "CWE-295"
+  ],
+  "endpoint": "/tests/mtls/crl-revoked",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "client certificate revoked"
+      }
+    }
+  }
+}

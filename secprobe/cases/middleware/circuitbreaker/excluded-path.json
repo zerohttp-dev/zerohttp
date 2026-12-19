@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "circuitbreaker-excluded-path-001",
+  "name": "An excluded path never opens the circuit",
+  "group": "circuitbreaker",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400"
+  ],
+  "endpoint": "/tests/circuitbreaker/excluded",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "excluded-case"
+        }
+      },
+      "expect": {
+        "status": 500
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "excluded-case"
+        }
+      },
+      "expect": {
+        "status": 500
+      }
+    }
+  ]
+}

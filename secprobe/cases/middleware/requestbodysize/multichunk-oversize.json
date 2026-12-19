@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestbodysize-multichunk-oversize-001",
+  "name": "The limit applies across multiple chunks",
+  "group": "requestbodysize",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.5.14",
+    "RFC 9112 section 7.1"
+  ],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/requestbodysize/limit64 HTTP/1.1\r\nHost: {{authority}}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n28\r\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n28\r\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\r\n0\r\n\r\n"
+  },
+  "expect": {
+    "status": 413,
+    "close": true,
+    "body": {
+      "json": {
+        "status": 413,
+        "detail": "Request body exceeds maximum allowed size"
+      }
+    }
+  }
+}

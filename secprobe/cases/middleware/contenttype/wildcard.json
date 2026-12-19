@@ -1,0 +1,53 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contenttype-wildcard-001",
+  "name": "A subtype wildcard accepts matching types only",
+  "group": "contenttype",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.3"
+  ],
+  "endpoint": "/tests/contenttype/wildcard",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/vnd.api+json"
+        },
+        "body": "abc"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "equals": "abc"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "abc"
+      },
+      "expect": {
+        "status": 415,
+        "body": {
+          "json": {
+            "status": 415,
+            "supportedTypes": [
+              "application/*"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestbodysize-chunked-oversize-001",
+  "name": "Chunked body over the limit surfaces as 413",
+  "group": "requestbodysize",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.5.14"
+  ],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "method": "POST",
+    "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "chunked": true
+  },
+  "expect": {
+    "status": 413,
+    "body": {
+      "json": {
+        "status": 413
+      }
+    }
+  }
+}

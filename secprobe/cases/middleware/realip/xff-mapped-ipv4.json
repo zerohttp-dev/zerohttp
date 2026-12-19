@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-xff-mapped-ipv4-001",
+  "name": "An IPv4-mapped IPv6 entry is normalized to IPv4",
+  "group": "realip",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7239 section 6.2"
+  ],
+  "endpoint": "/tests/realip/trusted",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Forwarded-For": "::ffff:1.2.3.4, 10.0.0.1"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "1.2.3.4"
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-origin-trailing-slash-001",
+  "name": "A trailing slash is accepted during origin normalization",
+  "group": "cors",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "Fetch Standard, CORS protocol",
+    "RFC 6454"
+  ],
+  "endpoint": "/tests/cors/explicit/echo",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Origin": "https://app.example/"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example/"
+      },
+      "Access-Control-Allow-Credentials": {
+        "equals": "true"
+      },
+      "Vary": {
+        "contains": "Origin"
+      }
+    },
+    "body": {
+      "json": {
+        "origin": "https://app.example/",
+        "allowed": true
+      }
+    }
+  }
+}

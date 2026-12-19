@@ -1,0 +1,67 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-logout-refresh-replay-001",
+  "name": "A refresh token replayed after logout is rejected",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "cookies": true,
+  "severity": "high",
+  "references": [
+    "RFC 9700 section 4.14",
+    "RFC 6749 section 6"
+  ],
+  "endpoint": "/tests/jwtauth/logout",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/login"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "logged_in": true
+          }
+        }
+      },
+      "capture": {
+        "oldRefresh": {
+          "cookie": "refresh_token"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/logout"
+      },
+      "expect": {
+        "status": 204
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/refresh",
+        "headers": {
+          "Cookie": "refresh_token={{oldRefresh}}"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "json": {
+            "title": "Token Revoked",
+            "status": 401,
+            "detail": "token has been revoked"
+          }
+        }
+      }
+    }
+  ]
+}

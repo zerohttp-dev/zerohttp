@@ -27,6 +27,7 @@ go.work.sum
 # certificates
 *.pem
 !examples/middleware/mtls/certs/*.pem
+!secprobe/fixture/testdata/*.pem
 
 # cookies
 cookies.txt

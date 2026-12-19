@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-rewrite-001",
+  "name": "A rewrite rule maps the request path",
+  "group": "reverseproxy",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.6.1",
+    "RFC 7239 section 5"
+  ],
+  "endpoint": "/tests/reverseproxy/rewrite/child",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "path": "/rewritten/child"
+      }
+    }
+  }
+}

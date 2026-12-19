@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "trailingslash-prefer-001",
+  "name": "PreferTrailingSlash redirects to the slash form",
+  "group": "trailingslash",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.4.9"
+  ],
+  "endpoint": "/tests/trailingslash/prefer/child",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/trailingslash/prefer/child HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 308,
+    "headers": {
+      "Location": {
+        "equals": "/tests/trailingslash/prefer/child/"
+      }
+    },
+    "close": true
+  }
+}

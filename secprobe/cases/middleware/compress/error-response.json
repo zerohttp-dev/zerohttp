@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "compress-error-response-001",
+  "name": "Error responses are compressed for capable clients",
+  "group": "compress",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.3"
+  ],
+  "endpoint": "/tests/compress/error",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept-Encoding": "gzip"
+    }
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "Content-Encoding": {
+        "equals": "gzip"
+      },
+      "Vary": {
+        "contains": "Accept-Encoding"
+      }
+    }
+  }
+}

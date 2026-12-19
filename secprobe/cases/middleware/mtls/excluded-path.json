@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mtls-excluded-path-001",
+  "name": "An excluded path skips client certificate enforcement",
+  "group": "mtls",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 8446 section 4.4.2"
+  ],
+  "endpoint": "/tests/mtls/excluded",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "cert": false
+      }
+    }
+  }
+}

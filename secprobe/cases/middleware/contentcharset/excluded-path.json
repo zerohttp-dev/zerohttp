@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contentcharset-excluded-path-001",
+  "name": "An excluded path skips charset validation",
+  "group": "contentcharset",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.3.2",
+    "CWE-436"
+  ],
+  "endpoint": "/tests/contentcharset/excluded",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Content-Type": "text/plain; charset=windows-1252"
+    },
+    "body": "x"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true
+      }
+    }
+  }
+}

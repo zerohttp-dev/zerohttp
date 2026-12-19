@@ -1,0 +1,21 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-duplicate-transfer-encoding-001",
+  "name": "A duplicated Transfer-Encoding is rejected",
+  "group": "framing",
+  "severity": "high",
+  "references": [
+    "RFC 9112 section 6.1",
+    "RFC 9112 section 6.3"
+  ],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/requestbodysize/limit64 HTTP/1.1\r\nHost: {{authority}}\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nabcde\r\n0\r\n\r\n"
+  },
+  "expect": {
+    "status": 501,
+    "close": true
+  }
+}

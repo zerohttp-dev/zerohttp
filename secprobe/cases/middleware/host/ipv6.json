@@ -1,0 +1,60 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-ipv6-001",
+  "name": "IPv6 Host forms are normalized and matched",
+  "group": "host",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.2",
+    "RFC 3986 section 3.2.2"
+  ],
+  "endpoint": "/tests/host/ipv6",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "host": "[::1]:8080"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "[::1]"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "::1"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "::2"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400
+          }
+        }
+      }
+    }
+  ]
+}

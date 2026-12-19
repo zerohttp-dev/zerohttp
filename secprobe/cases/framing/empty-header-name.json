@@ -1,0 +1,20 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-empty-header-name-001",
+  "name": "An empty header field name is rejected",
+  "group": "framing",
+  "severity": "medium",
+  "references": [
+    "RFC 9112 section 5"
+  ],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/meta HTTP/1.1\r\nHost: {{authority}}\r\n: x\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true
+  }
+}

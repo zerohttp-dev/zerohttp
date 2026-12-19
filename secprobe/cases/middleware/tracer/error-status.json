@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "tracer-error-status-001",
+  "name": "A failing handler marks the span as an error with the response status",
+  "group": "tracer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "CWE-778"
+  ],
+  "endpoint": "/tests/tracer/error",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/error"
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "json": {
+            "detail": "origin failure"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "status": 2,
+            "status_description": "Internal Server Error",
+            "attributes": {
+              "http.status_code": 500
+            }
+          }
+        }
+      }
+    }
+  ]
+}

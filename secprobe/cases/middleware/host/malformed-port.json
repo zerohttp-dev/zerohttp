@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-malformed-port-001",
+  "name": "A malformed Host port is rejected",
+  "group": "host",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
+  "endpoint": "/tests/host/malformed",
+  "request": {
+    "method": "GET",
+    "host": "example.com:notaport"
+  },
+  "expect": {
+    "status": 400,
+    "body": {
+      "json": {
+        "status": 400,
+        "detail": "Invalid Host header"
+      }
+    }
+  }
+}

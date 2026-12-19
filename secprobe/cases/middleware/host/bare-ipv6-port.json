@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-bare-ipv6-port-001",
+  "name": "An unbracketed IPv6 host with a port is rejected",
+  "group": "host",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.2",
+    "RFC 3986 section 3.2.2"
+  ],
+  "endpoint": "/tests/host/ipv6-strict",
+  "request": {
+    "method": "GET",
+    "host": "::1:8080"
+  },
+  "expect": {
+    "status": 400,
+    "body": {
+      "json": {
+        "status": 400,
+        "detail": "Invalid Host header"
+      }
+    }
+  }
+}

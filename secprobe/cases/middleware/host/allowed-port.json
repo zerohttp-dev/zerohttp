@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-allowed-port-001",
+  "name": "A port in AllowedHosts is stripped before matching",
+  "group": "host",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
+  "endpoint": "/tests/host/allowed-port",
+  "request": {
+    "method": "GET",
+    "host": "example.com"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "host": "example.com"
+      }
+    }
+  }
+}

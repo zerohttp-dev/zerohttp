@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "tracer-sensitive-target-001",
+  "name": "Sensitive query values are redacted from the traced request target",
+  "group": "tracer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-200",
+    "CWE-532"
+  ],
+  "endpoint": "/tests/tracer/recorded",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/recorded?token=secret&next=1"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "attributes": {
+              "http.target": "/tests/tracer/recorded?next=1&token=REDACTED"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

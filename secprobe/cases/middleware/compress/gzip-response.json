@@ -1,0 +1,34 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "compress-gzip-response-001",
+  "name": "A gzip-capable client gets a compressed response",
+  "group": "compress",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.4",
+    "RFC 9110 section 12.5.3"
+  ],
+  "endpoint": "/tests/compress/json",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept-Encoding": "gzip"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Encoding": {
+        "equals": "gzip"
+      },
+      "Vary": {
+        "contains": "Accept-Encoding"
+      }
+    }
+  }
+}

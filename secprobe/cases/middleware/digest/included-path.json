@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "digest-included-path-001",
+  "name": "IncludedPaths limits digest generation to a prefix",
+  "group": "digest",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9530 section 3"
+  ],
+  "endpoint": "/tests/digest/included/hit",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Digest": {
+            "equals": "sha-256=:CsRDYT4c9eDP/GWNX6RFTozPMqI7P0RTYfUrzl/GY8o=:"
+          },
+          "Repr-Digest": {
+            "equals": "sha-256=:CsRDYT4c9eDP/GWNX6RFTozPMqI7P0RTYfUrzl/GY8o=:"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/digest/included-outside"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Digest": {
+            "absent": true
+          },
+          "Repr-Digest": {
+            "absent": true
+          }
+        },
+        "body": {
+          "equals": "digest-body"
+        }
+      }
+    }
+  ]
+}

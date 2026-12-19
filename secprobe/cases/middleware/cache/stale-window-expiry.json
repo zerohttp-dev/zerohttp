@@ -1,0 +1,62 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-stale-window-expiry-001",
+  "name": "A stale entry is not served after the stale-while-revalidate window",
+  "group": "cache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111",
+    "RFC 5861"
+  ],
+  "endpoint": "/tests/cache/stale-window-expiry",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/cache/stale-window-expiry"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/clock/advance",
+        "body": "{\"milliseconds\":1100}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/cache/stale-window-expiry"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "call": 2
+          }
+        }
+      }
+    }
+  ]
+}

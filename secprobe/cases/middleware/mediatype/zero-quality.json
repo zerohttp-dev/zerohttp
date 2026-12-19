@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mediatype-zero-quality-001",
+  "name": "A zero quality for every range is not acceptable",
+  "group": "mediatype",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.1"
+  ],
+  "endpoint": "/tests/mediatype/json",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json;q=0, */*;q=0"
+    }
+  },
+  "expect": {
+    "status": 406,
+    "body": {
+      "equals": "The requested media type is not supported\n"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "deprecation-default-001",
+  "name": "Deprecation, Sunset, and Link are emitted together",
+  "group": "deprecation",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9745 section 2",
+    "RFC 8594 section 3"
+  ],
+  "endpoint": "/tests/deprecation/default",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Deprecation": {
+        "equals": "@1700000000"
+      },
+      "Sunset": {
+        "equals": "Tue, 14 Nov 2023 22:13:20 GMT"
+      },
+      "Link": {
+        "equals": "<https://example.com/deprecation>; rel=\"deprecation\""
+      }
+    }
+  }
+}

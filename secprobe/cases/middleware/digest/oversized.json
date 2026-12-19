@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "digest-oversized-001",
+  "name": "A response over the buffer limit is sent without digest fields",
+  "group": "digest",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9530 section 3"
+  ],
+  "endpoint": "/tests/digest/oversized",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Digest": {
+        "absent": true
+      },
+      "Repr-Digest": {
+        "absent": true
+      }
+    },
+    "body": {
+      "equals": "oversized-digest-body"
+    }
+  }
+}

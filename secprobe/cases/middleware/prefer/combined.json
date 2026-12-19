@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "prefer-combined-001",
+  "name": "Multiple preferences are applied in canonical order",
+  "group": "prefer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 7240 section 2",
+    "RFC 7240 section 4.1"
+  ],
+  "endpoint": "/tests/prefer/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Prefer": "respond-async, return=minimal"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Preference-Applied": {
+        "equals": "respond-async, return=minimal"
+      }
+    },
+    "body": {
+      "json": {
+        "respond_async": true,
+        "return": "minimal"
+      }
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mtls-crl-expired-allowed-001",
+  "name": "AllowExpiredCRL continues serving with an expired CRL",
+  "group": "mtls",
+  "profiles": [
+    "mtls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 5280 section 5",
+    "CWE-295"
+  ],
+  "endpoint": "/tests/mtls/crl-expired-allowed",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "cert": true,
+        "subject": "secprobe-client"
+      }
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-forwarded-param-case-001",
+  "name": "Forwarded parameter names are case-insensitive",
+  "group": "realip",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7239 section 4"
+  ],
+  "endpoint": "/tests/realip/forwarded-header",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Forwarded": "For=203.0.113.9; Proto=https"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "203.0.113.9"
+      }
+    }
+  }
+}

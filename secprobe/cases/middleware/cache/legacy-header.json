@@ -1,0 +1,60 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-legacy-header-001",
+  "name": "Legacy header style sends X-Cache and no Cache-Status",
+  "group": "cache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9211"
+  ],
+  "endpoint": "/tests/cache/legacy",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Cache": {
+            "equals": "MISS"
+          },
+          "Cache-Status": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Cache": {
+            "equals": "HIT"
+          },
+          "Cache-Status": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    }
+  ]
+}

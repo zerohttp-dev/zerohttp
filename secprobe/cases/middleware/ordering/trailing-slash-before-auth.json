@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "ordering-trailing-slash-before-auth-001",
+  "name": "A trailing-slash redirect happens before authentication",
+  "group": "ordering",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.4.9",
+    "CWE-287"
+  ],
+  "endpoint": "/tests/ordering/trailing-slash/child/",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/ordering/trailing-slash/child/ HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 308,
+    "headers": {
+      "Location": {
+        "equals": "/tests/ordering/trailing-slash/child"
+      },
+      "WWW-Authenticate": {
+        "absent": true
+      }
+    },
+    "close": true
+  }
+}

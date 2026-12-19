@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "timeout-head-request-001",
+  "name": "A slow HEAD request still times out",
+  "group": "timeout",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 9.3.2",
+    "RFC 9110 section 15.6.5"
+  ],
+  "endpoint": "/tests/timeout/head",
+  "request": {
+    "method": "HEAD"
+  },
+  "expect": {
+    "status": 504
+  }
+}

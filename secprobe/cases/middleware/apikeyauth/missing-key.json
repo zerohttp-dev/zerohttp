@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-missing-key-001",
+  "name": "A request without an API key is rejected",
+  "group": "apikeyauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-306"
+  ],
+  "endpoint": "/tests/apikeyauth/header",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "detail": "Authentication required"
+      }
+    }
+  }
+}

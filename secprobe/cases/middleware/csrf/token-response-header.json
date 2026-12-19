@@ -1,0 +1,36 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-token-response-header-001",
+  "name": "A safe request mirrors the token into the configured response header",
+  "group": "csrf",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet"
+  ],
+  "endpoint": "/tests/csrf/token-header",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Csrf-Token": {
+        "matches": "^[A-Za-z0-9_-]+$"
+      },
+      "Set-Cookie": {
+        "contains": "__Host-csrf_token="
+      }
+    },
+    "body": {
+      "json": {
+        "ok": true,
+        "token_set": true
+      }
+    }
+  }
+}

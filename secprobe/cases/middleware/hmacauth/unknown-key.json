@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-unknown-key-001",
+  "name": "An unknown access key ID is rejected as invalid credentials",
+  "group": "hmacauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 2104",
+    "CWE-798"
+  ],
+  "endpoint": "/tests/hmacauth/valid",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "HMAC-SHA256 Credential=bob/2026-12-18T00:00:00Z, SignedHeaders=x-timestamp, Signature=lwCcSyR5+28pHEXYx7/clMbTJAcNONTKlLQ5yp/iLGg=",
+      "X-Timestamp": "2026-12-18T00:00:00Z"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "title": "Invalid Credentials"
+      }
+    }
+  }
+}

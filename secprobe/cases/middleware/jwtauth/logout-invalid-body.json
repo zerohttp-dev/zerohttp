@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-logout-invalid-body-001",
+  "name": "An invalid body token clears no cookies and returns 204",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9700 section 4.14",
+    "RFC 6749 section 6"
+  ],
+  "endpoint": "/tests/jwtauth/logout",
+  "request": {
+    "method": "POST",
+    "body": "{\"refresh_token\": \"not-a-token\"}"
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Set-Cookie": {
+        "absent": true
+      }
+    }
+  }
+}

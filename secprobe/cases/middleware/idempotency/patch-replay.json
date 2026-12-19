@@ -1,0 +1,58 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-patch-replay-001",
+  "name": "PATCH responses are replayed by idempotency key",
+  "group": "idempotency",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
+  "endpoint": "/tests/idempotency/patch",
+  "steps": [
+    {
+      "request": {
+        "method": "PATCH",
+        "headers": {
+          "Idempotency-Key": "pa-1"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "call": 1,
+            "method": "PATCH"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "PATCH",
+        "headers": {
+          "Idempotency-Key": "pa-1"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {
+            "equals": "true"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    }
+  ]
+}

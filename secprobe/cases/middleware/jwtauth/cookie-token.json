@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-cookie-token-001",
+  "name": "A valid token in the configured cookie authenticates",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 6750 section 2",
+    "RFC 6265"
+  ],
+  "endpoint": "/tests/jwtauth/cookie",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Cookie": "access_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImV4cCI6NDEwMjQ0NDgwMCwiaXNzIjoic2VjcHJvYmUiLCJzdWIiOiJhbGljZSJ9.vXZtK0pFdx7E7eNY0R2IA_oppdTDIh81R6ho2HNFQLI"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "sub": "alice",
+        "iss": "secprobe"
+      }
+    }
+  }
+}

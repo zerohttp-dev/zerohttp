@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-refresh-missing-token-001",
+  "name": "A refresh request without a refresh token is rejected",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 6749 section 5.2",
+    "RFC 6750 section 3.1"
+  ],
+  "endpoint": "/tests/jwtauth/refresh",
+  "request": {
+    "method": "POST"
+  },
+  "expect": {
+    "status": 422,
+    "body": {
+      "json": {
+        "title": "Missing Refresh Token",
+        "status": 422,
+        "detail": "refresh_token is required"
+      }
+    }
+  }
+}

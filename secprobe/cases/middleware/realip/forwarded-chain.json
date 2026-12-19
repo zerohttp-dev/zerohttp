@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-forwarded-chain-001",
+  "name": "The rightmost untrusted Forwarded element wins",
+  "group": "realip",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7239 section 6.1"
+  ],
+  "endpoint": "/tests/realip/forwarded-header",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Forwarded": "for=6.6.6.6, for=10.0.0.1, for=1.2.3.4"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "1.2.3.4"
+      }
+    }
+  }
+}

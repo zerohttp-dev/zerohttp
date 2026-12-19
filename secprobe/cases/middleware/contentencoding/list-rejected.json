@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contentencoding-list-rejected-001",
+  "name": "One unsupported coding rejects the whole list",
+  "group": "contentencoding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.4"
+  ],
+  "endpoint": "/tests/contentencoding/default",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Content-Encoding": "gzip, br"
+    },
+    "body": "abc"
+  },
+  "expect": {
+    "status": 415,
+    "headers": {
+      "Accept-Encoding": {
+        "equals": "gzip, deflate"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 415,
+        "detail": "Unsupported content encoding"
+      }
+    }
+  }
+}

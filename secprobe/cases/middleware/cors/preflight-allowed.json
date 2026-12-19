@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-preflight-allowed-001",
+  "name": "Wildcard methods and headers are echoed on preflight",
+  "group": "cors",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 6454",
+    "Fetch Standard, CORS-preflight fetch"
+  ],
+  "endpoint": "/tests/cors/wildcard/echo",
+  "request": {
+    "method": "OPTIONS",
+    "headers": {
+      "Origin": "https://app.example",
+      "Access-Control-Request-Method": "PATCH",
+      "Access-Control-Request-Headers": "Content-Type, X-CSRF-Token"
+    }
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example"
+      },
+      "Access-Control-Allow-Credentials": {
+        "equals": "true"
+      },
+      "Access-Control-Allow-Methods": {
+        "equals": "PATCH"
+      },
+      "Access-Control-Allow-Headers": {
+        "equals": "Content-Type, X-CSRF-Token"
+      },
+      "Access-Control-Max-Age": {
+        "equals": "3600"
+      },
+      "Vary": {
+        "contains": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+      }
+    },
+    "body": {
+      "equals": ""
+    }
+  }
+}

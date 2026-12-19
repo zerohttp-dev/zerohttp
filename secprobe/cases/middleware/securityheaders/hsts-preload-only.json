@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "securityheaders-hsts-preload-only-001",
+  "name": "HSTS can emit preload without includeSubDomains",
+  "group": "securityheaders",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 6797 section 6.1.1"
+  ],
+  "endpoint": "/tests/securityheaders/hsts-preload",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Forwarded-Proto": "https"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Strict-Transport-Security": {
+        "equals": "max-age=31536000; preload"
+      }
+    }
+  }
+}

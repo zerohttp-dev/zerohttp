@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-empty-key-required-001",
+  "name": "An empty required key is treated as missing",
+  "group": "idempotency",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
+  "endpoint": "/tests/idempotency/required",
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/idempotency/required HTTP/1.1\r\nHost: {{authority}}\r\nIdempotency-Key:\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"amount\":1}"
+  },
+  "expect": {
+    "status": 400,
+    "close": true,
+    "body": {
+      "json": {
+        "status": 400,
+        "detail": "Idempotency-Key header is required"
+      }
+    }
+  }
+}

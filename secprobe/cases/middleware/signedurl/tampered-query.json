@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "signedurl-tampered-query-001",
+  "name": "Changing a signed query parameter invalidates the signature",
+  "group": "signedurl",
+  "severity": "high",
+  "references": [
+    "RFC 2104",
+    "CWE-347"
+  ],
+  "endpoint": "/tests/signedurl/query",
+  "request": {
+    "method": "GET",
+    "path": "/tests/signedurl/query?a=2&b=2&exp=4102444800&sig=bCFoIza2UsmCb2ngk2jS2l9uVQou7rzXh4ZAgYNks2U"
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "invalid or expired signature"
+      }
+    }
+  }
+}

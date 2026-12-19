@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "digest-content-only-001",
+  "name": "A Content-Digest-only configuration omits Repr-Digest",
+  "group": "digest",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9530 section 3",
+    "RFC 9530 section 4"
+  ],
+  "endpoint": "/tests/digest/content-only",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Digest": {
+        "equals": "sha-256=:CsRDYT4c9eDP/GWNX6RFTozPMqI7P0RTYfUrzl/GY8o=:"
+      },
+      "Repr-Digest": {
+        "absent": true
+      }
+    }
+  }
+}

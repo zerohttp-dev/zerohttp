@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-insecure-cookie-name-001",
+  "name": "An insecure CSRF cookie keeps the unprefixed cookie name",
+  "group": "csrf",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 6265 section 4.1.3"
+  ],
+  "endpoint": "/tests/csrf/insecure-cookie",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Set-Cookie": {
+        "matches": "^csrf_token=[A-Za-z0-9_-]+; Path=/; Max-Age=86400; HttpOnly; SameSite=Strict$"
+      }
+    },
+    "body": {
+      "json": {
+        "ok": true,
+        "token_set": true
+      }
+    }
+  }
+}

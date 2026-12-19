@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-post-not-processed-001",
+  "name": "Unsafe methods are not buffered for ETags",
+  "group": "etag",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.8.3",
+    "RFC 9110 section 9.2.1"
+  ],
+  "endpoint": "/tests/etag/post",
+  "request": {
+    "method": "POST"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "ETag": {
+        "absent": true
+      }
+    }
+  }
+}

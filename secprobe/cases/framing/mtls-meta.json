@@ -1,0 +1,26 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-mtls-meta-001",
+  "name": "The metadata endpoint is reachable with a verified client certificate",
+  "group": "framing",
+  "severity": "low",
+  "references": [
+    "RFC 8446 section 4.4.2"
+  ],
+  "profiles": [
+    "mtls"
+  ],
+  "endpoint": "/tests/meta",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "contract": 1
+      }
+    }
+  }
+}

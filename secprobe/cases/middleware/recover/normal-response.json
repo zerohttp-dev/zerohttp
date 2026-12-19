@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "recover-normal-response-001",
+  "name": "A handler that does not panic keeps its response",
+  "group": "recover",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 15.6.1"
+  ],
+  "endpoint": "/tests/recover/ok",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true
+      }
+    }
+  }
+}

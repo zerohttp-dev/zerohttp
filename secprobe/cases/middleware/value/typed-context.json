@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "value-typed-context-001",
+  "name": "Typed context values reach the handler",
+  "group": "value",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "Go context package documentation"
+  ],
+  "endpoint": "/tests/value/with",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "version": "1.0.0",
+        "has_version": true,
+        "call_value": 42,
+        "has_call": true,
+        "has_pointer": false
+      }
+    }
+  }
+}

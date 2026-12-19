@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-included-path-001",
+  "name": "IncludedPaths limits Host validation to the configured prefix",
+  "group": "host",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
+  "endpoint": "/tests/host/included/hit",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "host": "evil.example"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid Host header"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/host/included-outside",
+        "host": "evil.example"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "host": "evil.example"
+          }
+        }
+      }
+    }
+  ]
+}

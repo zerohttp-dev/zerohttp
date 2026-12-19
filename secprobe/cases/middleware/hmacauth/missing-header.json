@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-missing-header-001",
+  "name": "A request without an Authorization header is rejected",
+  "group": "hmacauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 2104",
+    "CWE-306"
+  ],
+  "endpoint": "/tests/hmacauth/valid",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "title": "Missing Authorization Header"
+      }
+    }
+  }
+}

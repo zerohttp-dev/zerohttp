@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-wildcard-001",
+  "name": "Wildcard AllowedHosts accepts any Host",
+  "group": "host",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
+  "endpoint": "/tests/host/wildcard",
+  "request": {
+    "method": "GET",
+    "host": "anything.example"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "host": "anything.example"
+      }
+    }
+  }
+}

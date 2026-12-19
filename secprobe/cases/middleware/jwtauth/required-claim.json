@@ -1,0 +1,59 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-required-claim-001",
+  "name": "RequiredClaims is enforced",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 7519 section 4.1",
+    "RFC 6750 section 3.1"
+  ],
+  "endpoint": "/tests/jwtauth/required-claims",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImV4cCI6NDEwMjQ0NDgwMCwiaXNzIjoic2VjcHJvYmUiLCJzdWIiOiJhbGljZSJ9.vXZtK0pFdx7E7eNY0R2IA_oppdTDIh81R6ho2HNFQLI"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Bearer error=\"invalid_token\""
+          }
+        },
+        "body": {
+          "json": {
+            "title": "Missing Required Claim",
+            "status": 401,
+            "detail": "Token is missing required claim: scope"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImV4cCI6NDEwMjQ0NDgwMCwiaXNzIjoic2VjcHJvYmUiLCJzY29wZSI6InJlYWQiLCJzdWIiOiJhbGljZSJ9.evywRtq4hrrjN6ZQ3X_WXczy8CzLdUhxl-1ttSAhNh4"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "sub": "alice",
+            "iss": "secprobe"
+          }
+        }
+      }
+    }
+  ]
+}

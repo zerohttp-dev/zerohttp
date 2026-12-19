@@ -1,0 +1,45 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-excluded-method-001",
+  "name": "ExcludedMethods skips JWT validation",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 6750 section 2"
+  ],
+  "endpoint": "/tests/jwtauth/excluded-method",
+  "steps": [
+    {
+      "request": {
+        "method": "POST"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "sub": "",
+            "iss": ""
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Bearer"
+          }
+        }
+      }
+    }
+  ]
+}

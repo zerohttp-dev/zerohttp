@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestid-empty-replaced-001",
+  "name": "An empty request ID is replaced",
+  "group": "requestid",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "CWE-117"
+  ],
+  "endpoint": "/tests/requestid/fixed",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Request-Id": ""
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Request-Id": {
+        "equals": "generated-0001"
+      }
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-headers-001",
+  "name": "SetHeaders adds and RemoveHeaders removes request headers",
+  "group": "reverseproxy",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.6.1",
+    "RFC 7239 section 5"
+  ],
+  "endpoint": "/tests/reverseproxy/headers",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Internal": "leak"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "x_added": "yes",
+        "x_internal_present": false
+      }
+    }
+  }
+}

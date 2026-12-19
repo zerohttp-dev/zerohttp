@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-excluded-path-001",
+  "name": "An excluded path skips CSRF validation",
+  "group": "csrf",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet"
+  ],
+  "endpoint": "/tests/csrf/excluded",
+  "request": {
+    "method": "POST"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "token_set": false
+      }
+    }
+  }
+}

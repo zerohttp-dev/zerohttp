@@ -1,0 +1,69 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "circuitbreaker-open-after-failures-001",
+  "name": "Consecutive failures open the circuit",
+  "group": "circuitbreaker",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-400"
+  ],
+  "endpoint": "/tests/circuitbreaker/failing",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "open-case"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "json": {
+            "status": 500,
+            "detail": "origin failure"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "open-case"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "json": {
+            "status": 500,
+            "detail": "origin failure"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "open-case"
+        }
+      },
+      "expect": {
+        "status": 503,
+        "body": {
+          "json": {
+            "status": 503,
+            "detail": "circuit open"
+          }
+        }
+      }
+    }
+  ]
+}

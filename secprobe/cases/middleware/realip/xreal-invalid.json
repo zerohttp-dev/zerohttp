@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-xreal-invalid-001",
+  "name": "An invalid X-Real-IP falls back to the peer",
+  "group": "realip",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7239 section 6.2"
+  ],
+  "endpoint": "/tests/realip/xreal",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Real-IP": "not-an-ip"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "127.0.0.1"
+      }
+    }
+  }
+}

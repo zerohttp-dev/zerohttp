@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mtls-required-001",
+  "name": "A request without a verified client certificate is rejected",
+  "group": "mtls",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 8446 section 4.4.2",
+    "RFC 8705 section 3"
+  ],
+  "endpoint": "/tests/mtls/protected",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "client certificate required"
+      }
+    }
+  }
+}

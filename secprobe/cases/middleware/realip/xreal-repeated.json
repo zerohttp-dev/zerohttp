@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-xreal-repeated-001",
+  "name": "The last value of a repeated X-Real-IP line wins",
+  "group": "realip",
+  "severity": "medium",
+  "references": [
+    "RFC 7239 section 6.2"
+  ],
+  "endpoint": "/tests/realip/xreal",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/realip/xreal HTTP/1.1\r\nHost: {{authority}}\r\nX-Real-IP: 6.6.6.6\r\nX-Real-IP: 203.0.113.9\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 200,
+    "close": true,
+    "body": {
+      "json": {
+        "real_ip": "203.0.113.9"
+      }
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "ordering-preflight-bypasses-auth-001",
+  "name": "CORS preflight is answered before authentication runs",
+  "group": "ordering",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 9.3.7",
+    "CWE-287"
+  ],
+  "endpoint": "/tests/ordering/preflight",
+  "request": {
+    "method": "OPTIONS",
+    "headers": {
+      "Origin": "https://app.example",
+      "Access-Control-Request-Method": "GET"
+    }
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example"
+      },
+      "WWW-Authenticate": {
+        "absent": true
+      }
+    }
+  }
+}

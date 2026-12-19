@@ -1,0 +1,26 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-chunk-size-overflow-001",
+  "name": "A chunk size that overflows the negotiated limit is rejected",
+  "group": "framing",
+  "severity": "high",
+  "references": [
+    "RFC 9112 section 7.1",
+    "RFC 9110 section 15.5.14"
+  ],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/requestbodysize/limit64 HTTP/1.1\r\nHost: {{authority}}\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nFFFFFFFFFFFFFFFFFFFF\r\n"
+  },
+  "expect": {
+    "status": 413,
+    "close": true,
+    "body": {
+      "json": {
+        "status": 413
+      }
+    }
+  }
+}

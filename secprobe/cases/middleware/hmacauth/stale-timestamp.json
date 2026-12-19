@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-stale-timestamp-001",
+  "name": "A correctly signed request outside the skew window is rejected",
+  "group": "hmacauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 2104",
+    "CWE-613"
+  ],
+  "endpoint": "/tests/hmacauth/stale",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "HMAC-SHA256 Credential=alice/2020-01-01T00:00:00Z, SignedHeaders=x-timestamp, Signature=2qLhrm1AwgdxPKpAqctSN3UHIRbNhs4zcQFRNPNahMw=",
+      "X-Timestamp": "2020-01-01T00:00:00Z"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "title": "Request Expired"
+      }
+    }
+  }
+}

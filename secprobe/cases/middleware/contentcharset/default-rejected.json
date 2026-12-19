@@ -1,0 +1,38 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contentcharset-default-rejected-001",
+  "name": "An unsupported charset is rejected with the allowed list",
+  "group": "contentcharset",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.3.2",
+    "CWE-436"
+  ],
+  "endpoint": "/tests/contentcharset/default",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Content-Type": "text/plain; charset=iso-8859-1"
+    },
+    "body": "x"
+  },
+  "expect": {
+    "status": 415,
+    "body": {
+      "json": {
+        "status": 415,
+        "title": "Unsupported Media Type",
+        "detail": "Unsupported charset",
+        "allowedCharsets": [
+          "utf-8",
+          ""
+        ]
+      }
+    }
+  }
+}

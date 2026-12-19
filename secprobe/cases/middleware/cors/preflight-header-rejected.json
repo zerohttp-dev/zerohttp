@@ -1,0 +1,49 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-preflight-header-rejected-001",
+  "name": "Rejected preflight header returns a problem body",
+  "group": "cors",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "Fetch Standard, CORS-preflight fetch",
+    "RFC 9457"
+  ],
+  "endpoint": "/tests/cors/explicit/echo",
+  "request": {
+    "method": "OPTIONS",
+    "headers": {
+      "Origin": "https://app.example",
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "X-Custom-Header"
+    }
+  },
+  "expect": {
+    "status": 403,
+    "headers": {
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example"
+      },
+      "Access-Control-Allow-Credentials": {
+        "equals": "true"
+      },
+      "Access-Control-Allow-Methods": {
+        "absent": true
+      },
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "title": "Forbidden",
+        "status": 403,
+        "detail": "Request header not allowed"
+      }
+    }
+  }
+}

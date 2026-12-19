@@ -1,0 +1,74 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-vary-repeated-raw-001",
+  "name": "Repeated Vary header lines do not collide with a single value",
+  "group": "cache",
+  "severity": "medium",
+  "references": [
+    "RFC 9111 section 4.1"
+  ],
+  "endpoint": "/tests/cache/vary",
+  "steps": [
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/cache/vary HTTP/1.1\r\nHost: {{authority}}\r\nAccept-Language: en\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
+        },
+        "body": {
+          "json": {
+            "lang": "en",
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/cache/vary HTTP/1.1\r\nHost: {{authority}}\r\nAccept-Language: en\r\nAccept-Language: fr\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
+        },
+        "body": {
+          "json": {
+            "lang": "en",
+            "call": 2
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/cache/vary HTTP/1.1\r\nHost: {{authority}}\r\nAccept-Language: en\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {
+            "matches": "^zerohttp; hit; ttl=[0-9]+$"
+          }
+        },
+        "body": {
+          "json": {
+            "lang": "en",
+            "call": 1
+          }
+        }
+      }
+    }
+  ]
+}

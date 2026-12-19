@@ -1,0 +1,75 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-query-key-001",
+  "name": "The query string is part of the cache key",
+  "group": "cache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9111 section 2"
+  ],
+  "endpoint": "/tests/cache/hit",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/cache/hit?a=1"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {
+            "matches": "^upstream; hit, zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/cache/hit?b=2"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {
+            "matches": "^upstream; hit, zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 2
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/cache/hit?a=1"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {
+            "matches": "^zerohttp; hit; ttl=[0-9]+$"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    }
+  ]
+}
