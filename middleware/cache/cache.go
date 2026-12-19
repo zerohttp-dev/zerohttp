@@ -273,7 +273,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	now := time.Now()
+	now := m.now()
 	var staleRecord *Record
 	if found {
 		headers := http.Header(record.Headers)
@@ -384,12 +384,20 @@ func invalidates(method string) bool {
 func (m *cacheMiddleware) invalidate(r *http.Request) {
 	base := getBaseCacheKey(r)
 	ctx := context.WithoutCancel(r.Context())
-	if _, err := rotateEpoch(ctx, m.store, base, max(m.cfg.DefaultTTL, time.Hour)); err != nil {
+	if _, err := rotateEpoch(ctx, m.store, base, max(m.cfg.DefaultTTL, time.Hour), m.now()); err != nil {
 		log.FromContext(r.Context()).Error("Cache invalidate failed", "error", err, "method", r.Method, "path", r.URL.Path)
 		return
 	}
 	metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
 		Counter("cache_invalidations_total").Inc()
+}
+
+// now returns the configured clock, or the wall clock when none is set.
+func (m *cacheMiddleware) now() time.Time {
+	if m.cfg.Now != nil {
+		return m.cfg.Now()
+	}
+	return time.Now()
 }
 
 // freshnessLifetime returns how long the stored response stays fresh. In legacy
@@ -680,7 +688,7 @@ func (m *cacheMiddleware) serveMiss(w http.ResponseWriter, r *http.Request, keyB
 				Fwd:       "miss",
 				FwdStatus: result.record.StatusCode,
 				Stored:    result.stored,
-			}, CurrentAge(result.record, time.Now()))
+			}, CurrentAge(result.record, m.now()))
 			return
 		}
 	}
@@ -726,7 +734,7 @@ func (m *cacheMiddleware) responseStorable(status int, headers http.Header) bool
 		return false
 	}
 	// A response that is never fresh needs validators to be worth storing.
-	if d.FreshnessLifetime(headers, m.cfg.DefaultTTL, time.Now()) <= 0 &&
+	if d.FreshnessLifetime(headers, m.cfg.DefaultTTL, m.now()) <= 0 &&
 		headers.Get(httpx.HeaderETag) == "" && headers.Get(httpx.HeaderLastModified) == "" {
 		return false
 	}
@@ -802,7 +810,7 @@ func (m *cacheMiddleware) fetch(w http.ResponseWriter, r *http.Request, keyBase 
 		// body to a later GET.
 		persist := r.Method != http.MethodHead
 		hadETag := recorder.Header().Get(httpx.HeaderETag) != ""
-		outcome = m.storeBuffered(r, keyBase, recorder, time.Now(), persist)
+		outcome = m.storeBuffered(r, keyBase, recorder, m.now(), persist)
 		stored = outcome.stored
 		if persist && outcome.record.StatusCode != 0 {
 			result = fetchResult{

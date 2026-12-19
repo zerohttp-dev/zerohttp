@@ -64,6 +64,12 @@ type Config struct {
 	// Default: 1m
 	DefaultTTL time.Duration
 
+	// Now supplies the current time for freshness, age, and stale-window
+	// calculations. It defaults to time.Now. Tests can set it to advance time
+	// deterministically instead of sleeping.
+	// Default: nil (time.Now)
+	Now func() time.Time
+
 	// StaleTTL is how long after DefaultTTL a cached response may still be
 	// served while it is refreshed in the background. It is added to the
 	// fallback Cache-Control header; an origin's stale-while-revalidate
@@ -262,6 +268,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.DefaultTTL != 0 {
 		d.DefaultTTL = c.DefaultTTL
+	}
+	if c.Now != nil {
+		d.Now = c.Now
 	}
 	if c.StaleTTL != 0 {
 		d.StaleTTL = c.StaleTTL

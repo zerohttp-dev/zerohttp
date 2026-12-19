@@ -111,7 +111,7 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, keyBase string, recorde
 
 			var metaErr error
 			if writeMeta {
-				metaErr = m.store.Set(ctx, metaCacheKey(keyBase), newMetaRecord(vary, namespace), max(ttl, time.Hour))
+				metaErr = m.store.Set(ctx, metaCacheKey(keyBase), newMetaRecord(vary, namespace, now), max(ttl, time.Hour))
 			}
 			varErr := m.store.Set(ctx, variantKey, record, ttl)
 			if metaErr != nil {

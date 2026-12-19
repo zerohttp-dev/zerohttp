@@ -37,7 +37,7 @@ type malformedRecordStore struct {
 func (s *malformedRecordStore) Get(context.Context, string) (Record, bool, error) {
 	s.gets++
 	if s.gets == 1 {
-		return newMetaRecord(nil, "test-namespace"), true, nil
+		return newMetaRecord(nil, "test-namespace", time.Now()), true, nil
 	}
 	return Record{StatusCode: 0, Body: []byte("unusable")}, true, nil
 }

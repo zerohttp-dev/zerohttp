@@ -36,13 +36,13 @@ func readEpoch(ctx context.Context, store Store, base string) (string, error) {
 // needs to outlive an in-flight fill: when the marker expires, entries under
 // it become unreachable and are refetched, which is safe because their
 // metadata record was deleted when the marker was written.
-func rotateEpoch(ctx context.Context, store Store, base string, ttl time.Duration) (string, error) {
+func rotateEpoch(ctx context.Context, store Store, base string, ttl time.Duration, now time.Time) (string, error) {
 	old, readErr := readEpoch(ctx, store, base)
 	token, err := newCacheNamespace()
 	if err != nil {
 		return "", err
 	}
-	if err := store.Set(ctx, epochCacheKey(base), newEpochRecord(token), ttl); err != nil {
+	if err := store.Set(ctx, epochCacheKey(base), newEpochRecord(token, now), ttl); err != nil {
 		return "", err
 	}
 

@@ -34,7 +34,7 @@ func Invalidate(ctx context.Context, store Store, u *url.URL) error {
 		target.Path = "/"
 	}
 
-	if _, err := rotateEpoch(ctx, store, baseCacheKeyForURL(&target), time.Hour); err != nil {
+	if _, err := rotateEpoch(ctx, store, baseCacheKeyForURL(&target), time.Hour, time.Now()); err != nil {
 		return fmt.Errorf("cache: invalidate %s: %w", target.Redacted(), err)
 	}
 	return nil

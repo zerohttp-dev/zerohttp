@@ -25,9 +25,9 @@ func TestCacheEpochReadAndRotate(t *testing.T) {
 	zhtest.AssertEqual(t, defaultCacheEpoch, token)
 
 	oldMeta := metaCacheKey(epochScopedBase(base, token))
-	zhtest.AssertNoError(t, store.Set(ctx, oldMeta, newMetaRecord(nil, "ns"), time.Hour))
+	zhtest.AssertNoError(t, store.Set(ctx, oldMeta, newMetaRecord(nil, "ns", time.Now()), time.Hour))
 
-	rotated, err := rotateEpoch(ctx, store, base, time.Hour)
+	rotated, err := rotateEpoch(ctx, store, base, time.Hour, time.Now())
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertNotEqual(t, token, rotated)
 
@@ -40,7 +40,7 @@ func TestCacheEpochReadAndRotate(t *testing.T) {
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertFalse(t, found)
 
-	newer, err := rotateEpoch(ctx, store, base, time.Hour)
+	newer, err := rotateEpoch(ctx, store, base, time.Hour, time.Now())
 	zhtest.AssertNoError(t, err)
 	zhtest.AssertNotEqual(t, rotated, newer)
 }
@@ -58,7 +58,7 @@ func TestCacheEpochInvalidRecordFailsClosed(t *testing.T) {
 
 	// Invalidation replaces the corrupt record with a valid token instead of
 	// leaving the URL un-invalidatable.
-	_, err = rotateEpoch(ctx, store, base, time.Hour)
+	_, err = rotateEpoch(ctx, store, base, time.Hour, time.Now())
 	zhtest.AssertNoError(t, err)
 	_, err = readEpoch(ctx, store, base)
 	zhtest.AssertNoError(t, err)
@@ -175,7 +175,7 @@ func TestCacheEpochRecordExpires(t *testing.T) {
 	store := NewMemoryStore(10)
 	base := "zhc:3:epoch-expiry"
 
-	_, err := rotateEpoch(ctx, store, base, 20*time.Millisecond)
+	_, err := rotateEpoch(ctx, store, base, 20*time.Millisecond, time.Now())
 	zhtest.AssertNoError(t, err)
 
 	time.Sleep(40 * time.Millisecond)
