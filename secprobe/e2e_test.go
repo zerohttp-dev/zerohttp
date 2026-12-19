@@ -218,7 +218,8 @@ func tlsClient(t *testing.T, mutual bool) *http.Client {
 
 // assertTLSVersionPolicy verifies that the fixture's TLS listener rejects
 // obsolete protocol versions, key exchange without forward secrecy, and the
-// RC4 cipher, while accepting TLS 1.2 and TLS 1.3.
+// RC4 cipher, while accepting TLS 1.2 and TLS 1.3. Covers CWE-326 and
+// CWE-327.
 func assertTLSVersionPolicy(t *testing.T, addr string) {
 	t.Helper()
 	ca, err := fixture.TestCA()

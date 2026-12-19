@@ -10,6 +10,7 @@
   ],
   "severity": "low",
   "references": [
+    "CWE-1021",
     "CSP Level 3",
     "RFC 7034"
   ],

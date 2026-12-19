@@ -10,6 +10,7 @@
   ],
   "severity": "low",
   "references": [
+    "CWE-352",
     "RFC 6265 section 4.1.3"
   ],
   "endpoint": "/tests/csrf/insecure-cookie",
