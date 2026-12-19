@@ -1,0 +1,44 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestlogger-path-control-characters-001",
+  "name": "Control characters in a logged path are escaped",
+  "group": "requestlogger",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-117",
+    "CWE-532"
+  ],
+  "endpoint": "/tests/requestlogger/path/first%0Asecond",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/requestlogger/text"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "matches": "^level=INFO msg=\"Request completed\" method=GET uri=/tests/requestlogger/path/first%0Asecond path=\"/tests/requestlogger/path/first\\\\nsecond\" .*$"
+        }
+      }
+    }
+  ]
+}
