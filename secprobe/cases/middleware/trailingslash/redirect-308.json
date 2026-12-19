@@ -4,6 +4,10 @@
   "id": "trailingslash-redirect-308-001",
   "name": "Redirect action sends a 308 to the canonical path",
   "group": "trailingslash",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 15.4.9",

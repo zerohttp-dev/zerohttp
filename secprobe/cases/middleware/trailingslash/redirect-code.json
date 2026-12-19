@@ -4,6 +4,10 @@
   "id": "trailingslash-redirect-code-001",
   "name": "The configured redirect status code is used",
   "group": "trailingslash",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9110 section 15.4.2"

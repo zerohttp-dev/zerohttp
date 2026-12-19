@@ -4,6 +4,10 @@
   "id": "framing-negative-content-length-001",
   "name": "A negative Content-Length is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 6.3"

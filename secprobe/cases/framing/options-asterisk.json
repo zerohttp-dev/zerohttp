@@ -4,6 +4,10 @@
   "id": "framing-options-asterisk-001",
   "name": "The asterisk-form OPTIONS target is accepted",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9112 section 3.2.4",

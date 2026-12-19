@@ -4,6 +4,10 @@
   "id": "framing-transfer-encoding-list-001",
   "name": "A transfer coding list with an unsupported member is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 6.1"

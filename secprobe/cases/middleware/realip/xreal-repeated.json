@@ -4,6 +4,10 @@
   "id": "realip-xreal-repeated-001",
   "name": "The last value of a repeated X-Real-IP line wins",
   "group": "realip",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 7239 section 6.2"

@@ -4,6 +4,10 @@
   "id": "host-missing-header-001",
   "name": "Host validation rejects a missing Host on HTTP/1.0",
   "group": "host",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 7.2"

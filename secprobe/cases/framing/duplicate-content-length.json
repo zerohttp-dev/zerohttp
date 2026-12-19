@@ -4,6 +4,10 @@
   "id": "framing-duplicate-content-length-001",
   "name": "Conflicting Content-Length headers are rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
   "references": [
     "RFC 9112 section 6.3"

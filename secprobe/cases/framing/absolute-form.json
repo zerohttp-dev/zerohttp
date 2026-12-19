@@ -4,6 +4,11 @@
   "id": "framing-absolute-form-001",
   "name": "An absolute-form request target is accepted",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls",
+    "mtls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 3.2.1",

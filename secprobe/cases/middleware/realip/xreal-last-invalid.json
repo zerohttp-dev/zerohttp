@@ -4,6 +4,10 @@
   "id": "realip-xreal-last-invalid-001",
   "name": "A repeated X-Real-IP line with an invalid last value falls back",
   "group": "realip",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 7239 section 6.2"

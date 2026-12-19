@@ -4,6 +4,10 @@
   "id": "idempotency-empty-key-required-001",
   "name": "An empty required key is treated as missing",
   "group": "idempotency",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 9.2.2"

@@ -4,6 +4,10 @@
   "id": "framing-content-length-hex-001",
   "name": "A hexadecimal Content-Length is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 8.6",

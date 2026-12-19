@@ -4,6 +4,10 @@
   "id": "requestbodysize-raw-oversize-no-body-001",
   "name": "Declared oversize body is rejected before any body arrives",
   "group": "requestbodysize",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 15.5.14"

@@ -4,6 +4,10 @@
   "id": "framing-duplicate-chunked-codings-001",
   "name": "Duplicate chunked transfer codings are rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
   "references": [
     "RFC 9112 section 6.1",

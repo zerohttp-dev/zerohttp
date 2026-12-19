@@ -4,6 +4,10 @@
   "id": "requestbodysize-multichunk-oversize-001",
   "name": "The limit applies across multiple chunks",
   "group": "requestbodysize",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 15.5.14",

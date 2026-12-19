@@ -4,6 +4,10 @@
   "id": "realip-repeated-xff-001",
   "name": "Repeated X-Forwarded-For lines are joined and walked",
   "group": "realip",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
   "references": [
     "RFC 7239 section 6.2"

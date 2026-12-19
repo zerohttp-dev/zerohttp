@@ -4,6 +4,10 @@
   "id": "cache-bypass-header-empty-001",
   "name": "An empty configured bypass header still bypasses",
   "group": "cache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9111 section 3"

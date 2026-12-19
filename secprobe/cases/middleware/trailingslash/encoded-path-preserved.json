@@ -4,6 +4,10 @@
   "id": "trailingslash-encoded-path-preserved-001",
   "name": "Percent-encoded characters survive the redirect",
   "group": "trailingslash",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 15.4.9",

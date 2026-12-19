@@ -4,6 +4,10 @@
   "id": "framing-duplicate-transfer-encoding-001",
   "name": "A duplicated Transfer-Encoding is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
   "references": [
     "RFC 9112 section 6.1",

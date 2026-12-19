@@ -4,6 +4,10 @@
   "id": "framing-transfer-encoding-identity-001",
   "name": "The obsolete identity transfer coding is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 6.1"

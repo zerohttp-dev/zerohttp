@@ -4,6 +4,10 @@
   "id": "framing-header-without-colon-001",
   "name": "A header line without a colon is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 5"

@@ -4,6 +4,10 @@
   "id": "framing-http09-001",
   "name": "A simple-request HTTP/0.9 line is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9112 section 2.3"

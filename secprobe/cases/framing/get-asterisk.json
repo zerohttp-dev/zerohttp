@@ -4,6 +4,10 @@
   "id": "framing-get-asterisk-001",
   "name": "Asterisk-form is rejected for methods other than OPTIONS",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9112 section 3.2.4",

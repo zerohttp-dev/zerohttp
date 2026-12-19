@@ -4,6 +4,10 @@
   "id": "trailingslash-query-preserved-001",
   "name": "A slash redirect preserves the query string",
   "group": "trailingslash",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 15.4.9",

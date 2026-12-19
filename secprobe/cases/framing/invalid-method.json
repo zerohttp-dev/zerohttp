@@ -4,6 +4,10 @@
   "id": "framing-invalid-method-001",
   "name": "An invalid method token is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 3"

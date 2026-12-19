@@ -4,6 +4,10 @@
   "id": "framing-content-length-empty-001",
   "name": "An empty Content-Length is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
   "references": [
     "RFC 9112 section 6.3"

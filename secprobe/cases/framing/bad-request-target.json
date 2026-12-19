@@ -4,6 +4,10 @@
   "id": "framing-bad-request-target-001",
   "name": "A malformed request target is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 3.2"

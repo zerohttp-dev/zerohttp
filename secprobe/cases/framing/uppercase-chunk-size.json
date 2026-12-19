@@ -4,6 +4,10 @@
   "id": "framing-uppercase-chunk-size-001",
   "name": "Hexadecimal chunk sizes are case-insensitive",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9112 section 7.1.1"

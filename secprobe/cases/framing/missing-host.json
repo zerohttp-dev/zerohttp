@@ -4,6 +4,10 @@
   "id": "framing-missing-host-001",
   "name": "An HTTP/1.1 request without Host is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 3.2"

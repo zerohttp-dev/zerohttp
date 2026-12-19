@@ -4,6 +4,10 @@
   "id": "trailingslash-prefer-001",
   "name": "PreferTrailingSlash redirects to the slash form",
   "group": "trailingslash",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 15.4.9"

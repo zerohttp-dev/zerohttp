@@ -4,6 +4,10 @@
   "id": "framing-transfer-encoding-params-001",
   "name": "Parameters on the chunked transfer coding are rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9112 section 6.1"

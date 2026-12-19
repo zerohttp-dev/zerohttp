@@ -4,6 +4,10 @@
   "id": "framing-bare-cr-request-001",
   "name": "A CR without a following LF in the request line is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 2.2"

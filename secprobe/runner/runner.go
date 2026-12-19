@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,7 +117,7 @@ func Run(ctx context.Context, opts Options) ([]CaseResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	client, baseURL, err := configureProfile(opts.Profile, opts.BaseURL, opts.Manifest, opts.Client)
+	client, baseURL, tlsConfig, err := configureProfile(opts.Profile, opts.BaseURL, opts.Manifest, opts.Client)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +166,7 @@ func Run(ctx context.Context, opts Options) ([]CaseResult, error) {
 				continue
 			}
 		}
-		result.Failures, result.Err = runCase(ctx, client, baseURL, c)
+		result.Failures, result.Err = runCase(ctx, client, baseURL, tlsConfig, c)
 		result.Duration = time.Since(start)
 		results = append(results, result)
 	}
@@ -241,7 +242,13 @@ func checkFixtureMetadata(
 	return nil
 }
 
-func runCase(ctx context.Context, client *http.Client, baseURL string, c *Case) ([]string, error) {
+func runCase(
+	ctx context.Context,
+	client *http.Client,
+	baseURL string,
+	tlsConfig *tls.Config,
+	c *Case,
+) ([]string, error) {
 	vars := make(map[string]string)
 	var jar *cookieJar
 	if c.Cookies {
@@ -249,14 +256,14 @@ func runCase(ctx context.Context, client *http.Client, baseURL string, c *Case) 
 	}
 
 	if c.Request != nil {
-		_, failures, err := runStep(ctx, client, baseURL, c, 0, *c.Request, *c.Expect, vars, jar)
+		_, failures, err := runStep(ctx, client, baseURL, tlsConfig, c, 0, *c.Request, *c.Expect, vars, jar)
 		return failures, err
 	}
 
 	var failures []string
 	for i := range c.Steps {
 		step := c.Steps[i]
-		resp, stepFailures, err := runStep(ctx, client, baseURL, c, i, step.Request, step.Expect, vars, jar)
+		resp, stepFailures, err := runStep(ctx, client, baseURL, tlsConfig, c, i, step.Request, step.Expect, vars, jar)
 		if err != nil {
 			return failures, fmt.Errorf("step %d: %w", i+1, err)
 		}
@@ -284,6 +291,7 @@ func runStep(
 	ctx context.Context,
 	client *http.Client,
 	baseURL string,
+	tlsConfig *tls.Config,
 	c *Case,
 	stepIndex int,
 	request Request,
@@ -313,7 +321,7 @@ func runStep(
 		case <-timer.C:
 		}
 	}
-	resp, err := doRequest(ctx, client, baseURL, c, resolved)
+	resp, err := doRequest(ctx, client, baseURL, tlsConfig, c, resolved)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -352,11 +360,12 @@ func doRequest(
 	ctx context.Context,
 	client *http.Client,
 	baseURL string,
+	tlsConfig *tls.Config,
 	c *Case,
 	request Request,
 ) (*response, error) {
 	if request.Transport == "raw" {
-		return doRawRequest(ctx, baseURL, request)
+		return doRawRequest(ctx, baseURL, tlsConfig, request)
 	}
 
 	url := strings.TrimRight(baseURL, "/") + c.evalPath(&request)
@@ -404,13 +413,16 @@ func doRequest(
 	}, nil
 }
 
-func doRawRequest(ctx context.Context, baseURL string, request Request) (*response, error) {
+func doRawRequest(ctx context.Context, baseURL string, tlsConfig *tls.Config, request Request) (*response, error) {
 	target, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, err
 	}
-	if target.Scheme != "http" {
-		return nil, fmt.Errorf("raw transport requires an http base URL")
+	if target.Scheme != "http" && target.Scheme != "https" {
+		return nil, fmt.Errorf("raw transport requires an http or https base URL")
+	}
+	if target.Scheme == "https" && tlsConfig == nil {
+		return nil, fmt.Errorf("raw transport over https requires a TLS profile")
 	}
 	authority := target.Host
 	if authority == "" {
@@ -424,11 +436,25 @@ func doRawRequest(ctx context.Context, baseURL string, request Request) (*respon
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
 
 	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		_ = conn.Close()
 		return nil, err
 	}
+	if target.Scheme == "https" {
+		config := tlsConfig.Clone()
+		if config.ServerName == "" {
+			config.ServerName = target.Hostname()
+		}
+		tlsConn := tls.Client(conn, config)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("TLS handshake: %w", err)
+		}
+		conn = tlsConn
+	}
+	defer conn.Close()
+
 	if _, err := io.WriteString(conn, raw); err != nil {
 		return nil, fmt.Errorf("write raw request: %w", err)
 	}

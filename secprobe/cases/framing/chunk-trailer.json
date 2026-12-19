@@ -4,6 +4,10 @@
   "id": "framing-chunk-trailer-001",
   "name": "Chunk trailers are accepted without changing the body",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9112 section 7.1.2"

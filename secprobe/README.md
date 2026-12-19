@@ -19,7 +19,8 @@ addresses unless `SECPROBE_ALLOW_REMOTE=1`, and must never be deployed.
 - `cases/middleware/<group>/` contains middleware cases, and `cases/framing/`
   contains raw protocol framing cases.
 - `schema/case.schema.json` documents the case format.
-- `runner/` loads cases and executes them over HTTP or raw TCP.
+- `runner/` loads cases and executes them over HTTP transports or raw
+  connections, including TLS profiles.
 - `cmd/fixture` runs the zerohttp fixture.
 - `cmd/secprobe` runs or validates the cases.
 - `integration_test.go` proves every zerohttp case passes and that each
@@ -207,9 +208,11 @@ are HTTP-only; raw steps with a jar are rejected at load time.
 ## Raw transport
 
 Set `"transport": "raw"` and put the complete request bytes in `"raw"`.
-`{{authority}}` is replaced with the target host and port. The base URL must be
-plain `http`; TLS raw requests are not supported yet. Add `"close": true` to
-the expectation to require that the server closed the TCP connection.
+`{{authority}}` is replaced with the target host and port. Raw requests follow
+the selected profile: plain `http` dials TCP, while `tls` and `mtls` perform a
+TLS handshake using the manifest's CA and client certificate. Add
+`"close": true` to the expectation to require that the server closed the TCP
+connection.
 
 ```json
 {

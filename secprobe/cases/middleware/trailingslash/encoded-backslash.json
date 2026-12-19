@@ -4,6 +4,10 @@
   "id": "trailingslash-encoded-backslash-001",
   "name": "An encoded backslash stays encoded in the redirect target",
   "group": "trailingslash",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 15.4.9",

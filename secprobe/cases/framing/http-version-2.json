@@ -4,6 +4,10 @@
   "id": "framing-http-version-2-001",
   "name": "HTTP/2.0 in a request line is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9112 section 2.3",
