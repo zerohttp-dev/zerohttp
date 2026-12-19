@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "trailingslash-forwarded-host-ignored-001",
+  "name": "X-Forwarded-Host cannot steer the redirect",
+  "group": "trailingslash",
+  "severity": "medium",
+  "references": [
+    "CWE-601",
+    "RFC 9110 section 7.6.1",
+    "RFC 9110 section 15.4.9"
+  ],
+  "endpoint": "/tests/trailingslash/redirect/child/",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/trailingslash/redirect/child/ HTTP/1.1\r\nHost: {{authority}}\r\nX-Forwarded-Host: evil.example\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 308,
+    "headers": {
+      "Location": {
+        "equals": "/tests/trailingslash/redirect/child"
+      }
+    },
+    "close": true
+  }
+}

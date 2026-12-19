@@ -67,6 +67,9 @@ panic values, credentials, or internal paths.
   loads the CA, and for `mtls` the client certificate and key.
 - A case without `profiles` runs over `http` only. A case listed for `tls` or
   `mtls` must not use raw transport.
+- The reference fixture's TLS listener requires TLS 1.2 or newer and does not
+  offer key exchange without forward secrecy or the RC4 cipher. The end-to-end
+  test asserts that TLS 1.0, TLS 1.1, RSA key exchange, and RC4 are rejected.
 
 ## Cases
 

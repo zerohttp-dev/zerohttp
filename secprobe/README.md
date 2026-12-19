@@ -88,7 +88,9 @@ go test ./...
 
 The suite includes an end-to-end test that builds `cmd/fixture` and
 `cmd/secprobe`, starts the real fixture, runs the CLI over HTTP, TLS, and mTLS,
-and drives the negative control with the fixture as an external process. It is
+and drives the negative control with the fixture as an external process. It
+also checks the fixture's TLS listener: TLS 1.0, TLS 1.1, RSA key exchange, and
+RC4 are rejected, while TLS 1.2 and TLS 1.3 are accepted. The end-to-end test is
 skipped under `go test -short ./...`.
 
 ## Negative control

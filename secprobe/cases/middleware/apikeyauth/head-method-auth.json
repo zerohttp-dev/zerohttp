@@ -1,0 +1,39 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-head-method-auth-001",
+  "name": "HEAD requires the same API key as GET",
+  "group": "apikeyauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-288",
+    "CWE-306",
+    "RFC 9110 section 9.3.2"
+  ],
+  "endpoint": "/tests/apikeyauth/header",
+  "steps": [
+    {
+      "request": {
+        "method": "HEAD"
+      },
+      "expect": {
+        "status": 401
+      }
+    },
+    {
+      "request": {
+        "method": "HEAD",
+        "headers": {
+          "X-API-Key": "key-alpha"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}
