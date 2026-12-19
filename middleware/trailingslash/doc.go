@@ -33,5 +33,7 @@
 // or 308. Unknown actions and other redirect codes panic at construction.
 //
 // Path changes update both URL.Path and URL.RawPath, so encoded characters
-// keep their spelling.
+// keep their spelling. Redirect locations are always origin-relative paths,
+// so they do not reflect the request Host header or an absolute-form request
+// target.
 package trailingslash
