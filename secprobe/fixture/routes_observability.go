@@ -92,11 +92,13 @@ func (s *State) registerObservability(app *zh.Server) {
 	}
 	app.GET("/tests/requestlogger/default", http.HandlerFunc(s.requestLoggerEcho), loggerMW(loggerConfig))
 	app.POST("/tests/requestlogger/default", http.HandlerFunc(s.requestLoggerEcho), loggerMW(loggerConfig))
+	app.GET("/tests/requestlogger/path/{rest...}", http.HandlerFunc(s.requestLoggerEcho), loggerMW(loggerConfig))
 	app.GET("/tests/requestlogger/excluded", http.HandlerFunc(s.requestLoggerEcho), loggerMW(requestlogger.Config{
 		ExcludedPaths: []string{"/tests/requestlogger/excluded"},
 	}))
 	app.GET("/tests/requestlogger/fail", http.HandlerFunc(s.requestLoggerFail), loggerMW(requestlogger.DefaultConfig()))
 	app.GET("/tests/requestlogger/last", http.HandlerFunc(s.requestLoggerLast))
+	app.GET("/tests/requestlogger/text", http.HandlerFunc(s.requestLoggerText))
 	// Tracing. Spans are recorded in-process and exposed by
 	// /tests/tracer/last, which is not itself traced.
 	recordingTracer := &recordingTracer{sink: s.traceSink}

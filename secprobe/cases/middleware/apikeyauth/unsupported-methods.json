@@ -1,0 +1,83 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-unsupported-methods-001",
+  "name": "TRACE and CONNECT are rejected on the protected route",
+  "group": "apikeyauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-200",
+    "CWE-288",
+    "RFC 9110 section 9.3.8",
+    "RFC 9110 section 9.3.6"
+  ],
+  "endpoint": "/tests/apikeyauth/header",
+  "steps": [
+    {
+      "request": {
+        "method": "TRACE"
+      },
+      "expect": {
+        "status": 405,
+        "headers": {
+          "Allow": {
+            "equals": "GET, HEAD, OPTIONS"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 405,
+            "title": "Method Not Allowed"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "TRACE",
+        "headers": {
+          "Authorization": "Bearer trace-marker"
+        }
+      },
+      "expect": {
+        "status": 405,
+        "headers": {
+          "Allow": {
+            "equals": "GET, HEAD, OPTIONS"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 405,
+            "title": "Method Not Allowed"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "CONNECT /tests/apikeyauth/header HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 405,
+        "headers": {
+          "Allow": {
+            "equals": "GET, HEAD, OPTIONS"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 405,
+            "title": "Method Not Allowed"
+          }
+        },
+        "close": true
+      }
+    }
+  ]
+}

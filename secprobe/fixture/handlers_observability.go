@@ -1,11 +1,13 @@
 package fixture
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
 	"maps"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,12 +75,20 @@ func (s *State) requestLoggerFail(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *State) requestLoggerLast(w http.ResponseWriter, _ *http.Request) {
-	level, fields, found := s.logSink.snapshot()
+	level, fields, _, found := s.logSink.snapshot()
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"found":  found,
 		"level":  level,
 		"fields": fields,
 	})
+}
+
+// requestLoggerText exposes the captured record as a text handler would render
+// it, so cases can assert that control characters are escaped.
+func (s *State) requestLoggerText(w http.ResponseWriter, _ *http.Request) {
+	_, _, text, _ := s.logSink.snapshot()
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, text)
 }
 
 // traceLast exposes the most recent recorded span. It waits briefly for the
@@ -238,23 +248,25 @@ type requestLogSink struct {
 	mu     sync.Mutex
 	level  string
 	fields map[string]any
+	text   string
 	found  bool
 }
 
-func (s *requestLogSink) store(level string, fields map[string]any) {
+func (s *requestLogSink) store(level string, fields map[string]any, text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.level = level
 	s.fields = fields
+	s.text = text
 	s.found = true
 }
 
-func (s *requestLogSink) snapshot() (string, map[string]any, bool) {
+func (s *requestLogSink) snapshot() (string, map[string]any, string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fields := make(map[string]any, len(s.fields))
 	maps.Copy(fields, s.fields)
-	return s.level, fields, s.found
+	return s.level, fields, s.text, s.found
 }
 
 func (s *requestLogSink) reset() {
@@ -262,6 +274,7 @@ func (s *requestLogSink) reset() {
 	defer s.mu.Unlock()
 	s.level = ""
 	s.fields = nil
+	s.text = ""
 	s.found = false
 }
 
@@ -271,7 +284,7 @@ type requestLogHandler struct {
 
 func (h *requestLogHandler) Enabled(context.Context, slog.Level) bool { return true }
 
-func (h *requestLogHandler) Handle(_ context.Context, record slog.Record) error {
+func (h *requestLogHandler) Handle(ctx context.Context, record slog.Record) error {
 	if record.Message != "Request completed" {
 		return nil
 	}
@@ -280,7 +293,20 @@ func (h *requestLogHandler) Handle(_ context.Context, record slog.Record) error 
 		fields[attr.Key] = attr.Value.Any()
 		return true
 	})
-	h.sink.store(record.Level.String(), fields)
+
+	var text bytes.Buffer
+	textHandler := slog.NewTextHandler(&text, &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+			if len(groups) == 0 && attr.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return attr
+		},
+	})
+	if err := textHandler.Handle(ctx, record); err != nil {
+		return err
+	}
+	h.sink.store(record.Level.String(), fields, strings.TrimSuffix(text.String(), "\n"))
 	return nil
 }
 
