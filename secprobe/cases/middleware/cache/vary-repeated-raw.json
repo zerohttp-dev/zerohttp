@@ -4,6 +4,10 @@
   "id": "cache-vary-repeated-raw-001",
   "name": "Repeated Vary header lines do not collide with a single value",
   "group": "cache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9111 section 4.1"

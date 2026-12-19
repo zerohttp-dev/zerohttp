@@ -447,6 +447,49 @@ func TestCookieJarDeletesNegativeMaxAge(t *testing.T) {
 	}
 }
 
+func TestDoRawRequestTLS(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/raw" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("tls raw ok"))
+	}))
+	defer server.Close()
+
+	transport, ok := server.Client().Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("test client transport = %T", server.Client().Transport)
+	}
+	tlsConfig := transport.TLSClientConfig.Clone()
+	raw := "GET /raw HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+
+	if _, err := doRawRequest(context.Background(), server.URL, nil, Request{
+		Transport: "raw",
+		Raw:       raw,
+	}); err == nil {
+		t.Fatal("raw https without a TLS config should fail")
+	}
+
+	resp, err := doRawRequest(context.Background(), server.URL, tlsConfig, Request{
+		Transport: "raw",
+		Raw:       raw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if string(resp.Body) != "tls raw ok" {
+		t.Fatalf("body = %q", resp.Body)
+	}
+	if !resp.Closed {
+		t.Fatal("connection should be closed")
+	}
+}
+
 func TestProfileBaseURL(t *testing.T) {
 	got, err := profileBaseURL("http://127.0.0.1:8099", "tls", ProfileConfig{PortOffset: 1})
 	if err != nil {

@@ -4,6 +4,10 @@
   "id": "framing-content-length-trailing-ows-001",
   "name": "Trailing optional whitespace after Content-Length is accepted",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9112 section 5",

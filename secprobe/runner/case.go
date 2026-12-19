@@ -192,9 +192,6 @@ func (c *Case) validate() error {
 		}
 		seenProfiles[profile] = true
 	}
-	if (c.AllowsProfile("tls") || c.AllowsProfile("mtls")) && c.usesRawTransport() {
-		return fmt.Errorf("TLS profiles require the http transport; raw steps cannot run over TLS")
-	}
 	if len(c.References) == 0 {
 		return fmt.Errorf("case must carry at least one public RFC/CWE reference")
 	}

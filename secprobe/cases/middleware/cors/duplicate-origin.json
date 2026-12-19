@@ -4,6 +4,10 @@
   "id": "cors-duplicate-origin-001",
   "name": "A conflicting second Origin header is ignored",
   "group": "cors",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
   "references": [
     "RFC 9110 section 7.6.1",

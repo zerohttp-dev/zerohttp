@@ -4,6 +4,10 @@
   "id": "framing-content-length-leading-zeros-001",
   "name": "A Content-Length with leading zeros is valid",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9112 section 6.3"

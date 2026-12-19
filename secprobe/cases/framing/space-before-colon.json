@@ -4,6 +4,10 @@
   "id": "framing-space-before-colon-001",
   "name": "Whitespace before a header colon is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 5"

@@ -4,6 +4,10 @@
   "id": "framing-chunk-size-overflow-001",
   "name": "A chunk size that overflows the negotiated limit is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
   "references": [
     "RFC 9112 section 7.1",

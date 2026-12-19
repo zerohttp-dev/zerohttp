@@ -4,6 +4,10 @@
   "id": "framing-unsupported-version-001",
   "name": "An unsupported HTTP version is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 2.3"

@@ -4,6 +4,10 @@
   "id": "framing-te-and-content-length-001",
   "name": "Transfer-Encoding takes precedence over Content-Length",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
   "references": [
     "RFC 9112 section 6.3"

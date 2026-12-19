@@ -65,8 +65,9 @@ panic values, credentials, or internal paths.
   Paths are relative to the manifest. Default port offsets are 1 and 2.
 - The runner rewrites the base URL scheme to `https` and adds the offset. It
   loads the CA, and for `mtls` the client certificate and key.
-- A case without `profiles` runs over `http` only. A case listed for `tls` or
-  `mtls` must not use raw transport.
+- A case without `profiles` runs over `http` only. Raw cases can run under
+  `tls` and `mtls`; the runner performs the handshake with the same profile
+  CA and client certificate used for regular HTTP requests.
 - The reference fixture's TLS listener requires TLS 1.2 or newer and does not
   offer key exchange without forward secrecy or the RC4 cipher. The end-to-end
   test asserts that TLS 1.0, TLS 1.1, RSA key exchange, and RC4 are rejected.

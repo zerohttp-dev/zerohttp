@@ -208,7 +208,7 @@
       "properties": {
         "transport": {
           "type": "string",
-          "description": "http (default) uses the normal HTTP client; raw writes complete bytes to the TCP connection.",
+          "description": "http (default) uses the normal HTTP client; raw writes complete bytes to the connection after any profile TLS handshake.",
           "enum": [
             "http",
             "raw"

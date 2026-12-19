@@ -23,48 +23,49 @@ func ValidProfile(name string) bool {
 	}
 }
 
-// configureProfile builds the client and base URL for a transport profile.
-// http keeps the caller's client and URL. tls and mtls load the manifest's
-// test CA (and client certificate) and move the URL to the profile's port.
+// configureProfile builds the client, base URL, and TLS config for a transport
+// profile. http keeps the caller's client and URL. tls and mtls load the
+// manifest's test CA (and client certificate) and move the URL to the profile's
+// port. The TLS config is reused by the raw transport.
 func configureProfile(
 	profile string,
 	baseURL string,
 	manifest *Manifest,
 	client *http.Client,
-) (*http.Client, string, error) {
+) (*http.Client, string, *tls.Config, error) {
 	if profile == "" {
 		profile = "http"
 	}
 	if !ValidProfile(profile) {
-		return nil, "", fmt.Errorf("unknown profile %q (want http, tls, or mtls)", profile)
+		return nil, "", nil, fmt.Errorf("unknown profile %q (want http, tls, or mtls)", profile)
 	}
 	if profile == "http" {
 		if client == nil {
 			client = &http.Client{Timeout: 10 * time.Second}
 		}
-		return client, baseURL, nil
+		return client, baseURL, nil, nil
 	}
 
 	if manifest == nil {
-		return nil, "", fmt.Errorf("profile %s requires a manifest with a profiles entry", profile)
+		return nil, "", nil, fmt.Errorf("profile %s requires a manifest with a profiles entry", profile)
 	}
 	profileConfig, ok := manifest.Profile(profile)
 	if !ok {
-		return nil, "", fmt.Errorf("manifest %s does not declare profile %q", manifest.Name, profile)
+		return nil, "", nil, fmt.Errorf("manifest %s does not declare profile %q", manifest.Name, profile)
 	}
 	tlsConfig, err := profileTLSConfig(manifest, profile, profileConfig)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	profileURL, err := profileBaseURL(baseURL, profile, profileConfig)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	client, err = clientWithTLS(client, tlsConfig)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
-	return client, profileURL, nil
+	return client, profileURL, tlsConfig, nil
 }
 
 func profileTLSConfig(manifest *Manifest, name string, profile ProfileConfig) (*tls.Config, error) {

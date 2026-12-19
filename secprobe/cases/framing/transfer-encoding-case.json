@@ -4,6 +4,10 @@
   "id": "framing-transfer-encoding-case-001",
   "name": "Transfer coding names are case-insensitive",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9112 section 6.1"

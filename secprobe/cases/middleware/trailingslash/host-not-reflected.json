@@ -4,6 +4,10 @@
   "id": "trailingslash-host-not-reflected-001",
   "name": "A hostile Host header is not reflected in the redirect",
   "group": "trailingslash",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "CWE-601",

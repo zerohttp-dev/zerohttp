@@ -4,6 +4,10 @@
   "id": "framing-lowercase-method-001",
   "name": "A lowercase method token is not the GET method",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 9.1"

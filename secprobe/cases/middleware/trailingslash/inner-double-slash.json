@@ -4,6 +4,10 @@
   "id": "trailingslash-double-slash-canonicalized-001",
   "name": "An interior double slash is canonicalized before the slash redirect runs",
   "group": "trailingslash",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 15.4.9",

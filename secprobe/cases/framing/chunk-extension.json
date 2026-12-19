@@ -4,6 +4,10 @@
   "id": "framing-chunk-extension-001",
   "name": "Chunk extensions are accepted and ignored",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
   "references": [
     "RFC 9112 section 7.1.1"

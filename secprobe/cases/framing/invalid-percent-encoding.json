@@ -4,6 +4,10 @@
   "id": "framing-invalid-percent-encoding-001",
   "name": "An invalid percent escape in the request target is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 3986 section 2.1",

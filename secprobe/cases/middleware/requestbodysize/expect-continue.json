@@ -4,6 +4,10 @@
   "id": "requestbodysize-expect-continue-001",
   "name": "An oversize Expect request is rejected without 100 Continue",
   "group": "requestbodysize",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 10.1.1",

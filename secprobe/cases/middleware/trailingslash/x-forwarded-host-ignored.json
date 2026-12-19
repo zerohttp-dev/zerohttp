@@ -4,6 +4,10 @@
   "id": "trailingslash-forwarded-host-ignored-001",
   "name": "X-Forwarded-Host cannot steer the redirect",
   "group": "trailingslash",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "CWE-601",

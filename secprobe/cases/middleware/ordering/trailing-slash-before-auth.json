@@ -4,6 +4,10 @@
   "id": "ordering-trailing-slash-before-auth-001",
   "name": "A trailing-slash redirect happens before authentication",
   "group": "ordering",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 15.4.9",

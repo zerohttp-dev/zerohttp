@@ -4,6 +4,10 @@
   "id": "trailingslash-absolute-form-target-001",
   "name": "An absolute-form request target keeps the redirect relative",
   "group": "trailingslash",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "CWE-601",

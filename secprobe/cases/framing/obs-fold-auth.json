@@ -4,6 +4,10 @@
   "id": "framing-obs-fold-auth-001",
   "name": "A folded header continuation cannot forge an Authorization header",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
   "references": [
     "RFC 9112 section 5.2",

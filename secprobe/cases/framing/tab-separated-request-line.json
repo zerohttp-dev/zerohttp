@@ -4,6 +4,10 @@
   "id": "framing-tab-separated-request-line-001",
   "name": "Tab separators in the request line are rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 3"

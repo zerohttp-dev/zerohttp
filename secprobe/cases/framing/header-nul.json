@@ -4,6 +4,10 @@
   "id": "framing-header-nul-001",
   "name": "A NUL byte in a header value is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 5.5"

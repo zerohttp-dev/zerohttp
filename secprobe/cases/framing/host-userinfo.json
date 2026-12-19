@@ -4,6 +4,10 @@
   "id": "framing-host-userinfo-001",
   "name": "A Host header with userinfo is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9110 section 7.2",

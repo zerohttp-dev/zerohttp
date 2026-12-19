@@ -4,6 +4,10 @@
   "id": "framing-duplicate-host-001",
   "name": "Duplicate Host headers are rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
   "references": [
     "RFC 9112 section 3.2",

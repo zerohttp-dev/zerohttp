@@ -4,6 +4,10 @@
   "id": "framing-empty-request-line-001",
   "name": "An empty request line is rejected",
   "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
   "references": [
     "RFC 9112 section 3"
