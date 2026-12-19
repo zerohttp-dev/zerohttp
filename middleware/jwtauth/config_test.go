@@ -35,6 +35,16 @@ func TestExtractBearerToken(t *testing.T) {
 			want:   "abc123",
 		},
 		{
+			name:   "lowercase scheme",
+			header: "bearer abc123",
+			want:   "abc123",
+		},
+		{
+			name:   "mixed case scheme",
+			header: "bEaReR abc123",
+			want:   "abc123",
+		},
+		{
 			name:   "missing bearer prefix",
 			header: "abc123",
 			want:   "",

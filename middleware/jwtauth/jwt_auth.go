@@ -413,19 +413,21 @@ func (j Claims) Raw() JWTClaims {
 	return j.claims
 }
 
-// extractBearerToken extracts the JWT token from the Authorization header
+// extractBearerToken extracts the JWT token from the Authorization header.
+// RFC 7235 makes the authentication scheme case-insensitive, so bearer,
+// Bearer, and BEARER are all accepted. The credentials follow one or more
+// spaces per the credentials grammar.
 func extractBearerToken(r *http.Request) string {
-	auth := r.Header.Get(httpx.HeaderAuthorization)
+	auth := strings.TrimSpace(r.Header.Get(httpx.HeaderAuthorization))
 	if auth == "" {
 		return ""
 	}
 
-	const prefix = httpx.AuthSchemeBearer + " "
-	if !strings.HasPrefix(auth, prefix) {
+	scheme, credentials, ok := strings.Cut(auth, " ")
+	if !ok || !strings.EqualFold(scheme, httpx.AuthSchemeBearer) {
 		return ""
 	}
-
-	return strings.TrimSpace(auth[len(prefix):])
+	return strings.TrimSpace(credentials)
 }
 
 // handleJWTError sends an error response
