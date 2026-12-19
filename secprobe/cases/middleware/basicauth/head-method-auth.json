@@ -1,0 +1,44 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "basicauth-head-method-auth-001",
+  "name": "HEAD requires the same Basic credentials as GET",
+  "group": "basicauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-288",
+    "RFC 7617 section 2",
+    "RFC 9110 section 9.3.2"
+  ],
+  "endpoint": "/tests/basicauth/basic",
+  "steps": [
+    {
+      "request": {
+        "method": "HEAD"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Basic realm=\"Restricted\""
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "HEAD",
+        "headers": {
+          "Authorization": "Basic YWxpY2U6d29uZGVybGFuZA=="
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "trailingslash-host-not-reflected-001",
+  "name": "A hostile Host header is not reflected in the redirect",
+  "group": "trailingslash",
+  "severity": "medium",
+  "references": [
+    "CWE-601",
+    "RFC 9110 section 10.2",
+    "RFC 9110 section 15.4.9"
+  ],
+  "endpoint": "/tests/trailingslash/redirect/child/",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/trailingslash/redirect/child/ HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 308,
+    "headers": {
+      "Location": {
+        "equals": "/tests/trailingslash/redirect/child"
+      }
+    },
+    "close": true
+  }
+}

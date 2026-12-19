@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-head-method-auth-001",
+  "name": "A captured GET signature cannot authenticate HEAD",
+  "group": "hmacauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-288",
+    "RFC 2104",
+    "RFC 9110 section 9.3.2"
+  ],
+  "endpoint": "/tests/hmacauth/valid",
+  "steps": [
+    {
+      "request": {
+        "method": "HEAD"
+      },
+      "expect": {
+        "status": 401
+      }
+    },
+    {
+      "request": {
+        "method": "HEAD",
+        "headers": {
+          "Authorization": "HMAC-SHA256 Credential=alice/2026-12-18T00:00:00Z, SignedHeaders=x-timestamp, Signature=lwCcSyR5+28pHEXYx7/clMbTJAcNONTKlLQ5yp/iLGg=",
+          "X-Timestamp": "2026-12-18T00:00:00Z"
+        }
+      },
+      "expect": {
+        "status": 401
+      }
+    }
+  ]
+}

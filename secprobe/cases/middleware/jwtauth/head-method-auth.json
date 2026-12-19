@@ -1,0 +1,44 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-head-method-auth-001",
+  "name": "HEAD requires the same bearer token as GET",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-288",
+    "RFC 6750 section 2.1",
+    "RFC 9110 section 9.3.2"
+  ],
+  "endpoint": "/tests/jwtauth/protected",
+  "steps": [
+    {
+      "request": {
+        "method": "HEAD"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Bearer"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "HEAD",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImV4cCI6NDEwMjQ0NDgwMCwiaXNzIjoic2VjcHJvYmUiLCJzdWIiOiJhbGljZSJ9.vXZtK0pFdx7E7eNY0R2IA_oppdTDIh81R6ho2HNFQLI"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}

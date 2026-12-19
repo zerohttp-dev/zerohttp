@@ -60,12 +60,24 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			switch c.Action {
 			case RedirectAction:
-				// Build new URL with corrected path, preserving RawPath so
-				// encoded characters such as %2F keep their spelling.
+				// Build the canonical target as an origin-relative path,
+				// preserving RawPath so encoded characters such as %2F keep
+				// their spelling. Copying the full request URL would turn an
+				// absolute-form request target into an absolute Location and
+				// reflect an attacker-controlled scheme and host.
 				newURL := *r.URL
 				newURL.Path, newURL.RawPath = canonicalPath(r.URL.Path, r.URL.RawPath, c.PreferTrailingSlash)
-				//nolint:gosec // canonicalPath preserves the request host and only fixes the path
-				http.Redirect(w, r, newURL.String(), c.RedirectCode)
+				target := newURL.EscapedPath()
+				if newURL.RawQuery != "" {
+					target += "?" + newURL.RawQuery
+				} else if newURL.ForceQuery {
+					target += "?"
+				}
+				if newURL.Fragment != "" {
+					target += "#" + newURL.EscapedFragment()
+				}
+				//nolint:gosec // target is an origin-relative path, not an absolute URL
+				http.Redirect(w, r, target, c.RedirectCode)
 				return
 
 			case StripAction:

@@ -280,6 +280,24 @@ func TestTrailingSlash_RedirectMaintainsRawPath(t *testing.T) {
 		Header("Location", "/api/users%2F42")
 }
 
+func TestTrailingSlash_RedirectAbsoluteFormTargetStaysRelative(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+
+	target, err := url.Parse("http://evil.example/api/users/?next=abc")
+	zhtest.AssertNoError(t, err)
+	req := &http.Request{
+		Method: http.MethodGet,
+		URL:    target,
+		Host:   "evil.example",
+		Header: make(http.Header),
+	}
+	w := zhtest.Serve(New()(handler), req)
+
+	zhtest.AssertWith(t, w).
+		Status(http.StatusPermanentRedirect).
+		Header("Location", "/api/users?next=abc")
+}
+
 func TestTrailingSlash_PathFilters(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("path: " + r.URL.Path)) //nolint:gosec // test handler echoes the request path to assert canonicalization

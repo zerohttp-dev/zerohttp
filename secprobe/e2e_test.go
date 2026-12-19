@@ -48,6 +48,7 @@ func TestCLIEndToEnd(t *testing.T) {
 	waitForURL(t, &http.Client{Timeout: time.Second}, httpURL+"/tests/meta")
 	waitForURL(t, tlsClient(t, false), httpsURL+"/tests/meta")
 	waitForURL(t, tlsClient(t, true), mtlsURL+"/tests/meta")
+	assertTLSVersionPolicy(t, fmt.Sprintf("127.0.0.1:%d", base+1))
 
 	casesDir := t.TempDir()
 	writeFile(t, filepath.Join(casesDir, "http-tls.json"), `{
@@ -213,6 +214,69 @@ func tlsClient(t *testing.T, mutual bool) *http.Client {
 		Timeout:   time.Second,
 		Transport: &http.Transport{TLSClientConfig: config},
 	}
+}
+
+// assertTLSVersionPolicy verifies that the fixture's TLS listener rejects
+// obsolete protocol versions, key exchange without forward secrecy, and the
+// RC4 cipher, while accepting TLS 1.2 and TLS 1.3.
+func assertTLSVersionPolicy(t *testing.T, addr string) {
+	t.Helper()
+	ca, err := fixture.TestCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+
+	handshake := func(name string, config *tls.Config, wantAccepted bool) {
+		t.Helper()
+		config.RootCAs = roots
+		conn, err := tls.Dial("tcp", addr, config)
+		if wantAccepted {
+			if err != nil {
+				t.Fatalf("%s handshake failed: %v", name, err)
+			}
+			_ = conn.Close()
+			return
+		}
+		if err == nil {
+			_ = conn.Close()
+			t.Fatalf("%s handshake succeeded, want rejection", name)
+		}
+		// A client-side configuration error would also produce an error
+		// without proving anything about the listener. Require the server to
+		// have sent a TLS alert.
+		if !strings.Contains(err.Error(), "remote error: tls:") {
+			t.Fatalf("%s failed without a server alert: %v", name, err)
+		}
+	}
+
+	handshake("TLS 1.0", &tls.Config{
+		MinVersion: tls.VersionTLS10,
+		MaxVersion: tls.VersionTLS10,
+	}, false)
+	handshake("TLS 1.1", &tls.Config{
+		MinVersion: tls.VersionTLS11,
+		MaxVersion: tls.VersionTLS11,
+	}, false)
+	handshake("TLS 1.2", &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		MaxVersion: tls.VersionTLS12,
+	}, true)
+	handshake("TLS 1.3", &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+	}, true)
+	handshake("TLS 1.2 RSA key exchange", &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		CipherSuites: []uint16{tls.TLS_RSA_WITH_AES_128_CBC_SHA},
+	}, false)
+	handshake("TLS 1.2 RC4 cipher", &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		CipherSuites: []uint16{tls.TLS_ECDHE_ECDSA_WITH_RC4_128_SHA},
+	}, false)
 }
 
 func waitForURL(t *testing.T, client *http.Client, url string) {

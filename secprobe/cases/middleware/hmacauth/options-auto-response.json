@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-options-auto-response-001",
+  "name": "OPTIONS is answered without invoking the protected handler",
+  "group": "hmacauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 9.3.7",
+    "RFC 9110 section 15.3.7"
+  ],
+  "endpoint": "/tests/hmacauth/valid",
+  "request": {
+    "method": "OPTIONS"
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Allow": {
+        "equals": "GET, HEAD, OPTIONS"
+      }
+    },
+    "body": {
+      "equals": ""
+    }
+  }
+}
