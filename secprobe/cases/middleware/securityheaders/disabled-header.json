@@ -4,9 +4,15 @@
   "id": "securityheaders-disabled-header-001",
   "name": "DisableHeaders removes one header and leaves the others",
   "group": "securityheaders",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["CSP Level 3", "RFC 7034"],
+  "references": [
+    "CSP Level 3",
+    "RFC 7034"
+  ],
   "endpoint": "/tests/securityheaders/disabled-header",
   "request": {
     "method": "GET"
@@ -14,9 +20,15 @@
   "expect": {
     "status": 200,
     "headers": {
-      "X-Frame-Options": {"absent": true},
-      "X-Content-Type-Options": {"equals": "nosniff"},
-      "Content-Security-Policy": {"contains": "frame-ancestors 'none'"}
+      "X-Frame-Options": {
+        "absent": true
+      },
+      "X-Content-Type-Options": {
+        "equals": "nosniff"
+      },
+      "Content-Security-Policy": {
+        "contains": "frame-ancestors 'none'"
+      }
     }
   }
 }

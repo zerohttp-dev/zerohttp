@@ -5,7 +5,10 @@
   "name": "A host-bound signature only validates for the signed host",
   "group": "signedurl",
   "severity": "high",
-  "references": ["RFC 2104", "CWE-346"],
+  "references": [
+    "RFC 2104",
+    "CWE-346"
+  ],
   "endpoint": "/tests/signedurl/bound",
   "steps": [
     {
@@ -17,7 +20,9 @@
       "expect": {
         "status": 200,
         "body": {
-          "json": {"ok": true}
+          "json": {
+            "ok": true
+          }
         }
       }
     },

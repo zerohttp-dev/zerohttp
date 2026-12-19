@@ -4,9 +4,14 @@
   "id": "csrf-form-lookup-001",
   "name": "A form token is read from the body and not from the query",
   "group": "csrf",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet"
+  ],
   "endpoint": "/tests/csrf/form",
   "steps": [
     {
@@ -21,7 +26,9 @@
       "expect": {
         "status": 200,
         "body": {
-          "json": {"ok": true}
+          "json": {
+            "ok": true
+          }
         }
       }
     },

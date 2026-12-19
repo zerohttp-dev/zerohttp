@@ -4,9 +4,14 @@
   "id": "cache-private-001",
   "name": "A private response is not stored in the shared cache",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 9111 section 5.2.2.6"],
+  "references": [
+    "RFC 9111 section 5.2.2.6"
+  ],
   "endpoint": "/tests/cache/private",
   "steps": [
     {
@@ -16,10 +21,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -30,10 +39,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     }

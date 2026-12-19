@@ -5,7 +5,9 @@
   "name": "The configured redirect status code is used",
   "group": "trailingslash",
   "severity": "low",
-  "references": ["RFC 9110 section 15.4.2"],
+  "references": [
+    "RFC 9110 section 15.4.2"
+  ],
   "endpoint": "/tests/trailingslash/code301/child/",
   "request": {
     "transport": "raw",
@@ -14,7 +16,9 @@
   "expect": {
     "status": 301,
     "headers": {
-      "Location": {"equals": "/tests/trailingslash/code301/child"}
+      "Location": {
+        "equals": "/tests/trailingslash/code301/child"
+      }
     },
     "close": true
   }

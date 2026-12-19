@@ -4,9 +4,15 @@
   "id": "cors-origin-uppercase-001",
   "name": "Origin matching ignores scheme and host case but echoes as sent",
   "group": "cors",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["Fetch Standard, CORS protocol", "RFC 6454"],
+  "references": [
+    "Fetch Standard, CORS protocol",
+    "RFC 6454"
+  ],
   "endpoint": "/tests/cors/explicit/echo",
   "request": {
     "method": "GET",
@@ -17,9 +23,15 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Access-Control-Allow-Origin": {"equals": "HTTPS://APP.EXAMPLE"},
-      "Access-Control-Allow-Credentials": {"equals": "true"},
-      "Vary": {"contains": "Origin"}
+      "Access-Control-Allow-Origin": {
+        "equals": "HTTPS://APP.EXAMPLE"
+      },
+      "Access-Control-Allow-Credentials": {
+        "equals": "true"
+      },
+      "Vary": {
+        "contains": "Origin"
+      }
     },
     "body": {
       "json": {

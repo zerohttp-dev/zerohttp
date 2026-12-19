@@ -4,9 +4,15 @@
   "id": "hmacauth-presigned-expired-001",
   "name": "An expired presigned URL is rejected",
   "group": "hmacauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 2104", "CWE-613"],
+  "references": [
+    "RFC 2104",
+    "CWE-613"
+  ],
   "endpoint": "/tests/hmacauth/presigned",
   "request": {
     "method": "GET",

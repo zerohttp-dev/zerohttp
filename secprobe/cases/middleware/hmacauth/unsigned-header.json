@@ -4,9 +4,15 @@
   "id": "hmacauth-unsigned-header-001",
   "name": "A present header missing from the signed list is rejected",
   "group": "hmacauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 2104", "CWE-345"],
+  "references": [
+    "RFC 2104",
+    "CWE-345"
+  ],
   "endpoint": "/tests/hmacauth/unsigned",
   "request": {
     "method": "GET",

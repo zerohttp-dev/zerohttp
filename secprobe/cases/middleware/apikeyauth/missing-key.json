@@ -4,9 +4,14 @@
   "id": "apikeyauth-missing-key-001",
   "name": "A request without an API key is rejected",
   "group": "apikeyauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["CWE-306"],
+  "references": [
+    "CWE-306"
+  ],
   "endpoint": "/tests/apikeyauth/header",
   "request": {
     "method": "GET"

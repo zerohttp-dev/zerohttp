@@ -4,9 +4,15 @@
   "id": "securityheaders-included-path-001",
   "name": "IncludedPaths limits headers to the configured prefix",
   "group": "securityheaders",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["CSP Level 3", "RFC 6797"],
+  "references": [
+    "CSP Level 3",
+    "RFC 6797"
+  ],
   "endpoint": "/tests/securityheaders/included/yes",
   "steps": [
     {
@@ -16,9 +22,15 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Content-Security-Policy": {"contains": "default-src 'none'"},
-          "X-Frame-Options": {"equals": "DENY"},
-          "X-Content-Type-Options": {"equals": "nosniff"}
+          "Content-Security-Policy": {
+            "contains": "default-src 'none'"
+          },
+          "X-Frame-Options": {
+            "equals": "DENY"
+          },
+          "X-Content-Type-Options": {
+            "equals": "nosniff"
+          }
         }
       }
     },
@@ -30,9 +42,15 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Content-Security-Policy": {"absent": true},
-          "X-Frame-Options": {"absent": true},
-          "X-Content-Type-Options": {"absent": true}
+          "Content-Security-Policy": {
+            "absent": true
+          },
+          "X-Frame-Options": {
+            "absent": true
+          },
+          "X-Content-Type-Options": {
+            "absent": true
+          }
         }
       }
     }

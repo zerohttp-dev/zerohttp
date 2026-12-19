@@ -4,9 +4,14 @@
   "id": "hmacauth-presigned-query-001",
   "name": "Presigned authentication covers and keeps other query parameters",
   "group": "hmacauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 2104"],
+  "references": [
+    "RFC 2104"
+  ],
   "endpoint": "/tests/hmacauth/presigned",
   "request": {
     "method": "GET",

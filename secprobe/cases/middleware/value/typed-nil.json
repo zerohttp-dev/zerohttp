@@ -4,9 +4,14 @@
   "id": "value-typed-nil-001",
   "name": "A typed nil pointer is a present value",
   "group": "value",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["Go context package documentation"],
+  "references": [
+    "Go context package documentation"
+  ],
   "endpoint": "/tests/value/nil",
   "request": {
     "method": "GET"

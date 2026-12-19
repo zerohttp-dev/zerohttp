@@ -4,9 +4,15 @@
   "id": "apikeyauth-lookup-001",
   "name": "Dynamic lookup distinguishes a miss from a backend failure",
   "group": "apikeyauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["CWE-306", "CWE-755"],
+  "references": [
+    "CWE-306",
+    "CWE-755"
+  ],
   "endpoint": "/tests/apikeyauth/lookup",
   "steps": [
     {
@@ -22,7 +28,9 @@
           "json": {
             "ok": true,
             "id": "alice",
-            "scopes": ["read"],
+            "scopes": [
+              "read"
+            ],
             "auth": true
           }
         }

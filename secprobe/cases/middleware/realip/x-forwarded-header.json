@@ -4,9 +4,14 @@
   "id": "realip-x-forwarded-header-001",
   "name": "The legacy X-Forwarded header is honored when configured",
   "group": "realip",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 7239 section 6.2"],
+  "references": [
+    "RFC 7239 section 6.2"
+  ],
   "endpoint": "/tests/realip/x-forwarded",
   "request": {
     "method": "GET",

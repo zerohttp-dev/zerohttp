@@ -4,9 +4,15 @@
   "id": "cors-preflight-method-rejected-001",
   "name": "Rejected preflight method returns status and problem body",
   "group": "cors",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110", "RFC 9457"],
+  "references": [
+    "RFC 9110",
+    "RFC 9457"
+  ],
   "endpoint": "/tests/cors/explicit/echo",
   "request": {
     "method": "OPTIONS",
@@ -18,10 +24,18 @@
   "expect": {
     "status": 405,
     "headers": {
-      "Allow": {"equals": "GET, POST, OPTIONS"},
-      "Access-Control-Allow-Origin": {"equals": "https://app.example"},
-      "Access-Control-Allow-Methods": {"absent": true},
-      "Content-Type": {"equals": "application/problem+json"}
+      "Allow": {
+        "equals": "GET, POST, OPTIONS"
+      },
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example"
+      },
+      "Access-Control-Allow-Methods": {
+        "absent": true
+      },
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
     },
     "body": {
       "json": {

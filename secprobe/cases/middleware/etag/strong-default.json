@@ -4,9 +4,14 @@
   "id": "etag-strong-default-001",
   "name": "A GET response gets a strong FNV ETag",
   "group": "etag",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 8.8.3"],
+  "references": [
+    "RFC 9110 section 8.8.3"
+  ],
   "endpoint": "/tests/etag/default",
   "request": {
     "method": "GET"
@@ -14,10 +19,14 @@
   "expect": {
     "status": 200,
     "headers": {
-      "ETag": {"matches": "^\"[0-9a-f]{16}\"$"}
+      "ETag": {
+        "matches": "^\"[0-9a-f]{16}\"$"
+      }
     },
     "body": {
-      "json": {"ok": true}
+      "json": {
+        "ok": true
+      }
     }
   }
 }

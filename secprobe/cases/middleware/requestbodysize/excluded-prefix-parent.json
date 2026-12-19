@@ -4,9 +4,14 @@
   "id": "requestbodysize-excluded-prefix-parent-001",
   "name": "A trailing-slash exclusion also covers the parent path",
   "group": "requestbodysize",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["RFC 9110 section 15.5.14"],
+  "references": [
+    "RFC 9110 section 15.5.14"
+  ],
   "endpoint": "/tests/requestbodysize/excluded-prefix",
   "request": {
     "method": "POST",
@@ -14,6 +19,8 @@
   },
   "expect": {
     "status": 200,
-    "body": {"equals": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+    "body": {
+      "equals": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
   }
 }

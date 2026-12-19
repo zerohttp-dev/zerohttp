@@ -4,9 +4,15 @@
   "id": "hmacauth-invalid-format-001",
   "name": "A non-HMAC authorization scheme is rejected",
   "group": "hmacauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 2104", "CWE-287"],
+  "references": [
+    "RFC 2104",
+    "CWE-287"
+  ],
   "endpoint": "/tests/hmacauth/valid",
   "request": {
     "method": "GET",

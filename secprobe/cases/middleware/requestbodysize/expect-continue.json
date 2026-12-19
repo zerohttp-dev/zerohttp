@@ -5,7 +5,10 @@
   "name": "An oversize Expect request is rejected without 100 Continue",
   "group": "requestbodysize",
   "severity": "medium",
-  "references": ["RFC 9110 section 10.1.1", "RFC 9110 section 15.5.14"],
+  "references": [
+    "RFC 9110 section 10.1.1",
+    "RFC 9110 section 15.5.14"
+  ],
   "endpoint": "/tests/requestbodysize/limit64",
   "request": {
     "transport": "raw",

@@ -4,9 +4,14 @@
   "id": "cache-max-body-size-001",
   "name": "A response larger than MaxBodySize is not stored",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9111 section 3"],
+  "references": [
+    "RFC 9111 section 3"
+  ],
   "endpoint": "/tests/cache/max-body",
   "steps": [
     {
@@ -16,7 +21,9 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss$"
+          }
         },
         "body": {
           "json": {
@@ -33,10 +40,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss$"
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     }

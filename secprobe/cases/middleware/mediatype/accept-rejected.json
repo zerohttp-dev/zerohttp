@@ -4,9 +4,15 @@
   "id": "mediatype-accept-rejected-001",
   "name": "An unacceptable Accept header gets 406 with supported types",
   "group": "mediatype",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 12.5.1", "RFC 9110 section 15.5.7"],
+  "references": [
+    "RFC 9110 section 12.5.1",
+    "RFC 9110 section 15.5.7"
+  ],
   "endpoint": "/tests/mediatype/json",
   "request": {
     "method": "GET",

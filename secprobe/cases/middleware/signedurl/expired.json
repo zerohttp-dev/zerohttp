@@ -5,7 +5,10 @@
   "name": "An expired signature is rejected even when the HMAC is valid",
   "group": "signedurl",
   "severity": "high",
-  "references": ["RFC 2104", "CWE-613"],
+  "references": [
+    "RFC 2104",
+    "CWE-613"
+  ],
   "endpoint": "/tests/signedurl/static",
   "request": {
     "method": "GET",

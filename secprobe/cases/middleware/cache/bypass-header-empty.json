@@ -5,7 +5,9 @@
   "name": "An empty configured bypass header still bypasses",
   "group": "cache",
   "severity": "medium",
-  "references": ["RFC 9111 section 3"],
+  "references": [
+    "RFC 9111 section 3"
+  ],
   "endpoint": "/tests/cache/bypass-header",
   "request": {
     "transport": "raw",
@@ -15,10 +17,14 @@
     "status": 200,
     "close": true,
     "headers": {
-      "Cache-Status": {"matches": "^zerohttp; fwd=bypass$"}
+      "Cache-Status": {
+        "matches": "^zerohttp; fwd=bypass$"
+      }
     },
     "body": {
-      "json": {"call": 1}
+      "json": {
+        "call": 1
+      }
     }
   }
 }

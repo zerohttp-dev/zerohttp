@@ -4,9 +4,14 @@
   "id": "ratelimit-no-headers-001",
   "name": "Header emission can be disabled while enforcement continues",
   "group": "ratelimit",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 6585 section 4"],
+  "references": [
+    "RFC 6585 section 4"
+  ],
   "endpoint": "/tests/ratelimit/no-headers",
   "steps": [
     {
@@ -16,8 +21,12 @@
       "expect": {
         "status": 200,
         "headers": {
-          "RateLimit": {"absent": true},
-          "X-RateLimit-Limit": {"absent": true}
+          "RateLimit": {
+            "absent": true
+          },
+          "X-RateLimit-Limit": {
+            "absent": true
+          }
         }
       }
     },
@@ -28,7 +37,9 @@
       "expect": {
         "status": 200,
         "headers": {
-          "RateLimit": {"absent": true}
+          "RateLimit": {
+            "absent": true
+          }
         }
       }
     },
@@ -39,9 +50,15 @@
       "expect": {
         "status": 429,
         "headers": {
-          "RateLimit": {"absent": true},
-          "X-RateLimit-Limit": {"absent": true},
-          "Retry-After": {"matches": "^[0-9]+$"}
+          "RateLimit": {
+            "absent": true
+          },
+          "X-RateLimit-Limit": {
+            "absent": true
+          },
+          "Retry-After": {
+            "matches": "^[0-9]+$"
+          }
         }
       }
     }

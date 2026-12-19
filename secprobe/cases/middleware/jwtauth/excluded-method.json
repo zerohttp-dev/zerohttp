@@ -4,9 +4,14 @@
   "id": "jwtauth-excluded-method-001",
   "name": "ExcludedMethods skips JWT validation",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 6750 section 2"],
+  "references": [
+    "RFC 6750 section 2"
+  ],
   "endpoint": "/tests/jwtauth/excluded-method",
   "steps": [
     {
@@ -30,7 +35,9 @@
       "expect": {
         "status": 401,
         "headers": {
-          "WWW-Authenticate": {"equals": "Bearer"}
+          "WWW-Authenticate": {
+            "equals": "Bearer"
+          }
         }
       }
     }

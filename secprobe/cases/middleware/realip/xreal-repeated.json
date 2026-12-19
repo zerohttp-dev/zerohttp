@@ -5,7 +5,9 @@
   "name": "The last value of a repeated X-Real-IP line wins",
   "group": "realip",
   "severity": "medium",
-  "references": ["RFC 7239 section 6.2"],
+  "references": [
+    "RFC 7239 section 6.2"
+  ],
   "endpoint": "/tests/realip/xreal",
   "request": {
     "transport": "raw",

@@ -4,9 +4,14 @@
   "id": "apikeyauth-header-precedence-001",
   "name": "A present header key wins over a valid query key",
   "group": "apikeyauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["CWE-287"],
+  "references": [
+    "CWE-287"
+  ],
   "endpoint": "/tests/apikeyauth/query",
   "request": {
     "method": "GET",

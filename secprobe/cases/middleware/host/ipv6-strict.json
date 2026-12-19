@@ -4,9 +4,15 @@
   "id": "host-ipv6-strict-001",
   "name": "StrictPort requires a port on an IPv6 host",
   "group": "host",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 7.2", "RFC 3986 section 3.2.2"],
+  "references": [
+    "RFC 9110 section 7.2",
+    "RFC 3986 section 3.2.2"
+  ],
   "endpoint": "/tests/host/ipv6-strict",
   "steps": [
     {
@@ -17,7 +23,9 @@
       "expect": {
         "status": 200,
         "body": {
-          "json": {"host": "[::1]:8080"}
+          "json": {
+            "host": "[::1]:8080"
+          }
         }
       }
     },

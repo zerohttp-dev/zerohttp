@@ -4,9 +4,14 @@
   "id": "jwtauth-included-path-001",
   "name": "IncludedPaths limits JWT validation to the prefix",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 6750 section 2"],
+  "references": [
+    "RFC 6750 section 2"
+  ],
   "endpoint": "/tests/jwtauth/included/hit",
   "steps": [
     {
@@ -16,7 +21,9 @@
       "expect": {
         "status": 401,
         "headers": {
-          "WWW-Authenticate": {"equals": "Bearer"}
+          "WWW-Authenticate": {
+            "equals": "Bearer"
+          }
         }
       }
     },

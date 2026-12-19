@@ -4,9 +4,14 @@
   "id": "contentencoding-br-rejected-001",
   "name": "An unconfigured coding is rejected with the supported list",
   "group": "contentencoding",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 8.4"],
+  "references": [
+    "RFC 9110 section 8.4"
+  ],
   "endpoint": "/tests/contentencoding/default",
   "request": {
     "method": "POST",
@@ -18,7 +23,9 @@
   "expect": {
     "status": 415,
     "headers": {
-      "Accept-Encoding": {"equals": "gzip, deflate"}
+      "Accept-Encoding": {
+        "equals": "gzip, deflate"
+      }
     },
     "body": {
       "json": {

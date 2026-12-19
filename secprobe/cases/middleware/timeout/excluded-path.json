@@ -4,9 +4,14 @@
   "id": "timeout-excluded-path-001",
   "name": "An excluded path runs without the request deadline",
   "group": "timeout",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 15.6.5"],
+  "references": [
+    "RFC 9110 section 15.6.5"
+  ],
   "endpoint": "/tests/timeout/excluded",
   "request": {
     "method": "GET"

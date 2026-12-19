@@ -5,7 +5,10 @@
   "name": "Signature parameters are removed before the handler runs",
   "group": "signedurl",
   "severity": "medium",
-  "references": ["RFC 2104", "CWE-200"],
+  "references": [
+    "RFC 2104",
+    "CWE-200"
+  ],
   "endpoint": "/tests/signedurl/query",
   "request": {
     "method": "GET",
@@ -14,7 +17,9 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Cache-Control": {"equals": "no-store"}
+      "Cache-Control": {
+        "equals": "no-store"
+      }
     },
     "body": {
       "json": {

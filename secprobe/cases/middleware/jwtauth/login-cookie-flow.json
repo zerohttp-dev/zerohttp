@@ -4,9 +4,16 @@
   "id": "jwtauth-login-cookie-flow-001",
   "name": "Login, refresh, protected access, and logout form a cookie session",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 6265 section 4.1", "RFC 6750 section 2", "RFC 6749 section 1.5"],
+  "references": [
+    "RFC 6265 section 4.1",
+    "RFC 6750 section 2",
+    "RFC 6749 section 1.5"
+  ],
   "cookies": true,
   "steps": [
     {
@@ -17,10 +24,15 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Set-Cookie": {"contains": "access_token="}
+          "Set-Cookie": {
+            "contains": "access_token="
+          }
         },
         "body": {
-          "json": {"ok": true, "logged_in": true}
+          "json": {
+            "ok": true,
+            "logged_in": true
+          }
         }
       }
     },
@@ -32,7 +44,10 @@
       "expect": {
         "status": 200,
         "body": {
-          "json": {"sub": "alice", "iss": "secprobe"}
+          "json": {
+            "sub": "alice",
+            "iss": "secprobe"
+          }
         }
       }
     },
@@ -44,8 +59,12 @@
       "expect": {
         "status": 204,
         "headers": {
-          "Set-Cookie": {"contains": "access_token="},
-          "Cache-Control": {"contains": "no-store"}
+          "Set-Cookie": {
+            "contains": "access_token="
+          },
+          "Cache-Control": {
+            "contains": "no-store"
+          }
         }
       }
     },
@@ -57,7 +76,10 @@
       "expect": {
         "status": 200,
         "body": {
-          "json": {"sub": "alice", "iss": "secprobe"}
+          "json": {
+            "sub": "alice",
+            "iss": "secprobe"
+          }
         }
       }
     },
@@ -69,7 +91,9 @@
       "expect": {
         "status": 204,
         "headers": {
-          "Set-Cookie": {"contains": "Max-Age=0"}
+          "Set-Cookie": {
+            "contains": "Max-Age=0"
+          }
         }
       }
     },
@@ -81,10 +105,14 @@
       "expect": {
         "status": 401,
         "headers": {
-          "WWW-Authenticate": {"equals": "Bearer"}
+          "WWW-Authenticate": {
+            "equals": "Bearer"
+          }
         },
         "body": {
-          "json": {"status": 401}
+          "json": {
+            "status": 401
+          }
         }
       }
     }

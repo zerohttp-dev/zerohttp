@@ -5,7 +5,9 @@
   "name": "An unsupported Transfer-Encoding is rejected",
   "group": "framing",
   "severity": "medium",
-  "references": ["RFC 9112 section 6.1"],
+  "references": [
+    "RFC 9112 section 6.1"
+  ],
   "endpoint": "/tests/requestbodysize/limit64",
   "request": {
     "transport": "raw",

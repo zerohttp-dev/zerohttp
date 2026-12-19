@@ -4,9 +4,15 @@
   "id": "hmacauth-presigned-valid-001",
   "name": "A valid presigned URL authenticates and strips its credentials",
   "group": "hmacauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 2104", "CWE-200"],
+  "references": [
+    "RFC 2104",
+    "CWE-200"
+  ],
   "endpoint": "/tests/hmacauth/presigned",
   "request": {
     "method": "GET",

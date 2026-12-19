@@ -5,7 +5,10 @@
   "name": "Changing a signed query parameter invalidates the signature",
   "group": "signedurl",
   "severity": "high",
-  "references": ["RFC 2104", "CWE-347"],
+  "references": [
+    "RFC 2104",
+    "CWE-347"
+  ],
   "endpoint": "/tests/signedurl/query",
   "request": {
     "method": "GET",

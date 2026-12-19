@@ -5,7 +5,10 @@
   "name": "Leeway cannot revive a signature that expired long ago",
   "group": "signedurl",
   "severity": "medium",
-  "references": ["RFC 2104", "CWE-613"],
+  "references": [
+    "RFC 2104",
+    "CWE-613"
+  ],
   "endpoint": "/tests/signedurl/leeway",
   "request": {
     "method": "GET",

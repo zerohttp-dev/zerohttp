@@ -4,9 +4,15 @@
   "id": "jwtauth-required-claim-001",
   "name": "RequiredClaims is enforced",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 7519 section 4.1", "RFC 6750 section 3.1"],
+  "references": [
+    "RFC 7519 section 4.1",
+    "RFC 6750 section 3.1"
+  ],
   "endpoint": "/tests/jwtauth/required-claims",
   "steps": [
     {
@@ -19,7 +25,9 @@
       "expect": {
         "status": 401,
         "headers": {
-          "WWW-Authenticate": {"equals": "Bearer error=\"invalid_token\""}
+          "WWW-Authenticate": {
+            "equals": "Bearer error=\"invalid_token\""
+          }
         },
         "body": {
           "json": {

@@ -4,9 +4,15 @@
   "id": "idempotency-set-cookie-not-replayed-001",
   "name": "A replay does not repeat Set-Cookie but keeps other headers",
   "group": "idempotency",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 6265", "RFC 9110 section 9.2.2"],
+  "references": [
+    "RFC 6265",
+    "RFC 9110 section 9.2.2"
+  ],
   "endpoint": "/tests/idempotency/set-cookie",
   "steps": [
     {
@@ -20,12 +26,20 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Set-Cookie": {"contains": "session=abc"},
-          "X-Handler-Marker": {"equals": "kept"},
-          "X-Idempotency-Replay": {"absent": true}
+          "Set-Cookie": {
+            "contains": "session=abc"
+          },
+          "X-Handler-Marker": {
+            "equals": "kept"
+          },
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -40,12 +54,20 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Set-Cookie": {"absent": true},
-          "X-Handler-Marker": {"equals": "kept"},
-          "X-Idempotency-Replay": {"equals": "true"}
+          "Set-Cookie": {
+            "absent": true
+          },
+          "X-Handler-Marker": {
+            "equals": "kept"
+          },
+          "X-Idempotency-Replay": {
+            "equals": "true"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     }

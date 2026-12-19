@@ -4,9 +4,14 @@
   "id": "host-malformed-port-001",
   "name": "A malformed Host port is rejected",
   "group": "host",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 7.2"],
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
   "endpoint": "/tests/host/malformed",
   "request": {
     "method": "GET",

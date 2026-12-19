@@ -4,9 +4,14 @@
   "id": "idempotency-error-not-stored-001",
   "name": "An error response is not replayed",
   "group": "idempotency",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 9.2.2"],
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
   "endpoint": "/tests/idempotency/fail",
   "steps": [
     {
@@ -21,10 +26,14 @@
       "expect": {
         "status": 503,
         "headers": {
-          "X-Idempotency-Replay": {"absent": true}
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -39,10 +48,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Idempotency-Replay": {"absent": true}
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     }

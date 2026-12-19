@@ -4,9 +4,14 @@
   "id": "realip-legacy-xreal-fallback-001",
   "name": "The legacy order falls back to X-Real-IP",
   "group": "realip",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 7239 section 6.2"],
+  "references": [
+    "RFC 7239 section 6.2"
+  ],
   "endpoint": "/tests/realip/trusted",
   "request": {
     "method": "GET",

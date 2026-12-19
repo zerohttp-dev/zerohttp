@@ -4,9 +4,14 @@
   "id": "csrf-rejected-request-issues-token-001",
   "name": "A rejected mutation mirrors a usable token into the response header",
   "group": "csrf",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet"
+  ],
   "endpoint": "/tests/csrf/token-header",
   "request": {
     "method": "POST"
@@ -14,8 +19,12 @@
   "expect": {
     "status": 403,
     "headers": {
-      "X-Csrf-Token": {"matches": "^[A-Za-z0-9_-]+$"},
-      "Set-Cookie": {"contains": "__Host-csrf_token="}
+      "X-Csrf-Token": {
+        "matches": "^[A-Za-z0-9_-]+$"
+      },
+      "Set-Cookie": {
+        "contains": "__Host-csrf_token="
+      }
     },
     "body": {
       "json": {

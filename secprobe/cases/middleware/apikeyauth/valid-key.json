@@ -4,9 +4,14 @@
   "id": "apikeyauth-valid-key-001",
   "name": "A valid header key exposes only the identity and scopes",
   "group": "apikeyauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["CWE-306"],
+  "references": [
+    "CWE-306"
+  ],
   "endpoint": "/tests/apikeyauth/header",
   "request": {
     "method": "GET",
@@ -20,7 +25,9 @@
       "json": {
         "ok": true,
         "id": "alice",
-        "scopes": ["read"],
+        "scopes": [
+          "read"
+        ],
         "auth": true
       }
     }

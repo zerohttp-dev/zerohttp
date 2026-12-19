@@ -4,9 +4,14 @@
   "id": "idempotency-custom-header-001",
   "name": "A configured header name replaces Idempotency-Key",
   "group": "idempotency",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 9.2.2"],
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
   "endpoint": "/tests/idempotency/custom-header",
   "steps": [
     {
@@ -20,7 +25,9 @@
       "expect": {
         "status": 200,
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -36,10 +43,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Idempotency-Replay": {"equals": "true"}
+          "X-Idempotency-Replay": {
+            "equals": "true"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     }

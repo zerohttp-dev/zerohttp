@@ -4,9 +4,14 @@
   "id": "cors-allow-origin-func-001",
   "name": "AllowOriginFunc decides and overrides the origin list",
   "group": "cors",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["Fetch Standard, CORS protocol"],
+  "references": [
+    "Fetch Standard, CORS protocol"
+  ],
   "endpoint": "/tests/cors/func/echo",
   "steps": [
     {
@@ -19,12 +24,20 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Access-Control-Allow-Origin": {"equals": "*"},
-          "Access-Control-Allow-Credentials": {"absent": true},
-          "Vary": {"contains": "Origin"}
+          "Access-Control-Allow-Origin": {
+            "equals": "*"
+          },
+          "Access-Control-Allow-Credentials": {
+            "absent": true
+          },
+          "Vary": {
+            "contains": "Origin"
+          }
         },
         "body": {
-          "json": {"allowed": true}
+          "json": {
+            "allowed": true
+          }
         }
       }
     },
@@ -38,11 +51,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Access-Control-Allow-Origin": {"absent": true},
-          "Vary": {"contains": "Origin"}
+          "Access-Control-Allow-Origin": {
+            "absent": true
+          },
+          "Vary": {
+            "contains": "Origin"
+          }
         },
         "body": {
-          "json": {"allowed": false}
+          "json": {
+            "allowed": false
+          }
         }
       }
     }

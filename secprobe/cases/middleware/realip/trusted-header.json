@@ -4,9 +4,14 @@
   "id": "realip-trusted-header-001",
   "name": "TrustedHeader selects X-Real-IP and ignores spoofed X-Forwarded-For",
   "group": "realip",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 7239"],
+  "references": [
+    "RFC 7239"
+  ],
   "endpoint": "/tests/realip/xreal",
   "request": {
     "method": "GET",

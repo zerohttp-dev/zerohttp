@@ -4,9 +4,14 @@
   "id": "basicauth-excluded-path-001",
   "name": "An excluded path skips Basic authentication",
   "group": "basicauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 7617 section 2"],
+  "references": [
+    "RFC 7617 section 2"
+  ],
   "endpoint": "/tests/basicauth/excluded",
   "request": {
     "method": "GET"

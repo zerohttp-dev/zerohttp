@@ -4,9 +4,15 @@
   "id": "realip-invalid-fallback-001",
   "name": "An all-invalid forwarding header falls back to the peer",
   "group": "realip",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 7239 section 6.2", "RFC 9110 section 7.2"],
+  "references": [
+    "RFC 7239 section 6.2",
+    "RFC 9110 section 7.2"
+  ],
   "endpoint": "/tests/realip/trusted",
   "request": {
     "method": "GET",

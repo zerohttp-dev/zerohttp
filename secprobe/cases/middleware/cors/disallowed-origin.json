@@ -4,9 +4,14 @@
   "id": "cors-disallowed-origin-001",
   "name": "Disallowed origin receives no CORS authorization",
   "group": "cors",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 6454"],
+  "references": [
+    "RFC 6454"
+  ],
   "endpoint": "/tests/cors/explicit/echo",
   "request": {
     "method": "GET",
@@ -17,8 +22,12 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Access-Control-Allow-Origin": {"absent": true},
-      "Access-Control-Allow-Credentials": {"absent": true}
+      "Access-Control-Allow-Origin": {
+        "absent": true
+      },
+      "Access-Control-Allow-Credentials": {
+        "absent": true
+      }
     },
     "body": {
       "json": {

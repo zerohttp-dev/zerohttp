@@ -4,9 +4,14 @@
   "id": "basicauth-scheme-case-001",
   "name": "The Basic scheme is matched case-insensitively",
   "group": "basicauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 7235 section 2.1"],
+  "references": [
+    "RFC 7235 section 2.1"
+  ],
   "endpoint": "/tests/basicauth/basic",
   "request": {
     "method": "GET",

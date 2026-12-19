@@ -4,9 +4,15 @@
   "id": "jwtauth-refresh-missing-token-001",
   "name": "A refresh request without a refresh token is rejected",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 6749 section 5.2", "RFC 6750 section 3.1"],
+  "references": [
+    "RFC 6749 section 5.2",
+    "RFC 6750 section 3.1"
+  ],
   "endpoint": "/tests/jwtauth/refresh",
   "request": {
     "method": "POST"

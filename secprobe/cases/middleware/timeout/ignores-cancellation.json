@@ -4,9 +4,15 @@
   "id": "timeout-ignores-cancellation-001",
   "name": "A handler that ignores cancellation is still timed out",
   "group": "timeout",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 9110 section 15.6.5", "CWE-400"],
+  "references": [
+    "RFC 9110 section 15.6.5",
+    "CWE-400"
+  ],
   "endpoint": "/tests/timeout/ignores",
   "request": {
     "method": "GET"

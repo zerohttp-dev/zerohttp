@@ -4,9 +4,14 @@
   "id": "apikeyauth-included-path-001",
   "name": "IncludedPaths limits API key authentication to a prefix",
   "group": "apikeyauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["CWE-306"],
+  "references": [
+    "CWE-306"
+  ],
   "endpoint": "/tests/apikeyauth/included/hit",
   "steps": [
     {

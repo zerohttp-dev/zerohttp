@@ -4,9 +4,14 @@
   "id": "cors-options-without-origin-001",
   "name": "OPTIONS without Origin reaches the application",
   "group": "cors",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["Fetch Standard, CORS protocol"],
+  "references": [
+    "Fetch Standard, CORS protocol"
+  ],
   "endpoint": "/tests/cors/explicit/echo",
   "request": {
     "method": "OPTIONS"
@@ -14,9 +19,15 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Access-Control-Allow-Origin": {"absent": true},
-      "Access-Control-Allow-Credentials": {"absent": true},
-      "Vary": {"contains": "Origin"}
+      "Access-Control-Allow-Origin": {
+        "absent": true
+      },
+      "Access-Control-Allow-Credentials": {
+        "absent": true
+      },
+      "Vary": {
+        "contains": "Origin"
+      }
     },
     "body": {
       "json": {

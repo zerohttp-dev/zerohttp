@@ -4,9 +4,15 @@
   "id": "cors-origin-non-origin-001",
   "name": "Origins with a path or query are rejected",
   "group": "cors",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["Fetch Standard, CORS protocol", "RFC 6454"],
+  "references": [
+    "Fetch Standard, CORS protocol",
+    "RFC 6454"
+  ],
   "endpoint": "/tests/cors/explicit/echo",
   "steps": [
     {
@@ -19,10 +25,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Access-Control-Allow-Origin": {"absent": true}
+          "Access-Control-Allow-Origin": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"allowed": false}
+          "json": {
+            "allowed": false
+          }
         }
       }
     },
@@ -36,10 +46,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Access-Control-Allow-Origin": {"absent": true}
+          "Access-Control-Allow-Origin": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"allowed": false}
+          "json": {
+            "allowed": false
+          }
         }
       }
     }

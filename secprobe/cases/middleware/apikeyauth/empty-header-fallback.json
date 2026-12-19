@@ -4,9 +4,14 @@
   "id": "apikeyauth-empty-header-fallback-001",
   "name": "An empty header falls back to the query key",
   "group": "apikeyauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["CWE-287"],
+  "references": [
+    "CWE-287"
+  ],
   "endpoint": "/tests/apikeyauth/query",
   "request": {
     "method": "GET",

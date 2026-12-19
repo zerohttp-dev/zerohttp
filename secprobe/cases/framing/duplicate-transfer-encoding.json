@@ -5,7 +5,10 @@
   "name": "A duplicated Transfer-Encoding is rejected",
   "group": "framing",
   "severity": "high",
-  "references": ["RFC 9112 section 6.1", "RFC 9112 section 6.3"],
+  "references": [
+    "RFC 9112 section 6.1",
+    "RFC 9112 section 6.3"
+  ],
   "endpoint": "/tests/requestbodysize/limit64",
   "request": {
     "transport": "raw",

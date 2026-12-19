@@ -4,15 +4,23 @@
   "id": "ratelimit-realip-order-001",
   "name": "Spoofed forwarding headers do not reset the client quota",
   "group": "ratelimit",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 6585 section 4", "RFC 7239 section 5.2"],
+  "references": [
+    "RFC 6585 section 4",
+    "RFC 7239 section 5.2"
+  ],
   "endpoint": "/tests/ratelimit/realip-order",
   "steps": [
     {
       "request": {
         "method": "GET",
-        "headers": {"X-Forwarded-For": "198.51.100.1"}
+        "headers": {
+          "X-Forwarded-For": "198.51.100.1"
+        }
       },
       "expect": {
         "status": 200
@@ -21,7 +29,9 @@
     {
       "request": {
         "method": "GET",
-        "headers": {"X-Forwarded-For": "198.51.100.2"}
+        "headers": {
+          "X-Forwarded-For": "198.51.100.2"
+        }
       },
       "expect": {
         "status": 200
@@ -30,7 +40,9 @@
     {
       "request": {
         "method": "GET",
-        "headers": {"X-Forwarded-For": "198.51.100.3"}
+        "headers": {
+          "X-Forwarded-For": "198.51.100.3"
+        }
       },
       "expect": {
         "status": 429

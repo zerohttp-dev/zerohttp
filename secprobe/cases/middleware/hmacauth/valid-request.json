@@ -4,9 +4,14 @@
   "id": "hmacauth-valid-request-001",
   "name": "A correctly signed request authenticates",
   "group": "hmacauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 2104"],
+  "references": [
+    "RFC 2104"
+  ],
   "endpoint": "/tests/hmacauth/valid",
   "request": {
     "method": "GET",

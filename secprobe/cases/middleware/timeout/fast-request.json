@@ -4,9 +4,14 @@
   "id": "timeout-fast-request-001",
   "name": "A handler that finishes in time returns its response",
   "group": "timeout",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 15.6.5"],
+  "references": [
+    "RFC 9110 section 15.6.5"
+  ],
   "endpoint": "/tests/timeout/fast",
   "request": {
     "method": "GET"

@@ -4,9 +4,15 @@
   "id": "securityheaders-disable-case-001",
   "name": "DisableHeaders matches names case-insensitively",
   "group": "securityheaders",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["CSP Level 3", "RFC 6797 section 6.1.1"],
+  "references": [
+    "CSP Level 3",
+    "RFC 6797 section 6.1.1"
+  ],
   "endpoint": "/tests/securityheaders/disable-case",
   "request": {
     "method": "GET",
@@ -17,10 +23,18 @@
   "expect": {
     "status": 200,
     "headers": {
-      "X-Frame-Options": {"absent": true},
-      "Strict-Transport-Security": {"absent": true},
-      "Content-Security-Policy": {"contains": "frame-ancestors 'none'"},
-      "X-Content-Type-Options": {"equals": "nosniff"}
+      "X-Frame-Options": {
+        "absent": true
+      },
+      "Strict-Transport-Security": {
+        "absent": true
+      },
+      "Content-Security-Policy": {
+        "contains": "frame-ancestors 'none'"
+      },
+      "X-Content-Type-Options": {
+        "equals": "nosniff"
+      }
     }
   }
 }

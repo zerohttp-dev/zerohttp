@@ -4,9 +4,14 @@
   "id": "cache-custom-status-header-001",
   "name": "A custom cache status header replaces Cache-Status",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["RFC 9211"],
+  "references": [
+    "RFC 9211"
+  ],
   "endpoint": "/tests/cache/custom-status",
   "steps": [
     {
@@ -16,11 +21,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"},
-          "Cache-Status": {"absent": true}
+          "X-Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          },
+          "Cache-Status": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -31,11 +42,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Cache-Status": {"matches": "^zerohttp; hit; ttl=[0-9]+$"},
-          "Cache-Status": {"absent": true}
+          "X-Cache-Status": {
+            "matches": "^zerohttp; hit; ttl=[0-9]+$"
+          },
+          "Cache-Status": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     }

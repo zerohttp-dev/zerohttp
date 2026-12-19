@@ -4,9 +4,15 @@
   "id": "csrf-dynamic-token-flow-001",
   "name": "A token captured from Set-Cookie and replayed through the jar is accepted",
   "group": "csrf",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["OWASP CSRF Prevention Cheat Sheet", "RFC 6265 section 5.3"],
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet",
+    "RFC 6265 section 5.3"
+  ],
   "cookies": true,
   "endpoint": "/tests/csrf/protected",
   "steps": [
@@ -24,7 +30,9 @@
         }
       },
       "capture": {
-        "csrf": {"cookie": "__Host-csrf_token"}
+        "csrf": {
+          "cookie": "__Host-csrf_token"
+        }
       }
     },
     {

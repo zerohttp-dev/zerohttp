@@ -4,9 +4,15 @@
   "id": "csrf-form-size-limit-001",
   "name": "A form token beyond MaxFormSize is rejected",
   "group": "csrf",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["OWASP CSRF Prevention Cheat Sheet", "CWE-400"],
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet",
+    "CWE-400"
+  ],
   "endpoint": "/tests/csrf/form-small",
   "request": {
     "method": "POST",

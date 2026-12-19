@@ -4,9 +4,14 @@
   "id": "cache-bypass-header-001",
   "name": "A configured bypass header prevents cache reads and writes",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9111 section 3"],
+  "references": [
+    "RFC 9111 section 3"
+  ],
   "endpoint": "/tests/cache/bypass-header",
   "steps": [
     {
@@ -19,10 +24,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"contains": "fwd=bypass"}
+          "Cache-Status": {
+            "contains": "fwd=bypass"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -33,10 +42,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     }

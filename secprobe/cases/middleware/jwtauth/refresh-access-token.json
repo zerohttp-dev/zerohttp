@@ -4,9 +4,15 @@
   "id": "jwtauth-refresh-access-token-001",
   "name": "An access token cannot be used as a refresh token",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 6749 section 1.4", "RFC 9700 section 4.14"],
+  "references": [
+    "RFC 6749 section 1.4",
+    "RFC 9700 section 4.14"
+  ],
   "cookies": true,
   "steps": [
     {
@@ -16,10 +22,16 @@
       },
       "expect": {
         "status": 200,
-        "body": {"json": {"logged_in": true}}
+        "body": {
+          "json": {
+            "logged_in": true
+          }
+        }
       },
       "capture": {
-        "access": {"cookie": "access_token"}
+        "access": {
+          "cookie": "access_token"
+        }
       }
     },
     {

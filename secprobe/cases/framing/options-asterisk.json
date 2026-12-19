@@ -5,7 +5,10 @@
   "name": "The asterisk-form OPTIONS target is accepted",
   "group": "framing",
   "severity": "low",
-  "references": ["RFC 9112 section 3.2.4", "RFC 9110 section 9.3.7"],
+  "references": [
+    "RFC 9112 section 3.2.4",
+    "RFC 9110 section 9.3.7"
+  ],
   "endpoint": "/tests/meta",
   "request": {
     "transport": "raw",
@@ -14,6 +17,8 @@
   "expect": {
     "status": 200,
     "close": true,
-    "body": {"equals": ""}
+    "body": {
+      "equals": ""
+    }
   }
 }

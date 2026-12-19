@@ -4,9 +4,14 @@
   "id": "realip-untrusted-peer-001",
   "name": "Forwarding headers from an untrusted peer are ignored",
   "group": "realip",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 7239"],
+  "references": [
+    "RFC 7239"
+  ],
   "endpoint": "/tests/realip/default",
   "request": {
     "method": "GET",

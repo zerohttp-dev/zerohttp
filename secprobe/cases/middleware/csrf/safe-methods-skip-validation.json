@@ -4,9 +4,14 @@
   "id": "csrf-safe-methods-skip-validation-001",
   "name": "HEAD and OPTIONS are treated as safe methods",
   "group": "csrf",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet"
+  ],
   "endpoint": "/tests/csrf/protected",
   "steps": [
     {

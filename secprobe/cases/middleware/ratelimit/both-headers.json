@@ -4,9 +4,15 @@
   "id": "ratelimit-both-headers-001",
   "name": "Both header styles are emitted together",
   "group": "ratelimit",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["RFC 6585 section 4", "IETF RateLimit header fields"],
+  "references": [
+    "RFC 6585 section 4",
+    "IETF RateLimit header fields"
+  ],
   "endpoint": "/tests/ratelimit/both",
   "request": {
     "method": "GET"
@@ -14,10 +20,18 @@
   "expect": {
     "status": 200,
     "headers": {
-      "RateLimit-Policy": {"equals": "\"default\";q=2;w=3600"},
-      "RateLimit": {"equals": "\"default\";a=1;w=3600"},
-      "X-RateLimit-Limit": {"equals": "2"},
-      "X-RateLimit-Remaining": {"equals": "1"}
+      "RateLimit-Policy": {
+        "equals": "\"default\";q=2;w=3600"
+      },
+      "RateLimit": {
+        "equals": "\"default\";a=1;w=3600"
+      },
+      "X-RateLimit-Limit": {
+        "equals": "2"
+      },
+      "X-RateLimit-Remaining": {
+        "equals": "1"
+      }
     }
   }
 }

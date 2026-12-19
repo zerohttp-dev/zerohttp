@@ -4,9 +4,14 @@
   "id": "requestid-client-supplied-001",
   "name": "A printable client request ID is accepted and echoed",
   "group": "requestid",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 10.1"],
+  "references": [
+    "RFC 9110 section 10.1"
+  ],
   "endpoint": "/tests/requestid/default",
   "request": {
     "method": "GET",
@@ -17,7 +22,9 @@
   "expect": {
     "status": 200,
     "headers": {
-      "X-Request-Id": {"equals": "client-abc"}
+      "X-Request-Id": {
+        "equals": "client-abc"
+      }
     },
     "body": {
       "json": {

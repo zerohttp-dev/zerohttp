@@ -4,9 +4,15 @@
   "id": "ratelimit-standard-quota-001",
   "name": "A fixed-window quota rejects the third request with standard headers",
   "group": "ratelimit",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 6585 section 4", "IETF RateLimit header fields"],
+  "references": [
+    "RFC 6585 section 4",
+    "IETF RateLimit header fields"
+  ],
   "endpoint": "/tests/ratelimit/standard",
   "steps": [
     {
@@ -16,11 +22,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "RateLimit-Policy": {"equals": "\"probe\";q=2;w=3600"},
-          "RateLimit": {"equals": "\"probe\";a=1;w=3600"}
+          "RateLimit-Policy": {
+            "equals": "\"probe\";q=2;w=3600"
+          },
+          "RateLimit": {
+            "equals": "\"probe\";a=1;w=3600"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -31,10 +43,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "RateLimit": {"equals": "\"probe\";a=0;w=3600"}
+          "RateLimit": {
+            "equals": "\"probe\";a=0;w=3600"
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     },
@@ -45,8 +61,12 @@
       "expect": {
         "status": 429,
         "headers": {
-          "RateLimit": {"equals": "\"probe\";a=0;w=3600"},
-          "Retry-After": {"matches": "^[0-9]+$"}
+          "RateLimit": {
+            "equals": "\"probe\";a=0;w=3600"
+          },
+          "Retry-After": {
+            "matches": "^[0-9]+$"
+          }
         },
         "body": {
           "json": {

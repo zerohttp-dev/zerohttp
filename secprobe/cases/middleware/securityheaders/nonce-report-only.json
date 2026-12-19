@@ -4,9 +4,14 @@
   "id": "securityheaders-nonce-report-only-001",
   "name": "A CSP nonce is generated for report-only policies",
   "group": "securityheaders",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["CSP Level 3"],
+  "references": [
+    "CSP Level 3"
+  ],
   "endpoint": "/tests/securityheaders/nonce-report-only",
   "request": {
     "method": "GET"
@@ -14,8 +19,12 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Content-Security-Policy-Report-Only": {"matches": "script-src 'self' 'nonce-[A-Za-z0-9+/=]+'"},
-      "Content-Security-Policy": {"absent": true}
+      "Content-Security-Policy-Report-Only": {
+        "matches": "script-src 'self' 'nonce-[A-Za-z0-9+/=]+'"
+      },
+      "Content-Security-Policy": {
+        "absent": true
+      }
     },
     "body": {
       "json": {

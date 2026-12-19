@@ -4,9 +4,14 @@
   "id": "compress-preencoded-001",
   "name": "An already encoded response is not compressed again",
   "group": "compress",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 8.4.1"],
+  "references": [
+    "RFC 9110 section 8.4.1"
+  ],
   "endpoint": "/tests/compress/preencoded",
   "request": {
     "method": "GET",
@@ -17,8 +22,12 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Content-Encoding": {"equals": "gzip"},
-      "Vary": {"absent": true}
+      "Content-Encoding": {
+        "equals": "gzip"
+      },
+      "Vary": {
+        "absent": true
+      }
     },
     "body": {
       "equals": "PRECOMPRESSED"

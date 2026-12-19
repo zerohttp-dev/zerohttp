@@ -5,7 +5,9 @@
   "name": "A comma-joined Content-Length is rejected",
   "group": "framing",
   "severity": "high",
-  "references": ["RFC 9112 section 6.3"],
+  "references": [
+    "RFC 9112 section 6.3"
+  ],
   "endpoint": "/tests/requestbodysize/limit64",
   "request": {
     "transport": "raw",

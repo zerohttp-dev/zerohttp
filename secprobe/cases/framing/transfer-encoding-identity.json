@@ -5,7 +5,9 @@
   "name": "The obsolete identity transfer coding is rejected",
   "group": "framing",
   "severity": "medium",
-  "references": ["RFC 9112 section 6.1"],
+  "references": [
+    "RFC 9112 section 6.1"
+  ],
   "endpoint": "/tests/meta",
   "request": {
     "transport": "raw",

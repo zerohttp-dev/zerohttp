@@ -4,9 +4,15 @@
   "id": "hmacauth-unknown-key-001",
   "name": "An unknown access key ID is rejected as invalid credentials",
   "group": "hmacauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 2104", "CWE-798"],
+  "references": [
+    "RFC 2104",
+    "CWE-798"
+  ],
   "endpoint": "/tests/hmacauth/valid",
   "request": {
     "method": "GET",

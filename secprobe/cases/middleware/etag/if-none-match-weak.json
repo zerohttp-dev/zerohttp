@@ -4,9 +4,14 @@
   "id": "etag-if-none-match-weak-001",
   "name": "If-None-Match uses weak comparison",
   "group": "etag",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 13.1.2"],
+  "references": [
+    "RFC 9110 section 13.1.2"
+  ],
   "endpoint": "/tests/etag/precomputed",
   "request": {
     "method": "GET",

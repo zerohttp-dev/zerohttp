@@ -4,9 +4,14 @@
   "id": "cors-options-passthrough-001",
   "name": "OptionsPassthrough sends an allowed preflight to the handler",
   "group": "cors",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["Fetch Standard, CORS-preflight fetch"],
+  "references": [
+    "Fetch Standard, CORS-preflight fetch"
+  ],
   "endpoint": "/tests/cors/passthrough/echo",
   "request": {
     "method": "OPTIONS",
@@ -18,12 +23,24 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Access-Control-Allow-Origin": {"equals": "https://app.example"},
-      "Access-Control-Allow-Credentials": {"equals": "true"},
-      "Access-Control-Allow-Methods": {"equals": "GET, POST, OPTIONS"},
-      "Access-Control-Allow-Headers": {"equals": "Content-Type"},
-      "Access-Control-Max-Age": {"equals": "3600"},
-      "Vary": {"contains": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"}
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example"
+      },
+      "Access-Control-Allow-Credentials": {
+        "equals": "true"
+      },
+      "Access-Control-Allow-Methods": {
+        "equals": "GET, POST, OPTIONS"
+      },
+      "Access-Control-Allow-Headers": {
+        "equals": "Content-Type"
+      },
+      "Access-Control-Max-Age": {
+        "equals": "3600"
+      },
+      "Vary": {
+        "contains": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+      }
     },
     "body": {
       "json": {

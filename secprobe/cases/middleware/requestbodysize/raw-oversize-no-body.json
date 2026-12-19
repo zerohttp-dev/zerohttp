@@ -5,7 +5,9 @@
   "name": "Declared oversize body is rejected before any body arrives",
   "group": "requestbodysize",
   "severity": "medium",
-  "references": ["RFC 9110 section 15.5.14"],
+  "references": [
+    "RFC 9110 section 15.5.14"
+  ],
   "endpoint": "/tests/requestbodysize/limit64",
   "request": {
     "transport": "raw",

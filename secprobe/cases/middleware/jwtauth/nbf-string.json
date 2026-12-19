@@ -4,9 +4,15 @@
   "id": "jwtauth-nbf-string-001",
   "name": "An nbf claim encoded as a string is rejected",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 7519 section 2", "RFC 7519 section 4.1.5"],
+  "references": [
+    "RFC 7519 section 2",
+    "RFC 7519 section 4.1.5"
+  ],
   "endpoint": "/tests/jwtauth/protected",
   "request": {
     "method": "GET",
@@ -17,7 +23,9 @@
   "expect": {
     "status": 401,
     "headers": {
-      "WWW-Authenticate": {"equals": "Bearer error=\"invalid_token\""}
+      "WWW-Authenticate": {
+        "equals": "Bearer error=\"invalid_token\""
+      }
     },
     "body": {
       "json": {

@@ -4,9 +4,14 @@
   "id": "apikeyauth-excluded-path-001",
   "name": "An excluded path skips API key authentication",
   "group": "apikeyauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["CWE-306"],
+  "references": [
+    "CWE-306"
+  ],
   "endpoint": "/tests/apikeyauth/excluded",
   "request": {
     "method": "GET"

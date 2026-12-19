@@ -4,9 +4,15 @@
   "id": "etag-if-match-mismatch-001",
   "name": "A mismatched If-Match gets 412",
   "group": "etag",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 9110 section 13.1.1", "RFC 9110 section 15.5.8"],
+  "references": [
+    "RFC 9110 section 13.1.1",
+    "RFC 9110 section 15.5.8"
+  ],
   "endpoint": "/tests/etag/precomputed",
   "request": {
     "method": "GET",
@@ -17,7 +23,9 @@
   "expect": {
     "status": 412,
     "headers": {
-      "ETag": {"equals": "\"pre-v1\""}
+      "ETag": {
+        "equals": "\"pre-v1\""
+      }
     }
   }
 }

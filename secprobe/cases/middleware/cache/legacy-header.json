@@ -4,9 +4,14 @@
   "id": "cache-legacy-header-001",
   "name": "Legacy header style sends X-Cache and no Cache-Status",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["RFC 9211"],
+  "references": [
+    "RFC 9211"
+  ],
   "endpoint": "/tests/cache/legacy",
   "steps": [
     {
@@ -16,11 +21,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Cache": {"equals": "MISS"},
-          "Cache-Status": {"absent": true}
+          "X-Cache": {
+            "equals": "MISS"
+          },
+          "Cache-Status": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -31,11 +42,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Cache": {"equals": "HIT"},
-          "Cache-Status": {"absent": true}
+          "X-Cache": {
+            "equals": "HIT"
+          },
+          "Cache-Status": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     }

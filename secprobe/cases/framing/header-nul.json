@@ -5,7 +5,9 @@
   "name": "A NUL byte in a header value is rejected",
   "group": "framing",
   "severity": "medium",
-  "references": ["RFC 9110 section 5.5"],
+  "references": [
+    "RFC 9110 section 5.5"
+  ],
   "endpoint": "/tests/meta",
   "request": {
     "transport": "raw",

@@ -4,9 +4,14 @@
   "id": "etag-md5-001",
   "name": "The MD5 algorithm produces a 32-character digest",
   "group": "etag",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["RFC 9110 section 8.8.3"],
+  "references": [
+    "RFC 9110 section 8.8.3"
+  ],
   "endpoint": "/tests/etag/md5",
   "request": {
     "method": "GET"
@@ -14,7 +19,9 @@
   "expect": {
     "status": 200,
     "headers": {
-      "ETag": {"matches": "^\"[0-9a-f]{32}\"$"}
+      "ETag": {
+        "matches": "^\"[0-9a-f]{32}\"$"
+      }
     }
   }
 }

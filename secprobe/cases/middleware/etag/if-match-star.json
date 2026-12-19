@@ -4,9 +4,14 @@
   "id": "etag-if-match-star-001",
   "name": "If-Match star matches any existing representation",
   "group": "etag",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 13.1.1"],
+  "references": [
+    "RFC 9110 section 13.1.1"
+  ],
   "endpoint": "/tests/etag/precomputed",
   "request": {
     "method": "GET",

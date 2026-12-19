@@ -4,9 +4,14 @@
   "id": "securityheaders-hsts-include-only-001",
   "name": "HSTS can include subdomains without preload",
   "group": "securityheaders",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["RFC 6797 section 6.1.1"],
+  "references": [
+    "RFC 6797 section 6.1.1"
+  ],
   "endpoint": "/tests/securityheaders/hsts-include",
   "request": {
     "method": "GET",
@@ -17,7 +22,9 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Strict-Transport-Security": {"equals": "max-age=31536000; includeSubDomains"}
+      "Strict-Transport-Security": {
+        "equals": "max-age=31536000; includeSubDomains"
+      }
     }
   }
 }

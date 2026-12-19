@@ -4,9 +4,14 @@
   "id": "host-included-path-001",
   "name": "IncludedPaths limits Host validation to the configured prefix",
   "group": "host",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 7.2"],
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
   "endpoint": "/tests/host/included/hit",
   "steps": [
     {
@@ -33,7 +38,9 @@
       "expect": {
         "status": 200,
         "body": {
-          "json": {"host": "evil.example"}
+          "json": {
+            "host": "evil.example"
+          }
         }
       }
     }

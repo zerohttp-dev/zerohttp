@@ -4,9 +4,15 @@
   "id": "hmacauth-presigned-unknown-key-001",
   "name": "A presigned URL with an unknown access key is rejected",
   "group": "hmacauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 2104", "CWE-798"],
+  "references": [
+    "RFC 2104",
+    "CWE-798"
+  ],
   "endpoint": "/tests/hmacauth/presigned",
   "request": {
     "method": "GET",

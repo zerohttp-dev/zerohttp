@@ -4,9 +4,14 @@
   "id": "jwtauth-options-bypass-001",
   "name": "OPTIONS requests skip JWT authentication",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["Fetch Standard, CORS-preflight fetch"],
+  "references": [
+    "Fetch Standard, CORS-preflight fetch"
+  ],
   "endpoint": "/tests/jwtauth/protected",
   "request": {
     "method": "OPTIONS"

@@ -5,8 +5,12 @@
   "name": "The metadata endpoint is reachable over the TLS profile",
   "group": "framing",
   "severity": "low",
-  "references": ["RFC 8446 section 1"],
-  "profiles": ["tls"],
+  "references": [
+    "RFC 8446 section 1"
+  ],
+  "profiles": [
+    "tls"
+  ],
   "endpoint": "/tests/meta",
   "request": {
     "method": "GET"

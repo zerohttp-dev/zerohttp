@@ -4,9 +4,15 @@
   "id": "jwtauth-included-traversal-001",
   "name": "Path traversal out of an included prefix still requires a token",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 3986 section 5.2.4", "RFC 6750 section 3"],
+  "references": [
+    "RFC 3986 section 5.2.4",
+    "RFC 6750 section 3"
+  ],
   "endpoint": "/tests/jwtauth/included/../protected",
   "request": {
     "method": "GET"
@@ -14,7 +20,9 @@
   "expect": {
     "status": 401,
     "headers": {
-      "WWW-Authenticate": {"equals": "Bearer"}
+      "WWW-Authenticate": {
+        "equals": "Bearer"
+      }
     },
     "body": {
       "json": {

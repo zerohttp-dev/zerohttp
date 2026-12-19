@@ -4,9 +4,15 @@
   "id": "recover-panic-json-001",
   "name": "A panic becomes a 500 without leaking the panic value",
   "group": "recover",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["CWE-209", "RFC 9110 section 15.6.1"],
+  "references": [
+    "CWE-209",
+    "RFC 9110 section 15.6.1"
+  ],
   "endpoint": "/tests/recover/panic",
   "request": {
     "method": "GET"

@@ -4,9 +4,14 @@
   "id": "idempotency-replay-001",
   "name": "A repeated key and body replays the stored response",
   "group": "idempotency",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 9110 section 9.2.2"],
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
   "endpoint": "/tests/idempotency/required",
   "steps": [
     {
@@ -20,7 +25,9 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Idempotency-Replay": {"absent": true}
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
         },
         "body": {
           "json": {
@@ -42,7 +49,9 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Idempotency-Replay": {"equals": "true"}
+          "X-Idempotency-Replay": {
+            "equals": "true"
+          }
         },
         "body": {
           "json": {

@@ -4,7 +4,10 @@
   "id": "jwtauth-slash-bypass-001",
   "name": "Slash canonicalization cannot bypass JWT authentication",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
   "references": [
     "CWE-288",

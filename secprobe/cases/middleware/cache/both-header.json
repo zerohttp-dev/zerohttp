@@ -4,9 +4,14 @@
   "id": "cache-both-header-001",
   "name": "Both header style sends X-Cache and Cache-Status",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["RFC 9211"],
+  "references": [
+    "RFC 9211"
+  ],
   "endpoint": "/tests/cache/both",
   "steps": [
     {
@@ -16,11 +21,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Cache": {"equals": "MISS"},
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"}
+          "X-Cache": {
+            "equals": "MISS"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -31,11 +42,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Cache": {"equals": "HIT"},
-          "Cache-Status": {"matches": "^zerohttp; hit; ttl=[0-9]+$"}
+          "X-Cache": {
+            "equals": "HIT"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; hit; ttl=[0-9]+$"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     }

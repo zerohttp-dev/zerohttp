@@ -4,9 +4,14 @@
   "id": "securityheaders-csp-report-only-001",
   "name": "CSP report-only mode does not enforce the policy",
   "group": "securityheaders",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["CSP Level 3 section 3.1"],
+  "references": [
+    "CSP Level 3 section 3.1"
+  ],
   "endpoint": "/tests/securityheaders/report-only",
   "request": {
     "method": "GET"
@@ -14,8 +19,12 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Content-Security-Policy-Report-Only": {"equals": "default-src 'none'"},
-      "Content-Security-Policy": {"absent": true}
+      "Content-Security-Policy-Report-Only": {
+        "equals": "default-src 'none'"
+      },
+      "Content-Security-Policy": {
+        "absent": true
+      }
     }
   }
 }

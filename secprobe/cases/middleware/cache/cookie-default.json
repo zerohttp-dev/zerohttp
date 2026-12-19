@@ -4,9 +4,15 @@
   "id": "cache-cookie-default-001",
   "name": "A Set-Cookie response is not stored without CacheSetCookie",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 9111 section 3", "RFC 6265"],
+  "references": [
+    "RFC 9111 section 3",
+    "RFC 6265"
+  ],
   "endpoint": "/tests/cache/cookie-default",
   "steps": [
     {
@@ -16,11 +22,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"},
-          "Set-Cookie": {"contains": "session=abc"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"
+          },
+          "Set-Cookie": {
+            "contains": "session=abc"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -31,11 +43,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"},
-          "Set-Cookie": {"contains": "session=abc"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"
+          },
+          "Set-Cookie": {
+            "contains": "session=abc"
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     }

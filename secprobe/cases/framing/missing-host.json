@@ -5,7 +5,9 @@
   "name": "An HTTP/1.1 request without Host is rejected",
   "group": "framing",
   "severity": "medium",
-  "references": ["RFC 9112 section 3.2"],
+  "references": [
+    "RFC 9112 section 3.2"
+  ],
   "endpoint": "/tests/meta",
   "request": {
     "transport": "raw",

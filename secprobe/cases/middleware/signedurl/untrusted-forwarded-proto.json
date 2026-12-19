@@ -5,7 +5,10 @@
   "name": "An untrusted forwarded protocol cannot upgrade the signed scheme",
   "group": "signedurl",
   "severity": "high",
-  "references": ["RFC 2104", "RFC 7239 section 5.2"],
+  "references": [
+    "RFC 2104",
+    "RFC 7239 section 5.2"
+  ],
   "endpoint": "/tests/signedurl/bound",
   "request": {
     "method": "GET",

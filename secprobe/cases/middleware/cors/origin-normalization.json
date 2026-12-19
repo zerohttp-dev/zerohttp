@@ -4,9 +4,15 @@
   "id": "cors-origin-normalization-001",
   "name": "Default port in Origin is normalized before matching",
   "group": "cors",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 6454", "RFC 9110"],
+  "references": [
+    "RFC 6454",
+    "RFC 9110"
+  ],
   "endpoint": "/tests/cors/explicit/echo",
   "request": {
     "method": "GET",
@@ -17,8 +23,12 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Access-Control-Allow-Origin": {"equals": "https://example.com:443"},
-      "Access-Control-Allow-Credentials": {"equals": "true"}
+      "Access-Control-Allow-Origin": {
+        "equals": "https://example.com:443"
+      },
+      "Access-Control-Allow-Credentials": {
+        "equals": "true"
+      }
     },
     "body": {
       "json": {

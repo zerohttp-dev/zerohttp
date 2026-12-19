@@ -4,9 +4,15 @@
   "id": "cors-preflight-header-rejected-001",
   "name": "Rejected preflight header returns a problem body",
   "group": "cors",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["Fetch Standard, CORS-preflight fetch", "RFC 9457"],
+  "references": [
+    "Fetch Standard, CORS-preflight fetch",
+    "RFC 9457"
+  ],
   "endpoint": "/tests/cors/explicit/echo",
   "request": {
     "method": "OPTIONS",
@@ -19,10 +25,18 @@
   "expect": {
     "status": 403,
     "headers": {
-      "Access-Control-Allow-Origin": {"equals": "https://app.example"},
-      "Access-Control-Allow-Credentials": {"equals": "true"},
-      "Access-Control-Allow-Methods": {"absent": true},
-      "Content-Type": {"equals": "application/problem+json"}
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example"
+      },
+      "Access-Control-Allow-Credentials": {
+        "equals": "true"
+      },
+      "Access-Control-Allow-Methods": {
+        "absent": true
+      },
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
     },
     "body": {
       "json": {

@@ -5,7 +5,9 @@
   "name": "A lowercase method token is not the GET method",
   "group": "framing",
   "severity": "medium",
-  "references": ["RFC 9110 section 9.1"],
+  "references": [
+    "RFC 9110 section 9.1"
+  ],
   "endpoint": "/tests/meta",
   "request": {
     "transport": "raw",
@@ -15,7 +17,9 @@
     "status": 405,
     "close": true,
     "headers": {
-      "Allow": {"contains": "GET"}
+      "Allow": {
+        "contains": "GET"
+      }
     }
   }
 }

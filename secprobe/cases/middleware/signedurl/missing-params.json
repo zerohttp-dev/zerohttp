@@ -5,7 +5,10 @@
   "name": "A request without expiry or signature parameters is rejected",
   "group": "signedurl",
   "severity": "high",
-  "references": ["RFC 2104", "CWE-306"],
+  "references": [
+    "RFC 2104",
+    "CWE-306"
+  ],
   "endpoint": "/tests/signedurl/static",
   "request": {
     "method": "GET"

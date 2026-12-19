@@ -5,7 +5,9 @@
   "name": "Parameters on the chunked transfer coding are rejected",
   "group": "framing",
   "severity": "low",
-  "references": ["RFC 9112 section 6.1"],
+  "references": [
+    "RFC 9112 section 6.1"
+  ],
   "endpoint": "/tests/requestbodysize/limit64",
   "request": {
     "transport": "raw",

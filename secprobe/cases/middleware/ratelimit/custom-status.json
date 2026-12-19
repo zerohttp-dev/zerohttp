@@ -4,21 +4,36 @@
   "id": "ratelimit-custom-status-001",
   "name": "A rejected request uses the configured status and message",
   "group": "ratelimit",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 6585 section 4"],
+  "references": [
+    "RFC 6585 section 4"
+  ],
   "endpoint": "/tests/ratelimit/custom-status",
   "steps": [
     {
-      "request": {"method": "GET"},
-      "expect": {"status": 200}
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200
+      }
     },
     {
-      "request": {"method": "GET"},
-      "expect": {"status": 200}
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200
+      }
     },
     {
-      "request": {"method": "GET"},
+      "request": {
+        "method": "GET"
+      },
       "expect": {
         "status": 503,
         "body": {

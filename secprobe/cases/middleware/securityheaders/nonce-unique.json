@@ -4,9 +4,14 @@
   "id": "securityheaders-nonce-unique-001",
   "name": "Each response receives a fresh CSP nonce",
   "group": "securityheaders",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["CSP Level 3"],
+  "references": [
+    "CSP Level 3"
+  ],
   "endpoint": "/tests/securityheaders/nonce",
   "steps": [
     {
@@ -16,7 +21,9 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Content-Security-Policy": {"matches": "script-src 'self' 'nonce-[A-Za-z0-9+/=]+'"}
+          "Content-Security-Policy": {
+            "matches": "script-src 'self' 'nonce-[A-Za-z0-9+/=]+'"
+          }
         },
         "body": {
           "json": {
@@ -35,7 +42,9 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Content-Security-Policy": {"matches": "script-src 'self' 'nonce-[A-Za-z0-9+/=]+'"}
+          "Content-Security-Policy": {
+            "matches": "script-src 'self' 'nonce-[A-Za-z0-9+/=]+'"
+          }
         },
         "body": {
           "json": {

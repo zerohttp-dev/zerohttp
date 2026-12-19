@@ -4,9 +4,15 @@
   "id": "cache-head-validators-001",
   "name": "HEAD computes validators without populating the cache",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 9.3.2", "RFC 9111 section 4.3.2"],
+  "references": [
+    "RFC 9110 section 9.3.2",
+    "RFC 9111 section 4.3.2"
+  ],
   "endpoint": "/tests/cache/head",
   "steps": [
     {
@@ -16,10 +22,16 @@
       "expect": {
         "status": 200,
         "headers": {
-          "ETag": {"matches": "^\"[0-9a-f]{64}\"$"},
-          "Last-Modified": {"matches": "GMT$"}
+          "ETag": {
+            "matches": "^\"[0-9a-f]{64}\"$"
+          },
+          "Last-Modified": {
+            "matches": "GMT$"
+          }
         },
-        "body": {"equals": ""}
+        "body": {
+          "equals": ""
+        }
       }
     },
     {
@@ -29,10 +41,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     }

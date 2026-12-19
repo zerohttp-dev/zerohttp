@@ -4,9 +4,15 @@
   "id": "csrf-forged-token-001",
   "name": "A matching but unsigned token is rejected",
   "group": "csrf",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["OWASP CSRF Prevention Cheat Sheet", "RFC 2104"],
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet",
+    "RFC 2104"
+  ],
   "endpoint": "/tests/csrf/protected",
   "request": {
     "method": "POST",

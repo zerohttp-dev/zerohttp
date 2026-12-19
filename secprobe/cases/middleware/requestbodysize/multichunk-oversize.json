@@ -5,7 +5,10 @@
   "name": "The limit applies across multiple chunks",
   "group": "requestbodysize",
   "severity": "medium",
-  "references": ["RFC 9110 section 15.5.14", "RFC 9112 section 7.1"],
+  "references": [
+    "RFC 9110 section 15.5.14",
+    "RFC 9112 section 7.1"
+  ],
   "endpoint": "/tests/requestbodysize/limit64",
   "request": {
     "transport": "raw",

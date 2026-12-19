@@ -4,9 +4,14 @@
   "id": "idempotency-method-scope-001",
   "name": "The same key on a different method has a separate record",
   "group": "idempotency",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 9.2.2"],
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
   "endpoint": "/tests/idempotency/put",
   "steps": [
     {
@@ -20,7 +25,9 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Idempotency-Replay": {"absent": true}
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
         },
         "body": {
           "json": {
@@ -41,7 +48,9 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Idempotency-Replay": {"absent": true}
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
         },
         "body": {
           "json": {
@@ -62,7 +71,9 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Idempotency-Replay": {"equals": "true"}
+          "X-Idempotency-Replay": {
+            "equals": "true"
+          }
         },
         "body": {
           "json": {

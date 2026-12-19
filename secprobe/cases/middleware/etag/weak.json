@@ -4,9 +4,14 @@
   "id": "etag-weak-001",
   "name": "A weak ETag carries the W/ prefix",
   "group": "etag",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 8.8.3"],
+  "references": [
+    "RFC 9110 section 8.8.3"
+  ],
   "endpoint": "/tests/etag/weak",
   "request": {
     "method": "GET"
@@ -14,7 +19,9 @@
   "expect": {
     "status": 200,
     "headers": {
-      "ETag": {"matches": "^W/\"[0-9a-f]{16}\"$"}
+      "ETag": {
+        "matches": "^W/\"[0-9a-f]{16}\"$"
+      }
     }
   }
 }

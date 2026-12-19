@@ -5,7 +5,10 @@
   "name": "An HTTP/2 preface on a cleartext HTTP/1 connection is rejected",
   "group": "framing",
   "severity": "low",
-  "references": ["RFC 9113 section 3.4", "RFC 9112 section 2.3"],
+  "references": [
+    "RFC 9113 section 3.4",
+    "RFC 9112 section 2.3"
+  ],
   "endpoint": "/tests/meta",
   "request": {
     "transport": "raw",
@@ -14,6 +17,8 @@
   "expect": {
     "status": 400,
     "close": true,
-    "body": {"equals": ""}
+    "body": {
+      "equals": ""
+    }
   }
 }

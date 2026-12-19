@@ -4,9 +4,14 @@
   "id": "cache-only-if-cached-001",
   "name": "A required cache miss returns 504 without calling the origin",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9111 section 5.2.1.7"],
+  "references": [
+    "RFC 9111 section 5.2.1.7"
+  ],
   "endpoint": "/tests/cache/only-if-cached",
   "steps": [
     {
@@ -18,7 +23,9 @@
       },
       "expect": {
         "status": 504,
-        "body": {"equals": ""}
+        "body": {
+          "equals": ""
+        }
       }
     },
     {
@@ -28,10 +35,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     }

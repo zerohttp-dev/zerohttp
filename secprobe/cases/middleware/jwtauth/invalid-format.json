@@ -4,9 +4,14 @@
   "id": "jwtauth-invalid-format-001",
   "name": "A malformed token is rejected as invalid_token",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 6750 section 3.1"],
+  "references": [
+    "RFC 6750 section 3.1"
+  ],
   "endpoint": "/tests/jwtauth/protected",
   "request": {
     "method": "GET",
@@ -17,7 +22,9 @@
   "expect": {
     "status": 401,
     "headers": {
-      "WWW-Authenticate": {"equals": "Bearer error=\"invalid_token\""}
+      "WWW-Authenticate": {
+        "equals": "Bearer error=\"invalid_token\""
+      }
     },
     "body": {
       "json": {

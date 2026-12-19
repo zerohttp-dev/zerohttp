@@ -5,7 +5,10 @@
   "name": "A valid signature grants access and forbids caching the response",
   "group": "signedurl",
   "severity": "high",
-  "references": ["RFC 2104", "RFC 9111 section 5.2.2.5"],
+  "references": [
+    "RFC 2104",
+    "RFC 9111 section 5.2.2.5"
+  ],
   "endpoint": "/tests/signedurl/static",
   "request": {
     "method": "GET",
@@ -14,7 +17,9 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Cache-Control": {"equals": "no-store"}
+      "Cache-Control": {
+        "equals": "no-store"
+      }
     },
     "body": {
       "json": {

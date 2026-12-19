@@ -4,9 +4,14 @@
   "id": "trailingslash-strip-canonical-001",
   "name": "A canonical path passes through the strip action unchanged",
   "group": "trailingslash",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["RFC 3986 section 6.2.2"],
+  "references": [
+    "RFC 3986 section 6.2.2"
+  ],
   "endpoint": "/tests/trailingslash/strip/child",
   "request": {
     "method": "GET"

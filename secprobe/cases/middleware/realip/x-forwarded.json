@@ -4,9 +4,15 @@
   "id": "realip-x-forwarded-001",
   "name": "The legacy X-Forwarded header is honored from a trusted peer",
   "group": "realip",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 7239", "RFC 9110 section 7.2"],
+  "references": [
+    "RFC 7239",
+    "RFC 9110 section 7.2"
+  ],
   "endpoint": "/tests/realip/trusted",
   "request": {
     "method": "GET",

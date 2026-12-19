@@ -4,9 +4,14 @@
   "id": "value-typed-context-001",
   "name": "Typed context values reach the handler",
   "group": "value",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["Go context package documentation"],
+  "references": [
+    "Go context package documentation"
+  ],
   "endpoint": "/tests/value/with",
   "request": {
     "method": "GET"

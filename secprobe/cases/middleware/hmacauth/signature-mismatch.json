@@ -4,9 +4,15 @@
   "id": "hmacauth-signature-mismatch-001",
   "name": "A tampered signature is rejected",
   "group": "hmacauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 2104", "CWE-347"],
+  "references": [
+    "RFC 2104",
+    "CWE-347"
+  ],
   "endpoint": "/tests/hmacauth/valid",
   "request": {
     "method": "GET",

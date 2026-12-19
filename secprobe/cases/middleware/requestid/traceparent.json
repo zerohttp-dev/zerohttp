@@ -4,9 +4,14 @@
   "id": "requestid-traceparent-001",
   "name": "A W3C trace ID is used when no request ID is supplied",
   "group": "requestid",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["W3C Trace Context"],
+  "references": [
+    "W3C Trace Context"
+  ],
   "endpoint": "/tests/requestid/default",
   "request": {
     "method": "GET",
@@ -17,7 +22,9 @@
   "expect": {
     "status": 200,
     "headers": {
-      "X-Request-Id": {"equals": "4bf92f3577b34da6a3ce929d0e0e4736"}
+      "X-Request-Id": {
+        "equals": "4bf92f3577b34da6a3ce929d0e0e4736"
+      }
     },
     "body": {
       "json": {

@@ -4,9 +4,15 @@
   "id": "cors-default-wildcard-001",
   "name": "Default wildcard origin returns a star without credentials",
   "group": "cors",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["Fetch Standard, CORS protocol", "RFC 6454"],
+  "references": [
+    "Fetch Standard, CORS protocol",
+    "RFC 6454"
+  ],
   "endpoint": "/tests/cors/default/echo",
   "request": {
     "method": "GET",
@@ -17,9 +23,15 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Access-Control-Allow-Origin": {"equals": "*"},
-      "Access-Control-Allow-Credentials": {"absent": true},
-      "Vary": {"absent": true}
+      "Access-Control-Allow-Origin": {
+        "equals": "*"
+      },
+      "Access-Control-Allow-Credentials": {
+        "absent": true
+      },
+      "Vary": {
+        "absent": true
+      }
     },
     "body": {
       "json": {

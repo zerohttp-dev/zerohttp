@@ -4,9 +4,14 @@
   "id": "csrf-query-lookup-001",
   "name": "A query token is accepted when the lookup source is the query",
   "group": "csrf",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet"
+  ],
   "endpoint": "/tests/csrf/query",
   "request": {
     "method": "POST",
@@ -18,7 +23,9 @@
   "expect": {
     "status": 200,
     "body": {
-      "json": {"ok": true}
+      "json": {
+        "ok": true
+      }
     }
   }
 }

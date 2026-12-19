@@ -4,9 +4,14 @@
   "id": "host-strict-port-001",
   "name": "StrictPort rejects a Host without the configured port",
   "group": "host",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 7.2"],
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
   "endpoint": "/tests/host/strict",
   "steps": [
     {

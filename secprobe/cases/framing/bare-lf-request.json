@@ -5,7 +5,9 @@
   "name": "A request that uses bare LF line endings is accepted",
   "group": "framing",
   "severity": "medium",
-  "references": ["RFC 9112 section 2.2"],
+  "references": [
+    "RFC 9112 section 2.2"
+  ],
   "endpoint": "/tests/meta",
   "request": {
     "transport": "raw",

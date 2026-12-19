@@ -5,7 +5,9 @@
   "name": "PreferTrailingSlash redirects to the slash form",
   "group": "trailingslash",
   "severity": "medium",
-  "references": ["RFC 9110 section 15.4.9"],
+  "references": [
+    "RFC 9110 section 15.4.9"
+  ],
   "endpoint": "/tests/trailingslash/prefer/child",
   "request": {
     "transport": "raw",
@@ -14,7 +16,9 @@
   "expect": {
     "status": 308,
     "headers": {
-      "Location": {"equals": "/tests/trailingslash/prefer/child/"}
+      "Location": {
+        "equals": "/tests/trailingslash/prefer/child/"
+      }
     },
     "close": true
   }

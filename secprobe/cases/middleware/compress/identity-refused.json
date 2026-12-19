@@ -4,9 +4,15 @@
   "id": "compress-identity-refused-001",
   "name": "Refusing every available coding yields 406",
   "group": "compress",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 12.5.3", "RFC 9110 section 15.5.7"],
+  "references": [
+    "RFC 9110 section 12.5.3",
+    "RFC 9110 section 15.5.7"
+  ],
   "endpoint": "/tests/compress/json",
   "request": {
     "method": "GET",

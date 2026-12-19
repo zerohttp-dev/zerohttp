@@ -5,7 +5,9 @@
   "name": "An empty required key is treated as missing",
   "group": "idempotency",
   "severity": "medium",
-  "references": ["RFC 9110 section 9.2.2"],
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
   "endpoint": "/tests/idempotency/required",
   "request": {
     "transport": "raw",

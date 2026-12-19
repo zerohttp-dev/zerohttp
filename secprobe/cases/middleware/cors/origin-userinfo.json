@@ -4,9 +4,15 @@
   "id": "cors-origin-userinfo-001",
   "name": "Origins with userinfo are never accepted",
   "group": "cors",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["Fetch Standard, CORS protocol", "RFC 6454"],
+  "references": [
+    "Fetch Standard, CORS protocol",
+    "RFC 6454"
+  ],
   "endpoint": "/tests/cors/explicit/echo",
   "steps": [
     {
@@ -19,9 +25,15 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Access-Control-Allow-Origin": {"absent": true},
-          "Access-Control-Allow-Credentials": {"absent": true},
-          "Vary": {"contains": "Origin"}
+          "Access-Control-Allow-Origin": {
+            "absent": true
+          },
+          "Access-Control-Allow-Credentials": {
+            "absent": true
+          },
+          "Vary": {
+            "contains": "Origin"
+          }
         },
         "body": {
           "json": {
@@ -41,8 +53,12 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Access-Control-Allow-Origin": {"absent": true},
-          "Access-Control-Allow-Credentials": {"absent": true}
+          "Access-Control-Allow-Origin": {
+            "absent": true
+          },
+          "Access-Control-Allow-Credentials": {
+            "absent": true
+          }
         },
         "body": {
           "json": {

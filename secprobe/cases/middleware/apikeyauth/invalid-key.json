@@ -4,9 +4,14 @@
   "id": "apikeyauth-invalid-key-001",
   "name": "An unknown API key is rejected",
   "group": "apikeyauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["CWE-798"],
+  "references": [
+    "CWE-798"
+  ],
   "endpoint": "/tests/apikeyauth/header",
   "request": {
     "method": "GET",

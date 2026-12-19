@@ -4,9 +4,14 @@
   "id": "contentencoding-gzip-allowed-001",
   "name": "An allowed gzip request encoding reaches the handler unchanged",
   "group": "contentencoding",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 8.4"],
+  "references": [
+    "RFC 9110 section 8.4"
+  ],
   "endpoint": "/tests/contentencoding/default",
   "request": {
     "method": "POST",

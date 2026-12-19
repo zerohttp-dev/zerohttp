@@ -5,7 +5,10 @@
   "name": "A tampered signature is rejected",
   "group": "signedurl",
   "severity": "high",
-  "references": ["RFC 2104", "CWE-347"],
+  "references": [
+    "RFC 2104",
+    "CWE-347"
+  ],
   "endpoint": "/tests/signedurl/static",
   "request": {
     "method": "GET",

@@ -4,9 +4,14 @@
   "id": "requestid-empty-replaced-001",
   "name": "An empty request ID is replaced",
   "group": "requestid",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["CWE-117"],
+  "references": [
+    "CWE-117"
+  ],
   "endpoint": "/tests/requestid/fixed",
   "request": {
     "method": "GET",
@@ -17,7 +22,9 @@
   "expect": {
     "status": 200,
     "headers": {
-      "X-Request-Id": {"equals": "generated-0001"}
+      "X-Request-Id": {
+        "equals": "generated-0001"
+      }
     }
   }
 }

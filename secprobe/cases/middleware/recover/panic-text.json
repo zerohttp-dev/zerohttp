@@ -4,9 +4,15 @@
   "id": "recover-panic-text-001",
   "name": "A panic response negotiates a text representation",
   "group": "recover",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["CWE-209", "RFC 9110 section 12.5.1"],
+  "references": [
+    "CWE-209",
+    "RFC 9110 section 12.5.1"
+  ],
   "endpoint": "/tests/recover/panic",
   "request": {
     "method": "GET",

@@ -4,9 +4,14 @@
   "id": "csrf-post-valid-token-001",
   "name": "A cookie and header token that match are accepted",
   "group": "csrf",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet"
+  ],
   "endpoint": "/tests/csrf/protected",
   "request": {
     "method": "POST",

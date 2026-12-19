@@ -4,9 +4,14 @@
   "id": "trailingslash-included-path-001",
   "name": "IncludedPaths limits slash canonicalization to a prefix",
   "group": "trailingslash",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 3986 section 6.2.2"],
+  "references": [
+    "RFC 3986 section 6.2.2"
+  ],
   "endpoint": "/tests/trailingslash/included/child/",
   "steps": [
     {
@@ -17,7 +22,9 @@
       "expect": {
         "status": 200,
         "body": {
-          "json": {"path": "/tests/trailingslash/included/child"}
+          "json": {
+            "path": "/tests/trailingslash/included/child"
+          }
         }
       }
     },
@@ -29,7 +36,9 @@
       "expect": {
         "status": 200,
         "body": {
-          "json": {"path": "/tests/trailingslash/outside/child/"}
+          "json": {
+            "path": "/tests/trailingslash/outside/child/"
+          }
         }
       }
     }

@@ -4,9 +4,14 @@
   "id": "cache-no-store-001",
   "name": "A no-store response is never replayed from the shared cache",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 9111 section 5.2.2.5"],
+  "references": [
+    "RFC 9111 section 5.2.2.5"
+  ],
   "endpoint": "/tests/cache/no-store",
   "steps": [
     {
@@ -16,11 +21,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"},
-          "Age": {"absent": true}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"
+          },
+          "Age": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -31,11 +42,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"},
-          "Age": {"absent": true}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss(; fwd-status=[0-9]+)?$"
+          },
+          "Age": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     }

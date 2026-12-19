@@ -4,9 +4,15 @@
   "id": "cache-cookie-keyed-001",
   "name": "CacheAuthenticated keys entries by the cookie value",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 9111 section 3.5", "RFC 6265"],
+  "references": [
+    "RFC 9111 section 3.5",
+    "RFC 6265"
+  ],
   "endpoint": "/tests/cache/auth-allowed",
   "steps": [
     {
@@ -19,10 +25,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -36,10 +46,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; hit; ttl=[0-9]+$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; hit; ttl=[0-9]+$"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -53,10 +67,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     }

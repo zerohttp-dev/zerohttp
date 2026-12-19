@@ -5,7 +5,9 @@
   "name": "Hexadecimal chunk sizes are case-insensitive",
   "group": "framing",
   "severity": "low",
-  "references": ["RFC 9112 section 7.1.1"],
+  "references": [
+    "RFC 9112 section 7.1.1"
+  ],
   "endpoint": "/tests/requestbodysize/limit64",
   "request": {
     "transport": "raw",
@@ -14,6 +16,8 @@
   "expect": {
     "status": 200,
     "close": true,
-    "body": {"equals": "0123456789"}
+    "body": {
+      "equals": "0123456789"
+    }
   }
 }

@@ -4,9 +4,14 @@
   "id": "jwtauth-wrong-issuer-001",
   "name": "A token from the wrong issuer is rejected",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 7519 section 4.1.1"],
+  "references": [
+    "RFC 7519 section 4.1.1"
+  ],
   "endpoint": "/tests/jwtauth/protected",
   "request": {
     "method": "GET",
@@ -17,7 +22,9 @@
   "expect": {
     "status": 401,
     "headers": {
-      "WWW-Authenticate": {"equals": "Bearer error=\"invalid_token\""}
+      "WWW-Authenticate": {
+        "equals": "Bearer error=\"invalid_token\""
+      }
     },
     "body": {
       "json": {

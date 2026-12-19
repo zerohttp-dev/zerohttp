@@ -4,9 +4,14 @@
   "id": "idempotency-get-bypass-001",
   "name": "GET requests skip idempotency handling",
   "group": "idempotency",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["RFC 9110 section 9.2.2"],
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
   "endpoint": "/tests/idempotency/get",
   "steps": [
     {
@@ -19,10 +24,15 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Idempotency-Replay": {"absent": true}
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 1, "method": "GET"}
+          "json": {
+            "call": 1,
+            "method": "GET"
+          }
         }
       }
     },
@@ -36,10 +46,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Idempotency-Replay": {"absent": true}
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     }

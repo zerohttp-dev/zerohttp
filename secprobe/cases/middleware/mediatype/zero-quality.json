@@ -4,9 +4,14 @@
   "id": "mediatype-zero-quality-001",
   "name": "A zero quality for every range is not acceptable",
   "group": "mediatype",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 12.5.1"],
+  "references": [
+    "RFC 9110 section 12.5.1"
+  ],
   "endpoint": "/tests/mediatype/json",
   "request": {
     "method": "GET",

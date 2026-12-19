@@ -4,9 +4,14 @@
   "id": "requestbodysize-excluded-wildcard-001",
   "name": "A wildcard exclusion covers matching paths",
   "group": "requestbodysize",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "low",
-  "references": ["RFC 9110 section 15.5.14"],
+  "references": [
+    "RFC 9110 section 15.5.14"
+  ],
   "endpoint": "/tests/requestbodysize/wild/child",
   "request": {
     "method": "POST",
@@ -14,6 +19,8 @@
   },
   "expect": {
     "status": 200,
-    "body": {"equals": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+    "body": {
+      "equals": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
   }
 }

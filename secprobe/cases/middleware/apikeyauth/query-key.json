@@ -4,9 +4,14 @@
   "id": "apikeyauth-query-key-001",
   "name": "A query key is accepted when the query source is configured",
   "group": "apikeyauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["CWE-306"],
+  "references": [
+    "CWE-306"
+  ],
   "endpoint": "/tests/apikeyauth/query",
   "request": {
     "method": "GET",
@@ -18,7 +23,9 @@
       "json": {
         "ok": true,
         "id": "bob",
-        "scopes": ["write"],
+        "scopes": [
+          "write"
+        ],
         "auth": true
       }
     }

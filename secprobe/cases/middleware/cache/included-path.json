@@ -4,9 +4,14 @@
   "id": "cache-included-path-001",
   "name": "IncludedPaths limits caching to the configured prefix",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9111 section 3"],
+  "references": [
+    "RFC 9111 section 3"
+  ],
   "endpoint": "/tests/cache/included/hit",
   "steps": [
     {
@@ -16,10 +21,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -30,10 +39,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"matches": "^zerohttp; hit; ttl=[0-9]+$"}
+          "Cache-Status": {
+            "matches": "^zerohttp; hit; ttl=[0-9]+$"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -45,10 +58,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"absent": true}
+          "Cache-Status": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     },
@@ -60,10 +77,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Cache-Status": {"absent": true}
+          "Cache-Status": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 3}
+          "json": {
+            "call": 3
+          }
         }
       }
     }

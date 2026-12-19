@@ -4,9 +4,15 @@
   "id": "securityheaders-excluded-path-001",
   "name": "An excluded path receives no security headers",
   "group": "securityheaders",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["CSP Level 3", "RFC 6797"],
+  "references": [
+    "CSP Level 3",
+    "RFC 6797"
+  ],
   "endpoint": "/tests/securityheaders/excluded",
   "request": {
     "method": "GET"
@@ -14,14 +20,30 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Content-Security-Policy": {"absent": true},
-      "X-Frame-Options": {"absent": true},
-      "X-Content-Type-Options": {"absent": true},
-      "Referrer-Policy": {"absent": true},
-      "Cross-Origin-Embedder-Policy": {"absent": true},
-      "Cross-Origin-Opener-Policy": {"absent": true},
-      "Cross-Origin-Resource-Policy": {"absent": true},
-      "Permissions-Policy": {"absent": true}
+      "Content-Security-Policy": {
+        "absent": true
+      },
+      "X-Frame-Options": {
+        "absent": true
+      },
+      "X-Content-Type-Options": {
+        "absent": true
+      },
+      "Referrer-Policy": {
+        "absent": true
+      },
+      "Cross-Origin-Embedder-Policy": {
+        "absent": true
+      },
+      "Cross-Origin-Opener-Policy": {
+        "absent": true
+      },
+      "Cross-Origin-Resource-Policy": {
+        "absent": true
+      },
+      "Permissions-Policy": {
+        "absent": true
+      }
     }
   }
 }

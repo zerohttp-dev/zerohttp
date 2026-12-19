@@ -4,9 +4,14 @@
   "id": "realip-forwarded-001",
   "name": "RFC 7239 Forwarded with quoted IPv6 and port is parsed",
   "group": "realip",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 7239 section 6.1"],
+  "references": [
+    "RFC 7239 section 6.1"
+  ],
   "endpoint": "/tests/realip/trusted",
   "request": {
     "method": "GET",

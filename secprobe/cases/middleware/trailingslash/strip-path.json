@@ -4,9 +4,14 @@
   "id": "trailingslash-strip-path-001",
   "name": "Strip action removes the slash before the handler runs",
   "group": "trailingslash",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 3986 section 6.2.2"],
+  "references": [
+    "RFC 3986 section 6.2.2"
+  ],
   "endpoint": "/tests/trailingslash/strip/child/",
   "request": {
     "method": "GET",

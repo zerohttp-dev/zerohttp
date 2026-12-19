@@ -4,9 +4,15 @@
   "id": "contenttype-rejected-001",
   "name": "A content type outside the whitelist is rejected",
   "group": "contenttype",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 9110 section 8.3", "CWE-436"],
+  "references": [
+    "RFC 9110 section 8.3",
+    "CWE-436"
+  ],
   "endpoint": "/tests/contenttype/json",
   "request": {
     "method": "POST",
@@ -21,7 +27,9 @@
       "json": {
         "status": 415,
         "detail": "Unsupported content type",
-        "supportedTypes": ["application/json"]
+        "supportedTypes": [
+          "application/json"
+        ]
       }
     }
   }

@@ -4,9 +4,14 @@
   "id": "realip-all-trusted-001",
   "name": "An all-trusted chain falls back to the leftmost address",
   "group": "realip",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 7239 section 6.1"],
+  "references": [
+    "RFC 7239 section 6.1"
+  ],
   "endpoint": "/tests/realip/trusted",
   "request": {
     "method": "GET",

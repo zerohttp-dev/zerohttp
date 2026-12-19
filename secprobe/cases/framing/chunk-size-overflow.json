@@ -5,7 +5,10 @@
   "name": "A chunk size that overflows the negotiated limit is rejected",
   "group": "framing",
   "severity": "high",
-  "references": ["RFC 9112 section 7.1", "RFC 9110 section 15.5.14"],
+  "references": [
+    "RFC 9112 section 7.1",
+    "RFC 9110 section 15.5.14"
+  ],
   "endpoint": "/tests/requestbodysize/limit64",
   "request": {
     "transport": "raw",

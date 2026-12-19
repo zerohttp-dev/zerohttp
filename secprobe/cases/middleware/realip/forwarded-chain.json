@@ -4,9 +4,14 @@
   "id": "realip-forwarded-chain-001",
   "name": "The rightmost untrusted Forwarded element wins",
   "group": "realip",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 7239 section 6.1"],
+  "references": [
+    "RFC 7239 section 6.1"
+  ],
   "endpoint": "/tests/realip/forwarded-header",
   "request": {
     "method": "GET",

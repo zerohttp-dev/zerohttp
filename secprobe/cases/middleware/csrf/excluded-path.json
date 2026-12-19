@@ -4,9 +4,14 @@
   "id": "csrf-excluded-path-001",
   "name": "An excluded path skips CSRF validation",
   "group": "csrf",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet"
+  ],
   "endpoint": "/tests/csrf/excluded",
   "request": {
     "method": "POST"

@@ -5,7 +5,10 @@
   "name": "A Host header with userinfo is rejected",
   "group": "framing",
   "severity": "medium",
-  "references": ["RFC 9110 section 7.2", "RFC 3986 section 3.2.1"],
+  "references": [
+    "RFC 9110 section 7.2",
+    "RFC 3986 section 3.2.1"
+  ],
   "endpoint": "/tests/host/exact",
   "request": {
     "transport": "raw",

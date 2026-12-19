@@ -4,9 +4,14 @@
   "id": "csrf-post-mismatch-001",
   "name": "A header token that differs from the cookie is rejected",
   "group": "csrf",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet"
+  ],
   "endpoint": "/tests/csrf/protected",
   "request": {
     "method": "POST",

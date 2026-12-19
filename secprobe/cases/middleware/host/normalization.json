@@ -4,9 +4,14 @@
   "id": "host-normalization-001",
   "name": "Host normalization folds case and a trailing dot without widening matches",
   "group": "host",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 7.2"],
+  "references": [
+    "RFC 9110 section 7.2"
+  ],
   "endpoint": "/tests/host/exact",
   "steps": [
     {

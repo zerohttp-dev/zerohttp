@@ -4,9 +4,15 @@
   "id": "csrf-post-missing-token-001",
   "name": "An unsafe request without a CSRF token is rejected",
   "group": "csrf",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["OWASP CSRF Prevention Cheat Sheet", "RFC 6265 section 4.1.3"],
+  "references": [
+    "OWASP CSRF Prevention Cheat Sheet",
+    "RFC 6265 section 4.1.3"
+  ],
   "endpoint": "/tests/csrf/protected",
   "request": {
     "method": "POST"

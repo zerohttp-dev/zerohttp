@@ -5,7 +5,9 @@
   "name": "Transfer-Encoding takes precedence over Content-Length",
   "group": "framing",
   "severity": "high",
-  "references": ["RFC 9112 section 6.3"],
+  "references": [
+    "RFC 9112 section 6.3"
+  ],
   "endpoint": "/tests/requestbodysize/limit64",
   "request": {
     "transport": "raw",

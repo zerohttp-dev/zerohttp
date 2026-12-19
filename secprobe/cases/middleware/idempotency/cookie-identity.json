@@ -4,9 +4,15 @@
   "id": "idempotency-cookie-identity-001",
   "name": "Cookies scope the idempotency record to one principal",
   "group": "idempotency",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "high",
-  "references": ["RFC 9110 section 9.2.2", "RFC 6265 section 4.2"],
+  "references": [
+    "RFC 9110 section 9.2.2",
+    "RFC 6265 section 4.2"
+  ],
   "endpoint": "/tests/idempotency/one",
   "steps": [
     {
@@ -21,7 +27,9 @@
       "expect": {
         "status": 200,
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -37,10 +45,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Idempotency-Replay": {"absent": true}
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
         },
         "body": {
-          "json": {"call": 2}
+          "json": {
+            "call": 2
+          }
         }
       }
     },
@@ -56,10 +68,14 @@
       "expect": {
         "status": 200,
         "headers": {
-          "X-Idempotency-Replay": {"equals": "true"}
+          "X-Idempotency-Replay": {
+            "equals": "true"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     }

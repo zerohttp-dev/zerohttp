@@ -4,9 +4,14 @@
   "id": "jwtauth-excluded-path-001",
   "name": "An excluded path skips JWT authentication",
   "group": "jwtauth",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 6750 section 2"],
+  "references": [
+    "RFC 6750 section 2"
+  ],
   "endpoint": "/tests/jwtauth/excluded",
   "request": {
     "method": "GET"

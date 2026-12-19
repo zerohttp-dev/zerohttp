@@ -4,9 +4,15 @@
   "id": "cache-if-modified-since-001",
   "name": "A matching If-Modified-Since returns 304 without a body",
   "group": "cache",
-  "profiles": ["http", "tls"],
+  "profiles": [
+    "http",
+    "tls"
+  ],
   "severity": "medium",
-  "references": ["RFC 9110 section 13.1.3", "RFC 9111 section 4.3"],
+  "references": [
+    "RFC 9110 section 13.1.3",
+    "RFC 9111 section 4.3"
+  ],
   "endpoint": "/tests/cache/modified-since",
   "steps": [
     {
@@ -16,11 +22,17 @@
       "expect": {
         "status": 200,
         "headers": {
-          "Last-Modified": {"equals": "Wed, 21 Oct 2015 07:28:00 GMT"},
-          "Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"}
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
         },
         "body": {
-          "json": {"call": 1}
+          "json": {
+            "call": 1
+          }
         }
       }
     },
@@ -34,10 +46,16 @@
       "expect": {
         "status": 304,
         "headers": {
-          "Last-Modified": {"equals": "Wed, 21 Oct 2015 07:28:00 GMT"},
-          "Cache-Status": {"matches": "^zerohttp; hit"}
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; hit"
+          }
         },
-        "body": {"equals": ""}
+        "body": {
+          "equals": ""
+        }
       }
     }
   ]

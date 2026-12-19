@@ -5,7 +5,9 @@
   "name": "HSTS ignores the legacy protocol header without trust",
   "group": "securityheaders",
   "severity": "medium",
-  "references": ["RFC 6797 section 6.1.1"],
+  "references": [
+    "RFC 6797 section 6.1.1"
+  ],
   "endpoint": "/tests/securityheaders/default",
   "request": {
     "method": "GET",
@@ -16,7 +18,9 @@
   "expect": {
     "status": 200,
     "headers": {
-      "Strict-Transport-Security": {"absent": true}
+      "Strict-Transport-Security": {
+        "absent": true
+      }
     }
   }
 }
