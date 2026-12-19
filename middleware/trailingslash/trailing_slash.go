@@ -76,6 +76,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				if newURL.Fragment != "" {
 					target += "#" + newURL.EscapedFragment()
 				}
+				//nolint:gosec // target is an origin-relative path, not an absolute URL
 				http.Redirect(w, r, target, c.RedirectCode)
 				return
 
