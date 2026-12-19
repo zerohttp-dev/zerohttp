@@ -70,7 +70,8 @@ panic values, credentials, or internal paths.
   CA and client certificate used for regular HTTP requests.
 - The reference fixture's TLS listener requires TLS 1.2 or newer and does not
   offer key exchange without forward secrecy or the RC4 cipher. The end-to-end
-  test asserts that TLS 1.0, TLS 1.1, RSA key exchange, and RC4 are rejected.
+  test asserts that TLS 1.0, TLS 1.1, RSA key exchange, and RC4 are rejected
+  (CWE-326, CWE-327).
 
 ## Cases
 

@@ -10,6 +10,7 @@
   ],
   "severity": "high",
   "references": [
+    "CWE-352",
     "OWASP CSRF Prevention Cheat Sheet",
     "RFC 6265 section 5.3"
   ],

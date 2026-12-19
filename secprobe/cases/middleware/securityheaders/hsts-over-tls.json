@@ -6,6 +6,7 @@
   "group": "securityheaders",
   "severity": "high",
   "references": [
+    "CWE-319",
     "RFC 6797 section 6.1"
   ],
   "profiles": [

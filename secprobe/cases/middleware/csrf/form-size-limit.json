@@ -10,6 +10,7 @@
   ],
   "severity": "medium",
   "references": [
+    "CWE-352",
     "OWASP CSRF Prevention Cheat Sheet",
     "CWE-400"
   ],

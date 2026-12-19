@@ -10,6 +10,7 @@
   ],
   "severity": "low",
   "references": [
+    "CWE-319",
     "RFC 6797 section 6.1.1"
   ],
   "endpoint": "/tests/securityheaders/hsts-preload",
