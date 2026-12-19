@@ -356,7 +356,7 @@ func trustedForwardedIP(header string, isTrusted func(net.IP) bool) string {
 	for _, element := range slices.Backward(elements) {
 		for part := range strings.SplitSeq(element, ";") {
 			part = strings.TrimSpace(part)
-			value, ok := strings.CutPrefix(part, "for=")
+			value, ok := forwardedFor(part)
 			if !ok {
 				continue
 			}
@@ -373,7 +373,7 @@ func trustedForwardedIP(header string, isTrusted func(net.IP) bool) string {
 	for _, element := range elements {
 		for part := range strings.SplitSeq(element, ";") {
 			part = strings.TrimSpace(part)
-			value, ok := strings.CutPrefix(part, "for=")
+			value, ok := forwardedFor(part)
 			if !ok {
 				continue
 			}
@@ -385,13 +385,24 @@ func trustedForwardedIP(header string, isTrusted func(net.IP) bool) string {
 	return ""
 }
 
+// forwardedFor returns the value of a "for" parameter from one forwarded-pair.
+// RFC 7239 makes parameter names case-insensitive, so proxies may send For=,
+// FOR=, or any other casing.
+func forwardedFor(part string) (string, bool) {
+	name, value, ok := strings.Cut(part, "=")
+	if !ok || !strings.EqualFold(name, "for") {
+		return "", false
+	}
+	return value, true
+}
+
 // forwardedIP extracts the first valid "for=" value from an RFC 7239
 // Forwarded header.
 func forwardedIP(header string) string {
 	for element := range strings.SplitSeq(header, ",") {
 		for part := range strings.SplitSeq(element, ";") {
 			part = strings.TrimSpace(part)
-			value, ok := strings.CutPrefix(part, "for=")
+			value, ok := forwardedFor(part)
 			if !ok {
 				continue
 			}
