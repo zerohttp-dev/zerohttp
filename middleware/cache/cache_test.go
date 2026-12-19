@@ -647,7 +647,7 @@ func seedCache(t *testing.T, store Store, r *http.Request, vary []string, record
 	namespace, err := newCacheNamespace()
 	zhtest.AssertNoError(t, err)
 	key := variantCacheKey(base, namespace, vary, r)
-	zhtest.AssertNoError(t, store.Set(context.Background(), metaCacheKey(base), newMetaRecord(vary, namespace), max(ttl, time.Hour)))
+	zhtest.AssertNoError(t, store.Set(context.Background(), metaCacheKey(base), newMetaRecord(vary, namespace, time.Now()), max(ttl, time.Hour)))
 	zhtest.AssertNoError(t, store.Set(context.Background(), key, record, ttl))
 	return key
 }

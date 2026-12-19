@@ -128,12 +128,12 @@ func epochScopedBase(base, epoch string) string {
 }
 
 // newEpochRecord stores the shared invalidation token.
-func newEpochRecord(token string) Record {
+func newEpochRecord(token string, now time.Time) Record {
 	return Record{
 		Headers: map[string][]string{
 			http.CanonicalHeaderKey(metaEpochHeader): {token},
 		},
-		StoredAt: time.Now(),
+		StoredAt: now,
 	}
 }
 
@@ -281,14 +281,14 @@ func newCacheNamespace() (string, error) {
 
 // newMetaRecord stores the Vary fields used to build variant keys and the
 // namespace those variant keys use.
-func newMetaRecord(vary []string, namespace string) Record {
+func newMetaRecord(vary []string, namespace string, now time.Time) Record {
 	headers := map[string][]string{
 		http.CanonicalHeaderKey(metaVaryHeader):      {strings.Join(vary, ", ")},
 		http.CanonicalHeaderKey(metaNamespaceHeader): {namespace},
 	}
 	return Record{
 		Headers:  headers,
-		StoredAt: time.Now(),
+		StoredAt: now,
 	}
 }
 

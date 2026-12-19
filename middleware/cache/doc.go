@@ -139,6 +139,17 @@
 // [IsBackgroundRefresh] and skip work that requires a client; the ratelimit
 // and requestlogger middleware already do.
 //
+// # Testing
+//
+// Config.Now overrides the clock used for freshness, age, and stale-window
+// calculations. Tests can advance it deterministically instead of sleeping:
+//
+//	now := time.Now()
+//	cache.New(cache.Config{Now: func() time.Time { return now }})
+//
+// The in-memory store still uses the wall clock for physical eviction. That
+// does not change freshness decisions, which use Config.Now.
+//
 // # Singleflight
 //
 // Concurrent misses for the same key are coalesced so only one request reaches

@@ -78,7 +78,7 @@ func TestCacheInvalidateWithEpochReadErrorDoesNotResurrect(t *testing.T) {
 
 func TestRotateEpochReturnsDeleteError(t *testing.T) {
 	store := &deleteErrorStore{Store: NewMemoryStore(10)}
-	token, err := rotateEpoch(context.Background(), store, "base", time.Hour)
+	token, err := rotateEpoch(context.Background(), store, "base", time.Hour, time.Now())
 	if err == nil {
 		t.Fatal("rotateEpoch ignored the metadata delete failure")
 	}
@@ -92,7 +92,7 @@ func TestMemoryStoreProtectsEpochRecordsFromEviction(t *testing.T) {
 	ctx := context.Background()
 	epochKey := "base" + epochSuffix
 
-	zhtest.AssertNoError(t, store.Set(ctx, epochKey, newEpochRecord("token"), time.Hour))
+	zhtest.AssertNoError(t, store.Set(ctx, epochKey, newEpochRecord("token", time.Now()), time.Hour))
 	zhtest.AssertNoError(t, store.Set(ctx, "base|vary=1", Record{Body: []byte("one")}, time.Hour))
 	zhtest.AssertNoError(t, store.Set(ctx, "base|vary=2", Record{Body: []byte("two")}, time.Hour))
 

@@ -256,7 +256,7 @@ func (m *cacheMiddleware) revalidate(w http.ResponseWriter, r *http.Request, key
 	default:
 		metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
 			Counter("cache_requests_total", "result").WithLabelValues("miss").Inc()
-		age := CurrentAge(result.record, time.Now())
+		age := CurrentAge(result.record, m.now())
 		m.writeRecord(w, r, result.record, CacheStatus{
 			Fwd:       reason,
 			FwdStatus: result.fwdStatus,
@@ -417,7 +417,7 @@ func (m *cacheMiddleware) doRevalidate(w http.ResponseWriter, r *http.Request, k
 		cacheable := recorder.shouldCache && recorder.Buffering
 		var outcome storedResponse
 		if cacheable {
-			outcome = m.storeBuffered(r, keyBase, recorder, time.Now(), true)
+			outcome = m.storeBuffered(r, keyBase, recorder, m.now(), true)
 			if !outcome.stored || outcome.key != key {
 				m.deleteVariant(r, key)
 			}
@@ -454,7 +454,7 @@ func (m *cacheMiddleware) doRevalidate(w http.ResponseWriter, r *http.Request, k
 // mergeRevalidated updates the stored record from a 304 response and persists
 // it under the current Vary fields.
 func (m *cacheMiddleware) mergeRevalidated(r *http.Request, keyBase, key string, record Record, recorder *cacheResponseRecorder) revalidateResult {
-	now := time.Now()
+	now := m.now()
 	update := changedHeaders(recorder.Header(), recorder.baseHeaders)
 	merged := mergeNotModified(http.Header(record.Headers), update, m.cacheStatusHeader, m.legacyStatusHeader)
 	if m.respectOrigin && hasContentEncoding(merged) {
@@ -495,7 +495,7 @@ func (m *cacheMiddleware) mergeRevalidated(r *http.Request, keyBase, key string,
 
 			var metaErr error
 			if writeMeta {
-				metaErr = m.store.Set(ctx, metaCacheKey(keyBase), newMetaRecord(vary, namespace), max(ttl, time.Hour))
+				metaErr = m.store.Set(ctx, metaCacheKey(keyBase), newMetaRecord(vary, namespace, m.now()), max(ttl, time.Hour))
 			}
 			varErr := m.store.Set(ctx, newKey, record, ttl)
 			if metaErr != nil {
@@ -574,7 +574,7 @@ func (m *cacheMiddleware) recordVary(record Record) []string {
 func (m *cacheMiddleware) serveRevalidated(w http.ResponseWriter, r *http.Request, record Record, reason string) {
 	headers := http.Header(record.Headers)
 	d := ParseCacheControl(headers.Values(httpx.HeaderCacheControl))
-	age := CurrentAge(record, time.Now())
+	age := CurrentAge(record, m.now())
 	freshness := m.freshnessLifetime(record, d)
 	ttl := max(freshness-age, 0)
 
@@ -591,7 +591,7 @@ func (m *cacheMiddleware) serveRevalidated(w http.ResponseWriter, r *http.Reques
 func (m *cacheMiddleware) serveStaleOnError(w http.ResponseWriter, r *http.Request, record Record, fwdStatus int, reason string) {
 	headers := http.Header(record.Headers)
 	d := ParseCacheControl(headers.Values(httpx.HeaderCacheControl))
-	age := CurrentAge(record, time.Now())
+	age := CurrentAge(record, m.now())
 	freshness := m.freshnessLifetime(record, d)
 	ttl := StaleTTL(age - freshness)
 
