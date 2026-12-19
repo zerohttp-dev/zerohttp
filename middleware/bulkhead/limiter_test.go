@@ -163,8 +163,10 @@ func TestLimiter_FIFO(t *testing.T) {
 	go func() {
 		ok, _ := l.acquire(ctx, 0)
 		if ok {
-			close(second)
+			// Release before signalling so the test observes a settled
+			// limiter, not a slot that is still held by this goroutine.
 			l.release()
+			close(second)
 		}
 	}()
 	waitFor(t, func() bool { return l.Waiting() == 2 })
