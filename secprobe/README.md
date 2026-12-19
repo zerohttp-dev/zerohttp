@@ -56,7 +56,8 @@ Pass `--junit report.xml` to also write a JUnit XML report. It contains one
 `testsuite` and one `testcase` per case, with the case group as `classname` and
 the case ID as `name`. Assertion failures become `failure` elements, runner
 errors become `error`, and skipped cases become `skipped` with the reason.
-Case durations include the reset before each case.
+Case durations include the reset before each case. CI runs the CLI over all
+three profiles and uploads the reports as the `secprobe-junit` artifact.
 
 Select a TLS profile with `--profile`:
 
@@ -232,7 +233,3 @@ request lines, lowercase method tokens, HTTP/2 prefaces and HTTP/2.0 version
 lines, whitespace before header colons, empty header names, NUL bytes in
 header values, absolute-form and asterisk-form targets, chunk extensions and
 trailers, HTTP/1.0 Host rules, and declared-oversize bodies that never arrive.
-
-## Not yet implemented
-
-- CI wiring for the JUnit report.

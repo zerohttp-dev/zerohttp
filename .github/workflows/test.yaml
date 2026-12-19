@@ -82,6 +82,71 @@ jobs:
         working-directory: secprobe
         run: go test ./... -count=1
 
+      - name: Write JUnit reports
+        working-directory: secprobe
+        env:
+          SECPROBE_ENABLE: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          work_dir=$(mktemp -d)
+          reports_dir="$RUNNER_TEMP/secprobe-reports"
+          mkdir -p "$reports_dir"
+          fixture_pid=""
+          cleanup() {
+            if [[ -n "$fixture_pid" ]]; then
+              kill "$fixture_pid" 2>/dev/null || true
+              wait "$fixture_pid" 2>/dev/null || true
+            fi
+            rm -rf "$work_dir"
+          }
+          trap cleanup EXIT
+
+          go build -o "$work_dir/fixture" ./cmd/fixture
+          go build -o "$work_dir/secprobe" ./cmd/secprobe
+
+          "$work_dir/fixture" -addr 127.0.0.1:18099 >"$reports_dir/fixture.log" 2>&1 &
+          fixture_pid=$!
+
+          wait_for() {
+            local url=$1
+            shift
+            for _ in $(seq 1 100); do
+              if curl -fsk -o /dev/null "$@" "$url"; then
+                return 0
+              fi
+              sleep 0.1
+            done
+            echo "fixture not ready at $url" >&2
+            return 1
+          }
+
+          wait_for http://127.0.0.1:18099/tests/meta
+          wait_for https://127.0.0.1:18100/tests/meta
+          wait_for https://127.0.0.1:18101/tests/meta \
+            --cert fixture/testdata/client.pem \
+            --key fixture/testdata/client-key.pem
+
+          exit_status=0
+          for profile in http tls mtls; do
+            "$work_dir/secprobe" run \
+              --base-url http://127.0.0.1:18099 \
+              --cases ./cases \
+              --manifest fixture.json \
+              --profile "$profile" \
+              --fail-on low \
+              --junit "$reports_dir/$profile.xml" || exit_status=1
+          done
+          exit "$exit_status"
+
+      - name: Upload JUnit reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: secprobe-junit
+          path: ${{ runner.temp }}/secprobe-reports
+          if-no-files-found: ignore
+
   fuzz:
     runs-on: ubuntu-latest
     strategy:
