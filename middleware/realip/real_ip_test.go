@@ -21,6 +21,7 @@ func TestRealIPMiddleware(t *testing.T) {
 		{"X-Forwarded header", "192.168.1.1:12345", map[string]string{"X-Forwarded": "203.0.113.3"}, "203.0.113.3:12345"},
 		{"Forwarded header RFC 7239", "192.168.1.1:12345", map[string]string{"Forwarded": `for="203.0.113.4"; proto=https`}, "203.0.113.4:12345"},
 		{"Forwarded header without quotes", "192.168.1.1:12345", map[string]string{"Forwarded": "for=203.0.113.5; proto=https"}, "203.0.113.5:12345"},
+		{"Forwarded parameter name case-insensitive", "192.168.1.1:12345", map[string]string{"Forwarded": "For=203.0.113.6; Proto=https"}, "203.0.113.6:12345"},
 	}
 	middleware := New(Config{
 		TrustedProxies: []string{"192.168.1.0/24", "198.51.100.0/24"},
@@ -184,6 +185,12 @@ func TestRealIPWithDifferentExtractors(t *testing.T) {
 			zhtest.TestMiddlewareWithHandler(middleware, next, req)
 		})
 	}
+}
+
+func TestDefaultIPExtractorForwardedParameterCase(t *testing.T) {
+	req := zhtest.NewRequest(http.MethodGet, "/test").WithHeader("Forwarded", "FOR=203.0.113.7").Build()
+	req.RemoteAddr = "192.168.1.1:12345"
+	zhtest.AssertEqual(t, "203.0.113.7", DefaultIPExtractor(req))
 }
 
 func TestRealIPEdgeCases(t *testing.T) {
