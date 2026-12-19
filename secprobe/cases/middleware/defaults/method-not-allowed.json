@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "defaults-method-not-allowed-001",
+  "name": "A built-in 405 still receives security headers and a request ID",
+  "group": "defaults",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-693",
+    "CWE-209"
+  ],
+  "endpoint": "/tests/defaults/echo",
+  "request": {
+    "method": "POST"
+  },
+  "expect": {
+    "status": 405,
+    "headers": {
+      "X-Content-Type-Options": {
+        "equals": "nosniff"
+      },
+      "X-Frame-Options": {
+        "equals": "DENY"
+      },
+      "Content-Security-Policy": {
+        "contains": "default-src 'none'"
+      },
+      "Referrer-Policy": {
+        "equals": "no-referrer"
+      },
+      "X-Request-Id": {
+        "matches": "^[\\x21-\\x7e]+$"
+      },
+      "Server": {
+        "absent": true
+      },
+      "Allow": {
+        "contains": "GET"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 405,
+        "detail": "HTTP method is not allowed"
+      }
+    }
+  }
+}

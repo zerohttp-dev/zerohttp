@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "defaults-security-headers-001",
+  "name": "The built-in middleware chain adds security headers and a request ID",
+  "group": "defaults",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-1188",
+    "CWE-693"
+  ],
+  "endpoint": "/tests/defaults/echo",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Content-Type-Options": {
+        "equals": "nosniff"
+      },
+      "X-Frame-Options": {
+        "equals": "DENY"
+      },
+      "Content-Security-Policy": {
+        "contains": "default-src 'none'"
+      },
+      "Referrer-Policy": {
+        "equals": "no-referrer"
+      },
+      "X-Request-Id": {
+        "matches": "^[\\x21-\\x7e]+$"
+      },
+      "Server": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "ok": true
+      }
+    }
+  }
+}

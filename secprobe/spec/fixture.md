@@ -26,6 +26,9 @@ A fixture is a security test service and must never be deployed.
 - `POST /tests/clock/advance` with `{"milliseconds": N}` advances the
   reference fixture's cache clock. Cache cases use it to cross freshness and
   stale windows without sleeping. The clock resets with the rest of the state.
+- `/tests/defaults/...` is a mounted sub-application with zerohttp's built-in
+  middleware chain enabled. It exposes `echo` and `panic` routes so cases can
+  check secure defaults on success, 404, 405, and panic responses.
 - All other test routes live under `/tests/<group>/...`. The case corpus
   defines the exact paths and methods.
 

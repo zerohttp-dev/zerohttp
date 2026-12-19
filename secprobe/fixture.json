@@ -13,6 +13,7 @@
     "contenttype",
     "cors",
     "csrf",
+    "defaults",
     "deprecation",
     "digest",
     "etag",

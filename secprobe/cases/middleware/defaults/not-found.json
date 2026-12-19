@@ -1,0 +1,49 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "defaults-not-found-001",
+  "name": "A built-in 404 still receives security headers and a request ID",
+  "group": "defaults",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-693",
+    "CWE-209"
+  ],
+  "endpoint": "/tests/defaults/missing",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "X-Content-Type-Options": {
+        "equals": "nosniff"
+      },
+      "X-Frame-Options": {
+        "equals": "DENY"
+      },
+      "Content-Security-Policy": {
+        "contains": "default-src 'none'"
+      },
+      "Referrer-Policy": {
+        "equals": "no-referrer"
+      },
+      "X-Request-Id": {
+        "matches": "^[\\x21-\\x7e]+$"
+      },
+      "Server": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "status": 404,
+        "detail": "Requested resource was not found"
+      }
+    }
+  }
+}
