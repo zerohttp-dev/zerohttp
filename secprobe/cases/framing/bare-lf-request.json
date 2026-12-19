@@ -1,0 +1,18 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-bare-lf-request-001",
+  "name": "A request that uses bare LF line endings is accepted",
+  "group": "framing",
+  "severity": "medium",
+  "references": ["RFC 9112 section 2.2"],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/meta HTTP/1.1\nHost: {{authority}}\nConnection: close\n\n"
+  },
+  "expect": {
+    "status": 200,
+    "close": true
+  }
+}

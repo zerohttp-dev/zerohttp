@@ -1,0 +1,47 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-form-lookup-001",
+  "name": "A form token is read from the body and not from the query",
+  "group": "csrf",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "endpoint": "/tests/csrf/form",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Cookie": "__Host-csrf_token=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA",
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": "csrf_token=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {"ok": true}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/csrf/form?csrf_token=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA",
+        "headers": {
+          "Cookie": "__Host-csrf_token=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA"
+        }
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "json": {
+            "status": 403,
+            "detail": "CSRF token is missing or invalid"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestlogger-uri-redaction-001",
+  "name": "Sensitive query parameters are redacted and request fields are logged",
+  "group": "requestlogger",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-532",
+    "CWE-200"
+  ],
+  "endpoint": "/tests/requestlogger/default",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/requestlogger/default?api_key=secret&x=1",
+        "headers": {
+          "X-Request-Id": "req-9"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/requestlogger/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "level": "INFO",
+            "fields": {
+              "method": "GET",
+              "path": "/tests/requestlogger/default",
+              "status": 200,
+              "request_id": "req-9",
+              "uri": "/tests/requestlogger/default?api_key=REDACTED&x=1"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-excluded-path-001",
+  "name": "An excluded path receives no CORS headers",
+  "group": "cors",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["Fetch Standard, CORS protocol"],
+  "endpoint": "/tests/cors/excluded/echo",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Origin": "https://app.example"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Access-Control-Allow-Origin": {"absent": true},
+      "Access-Control-Allow-Credentials": {"absent": true},
+      "Vary": {"absent": true}
+    },
+    "body": {
+      "json": {
+        "origin": "https://app.example",
+        "allowed": false
+      }
+    }
+  }
+}

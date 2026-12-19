@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-preflight-disallowed-origin-001",
+  "name": "Preflight from a disallowed origin gets no authorization headers",
+  "group": "cors",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["Fetch Standard, CORS-preflight fetch", "RFC 6454"],
+  "endpoint": "/tests/cors/explicit/echo",
+  "request": {
+    "method": "OPTIONS",
+    "headers": {
+      "Origin": "https://evil.example",
+      "Access-Control-Request-Method": "POST"
+    }
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Access-Control-Allow-Origin": {"absent": true},
+      "Access-Control-Allow-Credentials": {"absent": true},
+      "Access-Control-Allow-Methods": {"absent": true},
+      "Vary": {"contains": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"}
+    },
+    "body": {"equals": ""}
+  }
+}

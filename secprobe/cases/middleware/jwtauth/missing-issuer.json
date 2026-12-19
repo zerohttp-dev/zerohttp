@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-missing-issuer-001",
+  "name": "A signed token without the issuer claim is rejected",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 7519 section 4.1.1",
+    "RFC 8725 section 3.9"
+  ],
+  "endpoint": "/tests/jwtauth/protected",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImV4cCI6NDEwMjQ0NDgwMCwic3ViIjoiYWxpY2UifQ.6qH4_pK_msoUXA0XwLNzriucFSTjp8Vd9_yHrOssEmg"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {
+        "equals": "Bearer error=\"invalid_token\""
+      }
+    },
+    "body": {
+      "json": {
+        "title": "Invalid Token",
+        "status": 401
+      }
+    }
+  }
+}

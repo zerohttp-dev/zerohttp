@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "loadshed-nested-shed-001",
+  "name": "A request is shed when the adaptive concurrency limit is saturated",
+  "group": "loadshed",
+  "profiles": [
+    "http"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-400",
+    "CWE-770"
+  ],
+  "endpoint": "/tests/loadshed/nested",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/loadshed/nested"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "inner_status": 503,
+            "inner_retry_after": "1"
+          }
+        }
+      }
+    }
+  ]
+}

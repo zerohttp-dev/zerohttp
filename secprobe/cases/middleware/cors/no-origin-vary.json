@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-no-origin-vary-001",
+  "name": "A no-Origin request still varies on Origin with an explicit allowlist",
+  "group": "cors",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["Fetch Standard, CORS protocol", "RFC 9111 section 4.1"],
+  "endpoint": "/tests/cors/explicit/echo",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Access-Control-Allow-Origin": {"absent": true},
+      "Access-Control-Allow-Credentials": {"absent": true},
+      "Vary": {"contains": "Origin"}
+    },
+    "body": {
+      "json": {
+        "handler": "app",
+        "method": "GET"
+      }
+    }
+  }
+}

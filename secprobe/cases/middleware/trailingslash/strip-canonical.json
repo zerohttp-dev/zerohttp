@@ -1,0 +1,22 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "trailingslash-strip-canonical-001",
+  "name": "A canonical path passes through the strip action unchanged",
+  "group": "trailingslash",
+  "profiles": ["http", "tls"],
+  "severity": "low",
+  "references": ["RFC 3986 section 6.2.2"],
+  "endpoint": "/tests/trailingslash/strip/child",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "path": "/tests/trailingslash/strip/child"
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-form-size-limit-001",
+  "name": "A form token beyond MaxFormSize is rejected",
+  "group": "csrf",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["OWASP CSRF Prevention Cheat Sheet", "CWE-400"],
+  "endpoint": "/tests/csrf/form-small",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Cookie": "__Host-csrf_token=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA",
+      "Content-Type": "application/x-www-form-urlencoded"
+    },
+    "body": "csrf_token=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA"
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "CSRF token is missing or invalid"
+      }
+    }
+  }
+}

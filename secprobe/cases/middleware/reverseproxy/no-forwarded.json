@@ -1,0 +1,42 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-no-forwarded-001",
+  "name": "Disabling forwarding strips every forwarding identity header",
+  "group": "reverseproxy",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 7239 section 5",
+    "CWE-918"
+  ],
+  "endpoint": "/tests/reverseproxy/no-forwarded",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Forwarded-For": "203.0.113.9",
+      "Forwarded": "for=evil",
+      "X-Forwarded-Host": "evil.example",
+      "X-Forwarded-Proto": "https",
+      "X-Real-IP": "evil",
+      "X-Forwarded": "evil",
+      "X-Forwarded-Protocol": "https",
+      "X-Forwarded-Ssl": "on"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "xff": "",
+        "xfh": "",
+        "forwarded_present": false,
+        "x_forwarded_present": false,
+        "x_real_ip_present": false
+      }
+    }
+  }
+}

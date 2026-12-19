@@ -1,0 +1,47 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-body-mismatch-001",
+  "name": "Reusing a key with a different body is rejected",
+  "group": "idempotency",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 9110 section 9.2.2"],
+  "endpoint": "/tests/idempotency/required",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "mismatch-1"
+        },
+        "body": "{\"amount\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {"call": 1}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "mismatch-1"
+        },
+        "body": "{\"amount\":2}"
+      },
+      "expect": {
+        "status": 422,
+        "body": {
+          "json": {
+            "title": "Unprocessable Entity",
+            "status": 422,
+            "detail": "Idempotency-Key was reused with a different request body"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-precomputed-001",
+  "name": "A precomputed validator is sent before the handler runs",
+  "group": "etag",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 8.8.3"],
+  "endpoint": "/tests/etag/precomputed",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "ETag": {"equals": "\"pre-v1\""}
+    },
+    "body": {
+      "json": {"ok": true}
+    }
+  }
+}

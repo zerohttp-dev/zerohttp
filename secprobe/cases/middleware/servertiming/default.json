@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "servertiming-default-001",
+  "name": "The total and handler metrics are emitted in order",
+  "group": "servertiming",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "W3C Server-Timing"
+  ],
+  "endpoint": "/tests/servertiming/default",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Server-Timing": {
+        "matches": "^total;dur=[0-9.]+, db;dur=12;desc=\"database\", render;dur=3\\.5$"
+      }
+    }
+  }
+}

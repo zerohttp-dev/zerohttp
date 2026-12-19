@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-expired-token-001",
+  "name": "An expired token is rejected",
+  "group": "jwtauth",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 7519 section 4.1.4", "RFC 6750 section 3.1"],
+  "endpoint": "/tests/jwtauth/protected",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImV4cCI6OTQ2Njg0ODAwLCJpc3MiOiJzZWNwcm9iZSIsInN1YiI6ImFsaWNlIn0.yjLG5SXMpnjtOAD2nX2pDY6wQEclOe3xQD6pYbqDqfA"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {"equals": "Bearer error=\"invalid_token\""}
+    },
+    "body": {
+      "json": {
+        "title": "Invalid Token",
+        "status": 401
+      }
+    }
+  }
+}

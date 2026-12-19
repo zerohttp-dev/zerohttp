@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "securityheaders-hsts-full-001",
+  "name": "HSTS includes subdomains and preload when explicitly enabled",
+  "group": "securityheaders",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 6797 section 6.1.1"],
+  "endpoint": "/tests/securityheaders/hsts-full",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Forwarded-Proto": "https"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Strict-Transport-Security": {"equals": "max-age=31536000; includeSubDomains; preload"}
+    }
+  }
+}

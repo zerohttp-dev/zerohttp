@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-alg-hs512-001",
+  "name": "A token that labels its algorithm HS512 is rejected",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "critical",
+  "references": [
+    "RFC 8725 section 2.1",
+    "RFC 7519 section 5.2"
+  ],
+  "endpoint": "/tests/jwtauth/protected",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "Bearer eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImlzcyI6InNlY3Byb2JlIiwic3ViIjoiYWxpY2UiLCJleHAiOjQxMDI0NDQ4MDB9.zmfZLnDYgbWVZvOisBkR1ONHrLG_sJAOFJ1H0mfJTZs"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {
+        "equals": "Bearer error=\"invalid_token\""
+      }
+    },
+    "body": {
+      "json": {
+        "title": "Invalid Token",
+        "status": 401
+      }
+    }
+  }
+}

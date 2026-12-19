@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "timeout-custom-status-001",
+  "name": "A timeout uses the configured status and message",
+  "group": "timeout",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 15.6.5"],
+  "endpoint": "/tests/timeout/custom",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 503,
+    "body": {
+      "json": {
+        "status": 503,
+        "detail": "Deadline exceeded"
+      }
+    }
+  }
+}

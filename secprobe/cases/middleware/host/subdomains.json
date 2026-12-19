@@ -1,0 +1,60 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-subdomains-001",
+  "name": "AllowSubdomains accepts children without accepting suffixes",
+  "group": "host",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 7.2"],
+  "endpoint": "/tests/host/subdomains",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "host": "api.example.com"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "v1.api.example.com"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "example.com.evil.com"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid Host header"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "notexample.com"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400
+          }
+        }
+      }
+    }
+  ]
+}

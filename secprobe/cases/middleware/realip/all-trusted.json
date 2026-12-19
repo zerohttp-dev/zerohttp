@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-all-trusted-001",
+  "name": "An all-trusted chain falls back to the leftmost address",
+  "group": "realip",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 7239 section 6.1"],
+  "endpoint": "/tests/realip/trusted",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Forwarded-For": "10.0.0.1, 10.0.0.2"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "10.0.0.1"
+      }
+    }
+  }
+}

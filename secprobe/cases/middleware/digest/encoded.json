@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "digest-encoded-001",
+  "name": "An encoded response still gets Content-Digest but no Repr-Digest",
+  "group": "digest",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9530 section 3",
+    "RFC 9530 section 4"
+  ],
+  "endpoint": "/tests/digest/encoded",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Digest": {
+        "equals": "sha-256=:CsRDYT4c9eDP/GWNX6RFTozPMqI7P0RTYfUrzl/GY8o=:"
+      },
+      "Repr-Digest": {
+        "absent": true
+      }
+    }
+  }
+}

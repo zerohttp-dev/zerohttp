@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "prefer-invalid-wait-001",
+  "name": "A malformed wait value is invalid and not applied",
+  "group": "prefer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7240 section 2",
+    "RFC 7240 section 4.1"
+  ],
+  "endpoint": "/tests/prefer/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Prefer": "wait=abc"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Preference-Applied": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "invalid": 1,
+        "has_wait": false
+      }
+    }
+  }
+}

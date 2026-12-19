@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "loadshed-custom-shed-001",
+  "name": "A shed request uses the configured status and message",
+  "group": "loadshed",
+  "profiles": [
+    "http"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400"
+  ],
+  "endpoint": "/tests/loadshed/custom",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/loadshed/custom"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "matches": "too busy.*\"inner_status\":429"
+        }
+      }
+    }
+  ]
+}

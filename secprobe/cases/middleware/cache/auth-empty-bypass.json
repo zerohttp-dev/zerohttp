@@ -1,0 +1,24 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-auth-empty-bypass-001",
+  "name": "An empty Authorization line still bypasses the shared cache",
+  "group": "cache",
+  "severity": "medium",
+  "references": ["RFC 9111 section 3.5"],
+  "endpoint": "/tests/cache/auth",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/cache/auth HTTP/1.1\r\nHost: {{authority}}\r\nAuthorization:\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 200,
+    "close": true,
+    "headers": {
+      "Cache-Status": {"matches": "^zerohttp; fwd=bypass$"}
+    },
+    "body": {
+      "json": {"call": 1}
+    }
+  }
+}

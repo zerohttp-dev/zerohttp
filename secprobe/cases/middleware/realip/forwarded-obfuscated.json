@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-forwarded-obfuscated-001",
+  "name": "An obfuscated Forwarded identifier is skipped",
+  "group": "realip",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 7239 section 6.3"],
+  "endpoint": "/tests/realip/forwarded-header",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Forwarded": "for=203.0.113.9, for=_hidden"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "203.0.113.9"
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "ratelimit-legacy-headers-001",
+  "name": "Legacy rate limit headers report limit, remaining, reset, and window",
+  "group": "ratelimit",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 6585 section 4"],
+  "endpoint": "/tests/ratelimit/legacy",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-RateLimit-Limit": {"equals": "2"},
+          "X-RateLimit-Remaining": {"equals": "1"},
+          "X-RateLimit-Reset": {"matches": "^[0-9]+$"},
+          "X-RateLimit-Window": {"equals": "1h0m0s"}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-RateLimit-Remaining": {"equals": "0"}
+        }
+      }
+    }
+  ]
+}

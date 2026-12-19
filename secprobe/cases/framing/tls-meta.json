@@ -1,0 +1,22 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-tls-meta-001",
+  "name": "The metadata endpoint is reachable over the TLS profile",
+  "group": "framing",
+  "severity": "low",
+  "references": ["RFC 8446 section 1"],
+  "profiles": ["tls"],
+  "endpoint": "/tests/meta",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "contract": 1
+      }
+    }
+  }
+}

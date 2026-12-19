@@ -1,0 +1,21 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestbodysize-excluded-path-001",
+  "name": "An excluded path bypasses the body size limit",
+  "group": "requestbodysize",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 15.5.14"],
+  "endpoint": "/tests/requestbodysize/excluded",
+  "request": {
+    "method": "POST",
+    "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "equals": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

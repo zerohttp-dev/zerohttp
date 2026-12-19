@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-lowercase-bearer-001",
+  "name": "The Bearer authentication scheme is case-insensitive",
+  "group": "jwtauth",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 7235 section 2.1", "RFC 6750 section 2.1"],
+  "endpoint": "/tests/jwtauth/protected",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImV4cCI6NDEwMjQ0NDgwMCwiaXNzIjoic2VjcHJvYmUiLCJzdWIiOiJhbGljZSJ9.vXZtK0pFdx7E7eNY0R2IA_oppdTDIh81R6ho2HNFQLI"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "sub": "alice",
+        "iss": "secprobe"
+      }
+    }
+  }
+}

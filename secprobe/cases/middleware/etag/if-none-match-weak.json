@@ -1,0 +1,20 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-if-none-match-weak-001",
+  "name": "If-None-Match uses weak comparison",
+  "group": "etag",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 13.1.2"],
+  "endpoint": "/tests/etag/precomputed",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "If-None-Match": "W/\"pre-v1\""
+    }
+  },
+  "expect": {
+    "status": 304
+  }
+}

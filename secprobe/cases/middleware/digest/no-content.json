@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "digest-no-content-001",
+  "name": "A 204 response carries no digest fields",
+  "group": "digest",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9530 section 3",
+    "RFC 9110 section 15.3.5"
+  ],
+  "endpoint": "/tests/digest/no-content",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Content-Digest": {
+        "absent": true
+      },
+      "Repr-Digest": {
+        "absent": true
+      }
+    }
+  }
+}

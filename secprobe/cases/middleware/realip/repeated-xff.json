@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-repeated-xff-001",
+  "name": "Repeated X-Forwarded-For lines are joined and walked",
+  "group": "realip",
+  "severity": "high",
+  "references": ["RFC 7239 section 6.2"],
+  "endpoint": "/tests/realip/trusted",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/realip/trusted HTTP/1.1\r\nHost: {{authority}}\r\nX-Forwarded-For: 6.6.6.6\r\nX-Forwarded-For: 1.2.3.4\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 200,
+    "close": true,
+    "body": {
+      "json": {
+        "real_ip": "1.2.3.4"
+      }
+    }
+  }
+}

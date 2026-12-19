@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "bulkhead-custom-rejection-001",
+  "name": "A rejected bulkhead request uses the configured status and message",
+  "group": "bulkhead",
+  "profiles": [
+    "http"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400"
+  ],
+  "endpoint": "/tests/bulkhead/custom",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/bulkhead/custom"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "matches": "bulkhead busy.*\"inner_status\":429"
+        }
+      }
+    }
+  ]
+}

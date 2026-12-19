@@ -1,0 +1,20 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-skip-status-001",
+  "name": "A skipped error status gets no ETag",
+  "group": "etag",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 8.8.3"],
+  "endpoint": "/tests/etag/notfound",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "ETag": {"absent": true}
+    }
+  }
+}

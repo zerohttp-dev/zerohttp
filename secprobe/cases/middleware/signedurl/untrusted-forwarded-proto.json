@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "signedurl-untrusted-forwarded-proto-001",
+  "name": "An untrusted forwarded protocol cannot upgrade the signed scheme",
+  "group": "signedurl",
+  "severity": "high",
+  "references": ["RFC 2104", "RFC 7239 section 5.2"],
+  "endpoint": "/tests/signedurl/bound",
+  "request": {
+    "method": "GET",
+    "host": "signed.example",
+    "path": "/tests/signedurl/bound?exp=4102444800&sig=wvivM5OaXFqDKfnmXlDpeSL5-cH8YMUzU8Fj7FvRQx8",
+    "headers": {
+      "X-Forwarded-Proto": "https"
+    }
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "invalid or expired signature"
+      }
+    }
+  }
+}

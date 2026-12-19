@@ -1,0 +1,42 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-s-maxage-precedence-001",
+  "name": "s-maxage overrides max-age for a shared cache",
+  "group": "cache",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9111 section 4.2.1", "RFC 9111 section 5.2.2.10"],
+  "endpoint": "/tests/cache/s-maxage-precedence",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": {"equals": "max-age=0, s-maxage=60"},
+          "Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"}
+        },
+        "body": {
+          "json": {"call": 1}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {"matches": "^zerohttp; hit; ttl=[0-9]+$"}
+        },
+        "body": {
+          "json": {"call": 1}
+        }
+      }
+    }
+  ]
+}

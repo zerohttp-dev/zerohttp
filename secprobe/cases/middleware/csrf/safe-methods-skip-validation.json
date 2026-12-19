@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-safe-methods-skip-validation-001",
+  "name": "HEAD and OPTIONS are treated as safe methods",
+  "group": "csrf",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "endpoint": "/tests/csrf/protected",
+  "steps": [
+    {
+      "request": {
+        "method": "HEAD"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "OPTIONS"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "token_set": true
+          }
+        }
+      }
+    }
+  ]
+}

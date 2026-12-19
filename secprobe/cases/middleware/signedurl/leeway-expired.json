@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "signedurl-leeway-expired-001",
+  "name": "Leeway cannot revive a signature that expired long ago",
+  "group": "signedurl",
+  "severity": "medium",
+  "references": ["RFC 2104", "CWE-613"],
+  "endpoint": "/tests/signedurl/leeway",
+  "request": {
+    "method": "GET",
+    "path": "/tests/signedurl/leeway?exp=1430000000&sig=9Ny-DBQm3JzjitpQH8A2Se7uREsQtKVng2DCrLo-jLM"
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "invalid or expired signature"
+      }
+    }
+  }
+}

@@ -1,0 +1,146 @@
+package fixture
+
+import (
+	"io"
+	"net/http"
+
+	"go.zerohttp.dev/zerohttp/v2/middleware/apikeyauth"
+	"go.zerohttp.dev/zerohttp/v2/middleware/basicauth"
+	"go.zerohttp.dev/zerohttp/v2/middleware/csrf"
+	"go.zerohttp.dev/zerohttp/v2/middleware/hmacauth"
+	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
+)
+
+func (s *State) mtlsEcho(w http.ResponseWriter, r *http.Request) {
+	payload := map[string]any{"ok": true, "cert": false}
+	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		payload["cert"] = true
+		payload["subject"] = r.TLS.PeerCertificates[0].Subject.CommonName
+	}
+	s.writeJSON(w, http.StatusOK, payload)
+}
+func (s *State) idemEcho(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"call":   s.idemCalls.next(),
+		"method": r.Method,
+		"body":   string(body),
+	})
+}
+
+func (s *State) idemSetCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "session",
+		Value:    "abc",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	w.Header().Set("X-Handler-Marker", "kept")
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"call": s.idemCalls.next(),
+		"body": string(body),
+	})
+}
+
+func (s *State) idemFail(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Test-Fail") == "1" {
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"call":  s.idemCalls.next(),
+			"error": "origin failure",
+		})
+		return
+	}
+	s.idemEcho(w, r)
+}
+
+func (s *State) idemCreated(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Location", "/tests/idempotency/created/1")
+	s.writeJSON(w, http.StatusCreated, map[string]any{
+		"call": s.idemCalls.next(),
+		"body": string(body),
+	})
+}
+
+func (s *State) idemGateway(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusGatewayTimeout, map[string]any{
+		"call":  s.idemCalls.next(),
+		"error": "gateway timeout",
+	})
+}
+
+func (s *State) jwtEcho(w http.ResponseWriter, r *http.Request) {
+	claims := jwtauth.GetClaims(r)
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"sub": claims.Subject(),
+		"iss": claims.Issuer(),
+	})
+}
+
+func (s *State) jwtLogin(w http.ResponseWriter, _ *http.Request) {
+	jwtauth.SetCookie(w, jwtValidToken, s.jwtTokenConfig)
+	jwtauth.SetRefreshCookie(w, jwtRefreshToken, s.jwtTokenConfig)
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "logged_in": true})
+}
+
+func (s *State) csrfEcho(w http.ResponseWriter, r *http.Request) {
+	token := csrf.Get(r)
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"call":      s.csrfCalls.next(),
+		"ok":        true,
+		"token_set": token != "",
+	})
+}
+
+func (s *State) signedEcho(w http.ResponseWriter, r *http.Request) {
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"call":  s.signedURLCalls.next(),
+		"ok":    true,
+		"query": r.URL.RawQuery,
+	})
+}
+
+func (s *State) basicAuthEcho(w http.ResponseWriter, r *http.Request) {
+	user, ok := basicauth.GetIdentity(r)
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"call": s.basicAuthCalls.next(),
+		"ok":   true,
+		"user": user,
+		"auth": ok,
+	})
+}
+
+func (s *State) apiKeyEcho(w http.ResponseWriter, r *http.Request) {
+	identity, ok := apikeyauth.GetIdentity(r)
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"call":   s.apiKeyCalls.next(),
+		"ok":     true,
+		"id":     identity.KeyID,
+		"scopes": identity.Scopes,
+		"auth":   ok,
+	})
+}
+
+func (s *State) hmacEcho(w http.ResponseWriter, r *http.Request) {
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"call":  s.hmacCalls.next(),
+		"ok":    true,
+		"key":   hmacauth.GetAccessKeyID(r),
+		"query": r.URL.RawQuery,
+	})
+}

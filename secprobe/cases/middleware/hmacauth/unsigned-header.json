@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-unsigned-header-001",
+  "name": "A present header missing from the signed list is rejected",
+  "group": "hmacauth",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 2104", "CWE-345"],
+  "endpoint": "/tests/hmacauth/unsigned",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "HMAC-SHA256 Credential=alice/2026-12-18T00:00:00Z, SignedHeaders=x-timestamp, Signature=GxIU+rQgbh53TEukYh37/ayvbvI53uTjNWaYBqODnM8=",
+      "X-Timestamp": "2026-12-18T00:00:00Z",
+      "Content-Type": "application/json"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "title": "Unsigned Header",
+        "detail": "Header present but not signed: content-type"
+      }
+    }
+  }
+}

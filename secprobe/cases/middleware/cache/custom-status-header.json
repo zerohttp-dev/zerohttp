@@ -1,0 +1,43 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-custom-status-header-001",
+  "name": "A custom cache status header replaces Cache-Status",
+  "group": "cache",
+  "profiles": ["http", "tls"],
+  "severity": "low",
+  "references": ["RFC 9211"],
+  "endpoint": "/tests/cache/custom-status",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"},
+          "Cache-Status": {"absent": true}
+        },
+        "body": {
+          "json": {"call": 1}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Cache-Status": {"matches": "^zerohttp; hit; ttl=[0-9]+$"},
+          "Cache-Status": {"absent": true}
+        },
+        "body": {
+          "json": {"call": 1}
+        }
+      }
+    }
+  ]
+}

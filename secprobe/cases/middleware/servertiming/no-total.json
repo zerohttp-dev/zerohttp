@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "servertiming-no-total-001",
+  "name": "IncludeTotal false omits the total metric",
+  "group": "servertiming",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "W3C Server-Timing"
+  ],
+  "endpoint": "/tests/servertiming/no-total",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Server-Timing": {
+        "equals": "db;dur=12;desc=\"database\", render;dur=3.5"
+      }
+    }
+  }
+}

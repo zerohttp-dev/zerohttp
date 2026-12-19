@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-safe-get-issues-cookie-001",
+  "name": "A safe request issues a __Host CSRF cookie with hardened flags",
+  "group": "csrf",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 6265 section 4.1.3", "OWASP CSRF Prevention Cheat Sheet"],
+  "endpoint": "/tests/csrf/protected",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Set-Cookie": {"matches": "^__Host-csrf_token=[A-Za-z0-9_-]+; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Strict$"}
+    },
+    "body": {
+      "json": {
+        "ok": true,
+        "token_set": true
+      }
+    }
+  }
+}

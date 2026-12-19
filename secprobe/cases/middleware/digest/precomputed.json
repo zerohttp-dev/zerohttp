@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "digest-precomputed-001",
+  "name": "A handler-provided Content-Digest is not overwritten",
+  "group": "digest",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9530 section 3"
+  ],
+  "endpoint": "/tests/digest/precomputed",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Digest": {
+        "equals": "sha-256=:AAAA:"
+      },
+      "Repr-Digest": {
+        "equals": "sha-256=:CsRDYT4c9eDP/GWNX6RFTozPMqI7P0RTYfUrzl/GY8o=:"
+      }
+    }
+  }
+}

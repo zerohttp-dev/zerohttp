@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-hop-request-001",
+  "name": "Hop-by-hop request headers named in Connection are removed",
+  "group": "reverseproxy",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 7.6.1",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/reverseproxy/hop-request",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Connection": "X-Secret",
+      "X-Secret": "leak"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "x_secret_present": false
+      }
+    }
+  }
+}

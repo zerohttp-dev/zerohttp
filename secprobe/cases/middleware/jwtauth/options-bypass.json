@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-options-bypass-001",
+  "name": "OPTIONS requests skip JWT authentication",
+  "group": "jwtauth",
+  "profiles": ["http", "tls"],
+  "severity": "low",
+  "references": ["Fetch Standard, CORS-preflight fetch"],
+  "endpoint": "/tests/jwtauth/protected",
+  "request": {
+    "method": "OPTIONS"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "sub": "",
+        "iss": ""
+      }
+    }
+  }
+}

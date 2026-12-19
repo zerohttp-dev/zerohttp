@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-duplicate-origin-001",
+  "name": "A conflicting second Origin header is ignored",
+  "group": "cors",
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 7.6.1",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/cors/explicit/echo",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/cors/explicit/echo HTTP/1.1\r\nHost: {{authority}}\r\nOrigin: https://app.example\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example"
+      }
+    },
+    "body": {
+      "json": {
+        "allowed": true,
+        "origin": "https://app.example"
+      }
+    },
+    "close": true
+  }
+}

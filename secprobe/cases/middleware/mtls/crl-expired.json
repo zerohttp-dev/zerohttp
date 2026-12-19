@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mtls-crl-expired-001",
+  "name": "An expired CRL rejects requests",
+  "group": "mtls",
+  "profiles": [
+    "mtls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 5280 section 5",
+    "CWE-295"
+  ],
+  "endpoint": "/tests/mtls/crl-expired",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "client certificate revocation list expired"
+      }
+    }
+  }
+}

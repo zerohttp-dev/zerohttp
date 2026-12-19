@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-query-key-001",
+  "name": "A query key is accepted when the query source is configured",
+  "group": "apikeyauth",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["CWE-306"],
+  "endpoint": "/tests/apikeyauth/query",
+  "request": {
+    "method": "GET",
+    "path": "/tests/apikeyauth/query?api_key=key-beta"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "id": "bob",
+        "scopes": ["write"],
+        "auth": true
+      }
+    }
+  }
+}

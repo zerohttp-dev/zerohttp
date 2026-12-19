@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-excluded-path-001",
+  "name": "An excluded path skips HMAC authentication",
+  "group": "hmacauth",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 2104"],
+  "endpoint": "/tests/hmacauth/excluded",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "key": ""
+      }
+    }
+  }
+}

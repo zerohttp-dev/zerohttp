@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-exposed-headers-001",
+  "name": "ExposedHeaders is sent only for allowed origins",
+  "group": "cors",
+  "profiles": ["http", "tls"],
+  "severity": "low",
+  "references": ["Fetch Standard, CORS protocol"],
+  "endpoint": "/tests/cors/exposed/echo",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Origin": "https://app.example"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Access-Control-Allow-Origin": {"equals": "https://app.example"},
+          "Access-Control-Expose-Headers": {"equals": "X-Request-Id, X-RateLimit-Remaining"},
+          "Vary": {"contains": "Origin"}
+        },
+        "body": {
+          "json": {"allowed": true}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Origin": "https://evil.example"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Access-Control-Allow-Origin": {"absent": true},
+          "Access-Control-Expose-Headers": {"absent": true}
+        },
+        "body": {
+          "json": {"allowed": false}
+        }
+      }
+    }
+  ]
+}

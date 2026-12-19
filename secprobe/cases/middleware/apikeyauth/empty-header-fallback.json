@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-empty-header-fallback-001",
+  "name": "An empty header falls back to the query key",
+  "group": "apikeyauth",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["CWE-287"],
+  "endpoint": "/tests/apikeyauth/query",
+  "request": {
+    "method": "GET",
+    "path": "/tests/apikeyauth/query?api_key=key-alpha",
+    "headers": {
+      "X-API-Key": ""
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "id": "alice",
+        "auth": true
+      }
+    }
+  }
+}

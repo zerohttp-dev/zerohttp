@@ -1,0 +1,49 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-port-ignored-001",
+  "name": "Ports are ignored when StrictPort is off",
+  "group": "host",
+  "profiles": ["http", "tls"],
+  "severity": "low",
+  "references": ["RFC 9110 section 7.2"],
+  "endpoint": "/tests/host/malformed",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "host": "example.com:80"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {"host": "example.com:80"}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "example.com:443"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {"host": "example.com:443"}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "example.com:8080"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {"host": "example.com:8080"}
+        }
+      }
+    }
+  ]
+}

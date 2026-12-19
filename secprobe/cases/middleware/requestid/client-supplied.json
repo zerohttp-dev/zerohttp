@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestid-client-supplied-001",
+  "name": "A printable client request ID is accepted and echoed",
+  "group": "requestid",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 10.1"],
+  "endpoint": "/tests/requestid/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Request-Id": "client-abc"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Request-Id": {"equals": "client-abc"}
+    },
+    "body": {
+      "json": {
+        "id": "client-abc",
+        "request_id": "client-abc"
+      }
+    }
+  }
+}

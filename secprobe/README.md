@@ -1,0 +1,237 @@
+# secprobe
+
+secprobe is a zerohttp security conformance testkit: a fixture, a
+framework-neutral runner, and 462 shared JSON cases for security-sensitive HTTP
+behavior. The zerohttp adapter runs 451 cases over
+plain HTTP, 364 over TLS, and 6 over mutual TLS.
+
+The fixtures are security test services. The binaries refuse to start unless
+`SECPROBE_ENABLE=1` is set, bind loopback by default, refuse non-loopback
+addresses unless `SECPROBE_ALLOW_REMOTE=1`, and must never be deployed.
+
+## Layout
+
+- `fixture/` builds the zerohttp test server with fixed per-route middleware
+  configurations. `fixture/testdata/` holds the published test CA, server, and
+  client certificates plus the CRLs used by the revocation cases. Run
+  `go run generate.go` in that directory to regenerate all of them.
+- `spec/fixture.md` documents the fixture surface and runner conventions.
+- `fixture.json` is the fixture manifest.
+- `cases/middleware/<group>/` contains middleware cases, and `cases/framing/`
+  contains raw protocol framing cases.
+- `schema/case.schema.json` documents the case format.
+- `runner/` loads cases and executes them over HTTP or raw TCP.
+- `cmd/fixture` runs the zerohttp fixture.
+- `cmd/secprobe` runs or validates the cases.
+- `integration_test.go` proves every zerohttp case passes and that each
+  group's cases fail when that middleware is disabled.
+
+## Run it
+
+Start the fixture:
+
+```sh
+SECPROBE_ENABLE=1 go run ./cmd/fixture -addr 127.0.0.1:8099
+```
+
+The fixture serves plain HTTP on the configured address, TLS on the port plus
+1, and mutual TLS on the port plus 2. The test certificates are obvious fakes
+in `fixture/testdata`.
+
+In another terminal, run the cases:
+
+```sh
+go run ./cmd/secprobe run \
+  --base-url http://127.0.0.1:8099 \
+  --cases ./cases \
+  --manifest fixture.json \
+  --fail-on low -v
+```
+
+`--manifest` filters cases by the manifest's declared capabilities, reports
+missing capabilities as skips, and refuses to run against a fixture that was
+started with a group disabled. `--compat` applies declared per-case assertion
+overrides and skips.
+
+Pass `--junit report.xml` to also write a JUnit XML report. It contains one
+`testsuite` and one `testcase` per case, with the case group as `classname` and
+the case ID as `name`. Assertion failures become `failure` elements, runner
+errors become `error`, and skipped cases become `skipped` with the reason.
+Case durations include the reset before each case.
+
+Select a TLS profile with `--profile`:
+
+```sh
+go run ./cmd/secprobe run --cases ./cases --manifest fixture.json --profile tls
+go run ./cmd/secprobe run --cases ./cases --manifest fixture.json --profile mtls
+```
+
+The runner rewrites `--base-url` to `https` and adds the manifest's
+`portOffset`: 1 for `tls`, 2 for `mtls`. The `mtls` profile loads the client
+certificate and key declared in the manifest. Cases without a `profiles` array
+run under `http` only. Scheme-agnostic cases list `["http", "tls"]` and run in
+both; scheme-bound cases such as signed URLs get separate TLS variants where
+the signature changes. TLS profiles use HTTP/1.1 so header sanitization and
+framing behavior match plain HTTP. See `spec/fixture.md`.
+
+Validate case files without a server:
+
+```sh
+go run ./cmd/secprobe validate --cases ./cases
+go run ./cmd/secprobe list --cases ./cases --group cache
+```
+
+Run the integration and negative-control tests:
+
+```sh
+go test ./...
+```
+
+The suite includes an end-to-end test that builds `cmd/fixture` and
+`cmd/secprobe`, starts the real fixture, runs the CLI over HTTP, TLS, and mTLS,
+and drives the negative control with the fixture as an external process. It is
+skipped under `go test -short ./...`.
+
+## Negative control
+
+Run the fixture once per middleware group with that group disabled:
+
+```sh
+SECPROBE_ENABLE=1 go run ./cmd/secprobe negative \
+  --manifest fixture.json \
+  --server-cmd "go run ./cmd/fixture -addr 127.0.0.1:8099" \
+  --cases ./cases
+```
+
+The runner restarts the fixture for every claimed group, confirms
+`/tests/meta` reports the group as disabled, and requires at least one failure
+in that group with no failures outside it. Unsupported capabilities are
+skipped and never counted as passes.
+
+To disable one group manually against a running fixture:
+
+```sh
+SECPROBE_ENABLE=1 SECPROBE_DISABLE_MIDDLEWARE=cache go run ./cmd/fixture
+go run ./cmd/secprobe run --cases ./cases --fail-on low
+```
+
+The run must fail. `TestNegativeControl` checks this for every group and also
+asserts that unrelated groups keep passing.
+
+## Case format
+
+A case is either one request with one expectation or a sequence of steps:
+
+```json
+{
+  "version": 1,
+  "id": "cache-miss-then-hit-001",
+  "name": "Cache miss stores an upstream Cache-Status member",
+  "group": "cache",
+  "severity": "medium",
+  "references": ["RFC 9211"],
+  "endpoint": "/tests/cache/hit",
+  "steps": [
+    {
+      "request": {"method": "GET"},
+      "expect": {
+        "status": 200,
+        "headers": {"Cache-Status": {"contains": "stored"}},
+        "body": {"json": {"call": 1}}
+      }
+    }
+  ]
+}
+```
+
+Every case must carry public `references` (RFC, specification section, or CWE).
+`group` is an open lowercase name. `requires` lists the capabilities needed to
+run the case and defaults to the group; when the fixture manifest does not
+claim a required capability, the case is reported as a skip.
+
+Header assertions are `equals`, `contains`, `matches` (regexp), or
+`absent: true`. Body assertions are `equals`, `json` (recursive subset), or
+`matches`. Header names are case-insensitive; multi-value headers are compared
+as a comma-joined value. The runner sends `Accept: application/json` by default
+so problem-detail assertions exercise JSON rendering. Set `delayMillis` on a
+request to wait before sending it. The reference fixture prefers its
+`POST /tests/clock/advance` endpoint for cache freshness cases, which advances
+a controllable clock instantly and deterministically; `delayMillis` remains
+available for fixtures that cannot expose a clock.
+
+The runner calls `POST /tests/meta/reset` before each case. Use `--no-reset`
+when targeting a server that does not expose the endpoint.
+
+### Captures and cookie jars
+
+Steps can capture response values into case-scoped variables and substitute
+them in later requests. A case can also opt into a cookie jar:
+
+```json
+{
+  "id": "csrf-dynamic-token-flow-001",
+  "cookies": true,
+  "endpoint": "/tests/csrf/protected",
+  "steps": [
+    {
+      "request": {"method": "GET"},
+      "expect": {"status": 200},
+      "capture": {"csrf": {"cookie": "__Host-csrf_token"}}
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {"X-CSRF-Token": "{{csrf}}"}
+      },
+      "expect": {"status": 200}
+    }
+  ]
+}
+```
+
+Capture sources are `header`, `cookie`, `json` (dot-separated object keys and
+array indices), and `regex` (first capture group, or the whole match). Exactly
+one source is set. Substitution applies to `path`, `host`, header values,
+`body`, and `raw`; an unknown variable fails the case. Captures run after the
+step's assertions pass, and a missing or empty value fails the case.
+
+`cookies: true` stores every `Set-Cookie` value after an HTTP step and merges
+those cookies into later requests. `jwtauth-login-cookie-flow-001` exercises a
+full login, refresh, protected request, and logout flow. Rotation cases prove
+that a consumed refresh token and an access token used as a refresh token are
+both rejected. The jar ignores Domain, Path, and Secure so a Secure CSRF
+cookie works over loopback HTTP, and it is dropped after the case. Cookie jars
+are HTTP-only; raw steps with a jar are rejected at load time.
+
+## Raw transport
+
+Set `"transport": "raw"` and put the complete request bytes in `"raw"`.
+`{{authority}}` is replaced with the target host and port. The base URL must be
+plain `http`; TLS raw requests are not supported yet. Add `"close": true` to
+the expectation to require that the server closed the TCP connection.
+
+```json
+{
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/requestbodysize/limit64 HTTP/1.1\r\nHost: {{authority}}\r\nContent-Length: 65\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 413,
+    "close": true
+  }
+}
+```
+
+Raw cases cover conflicting, signed, comma-joined, empty, leading-zero, or
+trailing-whitespace `Content-Length`, `Transfer-Encoding` plus
+`Content-Length`, duplicated, obsolete, list-form, parameterized, or
+mixed-case transfer codings, malformed, empty, tab-separated, or HTTP/0.9
+request lines, lowercase method tokens, HTTP/2 prefaces and HTTP/2.0 version
+lines, whitespace before header colons, empty header names, NUL bytes in
+header values, absolute-form and asterisk-form targets, chunk extensions and
+trailers, HTTP/1.0 Host rules, and declared-oversize bodies that never arrive.
+
+## Not yet implemented
+
+- CI wiring for the JUnit report.

@@ -1,0 +1,39 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-hop-response-001",
+  "name": "Hop-by-hop response headers are removed and Set-Cookie is kept",
+  "group": "reverseproxy",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 7.6.1",
+    "RFC 6265 section 4.1"
+  ],
+  "endpoint": "/tests/reverseproxy/hop-response",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Hop": {
+        "absent": true
+      },
+      "Connection": {
+        "absent": true
+      },
+      "Set-Cookie": {
+        "contains": "upstream_session=fake"
+      }
+    },
+    "body": {
+      "json": {
+        "path": "/tests/reverseproxy/hop-response"
+      }
+    }
+  }
+}

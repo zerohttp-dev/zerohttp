@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "bulkhead-queue-timeout-001",
+  "name": "A queued request is rejected when the wait timeout expires",
+  "group": "bulkhead",
+  "profiles": [
+    "http"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400",
+    "CWE-770"
+  ],
+  "endpoint": "/tests/bulkhead/queued",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/bulkhead/queued"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "matches": "queue timeout.*\"inner_status\":503"
+        }
+      }
+    }
+  ]
+}

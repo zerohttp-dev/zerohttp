@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-post-mismatch-001",
+  "name": "A header token that differs from the cookie is rejected",
+  "group": "csrf",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "endpoint": "/tests/csrf/protected",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Cookie": "__Host-csrf_token=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA",
+      "X-CSRF-Token": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWVF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHB"
+    }
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "CSRF token is missing or invalid"
+      }
+    }
+  }
+}

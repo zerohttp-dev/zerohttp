@@ -1,0 +1,24 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestbodysize-declared-oversize-001",
+  "name": "Declared Content-Length over the limit is rejected before reading",
+  "group": "requestbodysize",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 15.5.14"],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "method": "POST",
+    "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "expect": {
+    "status": 413,
+    "body": {
+      "json": {
+        "title": "Request Entity Too Large",
+        "status": 413
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-post-missing-token-001",
+  "name": "An unsafe request without a CSRF token is rejected",
+  "group": "csrf",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["OWASP CSRF Prevention Cheat Sheet", "RFC 6265 section 4.1.3"],
+  "endpoint": "/tests/csrf/protected",
+  "request": {
+    "method": "POST"
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "CSRF token is missing or invalid"
+      }
+    }
+  }
+}

@@ -1,0 +1,388 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zerohttp.dev/testkit/case.schema.json",
+  "title": "Security testkit case",
+  "description": "One declarative security conformance case. A case has either one request and expectation or a sequence of steps.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "id",
+    "name",
+    "group",
+    "severity",
+    "references"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*[a-z0-9]$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "group": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "description": "Behavior area used for filtering and reporting. Open string; not every group is backed by a middleware, for example framing."
+    },
+    "requires": {
+      "type": "array",
+      "description": "Capabilities needed to run the case. Defaults to the case group. Cases are skipped when the fixture manifest does not claim them.",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*$"
+      }
+    },
+    "profiles": {
+      "type": "array",
+      "description": "Transport profiles this case runs under. Defaults to [\"http\"]. Cases are filtered out of runs under other profiles.",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "http",
+          "tls",
+          "mtls"
+        ]
+      }
+    },
+    "cookies": {
+      "type": "boolean",
+      "description": "Keep a case-scoped cookie jar and send Set-Cookie values on later steps. HTTP transport only."
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ]
+    },
+    "references": {
+      "type": "array",
+      "description": "Public sources that justify the expected behavior, such as RFC section or CWE identifiers. Required on every case.",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "endpoint": {
+      "type": "string",
+      "pattern": "^/"
+    },
+    "request": {
+      "$ref": "#/$defs/request"
+    },
+    "expect": {
+      "$ref": "#/$defs/expect"
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request",
+          "expect"
+        ],
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/request"
+          },
+          "expect": {
+            "$ref": "#/$defs/expect"
+          },
+          "capture": {
+            "type": "object",
+            "description": "Case-scoped variables extracted from this response for later steps.",
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "additionalProperties": {
+              "$ref": "#/$defs/capture"
+            }
+          }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "request",
+        "expect"
+      ],
+      "not": {
+        "required": [
+          "steps"
+        ]
+      }
+    },
+    {
+      "required": [
+        "steps"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "request"
+            ]
+          },
+          {
+            "required": [
+              "expect"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "capture": {
+      "type": "object",
+      "description": "Exactly one capture source. Empty values are treated as missing.",
+      "additionalProperties": false,
+      "properties": {
+        "header": {
+          "type": "string",
+          "minLength": 1,
+          "description": "First response header value."
+        },
+        "cookie": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Value from the response Set-Cookie headers."
+        },
+        "json": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Dot-separated object keys and array indices into the JSON body."
+        },
+        "regex": {
+          "type": "string",
+          "minLength": 1,
+          "description": "First capture group, or the whole match when there is no group."
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "header"
+          ]
+        },
+        {
+          "required": [
+            "cookie"
+          ]
+        },
+        {
+          "required": [
+            "json"
+          ]
+        },
+        {
+          "required": [
+            "regex"
+          ]
+        }
+      ]
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "transport": {
+          "type": "string",
+          "description": "http (default) uses the normal HTTP client; raw writes complete bytes to the TCP connection.",
+          "enum": [
+            "http",
+            "raw"
+          ]
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "GET",
+            "HEAD",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "OPTIONS",
+            "TRACE"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "host": {
+          "type": "string"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "body": {
+          "type": "string"
+        },
+        "chunked": {
+          "type": "boolean"
+        },
+        "raw": {
+          "type": "string",
+          "description": "Complete raw request bytes. The placeholder {{authority}} is replaced with the target host and port.",
+          "minLength": 1
+        },
+        "delayMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Delay in milliseconds before sending the request. Useful for cache freshness and circuit recovery cases."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "transport": {
+                "const": "raw"
+              }
+            },
+            "required": [
+              "transport"
+            ]
+          },
+          "then": {
+            "required": [
+              "raw"
+            ]
+          },
+          "else": {
+            "required": [
+              "method"
+            ]
+          }
+        }
+      ]
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/headerAssertion"
+          }
+        },
+        "body": {
+          "$ref": "#/$defs/bodyAssertion"
+        },
+        "close": {
+          "type": "boolean",
+          "description": "Requires the server to close the TCP connection after the response. Raw transport only."
+        }
+      }
+    },
+    "headerAssertion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "equals": {
+          "type": "string"
+        },
+        "contains": {
+          "type": "string"
+        },
+        "matches": {
+          "type": "string"
+        },
+        "absent": {
+          "type": "boolean"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "equals"
+          ]
+        },
+        {
+          "required": [
+            "contains"
+          ]
+        },
+        {
+          "required": [
+            "matches"
+          ]
+        },
+        {
+          "required": [
+            "absent"
+          ],
+          "properties": {
+            "absent": {
+              "const": true
+            }
+          }
+        }
+      ]
+    },
+    "bodyAssertion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "equals": {
+          "type": "string"
+        },
+        "json": {},
+        "matches": {
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "equals"
+          ]
+        },
+        {
+          "required": [
+            "json"
+          ]
+        },
+        {
+          "required": [
+            "matches"
+          ]
+        }
+      ]
+    }
+  }
+}

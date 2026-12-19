@@ -1,0 +1,44 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-max-body-size-001",
+  "name": "A response larger than MaxBodySize is not stored",
+  "group": "cache",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9111 section 3"],
+  "endpoint": "/tests/cache/max-body",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {"matches": "^zerohttp; fwd=miss$"}
+        },
+        "body": {
+          "json": {
+            "call": 1,
+            "pad": "0123456789abcdef"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {"matches": "^zerohttp; fwd=miss$"}
+        },
+        "body": {
+          "json": {"call": 2}
+        }
+      }
+    }
+  ]
+}

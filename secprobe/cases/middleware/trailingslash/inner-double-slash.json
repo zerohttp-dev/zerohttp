@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "trailingslash-double-slash-canonicalized-001",
+  "name": "An interior double slash is canonicalized before the slash redirect runs",
+  "group": "trailingslash",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.4.9",
+    "CWE-601"
+  ],
+  "endpoint": "/tests/trailingslash/redirect/child//inner/",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/trailingslash/redirect/child//inner/ HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 307,
+    "headers": {
+      "Location": {
+        "equals": "/tests/trailingslash/redirect/child/inner/"
+      }
+    },
+    "close": true
+  }
+}

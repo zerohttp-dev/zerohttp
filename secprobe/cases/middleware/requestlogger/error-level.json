@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestlogger-error-level-001",
+  "name": "A 5xx response is logged at error level",
+  "group": "requestlogger",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-532"
+  ],
+  "endpoint": "/tests/requestlogger/fail",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "json": {
+            "status": 500,
+            "detail": "origin failure"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/requestlogger/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "level": "ERROR",
+            "fields": {
+              "status": 500,
+              "path": "/tests/requestlogger/fail"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

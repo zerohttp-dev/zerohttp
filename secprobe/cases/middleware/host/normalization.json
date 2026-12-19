@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-normalization-001",
+  "name": "Host normalization folds case and a trailing dot without widening matches",
+  "group": "host",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 7.2"],
+  "endpoint": "/tests/host/exact",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "host": "EXAMPLE.COM."
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "evil-example.com"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid Host header"
+          }
+        }
+      }
+    }
+  ]
+}

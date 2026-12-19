@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-if-none-match-001",
+  "name": "A matching If-None-Match gets 304 without a body",
+  "group": "etag",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 9110 section 13.1.2", "RFC 9110 section 15.4.5"],
+  "endpoint": "/tests/etag/precomputed",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "If-None-Match": "\"pre-v1\""
+    }
+  },
+  "expect": {
+    "status": 304,
+    "headers": {
+      "ETag": {"equals": "\"pre-v1\""}
+    }
+  }
+}

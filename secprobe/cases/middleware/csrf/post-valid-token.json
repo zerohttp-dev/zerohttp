@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-post-valid-token-001",
+  "name": "A cookie and header token that match are accepted",
+  "group": "csrf",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "endpoint": "/tests/csrf/protected",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Cookie": "__Host-csrf_token=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA",
+      "X-CSRF-Token": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "token_set": true
+      }
+    }
+  }
+}

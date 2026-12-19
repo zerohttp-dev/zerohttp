@@ -342,6 +342,12 @@ func TestGetUser(t *testing.T) {
 }
 ```
 
+The repository also contains the secprobe security conformance suite in
+[`secprobe/`](secprobe). It runs the reference fixture against shared cases over
+HTTP, TLS, and mTLS, including a negative control that disables each middleware
+group and proves its cases catch the missing behavior. CI runs it on every
+change.
+
 ## License
 
 MIT License - see [LICENSE](LICENSE) for details.

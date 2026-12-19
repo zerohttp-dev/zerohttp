@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-excluded-path-001",
+  "name": "An excluded path skips API key authentication",
+  "group": "apikeyauth",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["CWE-306"],
+  "endpoint": "/tests/apikeyauth/excluded",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "auth": false
+      }
+    }
+  }
+}

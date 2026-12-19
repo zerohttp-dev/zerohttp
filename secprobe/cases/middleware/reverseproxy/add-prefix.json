@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-add-prefix-001",
+  "name": "AddPrefix prepends the configured prefix",
+  "group": "reverseproxy",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.6.1",
+    "RFC 7239 section 5"
+  ],
+  "endpoint": "/tests/reverseproxy/add-prefix",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "path": "/v2/tests/reverseproxy/add-prefix"
+      }
+    }
+  }
+}

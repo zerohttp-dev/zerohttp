@@ -1,0 +1,47 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mtls-included-path-001",
+  "name": "IncludedPaths limits client certificate enforcement to a prefix",
+  "group": "mtls",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 8446 section 4.4.2"
+  ],
+  "endpoint": "/tests/mtls/included/hit",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "json": {
+            "status": 403,
+            "detail": "client certificate required"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/mtls/included-outside"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "cert": false
+          }
+        }
+      }
+    }
+  ]
+}

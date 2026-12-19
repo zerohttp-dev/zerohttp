@@ -1,0 +1,22 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestbodysize-chunked-at-limit-001",
+  "name": "A chunked body exactly at the limit is accepted",
+  "group": "requestbodysize",
+  "profiles": ["http", "tls"],
+  "severity": "low",
+  "references": ["RFC 9110 section 15.5.14"],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "method": "POST",
+    "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "chunked": true
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "equals": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

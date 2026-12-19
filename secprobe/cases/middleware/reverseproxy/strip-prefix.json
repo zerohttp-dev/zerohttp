@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-strip-prefix-001",
+  "name": "StripPrefix removes the configured prefix",
+  "group": "reverseproxy",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.6.1",
+    "RFC 7239 section 5",
+    "CWE-22"
+  ],
+  "endpoint": "/tests/reverseproxy/strip-prefix/target",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "path": "/target"
+      }
+    }
+  }
+}

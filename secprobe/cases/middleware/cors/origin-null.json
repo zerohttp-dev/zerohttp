@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-origin-null-001",
+  "name": "A null origin is allowed only when explicitly listed",
+  "group": "cors",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["Fetch Standard, CORS protocol", "RFC 6454"],
+  "endpoint": "/tests/cors/null/echo",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Origin": "null"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Access-Control-Allow-Origin": {"equals": "null"},
+      "Access-Control-Allow-Credentials": {"absent": true},
+      "Vary": {"contains": "Origin"}
+    },
+    "body": {
+      "json": {
+        "handler": "app",
+        "origin": "null",
+        "allowed": true
+      }
+    }
+  }
+}

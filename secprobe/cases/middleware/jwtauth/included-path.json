@@ -1,0 +1,39 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-included-path-001",
+  "name": "IncludedPaths limits JWT validation to the prefix",
+  "group": "jwtauth",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 6750 section 2"],
+  "endpoint": "/tests/jwtauth/included/hit",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {"equals": "Bearer"}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/jwtauth/included-outside"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "sub": "",
+            "iss": ""
+          }
+        }
+      }
+    }
+  ]
+}

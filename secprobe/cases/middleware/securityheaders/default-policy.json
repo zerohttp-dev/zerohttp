@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "securityheaders-default-policy-001",
+  "name": "Default security headers include CSP lockdown and frame denial",
+  "group": "securityheaders",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["CSP Level 3", "RFC 6797", "RFC 7034"],
+  "endpoint": "/tests/securityheaders/default",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Security-Policy": {"matches": "default-src 'none'.*base-uri 'none'.*object-src 'none'.*frame-ancestors 'none'"},
+      "X-Frame-Options": {"equals": "DENY"},
+      "X-Content-Type-Options": {"equals": "nosniff"},
+      "Referrer-Policy": {"equals": "no-referrer"},
+      "Cross-Origin-Embedder-Policy": {"equals": "require-corp"},
+      "Cross-Origin-Opener-Policy": {"equals": "same-origin"},
+      "Cross-Origin-Resource-Policy": {"equals": "same-origin"},
+      "Permissions-Policy": {"matches": "camera=\\(\\).*geolocation=\\(\\)"},
+      "Server": {"absent": true}
+    }
+  }
+}

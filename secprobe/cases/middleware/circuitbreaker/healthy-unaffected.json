@@ -1,0 +1,57 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "circuitbreaker-healthy-unaffected-001",
+  "name": "One path's open circuit does not affect another path",
+  "group": "circuitbreaker",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-400"
+  ],
+  "endpoint": "/tests/circuitbreaker/failing",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "healthy-case"
+        }
+      },
+      "expect": {
+        "status": 500
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "healthy-case"
+        }
+      },
+      "expect": {
+        "status": 500
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/circuitbreaker/healthy",
+        "headers": {
+          "X-Circuit-Key": "healthy-case"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "securityheaders-custom-values-001",
+  "name": "Custom security header values replace the defaults",
+  "group": "securityheaders",
+  "profiles": ["http", "tls"],
+  "severity": "low",
+  "references": ["CSP Level 3", "RFC 6797", "RFC 7034"],
+  "endpoint": "/tests/securityheaders/custom",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Server": {"equals": "fixture-server"},
+      "Referrer-Policy": {"equals": "strict-origin-when-cross-origin"},
+      "X-Frame-Options": {"equals": "SAMEORIGIN"},
+      "Cross-Origin-Resource-Policy": {"equals": "cross-origin"},
+      "Permissions-Policy": {"equals": "camera=(), microphone=()"},
+      "Content-Security-Policy": {"contains": "default-src 'none'"}
+    }
+  }
+}

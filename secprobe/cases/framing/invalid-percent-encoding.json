@@ -1,0 +1,21 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-invalid-percent-encoding-001",
+  "name": "An invalid percent escape in the request target is rejected",
+  "group": "framing",
+  "severity": "medium",
+  "references": [
+    "RFC 3986 section 2.1",
+    "CWE-20"
+  ],
+  "endpoint": "/tests/%zz",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/%zz HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-query-pinned-001",
+  "name": "A target query parameter cannot be overridden by the client",
+  "group": "reverseproxy",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 7.4",
+    "CWE-20"
+  ],
+  "endpoint": "/tests/reverseproxy/query",
+  "request": {
+    "method": "GET",
+    "path": "/tests/reverseproxy/query?tenant=client&a=1"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "tenant": "config",
+        "tenant_count": 1,
+        "a": "1"
+      }
+    }
+  }
+}

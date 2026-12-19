@@ -1,0 +1,36 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-included-path-001",
+  "name": "IncludedPaths limits ETag generation to a prefix",
+  "group": "etag",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 8.8.3"],
+  "endpoint": "/tests/etag/included/hit",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {"matches": "^\"[0-9a-f]{16}\"$"}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/etag/included-outside"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {"absent": true}
+        }
+      }
+    }
+  ]
+}

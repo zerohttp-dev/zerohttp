@@ -1,0 +1,18 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-negative-content-length-001",
+  "name": "A negative Content-Length is rejected",
+  "group": "framing",
+  "severity": "medium",
+  "references": ["RFC 9112 section 6.3"],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/requestbodysize/limit64 HTTP/1.1\r\nHost: {{authority}}\r\nContent-Length: -1\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-content-length-hex-001",
+  "name": "A hexadecimal Content-Length is rejected",
+  "group": "framing",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.6",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/meta/reset",
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/meta/reset HTTP/1.1\r\nHost: {{authority}}\r\nContent-Length: 0x10\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true
+  }
+}

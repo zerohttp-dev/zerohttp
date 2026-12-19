@@ -1,0 +1,22 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "securityheaders-hsts-spoofed-legacy-proto-001",
+  "name": "HSTS ignores the legacy protocol header without trust",
+  "group": "securityheaders",
+  "severity": "medium",
+  "references": ["RFC 6797 section 6.1.1"],
+  "endpoint": "/tests/securityheaders/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Forwarded-Protocol": "https"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Strict-Transport-Security": {"absent": true}
+    }
+  }
+}

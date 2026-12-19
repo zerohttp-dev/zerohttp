@@ -1,0 +1,57 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-refresh-token-reuse-001",
+  "name": "A consumed refresh token cannot be replayed",
+  "group": "jwtauth",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 6749 section 6", "RFC 9700 section 4.14"],
+  "cookies": true,
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/login"
+      },
+      "expect": {
+        "status": 200,
+        "body": {"json": {"logged_in": true}}
+      },
+      "capture": {
+        "oldRefresh": {"cookie": "refresh_token"}
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/refresh"
+      },
+      "expect": {
+        "status": 204,
+        "headers": {
+          "Set-Cookie": {"contains": "refresh_token="}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/refresh",
+        "headers": {
+          "Cookie": "refresh_token={{oldRefresh}}"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "json": {
+            "title": "Token Revoked",
+            "status": 401,
+            "detail": "token has been revoked"
+          }
+        }
+      }
+    }
+  ]
+}

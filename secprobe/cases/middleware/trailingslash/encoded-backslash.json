@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "trailingslash-encoded-backslash-001",
+  "name": "An encoded backslash stays encoded in the redirect target",
+  "group": "trailingslash",
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.4.9",
+    "CWE-601"
+  ],
+  "endpoint": "/tests/trailingslash/redirect/child%5Cevil/",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/trailingslash/redirect/child%5Cevil/ HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 308,
+    "headers": {
+      "Location": {
+        "equals": "/tests/trailingslash/redirect/child%5Cevil"
+      }
+    },
+    "close": true
+  }
+}

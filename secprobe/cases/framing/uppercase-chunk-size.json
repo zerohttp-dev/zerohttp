@@ -1,0 +1,19 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-uppercase-chunk-size-001",
+  "name": "Hexadecimal chunk sizes are case-insensitive",
+  "group": "framing",
+  "severity": "low",
+  "references": ["RFC 9112 section 7.1.1"],
+  "endpoint": "/tests/requestbodysize/limit64",
+  "request": {
+    "transport": "raw",
+    "raw": "POST /tests/requestbodysize/limit64 HTTP/1.1\r\nHost: {{authority}}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nA\r\n0123456789\r\n0\r\n\r\n"
+  },
+  "expect": {
+    "status": 200,
+    "close": true,
+    "body": {"equals": "0123456789"}
+  }
+}

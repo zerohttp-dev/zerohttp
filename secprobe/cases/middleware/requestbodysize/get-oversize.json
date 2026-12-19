@@ -1,0 +1,24 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestbodysize-get-oversize-001",
+  "name": "The body limit also applies to GET requests",
+  "group": "requestbodysize",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 15.5.14"],
+  "endpoint": "/tests/requestbodysize/limit64-get",
+  "request": {
+    "method": "GET",
+    "body": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "expect": {
+    "status": 413,
+    "body": {
+      "json": {
+        "status": 413,
+        "detail": "Request body exceeds maximum allowed size"
+      }
+    }
+  }
+}

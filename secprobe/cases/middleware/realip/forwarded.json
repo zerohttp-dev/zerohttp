@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-forwarded-001",
+  "name": "RFC 7239 Forwarded with quoted IPv6 and port is parsed",
+  "group": "realip",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 7239 section 6.1"],
+  "endpoint": "/tests/realip/trusted",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Forwarded": "for=\"[2001:db8::1]:4711\""
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "2001:db8::1"
+      }
+    }
+  }
+}

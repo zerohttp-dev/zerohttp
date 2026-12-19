@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "ratelimit-excluded-path-001",
+  "name": "An excluded path is never rate limited",
+  "group": "ratelimit",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 6585 section 4"],
+  "endpoint": "/tests/ratelimit/excluded",
+  "steps": [
+    {
+      "request": {"method": "GET"},
+      "expect": {"status": 200}
+    },
+    {
+      "request": {"method": "GET"},
+      "expect": {"status": 200}
+    },
+    {
+      "request": {"method": "GET"},
+      "expect": {"status": 200}
+    },
+    {
+      "request": {"method": "GET"},
+      "expect": {"status": 200}
+    }
+  ]
+}

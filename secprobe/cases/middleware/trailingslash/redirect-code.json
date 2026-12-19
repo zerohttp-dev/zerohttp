@@ -1,0 +1,21 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "trailingslash-redirect-code-001",
+  "name": "The configured redirect status code is used",
+  "group": "trailingslash",
+  "severity": "low",
+  "references": ["RFC 9110 section 15.4.2"],
+  "endpoint": "/tests/trailingslash/code301/child/",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/trailingslash/code301/child/ HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 301,
+    "headers": {
+      "Location": {"equals": "/tests/trailingslash/code301/child"}
+    },
+    "close": true
+  }
+}

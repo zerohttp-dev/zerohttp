@@ -1,0 +1,49 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-excluded-path-001",
+  "name": "An excluded path skips idempotency handling",
+  "group": "idempotency",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 9.2.2"],
+  "endpoint": "/tests/idempotency/excluded",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "excl-1"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {"absent": true}
+        },
+        "body": {
+          "json": {"call": 1}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "excl-1"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {"absent": true}
+        },
+        "body": {
+          "json": {"call": 2}
+        }
+      }
+    }
+  ]
+}

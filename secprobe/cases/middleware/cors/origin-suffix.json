@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-origin-suffix-001",
+  "name": "An origin that only shares a prefix with an allowed origin is rejected",
+  "group": "cors",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 6454 section 4",
+    "CWE-346"
+  ],
+  "endpoint": "/tests/cors/explicit/echo",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Origin": "https://app.example.evil"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Access-Control-Allow-Origin": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "allowed": false,
+        "origin": "https://app.example.evil"
+      }
+    }
+  }
+}

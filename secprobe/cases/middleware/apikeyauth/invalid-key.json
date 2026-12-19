@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-invalid-key-001",
+  "name": "An unknown API key is rejected",
+  "group": "apikeyauth",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["CWE-798"],
+  "endpoint": "/tests/apikeyauth/header",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-API-Key": "not-a-configured-key"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "detail": "Authentication required"
+      }
+    }
+  }
+}

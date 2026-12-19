@@ -1,0 +1,66 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "signedurl-key-rotation-001",
+  "name": "Both rotated keys validate and the key ID is mandatory",
+  "group": "signedurl",
+  "severity": "high",
+  "references": ["RFC 2104", "CWE-347"],
+  "endpoint": "/tests/signedurl/rotated",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/signedurl/rotated?exp=4102444800&kid=new&sig=sf83hBwaMrAtn9o183VKnTmItKzlkwirbWcbNzupDAw"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {"ok": true}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/signedurl/rotated?exp=4102444800&kid=old&sig=uajuXrBsTP0oJ2QCuwGE7zEKl5Xy-evFImQf94y9Qd4"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {"ok": true}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/signedurl/rotated?exp=4102444800&sig=sf83hBwaMrAtn9o183VKnTmItKzlkwirbWcbNzupDAw"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "json": {
+            "status": 403,
+            "detail": "invalid or expired signature"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/signedurl/rotated?exp=4102444800&kid=unknown&sig=sf83hBwaMrAtn9o183VKnTmItKzlkwirbWcbNzupDAw"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "json": {
+            "status": 403,
+            "detail": "invalid or expired signature"
+          }
+        }
+      }
+    }
+  ]
+}

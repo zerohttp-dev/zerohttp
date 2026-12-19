@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "realip-untrusted-peer-001",
+  "name": "Forwarding headers from an untrusted peer are ignored",
+  "group": "realip",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 7239"],
+  "endpoint": "/tests/realip/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Forwarded-For": "6.6.6.6",
+      "X-Real-IP": "7.7.7.7"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "real_ip": "127.0.0.1"
+      }
+    }
+  }
+}

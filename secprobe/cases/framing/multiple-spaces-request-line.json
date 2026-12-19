@@ -1,0 +1,18 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-multiple-spaces-request-line-001",
+  "name": "Extra spaces in the request line are rejected",
+  "group": "framing",
+  "severity": "medium",
+  "references": ["RFC 9112 section 3"],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET  /tests/meta  HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true
+  }
+}

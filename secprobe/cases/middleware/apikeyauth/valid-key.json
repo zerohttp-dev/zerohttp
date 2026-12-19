@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-valid-key-001",
+  "name": "A valid header key exposes only the identity and scopes",
+  "group": "apikeyauth",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["CWE-306"],
+  "endpoint": "/tests/apikeyauth/header",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-API-Key": "key-alpha"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "id": "alice",
+        "scopes": ["read"],
+        "auth": true
+      }
+    }
+  }
+}

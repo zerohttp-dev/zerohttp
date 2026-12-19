@@ -1,0 +1,20 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "securityheaders-hsts-over-tls-001",
+  "name": "HSTS is emitted when the request arrives over TLS",
+  "group": "securityheaders",
+  "severity": "high",
+  "references": ["RFC 6797 section 6.1"],
+  "profiles": ["tls"],
+  "endpoint": "/tests/securityheaders/default",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Strict-Transport-Security": {"equals": "max-age=31536000"}
+    }
+  }
+}

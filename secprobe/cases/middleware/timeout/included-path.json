@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "timeout-included-path-001",
+  "name": "IncludedPaths limits the deadline to a prefix",
+  "group": "timeout",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 15.6.5"],
+  "endpoint": "/tests/timeout/included/hit",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 504
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/timeout/included-outside"
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}

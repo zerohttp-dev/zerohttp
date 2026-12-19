@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-default-wildcard-001",
+  "name": "Default wildcard origin returns a star without credentials",
+  "group": "cors",
+  "profiles": ["http", "tls"],
+  "severity": "low",
+  "references": ["Fetch Standard, CORS protocol", "RFC 6454"],
+  "endpoint": "/tests/cors/default/echo",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Origin": "https://any.example"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Access-Control-Allow-Origin": {"equals": "*"},
+      "Access-Control-Allow-Credentials": {"absent": true},
+      "Vary": {"absent": true}
+    },
+    "body": {
+      "json": {
+        "handler": "app",
+        "origin": "https://any.example",
+        "allowed": true
+      }
+    }
+  }
+}

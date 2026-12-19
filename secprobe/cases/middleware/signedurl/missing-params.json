@@ -1,0 +1,22 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "signedurl-missing-params-001",
+  "name": "A request without expiry or signature parameters is rejected",
+  "group": "signedurl",
+  "severity": "high",
+  "references": ["RFC 2104", "CWE-306"],
+  "endpoint": "/tests/signedurl/static",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "invalid or expired signature"
+      }
+    }
+  }
+}

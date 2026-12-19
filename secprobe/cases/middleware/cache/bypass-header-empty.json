@@ -1,0 +1,24 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-bypass-header-empty-001",
+  "name": "An empty configured bypass header still bypasses",
+  "group": "cache",
+  "severity": "medium",
+  "references": ["RFC 9111 section 3"],
+  "endpoint": "/tests/cache/bypass-header",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/cache/bypass-header HTTP/1.1\r\nHost: {{authority}}\r\nX-API-Key:\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 200,
+    "close": true,
+    "headers": {
+      "Cache-Status": {"matches": "^zerohttp; fwd=bypass$"}
+    },
+    "body": {
+      "json": {"call": 1}
+    }
+  }
+}

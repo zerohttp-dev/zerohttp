@@ -1,0 +1,85 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-body-limit-boundary-001",
+  "name": "A body at the hash limit replays while one byte over is not deduplicated",
+  "group": "idempotency",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 9.2.2"],
+  "endpoint": "/tests/idempotency/max-body",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "bl-1"
+        },
+        "body": "aaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {"absent": true}
+        },
+        "body": {
+          "json": {"call": 1}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "bl-1"
+        },
+        "body": "aaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {"equals": "true"}
+        },
+        "body": {
+          "json": {"call": 1}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "bl-1"
+        },
+        "body": "aaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {"absent": true}
+        },
+        "body": {
+          "json": {"call": 2}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "bl-1"
+        },
+        "body": "aaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {"absent": true}
+        },
+        "body": {
+          "json": {"call": 3}
+        }
+      }
+    }
+  ]
+}

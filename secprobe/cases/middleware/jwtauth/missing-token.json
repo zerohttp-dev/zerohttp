@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-missing-token-001",
+  "name": "A request without a token gets a bare Bearer challenge",
+  "group": "jwtauth",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 6750 section 3"],
+  "endpoint": "/tests/jwtauth/protected",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {"equals": "Bearer"}
+    },
+    "body": {
+      "json": {
+        "title": "Missing Authorization Token",
+        "status": 401,
+        "detail": "Request is missing the Authorization header with Bearer token"
+      }
+    }
+  }
+}

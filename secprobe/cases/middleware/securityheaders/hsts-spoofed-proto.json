@@ -1,0 +1,22 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "securityheaders-hsts-spoofed-proto-001",
+  "name": "Client-supplied forwarded proto does not enable HSTS",
+  "group": "securityheaders",
+  "severity": "high",
+  "references": ["RFC 6797 section 8.1"],
+  "endpoint": "/tests/securityheaders/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Forwarded-Proto": "https"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Strict-Transport-Security": {"absent": true}
+    }
+  }
+}

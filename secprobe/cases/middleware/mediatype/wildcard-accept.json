@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mediatype-wildcard-accept-001",
+  "name": "A wildcard Accept header negotiates the default type",
+  "group": "mediatype",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 12.5.1"],
+  "endpoint": "/tests/mediatype/json",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept": "*/*"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Response-Type": {"equals": "application/json"}
+    },
+    "body": {
+      "json": {
+        "accept": "application/json"
+      }
+    }
+  }
+}

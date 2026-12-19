@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-missing-key-required-001",
+  "name": "A required idempotency key is enforced",
+  "group": "idempotency",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 9.2.2"],
+  "endpoint": "/tests/idempotency/required",
+  "request": {
+    "method": "POST",
+    "body": "{\"amount\":1}"
+  },
+  "expect": {
+    "status": 400,
+    "body": {
+      "json": {
+        "title": "Bad Request",
+        "status": 400,
+        "detail": "Idempotency-Key header is required"
+      }
+    }
+  }
+}

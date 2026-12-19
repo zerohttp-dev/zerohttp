@@ -1,0 +1,21 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-http10-no-host-001",
+  "name": "HTTP/1.0 without Host is accepted",
+  "group": "framing",
+  "severity": "low",
+  "references": ["RFC 9112 section 3.2"],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/meta HTTP/1.0\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 200,
+    "close": true,
+    "body": {
+      "matches": "\"groups\":\\[\"cors\""
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-forged-token-001",
+  "name": "A matching but unsigned token is rejected",
+  "group": "csrf",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["OWASP CSRF Prevention Cheat Sheet", "RFC 2104"],
+  "endpoint": "/tests/csrf/protected",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Cookie": "__Host-csrf_token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "X-CSRF-Token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "CSRF token is missing or invalid"
+      }
+    }
+  }
+}

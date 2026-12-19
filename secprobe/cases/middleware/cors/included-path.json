@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cors-included-path-001",
+  "name": "IncludedPaths limits CORS to the configured prefix",
+  "group": "cors",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["Fetch Standard, CORS protocol"],
+  "endpoint": "/tests/cors/included/echo",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Origin": "https://app.example"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Access-Control-Allow-Origin": {"equals": "https://app.example"},
+          "Vary": {"contains": "Origin"}
+        },
+        "body": {
+          "json": {"allowed": true}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/cors/included-outside",
+        "headers": {
+          "Origin": "https://app.example"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Access-Control-Allow-Origin": {"absent": true},
+          "Vary": {"absent": true}
+        },
+        "body": {
+          "json": {"allowed": false}
+        }
+      }
+    }
+  ]
+}

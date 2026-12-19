@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestid-too-long-rejected-001",
+  "name": "A request ID longer than 128 bytes is replaced",
+  "group": "requestid",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["CWE-400"],
+  "endpoint": "/tests/requestid/fixed",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Request-Id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Request-Id": {"equals": "generated-0001"}
+    }
+  }
+}

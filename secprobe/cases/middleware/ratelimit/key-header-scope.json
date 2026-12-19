@@ -1,0 +1,56 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "ratelimit-key-header-scope-001",
+  "name": "A header key gives each client its own quota",
+  "group": "ratelimit",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 6585 section 4"],
+  "endpoint": "/tests/ratelimit/key-header",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {"X-Client": "alpha"}
+      },
+      "expect": {
+        "status": 200,
+        "body": {"json": {"ok": true}}
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {"X-Client": "alpha"}
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {"X-Client": "beta"}
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {"X-Client": "alpha"}
+      },
+      "expect": {
+        "status": 429,
+        "body": {
+          "json": {
+            "status": 429,
+            "detail": "Rate limit exceeded"
+          }
+        }
+      }
+    }
+  ]
+}

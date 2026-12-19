@@ -1,0 +1,47 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-custom-header-001",
+  "name": "A configured header name replaces Idempotency-Key",
+  "group": "idempotency",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 9.2.2"],
+  "endpoint": "/tests/idempotency/custom-header",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "X-Request-Key": "custom-1"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {"call": 1}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "X-Request-Key": "custom-1",
+          "Idempotency-Key": "other"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {"equals": "true"}
+        },
+        "body": {
+          "json": {"call": 1}
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "timeout-slow-handler-001",
+  "name": "A handler that observes cancellation produces a 504",
+  "group": "timeout",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 9110 section 15.6.5"],
+  "endpoint": "/tests/timeout/slow",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 504,
+    "body": {
+      "json": {
+        "status": 504,
+        "title": "Gateway Timeout"
+      }
+    }
+  }
+}

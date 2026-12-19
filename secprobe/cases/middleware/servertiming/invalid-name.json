@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "servertiming-invalid-name-001",
+  "name": "Invalid metric name characters are replaced",
+  "group": "servertiming",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "W3C Server-Timing",
+    "CWE-116"
+  ],
+  "endpoint": "/tests/servertiming/invalid-name",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Server-Timing": {
+        "equals": "bad_name!;dur=1"
+      }
+    }
+  }
+}

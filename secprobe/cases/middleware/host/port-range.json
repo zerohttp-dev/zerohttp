@@ -1,0 +1,58 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-port-range-001",
+  "name": "Host ports must be numeric and in range",
+  "group": "host",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 7.2", "RFC 3986 section 3.2.3"],
+  "endpoint": "/tests/host/malformed",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "host": "example.com:0"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid Host header"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "example.com:65536"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid Host header"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "example.com:-1"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid Host header"
+          }
+        }
+      }
+    }
+  ]
+}

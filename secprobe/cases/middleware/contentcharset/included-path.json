@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contentcharset-included-path-001",
+  "name": "IncludedPaths limits charset validation to a prefix",
+  "group": "contentcharset",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.3.2",
+    "CWE-436"
+  ],
+  "endpoint": "/tests/contentcharset/included/hit",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "text/plain; charset=windows-1252"
+        },
+        "body": "x"
+      },
+      "expect": {
+        "status": 415,
+        "body": {
+          "json": {
+            "status": 415
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contentcharset/included-outside",
+        "headers": {
+          "Content-Type": "text/plain; charset=windows-1252"
+        },
+        "body": "x"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    }
+  ]
+}

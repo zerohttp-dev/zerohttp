@@ -1,0 +1,20 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "recover-panic-json-001",
+  "name": "A panic becomes a 500 without leaking the panic value",
+  "group": "recover",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["CWE-209", "RFC 9110 section 15.6.1"],
+  "endpoint": "/tests/recover/panic",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 500,
+    "body": {
+      "equals": "{\"detail\":\"Internal server error\",\"status\":500,\"title\":\"Internal Server Error\"}\n"
+    }
+  }
+}

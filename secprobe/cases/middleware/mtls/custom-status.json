@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mtls-custom-status-001",
+  "name": "A configured rejection status and message are used",
+  "group": "mtls",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 8446 section 4.4.2"
+  ],
+  "endpoint": "/tests/mtls/custom-status",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "detail": "certificate needed"
+      }
+    }
+  }
+}

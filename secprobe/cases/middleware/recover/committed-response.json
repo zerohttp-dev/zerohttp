@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "recover-committed-response-001",
+  "name": "A panic after commit does not rewrite the response",
+  "group": "recover",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 15.6.1",
+    "CWE-209"
+  ],
+  "endpoint": "/tests/recover/committed",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Connection": "close"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "equals": "committed"
+    }
+  }
+}

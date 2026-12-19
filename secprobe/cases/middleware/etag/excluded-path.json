@@ -1,0 +1,20 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-excluded-path-001",
+  "name": "An excluded path gets no ETag",
+  "group": "etag",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 8.8.3"],
+  "endpoint": "/tests/etag/excluded",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "ETag": {"absent": true}
+    }
+  }
+}

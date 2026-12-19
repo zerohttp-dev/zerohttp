@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "trailingslash-excluded-path-001",
+  "name": "An excluded path keeps its trailing slash",
+  "group": "trailingslash",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 3986 section 6.2.2"],
+  "endpoint": "/tests/trailingslash/excluded/child/",
+  "request": {
+    "method": "GET",
+    "path": "/tests/trailingslash/excluded/child/"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "path": "/tests/trailingslash/excluded/child/"
+      }
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-custom-header-001",
+  "name": "A configured header name replaces the default",
+  "group": "apikeyauth",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["CWE-306"],
+  "endpoint": "/tests/apikeyauth/custom-header",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Service-Key": "key-alpha"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "id": "alice",
+        "auth": true
+      }
+    }
+  }
+}

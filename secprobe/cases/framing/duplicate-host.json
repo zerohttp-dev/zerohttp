@@ -1,0 +1,18 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-duplicate-host-001",
+  "name": "Duplicate Host headers are rejected",
+  "group": "framing",
+  "severity": "high",
+  "references": ["RFC 9112 section 3.2", "RFC 9110 section 7.2"],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/meta HTTP/1.1\r\nHost: {{authority}}\r\nHost: evil.example\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "close": true
+  }
+}

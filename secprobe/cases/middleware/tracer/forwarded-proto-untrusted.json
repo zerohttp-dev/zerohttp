@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "tracer-forwarded-proto-untrusted-001",
+  "name": "A spoofed X-Forwarded-Proto does not change the traced scheme by default",
+  "group": "tracer",
+  "profiles": [
+    "http"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-348"
+  ],
+  "endpoint": "/tests/tracer/forwarded-untrusted",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/forwarded-untrusted",
+        "headers": {
+          "X-Forwarded-Proto": "https"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "attributes": {
+              "http.scheme": "http"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

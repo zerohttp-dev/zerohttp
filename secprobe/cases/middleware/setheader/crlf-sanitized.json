@@ -1,0 +1,20 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "setheader-crlf-sanitized-001",
+  "name": "A CRLF in a configured value cannot split the response header",
+  "group": "setheader",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["CWE-113", "RFC 9110 section 5.5"],
+  "endpoint": "/tests/setheader/crlf",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Test": {"equals": "one  two"}
+    }
+  }
+}

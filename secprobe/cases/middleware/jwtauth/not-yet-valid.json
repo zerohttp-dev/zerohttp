@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-not-yet-valid-001",
+  "name": "A token with a future nbf is rejected",
+  "group": "jwtauth",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 7519 section 4.1.5", "RFC 6750 section 3.1"],
+  "endpoint": "/tests/jwtauth/protected",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImV4cCI6NDEwMjQ0NDgwMCwiaXNzIjoic2VjcHJvYmUiLCJuYmYiOjQxMDI0NDQ4MDAsInN1YiI6ImFsaWNlIn0.6cKYuJJpYkiZ04lLzY5orytkLcAZajyRISr-8uAPr8U"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {"equals": "Bearer error=\"invalid_token\""}
+    },
+    "body": {
+      "json": {
+        "title": "Invalid Token",
+        "status": 401
+      }
+    }
+  }
+}

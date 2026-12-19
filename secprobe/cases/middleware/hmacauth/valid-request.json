@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-valid-request-001",
+  "name": "A correctly signed request authenticates",
+  "group": "hmacauth",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 2104"],
+  "endpoint": "/tests/hmacauth/valid",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "HMAC-SHA256 Credential=alice/2026-12-18T00:00:00Z, SignedHeaders=x-timestamp, Signature=lwCcSyR5+28pHEXYx7/clMbTJAcNONTKlLQ5yp/iLGg=",
+      "X-Timestamp": "2026-12-18T00:00:00Z"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok": true,
+        "key": "alice"
+      }
+    }
+  }
+}

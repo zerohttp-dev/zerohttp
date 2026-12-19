@@ -1,0 +1,21 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-lowercase-method-001",
+  "name": "A lowercase method token is not the GET method",
+  "group": "framing",
+  "severity": "medium",
+  "references": ["RFC 9110 section 9.1"],
+  "endpoint": "/tests/meta",
+  "request": {
+    "transport": "raw",
+    "raw": "get /tests/meta HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 405,
+    "close": true,
+    "headers": {
+      "Allow": {"contains": "GET"}
+    }
+  }
+}

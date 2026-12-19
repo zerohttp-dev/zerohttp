@@ -1,0 +1,24 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-query-lookup-001",
+  "name": "A query token is accepted when the lookup source is the query",
+  "group": "csrf",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["OWASP CSRF Prevention Cheat Sheet"],
+  "endpoint": "/tests/csrf/query",
+  "request": {
+    "method": "POST",
+    "path": "/tests/csrf/query?csrf_token=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA",
+    "headers": {
+      "Cookie": "__Host-csrf_token=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {"ok": true}
+    }
+  }
+}

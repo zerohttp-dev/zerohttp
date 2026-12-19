@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "securityheaders-csp-nonce-001",
+  "name": "CSP nonce is generated and exposed to the handler",
+  "group": "securityheaders",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["CSP Level 3 section 6.1"],
+  "endpoint": "/tests/securityheaders/nonce",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Security-Policy": {"matches": "script-src 'self' 'nonce-[A-Za-z0-9+/]{22}=="}
+    },
+    "body": {
+      "json": {
+        "in_csp": true,
+        "nonce_ok": true,
+        "nonce_len": 24
+      }
+    }
+  }
+}

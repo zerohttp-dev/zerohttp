@@ -1,0 +1,55 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "host-ipv6-strict-001",
+  "name": "StrictPort requires a port on an IPv6 host",
+  "group": "host",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 7.2", "RFC 3986 section 3.2.2"],
+  "endpoint": "/tests/host/ipv6-strict",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "host": "[::1]:8080"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {"host": "[::1]:8080"}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "[::1]:9090"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid Host header"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "host": "[::1]"
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid Host header"
+          }
+        }
+      }
+    }
+  ]
+}

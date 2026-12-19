@@ -1,0 +1,56 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-replay-001",
+  "name": "A repeated key and body replays the stored response",
+  "group": "idempotency",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 9110 section 9.2.2"],
+  "endpoint": "/tests/idempotency/required",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "replay-1"
+        },
+        "body": "{\"amount\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {"absent": true}
+        },
+        "body": {
+          "json": {
+            "call": 1,
+            "method": "POST",
+            "body": "{\"amount\":1}"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "replay-1"
+        },
+        "body": "{\"amount\":1}"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Idempotency-Replay": {"equals": "true"}
+        },
+        "body": {
+          "json": {
+            "call": 1,
+            "method": "POST"
+          }
+        }
+      }
+    }
+  ]
+}

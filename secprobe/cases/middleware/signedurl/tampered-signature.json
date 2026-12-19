@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "signedurl-tampered-signature-001",
+  "name": "A tampered signature is rejected",
+  "group": "signedurl",
+  "severity": "high",
+  "references": ["RFC 2104", "CWE-347"],
+  "endpoint": "/tests/signedurl/static",
+  "request": {
+    "method": "GET",
+    "path": "/tests/signedurl/static?exp=4102444800&sig=gKOtRLEpeur9Uf1J9mQpJm8V7faebaHjXZ8sIDUip7M"
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "invalid or expired signature"
+      }
+    }
+  }
+}

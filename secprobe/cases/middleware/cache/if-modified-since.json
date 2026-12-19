@@ -1,0 +1,44 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-if-modified-since-001",
+  "name": "A matching If-Modified-Since returns 304 without a body",
+  "group": "cache",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 13.1.3", "RFC 9111 section 4.3"],
+  "endpoint": "/tests/cache/modified-since",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Last-Modified": {"equals": "Wed, 21 Oct 2015 07:28:00 GMT"},
+          "Cache-Status": {"matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"}
+        },
+        "body": {
+          "json": {"call": 1}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 304,
+        "headers": {
+          "Last-Modified": {"equals": "Wed, 21 Oct 2015 07:28:00 GMT"},
+          "Cache-Status": {"matches": "^zerohttp; hit"}
+        },
+        "body": {"equals": ""}
+      }
+    }
+  ]
+}

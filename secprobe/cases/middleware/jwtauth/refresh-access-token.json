@@ -1,0 +1,45 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-refresh-access-token-001",
+  "name": "An access token cannot be used as a refresh token",
+  "group": "jwtauth",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 6749 section 1.4", "RFC 9700 section 4.14"],
+  "cookies": true,
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/login"
+      },
+      "expect": {
+        "status": 200,
+        "body": {"json": {"logged_in": true}}
+      },
+      "capture": {
+        "access": {"cookie": "access_token"}
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/refresh",
+        "headers": {
+          "Cookie": "refresh_token={{access}}"
+        }
+      },
+      "expect": {
+        "status": 422,
+        "body": {
+          "json": {
+            "title": "Invalid Token Type",
+            "status": 422,
+            "detail": "Provided token is not a refresh token"
+          }
+        }
+      }
+    }
+  ]
+}

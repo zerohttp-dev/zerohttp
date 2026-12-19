@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-stale-if-error-001",
+  "name": "A failed origin response falls back to the stale entry",
+  "group": "cache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111",
+    "RFC 5861"
+  ],
+  "endpoint": "/tests/cache/stale-if-error",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/cache/stale-if-error"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/cache/stale-if-error"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {
+            "contains": "detail=stale-if-error"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    }
+  ]
+}

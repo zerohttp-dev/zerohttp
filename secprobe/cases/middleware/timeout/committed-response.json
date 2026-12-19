@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "timeout-committed-response-001",
+  "name": "A deadline after commit does not replace the response",
+  "group": "timeout",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 15.6.5"
+  ],
+  "endpoint": "/tests/timeout/committed",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "equals": "committed"
+    }
+  }
+}

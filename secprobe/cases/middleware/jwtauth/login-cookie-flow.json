@@ -1,0 +1,92 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-login-cookie-flow-001",
+  "name": "Login, refresh, protected access, and logout form a cookie session",
+  "group": "jwtauth",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 6265 section 4.1", "RFC 6750 section 2", "RFC 6749 section 1.5"],
+  "cookies": true,
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/login"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Set-Cookie": {"contains": "access_token="}
+        },
+        "body": {
+          "json": {"ok": true, "logged_in": true}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/jwtauth/cookie"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {"sub": "alice", "iss": "secprobe"}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/refresh"
+      },
+      "expect": {
+        "status": 204,
+        "headers": {
+          "Set-Cookie": {"contains": "access_token="},
+          "Cache-Control": {"contains": "no-store"}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/jwtauth/cookie"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {"sub": "alice", "iss": "secprobe"}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/logout"
+      },
+      "expect": {
+        "status": 204,
+        "headers": {
+          "Set-Cookie": {"contains": "Max-Age=0"}
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/jwtauth/cookie"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {"equals": "Bearer"}
+        },
+        "body": {
+          "json": {"status": 401}
+        }
+      }
+    }
+  ]
+}

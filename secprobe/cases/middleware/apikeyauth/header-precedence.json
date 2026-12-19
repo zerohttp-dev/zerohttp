@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-header-precedence-001",
+  "name": "A present header key wins over a valid query key",
+  "group": "apikeyauth",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["CWE-287"],
+  "endpoint": "/tests/apikeyauth/query",
+  "request": {
+    "method": "GET",
+    "path": "/tests/apikeyauth/query?api_key=key-alpha",
+    "headers": {
+      "X-API-Key": "not-a-configured-key"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "detail": "Authentication required"
+      }
+    }
+  }
+}

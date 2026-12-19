@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "ratelimit-included-path-001",
+  "name": "IncludedPaths limits rate limiting to a prefix",
+  "group": "ratelimit",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 6585 section 4"],
+  "endpoint": "/tests/ratelimit/included/hit",
+  "steps": [
+    {
+      "request": {"method": "GET"},
+      "expect": {"status": 200}
+    },
+    {
+      "request": {"method": "GET"},
+      "expect": {"status": 200}
+    },
+    {
+      "request": {"method": "GET"},
+      "expect": {"status": 429}
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/ratelimit/included-outside"
+      },
+      "expect": {"status": 200}
+    }
+  ]
+}

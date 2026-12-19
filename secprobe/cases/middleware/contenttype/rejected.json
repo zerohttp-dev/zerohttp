@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contenttype-rejected-001",
+  "name": "A content type outside the whitelist is rejected",
+  "group": "contenttype",
+  "profiles": ["http", "tls"],
+  "severity": "high",
+  "references": ["RFC 9110 section 8.3", "CWE-436"],
+  "endpoint": "/tests/contenttype/json",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Content-Type": "text/plain"
+    },
+    "body": "abc"
+  },
+  "expect": {
+    "status": 415,
+    "body": {
+      "json": {
+        "status": 415,
+        "detail": "Unsupported content type",
+        "supportedTypes": ["application/json"]
+      }
+    }
+  }
+}

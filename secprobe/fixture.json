@@ -1,0 +1,63 @@
+{
+  "contractVersion": 1,
+  "name": "zerohttp",
+  "capabilities": [
+    "apikeyauth",
+    "basicauth",
+    "bulkhead",
+    "cache",
+    "circuitbreaker",
+    "compress",
+    "contentcharset",
+    "contentencoding",
+    "contenttype",
+    "cors",
+    "csrf",
+    "deprecation",
+    "digest",
+    "etag",
+    "framing",
+    "hmacauth",
+    "host",
+    "idempotency",
+    "jwtauth",
+    "loadshed",
+    "mediatype",
+    "mtls",
+    "nocache",
+    "ordering",
+    "prefer",
+    "ratelimit",
+    "realip",
+    "recover",
+    "requestbodysize",
+    "requestid",
+    "requestlogger",
+    "reverseproxy",
+    "securityheaders",
+    "servertiming",
+    "setheader",
+    "signedurl",
+    "timeout",
+    "tracer",
+    "trailingslash",
+    "value"
+  ],
+  "transports": [
+    "http",
+    "raw"
+  ],
+  "disableEnv": "SECPROBE_DISABLE_MIDDLEWARE",
+  "profiles": {
+    "tls": {
+      "portOffset": 1,
+      "caFile": "fixture/testdata/ca.pem"
+    },
+    "mtls": {
+      "portOffset": 2,
+      "caFile": "fixture/testdata/ca.pem",
+      "clientCertificateFile": "fixture/testdata/client.pem",
+      "clientKeyFile": "fixture/testdata/client-key.pem"
+    }
+  }
+}

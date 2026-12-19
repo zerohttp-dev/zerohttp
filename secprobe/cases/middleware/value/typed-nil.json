@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "value-typed-nil-001",
+  "name": "A typed nil pointer is a present value",
+  "group": "value",
+  "profiles": ["http", "tls"],
+  "severity": "low",
+  "references": ["Go context package documentation"],
+  "endpoint": "/tests/value/nil",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "has_pointer": true,
+        "pointer_nil": true
+      }
+    }
+  }
+}

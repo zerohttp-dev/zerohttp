@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contentencoding-gzip-allowed-001",
+  "name": "An allowed gzip request encoding reaches the handler unchanged",
+  "group": "contentencoding",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 8.4"],
+  "endpoint": "/tests/contentencoding/default",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Content-Encoding": "gzip"
+    },
+    "body": "abc"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "bytes": 3,
+        "body": "abc",
+        "encoding": "gzip"
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mediatype-accept-rejected-001",
+  "name": "An unacceptable Accept header gets 406 with supported types",
+  "group": "mediatype",
+  "profiles": ["http", "tls"],
+  "severity": "medium",
+  "references": ["RFC 9110 section 12.5.1", "RFC 9110 section 15.5.7"],
+  "endpoint": "/tests/mediatype/json",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept": "text/plain"
+    }
+  },
+  "expect": {
+    "status": 406,
+    "body": {
+      "equals": "The requested media type is not supported\n"
+    }
+  }
+}
