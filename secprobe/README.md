@@ -1,9 +1,8 @@
 # secprobe
 
-secprobe is a zerohttp security conformance testkit: a fixture, a
-framework-neutral runner, and 462 shared JSON cases for security-sensitive HTTP
-behavior. The zerohttp adapter runs 451 cases over
-plain HTTP, 364 over TLS, and 6 over mutual TLS.
+secprobe is a zerohttp security conformance testkit: a reference fixture, a
+framework-neutral runner, and shared JSON cases for security-sensitive HTTP
+behavior. The fixture runs the cases over plain HTTP, TLS, and mutual TLS.
 
 The fixtures are security test services. The binaries refuse to start unless
 `SECPROBE_ENABLE=1` is set, bind loopback by default, refuse non-loopback
