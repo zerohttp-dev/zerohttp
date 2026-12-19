@@ -1,0 +1,91 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "ordering-auth-failure-quota-001",
+  "name": "Repeated authentication failures consume the rate limit quota",
+  "group": "ordering",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-307",
+    "CWE-799",
+    "RFC 6585 section 4"
+  ],
+  "endpoint": "/tests/ordering/auth-rate-limit",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic YWxpY2U6bm9wZQ=="
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "json": {
+            "status": 401
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic YWxpY2U6bm9wZQ=="
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "json": {
+            "status": 401
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic YWxpY2U6d29uZGVybGFuZA=="
+        }
+      },
+      "expect": {
+        "status": 429,
+        "headers": {
+          "Retry-After": {
+            "matches": "^[0-9]+$"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 429,
+            "detail": "Rate limit exceeded"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic YWxpY2U6bm9wZQ==",
+          "X-Forwarded-For": "203.0.113.9"
+        }
+      },
+      "expect": {
+        "status": 429,
+        "body": {
+          "json": {
+            "status": 429
+          }
+        }
+      }
+    }
+  ]
+}

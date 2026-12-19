@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "defaults-request-id-001",
+  "name": "The built-in request ID middleware honors a visible client-supplied ID",
+  "group": "defaults",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-117",
+    "CWE-693"
+  ],
+  "endpoint": "/tests/defaults/echo",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Request-Id": "defaults-probe-id"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Request-Id": {
+        "equals": "defaults-probe-id"
+      }
+    }
+  }
+}

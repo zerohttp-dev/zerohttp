@@ -79,9 +79,9 @@ var (
 	valuePointerKey = value.NewKey[*string]("secprobe.pointer")
 )
 
-// MiddlewareGroups lists the middleware-backed groups exposed by the fixture.
-// Framing cases are raw protocol behavior, not middleware, and are not
-// included.
+// MiddlewareGroups lists the disableable groups exposed by the fixture.
+// Framing cases are raw protocol behavior and ordering routes attach their
+// middleware unconditionally, so neither is included.
 var MiddlewareGroups = []string{
 	"cors", "securityheaders", "cache", "requestbodysize", "host", "realip",
 	"jwtauth", "idempotency", "csrf", "signedurl", "basicauth", "apikeyauth",
@@ -90,6 +90,7 @@ var MiddlewareGroups = []string{
 	"recover", "setheader", "value", "digest", "mtls", "contentcharset",
 	"deprecation", "prefer", "reverseproxy", "circuitbreaker",
 	"requestlogger", "servertiming", "bulkhead", "loadshed", "tracer",
+	"defaults",
 }
 
 // Options configures the fixture.
@@ -252,6 +253,7 @@ func (s *State) register(app *zh.Server) {
 	s.registerContent(app)
 	s.registerObservability(app)
 	s.registerConcurrency(app)
+	s.registerDefaults(app)
 	app.GET("/tests/meta", http.HandlerFunc(s.meta))
 	app.POST("/tests/meta/reset", http.HandlerFunc(s.reset))
 }

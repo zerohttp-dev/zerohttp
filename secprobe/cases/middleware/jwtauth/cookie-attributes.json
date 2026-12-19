@@ -1,0 +1,76 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-cookie-attributes-001",
+  "name": "Auth cookies use secure attributes and token responses disable caching",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-614",
+    "CWE-1004",
+    "CWE-1275",
+    "RFC 6265 section 4.1"
+  ],
+  "endpoint": "/tests/jwtauth/login",
+  "cookies": true,
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/login"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Set-Cookie": {
+            "matches": "access_token=[^;]+; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Strict.*refresh_token=[^;]+; Path=/tests/jwtauth; Max-Age=86400; HttpOnly; Secure; SameSite=Strict"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true,
+            "logged_in": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/refresh"
+      },
+      "expect": {
+        "status": 204,
+        "headers": {
+          "Set-Cookie": {
+            "matches": "access_token=[^;]+; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Strict.*refresh_token=[^;]+; Path=/tests/jwtauth; Max-Age=86400; HttpOnly; Secure; SameSite=Strict"
+          },
+          "Cache-Control": {
+            "contains": "no-store"
+          },
+          "Pragma": {
+            "equals": "no-cache"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/jwtauth/logout"
+      },
+      "expect": {
+        "status": 204,
+        "headers": {
+          "Set-Cookie": {
+            "matches": "access_token=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict.*refresh_token=; Path=/tests/jwtauth; Max-Age=0; HttpOnly; Secure; SameSite=Strict"
+          }
+        }
+      }
+    }
+  ]
+}

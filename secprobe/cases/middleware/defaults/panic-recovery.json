@@ -1,0 +1,49 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "defaults-panic-recovery-001",
+  "name": "The built-in recovery middleware turns a panic into a generic 500 with headers",
+  "group": "defaults",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-209",
+    "CWE-693"
+  ],
+  "endpoint": "/tests/defaults/panic",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 500,
+    "headers": {
+      "X-Content-Type-Options": {
+        "equals": "nosniff"
+      },
+      "X-Frame-Options": {
+        "equals": "DENY"
+      },
+      "Content-Security-Policy": {
+        "contains": "default-src 'none'"
+      },
+      "Referrer-Policy": {
+        "equals": "no-referrer"
+      },
+      "X-Request-Id": {
+        "matches": "^[\\x21-\\x7e]+$"
+      },
+      "Server": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "status": 500,
+        "detail": "Internal server error"
+      }
+    }
+  }
+}

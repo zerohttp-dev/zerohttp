@@ -2,11 +2,13 @@ package fixture
 
 import (
 	"net/http"
+	"time"
 
 	zh "go.zerohttp.dev/zerohttp/v2"
 	"go.zerohttp.dev/zerohttp/v2/middleware/basicauth"
 	"go.zerohttp.dev/zerohttp/v2/middleware/cors"
 	"go.zerohttp.dev/zerohttp/v2/middleware/host"
+	"go.zerohttp.dev/zerohttp/v2/middleware/ratelimit"
 	"go.zerohttp.dev/zerohttp/v2/middleware/realip"
 	"go.zerohttp.dev/zerohttp/v2/middleware/requestbodysize"
 	"go.zerohttp.dev/zerohttp/v2/middleware/securityheaders"
@@ -298,6 +300,23 @@ func (s *State) registerCore(app *zh.Server) {
 		"/tests/ordering/body-limit",
 		orderingOK,
 		requestbodysize.New(requestbodysize.Config{MaxBytes: 64}),
+		orderingAuth,
+	)
+
+	// Failed authentication attempts consume the same quota as successful
+	// ones, so a brute-force client cannot retry without limit. Middleware is
+	// unconditional, like the other ordering routes.
+	authFailureStore := newResetRateStore(ratelimit.FixedWindow, time.Hour, 2)
+	s.rateStores = append(s.rateStores, authFailureStore)
+	app.GET(
+		"/tests/ordering/auth-rate-limit",
+		http.HandlerFunc(s.basicAuthEcho),
+		ratelimit.New(ratelimit.Config{
+			Algorithm: ratelimit.FixedWindow,
+			Rate:      2,
+			Window:    time.Hour,
+			Store:     authFailureStore,
+		}),
 		orderingAuth,
 	)
 }
