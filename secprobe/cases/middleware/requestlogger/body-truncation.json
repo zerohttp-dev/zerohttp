@@ -1,0 +1,53 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestlogger-body-truncation-001",
+  "name": "Request body logging stops at the configured limit and marks truncation",
+  "group": "requestlogger",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-770",
+    "CWE-532"
+  ],
+  "endpoint": "/tests/requestlogger/truncated",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "0123456789abcdefghijklmnopqrstuv"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/requestlogger/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "fields": {
+              "request_body": "0123456789abcdef..."
+            }
+          }
+        }
+      }
+    }
+  ]
+}
