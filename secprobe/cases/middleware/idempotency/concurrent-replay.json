@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-concurrent-replay-001",
+  "name": "Concurrent requests with one key execute once and share the response",
+  "group": "idempotency",
+  "profiles": [
+    "http"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 9.2.2",
+    "CWE-362"
+  ],
+  "endpoint": "/tests/idempotency/concurrent",
+  "request": {
+    "method": "POST"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "ok_statuses": 4,
+        "distinct": 1
+      }
+    }
+  }
+}

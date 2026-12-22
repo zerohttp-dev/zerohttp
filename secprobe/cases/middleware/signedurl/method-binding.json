@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "signedurl-method-binding-001",
+  "name": "A URL signed for GET cannot authorize POST",
+  "group": "signedurl",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 2104",
+    "CWE-347"
+  ],
+  "endpoint": "/tests/signedurl/static",
+  "request": {
+    "method": "POST",
+    "path": "/tests/signedurl/static?exp=4102444800&sig=fKOtRLEpeur9Uf1J9mQpJm8V7faebaHjXZ8sIDUip7M"
+  },
+  "expect": {
+    "status": 403,
+    "body": {
+      "json": {
+        "status": 403,
+        "detail": "invalid or expired signature"
+      }
+    }
+  }
+}

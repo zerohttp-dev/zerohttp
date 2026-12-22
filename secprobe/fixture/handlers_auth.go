@@ -3,6 +3,9 @@ package fixture
 import (
 	"io"
 	"net/http"
+	"strings"
+	"sync"
+	"time"
 
 	"go.zerohttp.dev/zerohttp/v2/middleware/apikeyauth"
 	"go.zerohttp.dev/zerohttp/v2/middleware/basicauth"
@@ -19,6 +22,7 @@ func (s *State) mtlsEcho(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeJSON(w, http.StatusOK, payload)
 }
+
 func (s *State) idemEcho(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -30,6 +34,59 @@ func (s *State) idemEcho(w http.ResponseWriter, r *http.Request) {
 		"method": r.Method,
 		"body":   string(body),
 	})
+}
+
+// idemConcurrent fires identical idempotent requests in parallel and reports
+// how many succeeded and how many distinct responses came back.
+func (s *State) idemConcurrent(w http.ResponseWriter, r *http.Request) {
+	const requests = 4
+	type outcome struct {
+		status int
+		body   string
+	}
+	results := make(chan outcome, requests)
+	var wg sync.WaitGroup
+	for range requests {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			status, _, body := s.selfPost(r, "/tests/idempotency/one", "concurrent-key", "{}")
+			results <- outcome{status: status, body: body}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	ok := 0
+	bodies := make(map[string]bool)
+	for result := range results {
+		if result.status == http.StatusOK {
+			ok++
+		}
+		bodies[result.body] = true
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"ok_statuses": ok,
+		"distinct":    len(bodies),
+	})
+}
+
+func (s *State) selfPost(r *http.Request, path, key, body string) (int, string, string) {
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, "http://"+r.Host+path, strings.NewReader(body))
+	if err != nil {
+		return 0, "", err.Error()
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", key)
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, "", err.Error()
+	}
+	defer resp.Body.Close()
+	responseBody, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header.Get("Retry-After"), string(responseBody)
 }
 
 func (s *State) idemSetCookie(w http.ResponseWriter, r *http.Request) {

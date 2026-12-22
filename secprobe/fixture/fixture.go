@@ -71,7 +71,8 @@ const (
 	signedURLSecret    = "secprobe-signedurl-secret-0123456789abcdef"
 	signedURLOldSecret = "secprobe-signedurl-old-secret-0123456789ab"
 
-	hmacSecret = "secprobe-hmac-secret-key-0123456789abcdef"
+	hmacSecret    = "secprobe-hmac-secret-key-0123456789abcdef"
+	hmacOldSecret = "secprobe-hmac-old-secret-0123456789abcdef"
 )
 
 // Typed context keys for the value middleware routes.
