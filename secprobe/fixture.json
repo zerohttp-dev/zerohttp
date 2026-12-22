@@ -26,6 +26,7 @@
     "mediatype",
     "mtls",
     "nocache",
+    "openapi",
     "pprof",
     "ordering",
     "prefer",

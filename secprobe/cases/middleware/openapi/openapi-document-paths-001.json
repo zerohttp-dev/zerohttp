@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "openapi-document-paths-001",
+  "name": "The document lists only typed routes and contains no internal path or credential",
+  "group": "openapi",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-200",
+    "OWASP API Security Top 10 2023 API9: Improper Inventory Management",
+    "zerohttp openapi documentation: typed handlers"
+  ],
+  "endpoint": "/tests/openapi/summary",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/json"
+      }
+    },
+    "body": {
+      "json": {
+        "openapi": "3.1.0",
+        "paths": [
+          "/tests/openapi/items/{id}",
+          "/tests/openapi/protected/items/{id}"
+        ],
+        "contains_internal": false,
+        "contains_secret": false
+      }
+    }
+  }
+}

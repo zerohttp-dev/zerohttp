@@ -1,0 +1,57 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "openapi-spec-auth-required-001",
+  "name": "A protected OpenAPI document rejects requests without valid credentials",
+  "group": "openapi",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-306",
+    "RFC 7617 section 2"
+  ],
+  "endpoint": "/tests/openapi/protected.json",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Basic realm=\"openapi-spec\""
+          },
+          "Content-Type": {
+            "equals": "application/problem+json"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 401,
+            "detail": "Authentication required"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic Zm9vOmJhcg=="
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Basic realm=\"openapi-spec\""
+          }
+        }
+      }
+    }
+  ]
+}

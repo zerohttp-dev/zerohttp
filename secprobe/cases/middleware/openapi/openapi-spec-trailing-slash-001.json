@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "openapi-spec-trailing-slash-001",
+  "name": "A trailing slash does not expose an alternate OpenAPI document route",
+  "group": "openapi",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-306",
+    "zerohttp openapi documentation: document path"
+  ],
+  "endpoint": "/tests/openapi/protected.json/",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 404
+      }
+    }
+  }
+}

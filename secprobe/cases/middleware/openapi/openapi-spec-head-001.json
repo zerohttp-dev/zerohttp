@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "openapi-spec-head-001",
+  "name": "HEAD does not bypass OpenAPI document authentication",
+  "group": "openapi",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-306",
+    "RFC 9110 section 9.3.2"
+  ],
+  "endpoint": "/tests/openapi/protected.json",
+  "request": {
+    "method": "HEAD"
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {
+        "equals": "Basic realm=\"openapi-spec\""
+      }
+    }
+  }
+}

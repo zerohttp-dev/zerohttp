@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "openapi-spec-auth-accepted-001",
+  "name": "Valid credentials reach a document that marks the protected operation",
+  "group": "openapi",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7617 section 2",
+    "OpenAPI Specification 3.1.0",
+    "zerohttp openapi documentation: security"
+  ],
+  "endpoint": "/tests/openapi/protected.json",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "Basic c2VjcHJvYmUtc3BlYzpzZWNwcm9iZS1zcGVjLXBhc3N3b3Jk"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/openapi+json; charset=utf-8"
+      }
+    },
+    "body": {
+      "json": {
+        "openapi": "3.1.0",
+        "info": {
+          "title": "Secprobe OpenAPI",
+          "version": "1.0.0"
+        },
+        "paths": {
+          "/tests/openapi/protected/items/{id}": {
+            "get": {
+              "security": [
+                {
+                  "basicAuth": []
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

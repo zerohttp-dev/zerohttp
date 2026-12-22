@@ -1,0 +1,39 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "openapi-spec-method-001",
+  "name": "Non-GET methods on the OpenAPI document route are rejected",
+  "group": "openapi",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 15.5.6",
+    "zerohttp openapi documentation: document path"
+  ],
+  "endpoint": "/tests/openapi/protected.json",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Authorization": "Basic c2VjcHJvYmUtc3BlYzpzZWNwcm9iZS1zcGVjLXBhc3N3b3Jk"
+    }
+  },
+  "expect": {
+    "status": 405,
+    "headers": {
+      "Allow": {
+        "equals": "GET, HEAD, OPTIONS"
+      },
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 405
+      }
+    }
+  }
+}
