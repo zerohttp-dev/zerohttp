@@ -1,0 +1,32 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "openapi-default-path-absent-001",
+  "name": "The inferred default document path is absent when only custom paths are mounted",
+  "group": "openapi",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "zerohttp openapi documentation: document path"
+  ],
+  "endpoint": "/openapi.json",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 404
+      }
+    }
+  }
+}

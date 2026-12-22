@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "openapi-spec-encoded-slash-001",
+  "name": "An encoded slash does not expose an alternate OpenAPI document route",
+  "group": "openapi",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 3986 section 2.2",
+    "zerohttp openapi documentation: document path"
+  ],
+  "endpoint": "/tests/openapi%2Fprotected.json",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 404
+      }
+    }
+  }
+}

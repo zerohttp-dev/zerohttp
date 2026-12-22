@@ -1,0 +1,64 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "openapi-protected-route-enforced-001",
+  "name": "A route marked as secured in the document also enforces authentication",
+  "group": "openapi",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-306",
+    "OpenAPI Specification 3.1.0",
+    "zerohttp openapi documentation: security"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/openapi/protected/items/42"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Basic realm=\"openapi-route\""
+          },
+          "Content-Type": {
+            "equals": "application/problem+json"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 401
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/openapi/protected/items/42",
+        "headers": {
+          "Authorization": "Basic c2VjcHJvYmUtcm91dGU6c2VjcHJvYmUtcm91dGUtcGFzc3dvcmQ="
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Type": {
+            "equals": "application/json; charset=utf-8"
+          }
+        },
+        "body": {
+          "json": {
+            "id": "42",
+            "name": "item-42"
+          }
+        }
+      }
+    }
+  ]
+}

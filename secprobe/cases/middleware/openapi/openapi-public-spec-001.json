@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "openapi-public-spec-001",
+  "name": "The public OpenAPI document uses the OpenAPI media type",
+  "group": "openapi",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "OpenAPI Specification 3.1.0",
+    "zerohttp openapi documentation: document"
+  ],
+  "endpoint": "/tests/openapi/public.json",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/openapi+json; charset=utf-8"
+      }
+    },
+    "body": {
+      "json": {
+        "openapi": "3.1.0",
+        "info": {
+          "title": "Secprobe OpenAPI",
+          "version": "1.0.0"
+        }
+      }
+    }
+  }
+}
