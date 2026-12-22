@@ -8,13 +8,14 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
 
 // NegativeOptions configures a runner-driven negative control. The runner
 // starts the fixture once per claimed group with the group disabled and
-// requires the group's cases to catch the missing middleware.
+// requires every non-exempt case guarding the group to fail.
 type NegativeOptions struct {
 	BaseURL      string
 	CasesDir     string
@@ -29,21 +30,88 @@ type NegativeOptions struct {
 
 // GroupResult is the negative-control outcome for one group.
 type GroupResult struct {
-	Group           string
-	GroupFailures   int
-	OutsideFailures int
-	PassedCases     int
-	Skipped         int
-	StartErr        error
-	RunErr          error
-	MetadataErr     error
+	Group             string
+	GuardingCases     int
+	GuardFailures     int
+	GuardPasses       int
+	GuardSkipped      int
+	Exempt            int
+	UnexpectedPasses  []string
+	OutsideFailures   int
+	OutsideFailureIDs []string
+	PassedCases       int
+	Skipped           int
+	GroupSkipped      bool
+	SkipReason        string
+	StartErr          error
+	RunErr            error
+	MetadataErr       error
 }
 
-// Passed reports whether the group caught its own missing middleware without
-// breaking unrelated groups.
+// Passed reports whether every non-skipped guarding case failed when the
+// group was disabled, without breaking cases outside the group.
 func (r GroupResult) Passed() bool {
 	return r.StartErr == nil && r.RunErr == nil && r.MetadataErr == nil &&
-		r.GroupFailures > 0 && r.OutsideFailures == 0
+		!r.GroupSkipped &&
+		r.OutsideFailures == 0 && r.GuardPasses == 0 && r.GuardFailures > 0
+}
+
+// SkippedResult reports whether the group produced no negative evidence but
+// also no failures. A skipped group is not a pass.
+func (r GroupResult) SkippedResult() bool {
+	return r.StartErr == nil && r.RunErr == nil && r.MetadataErr == nil &&
+		r.GroupSkipped && r.OutsideFailures == 0 && r.GuardPasses == 0
+}
+
+// SummarizeNegative evaluates one disabled-group run. A case must fail only
+// when the disabled group is one of its negative guards. Skipped cases cannot
+// provide evidence, so a group with no runnable guards is reported as skipped
+// rather than passed.
+func SummarizeNegative(group string, results []CaseResult) GroupResult {
+	result := GroupResult{Group: group}
+	for _, caseResult := range results {
+		c := caseResult.Case
+		guardsGroup := slices.Contains(c.NegativeGuards(), group)
+		if guardsGroup {
+			result.GuardingCases++
+		}
+		if c.NegativeExempt() && c.Group == group {
+			result.Exempt++
+		}
+
+		switch {
+		case caseResult.Skipped:
+			result.Skipped++
+			if guardsGroup {
+				result.GuardSkipped++
+			}
+		case caseResult.Passed():
+			result.PassedCases++
+			if guardsGroup {
+				result.GuardPasses++
+				result.UnexpectedPasses = append(result.UnexpectedPasses, c.ID)
+			}
+		default:
+			if guardsGroup {
+				result.GuardFailures++
+			} else {
+				result.OutsideFailures++
+				result.OutsideFailureIDs = append(result.OutsideFailureIDs, c.ID)
+			}
+		}
+	}
+
+	switch {
+	case result.GuardingCases == 0 && result.Exempt > 0:
+		result.GroupSkipped = true
+		result.SkipReason = "every case in the group declares a negative-control exemption"
+	case result.GuardingCases == 0:
+		result.RunErr = fmt.Errorf("no case declares %s as a negative guard", group)
+	case result.GuardFailures == 0 && result.GuardPasses == 0:
+		result.GroupSkipped = true
+		result.SkipReason = "all guarding cases were skipped under this profile"
+	}
+	return result
 }
 
 func (o *NegativeOptions) normalize() {
@@ -144,24 +212,7 @@ func runNegativeGroup(ctx context.Context, opts NegativeOptions, group string) G
 		return result
 	}
 
-	for _, caseResult := range runResults {
-		switch {
-		case caseResult.Skipped:
-			result.Skipped++
-		case caseResult.Passed():
-			result.PassedCases++
-		default:
-			if caseResult.Case.Group == group {
-				result.GroupFailures++
-			} else {
-				result.OutsideFailures++
-			}
-		}
-	}
-	if result.GroupFailures == 0 {
-		result.RunErr = fmt.Errorf("disabling %s produced no failures; the cases do not catch the missing middleware", group)
-	}
-	return result
+	return SummarizeNegative(group, runResults)
 }
 
 func waitForFixture(
@@ -235,12 +286,22 @@ func DescribeNegative(result GroupResult) string {
 	case result.RunErr != nil:
 		return fmt.Sprintf("FAIL %s (run): %v", result.Group, result.RunErr)
 	case result.OutsideFailures > 0:
-		line := fmt.Sprintf("FAIL %s: disabling it broke %d case(s) outside the group", result.Group, result.OutsideFailures)
-		return line
-	case result.GroupFailures == 0:
-		return fmt.Sprintf("FAIL %s: disabling it produced no failures", result.Group)
+		return fmt.Sprintf("FAIL %s: disabling it broke %d case(s) outside the group: %s",
+			result.Group, result.OutsideFailures, strings.Join(result.OutsideFailureIDs, ", "))
+	case result.GuardPasses > 0:
+		return fmt.Sprintf("FAIL %s: %d guarding case(s) still passed: %s",
+			result.Group, result.GuardPasses, strings.Join(result.UnexpectedPasses, ", "))
+	case result.SkippedResult():
+		if result.GuardSkipped > 0 {
+			return fmt.Sprintf("SKIP %s: %s (%d guarding case(s) skipped)",
+				result.Group, result.SkipReason, result.GuardSkipped)
+		}
+		return fmt.Sprintf("SKIP %s: %s (%d exempt case(s))",
+			result.Group, result.SkipReason, result.Exempt)
+	case result.GuardFailures == 0:
+		return fmt.Sprintf("FAIL %s: no guarding case failed", result.Group)
 	default:
-		return fmt.Sprintf("PASS %s: %d group failure(s), 0 outside, %d passed, %d skipped",
-			result.Group, result.GroupFailures, result.PassedCases, result.Skipped)
+		return fmt.Sprintf("PASS %s: %d/%d guarding case(s) failed, %d exempt, 0 outside, %d passed, %d skipped",
+			result.Group, result.GuardFailures, result.GuardingCases, result.Exempt, result.PassedCases, result.Skipped)
 	}
 }

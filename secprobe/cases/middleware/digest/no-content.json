@@ -4,6 +4,9 @@
   "id": "digest-no-content-001",
   "name": "A 204 response carries no digest fields",
   "group": "digest",
+  "negative": {
+    "exempt": "The case asserts that the middleware skips this condition; skipping is indistinguishable from the middleware being absent."
+  },
   "profiles": [
     "http",
     "tls"

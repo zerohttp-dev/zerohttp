@@ -4,6 +4,9 @@
   "id": "idempotency-error-not-stored-001",
   "name": "An error response is not replayed",
   "group": "idempotency",
+  "negative": {
+    "exempt": "The case asserts that a request is ineligible for idempotency handling; it behaves the same without the middleware."
+  },
   "profiles": [
     "http",
     "tls"

@@ -4,6 +4,9 @@
   "id": "bulkhead-excluded-path-001",
   "name": "Excluded paths do not consume a bulkhead slot",
   "group": "bulkhead",
+  "negative": {
+    "exempt": "Excluded paths bypass the middleware by design; the same response is expected when it is absent."
+  },
   "profiles": [
     "http"
   ],

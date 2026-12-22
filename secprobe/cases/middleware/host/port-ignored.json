@@ -4,6 +4,9 @@
   "id": "host-port-ignored-001",
   "name": "Ports are ignored when StrictPort is off",
   "group": "host",
+  "negative": {
+    "exempt": "The case asserts that an accepted request succeeds; the same response is expected when the middleware is absent."
+  },
   "profiles": [
     "http",
     "tls"

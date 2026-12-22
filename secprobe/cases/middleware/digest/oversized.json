@@ -4,6 +4,9 @@
   "id": "digest-oversized-001",
   "name": "A response over the buffer limit is sent without digest fields",
   "group": "digest",
+  "negative": {
+    "exempt": "The case asserts that the middleware skips this condition; skipping is indistinguishable from the middleware being absent."
+  },
   "profiles": [
     "http",
     "tls"

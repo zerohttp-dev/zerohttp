@@ -43,6 +43,35 @@
         "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*$"
       }
     },
+    "negative": {
+      "type": "object",
+      "description": "Per-case negative-control metadata. Every non-exempt case must fail when one of its required capabilities is disabled. Set exactly one of guard or exempt.",
+      "additionalProperties": false,
+      "properties": {
+        "guard": {
+          "type": "string",
+          "description": "Capability whose absence this case must catch. Overrides the capability derived from requires or the group.",
+          "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*$"
+        },
+        "exempt": {
+          "type": "string",
+          "description": "Reason this case does not need to fail when its capability is disabled, such as asserting that a header or route is absent.",
+          "minLength": 1
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "guard"
+          ]
+        },
+        {
+          "required": [
+            "exempt"
+          ]
+        }
+      ]
+    },
     "profiles": {
       "type": "array",
       "description": "Transport profiles this case runs under. Defaults to [\"http\"]. Cases are filtered out of runs under other profiles.",

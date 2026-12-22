@@ -4,6 +4,9 @@
   "id": "cors-origin-suffix-001",
   "name": "An origin that only shares a prefix with an allowed origin is rejected",
   "group": "cors",
+  "negative": {
+    "exempt": "The case asserts that a header is absent for a disallowed or untrusted request; absence cannot distinguish a disabled middleware."
+  },
   "profiles": [
     "http",
     "tls"

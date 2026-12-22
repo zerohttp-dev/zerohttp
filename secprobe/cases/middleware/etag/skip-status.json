@@ -4,6 +4,9 @@
   "id": "etag-skip-status-001",
   "name": "A skipped error status gets no ETag",
   "group": "etag",
+  "negative": {
+    "exempt": "The case asserts that the middleware skips this condition; skipping is indistinguishable from the middleware being absent."
+  },
   "profiles": [
     "http",
     "tls"

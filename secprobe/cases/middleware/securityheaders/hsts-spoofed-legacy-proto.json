@@ -4,6 +4,9 @@
   "id": "securityheaders-hsts-spoofed-legacy-proto-001",
   "name": "HSTS ignores the legacy protocol header without trust",
   "group": "securityheaders",
+  "negative": {
+    "exempt": "The case asserts that a header is absent for a disallowed or untrusted request; absence cannot distinguish a disabled middleware."
+  },
   "severity": "medium",
   "references": [
     "CWE-319",

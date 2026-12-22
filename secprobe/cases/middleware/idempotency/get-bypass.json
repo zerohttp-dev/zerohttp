@@ -4,6 +4,9 @@
   "id": "idempotency-get-bypass-001",
   "name": "GET requests skip idempotency handling",
   "group": "idempotency",
+  "negative": {
+    "exempt": "The case asserts that a request is ineligible for idempotency handling; it behaves the same without the middleware."
+  },
   "profiles": [
     "http",
     "tls"

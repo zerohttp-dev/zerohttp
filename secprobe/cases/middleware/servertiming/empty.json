@@ -4,6 +4,9 @@
   "id": "servertiming-empty-001",
   "name": "No metrics and no total omit the header",
   "group": "servertiming",
+  "negative": {
+    "exempt": "The case asserts that a header is absent for a disallowed or untrusted request; absence cannot distinguish a disabled middleware."
+  },
   "profiles": [
     "http",
     "tls"

@@ -4,6 +4,9 @@
   "id": "versioning-excluded-exact-001",
   "name": "An exact excluded path bypasses negotiation even with an invalid version header",
   "group": "versioning",
+  "negative": {
+    "exempt": "Excluded paths bypass the middleware by design; the same response is expected when it is absent."
+  },
   "profiles": [
     "http",
     "tls"

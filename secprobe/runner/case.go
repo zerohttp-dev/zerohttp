@@ -14,21 +14,34 @@ import (
 
 // Case is one case file.
 type Case struct {
-	Schema     string   `json:"$schema,omitempty"`
-	Version    int      `json:"version"`
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Group      string   `json:"group"`
-	Requires   []string `json:"requires,omitempty"`
-	Severity   string   `json:"severity"`
-	Profiles   []string `json:"profiles,omitempty"`
-	Cookies    bool     `json:"cookies,omitempty"`
-	References []string `json:"references"`
-	Endpoint   string   `json:"endpoint,omitempty"`
-	Request    *Request `json:"request,omitempty"`
-	Expect     *Expect  `json:"expect,omitempty"`
-	Steps      []Step   `json:"steps,omitempty"`
+	Schema     string    `json:"$schema,omitempty"`
+	Version    int       `json:"version"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Group      string    `json:"group"`
+	Requires   []string  `json:"requires,omitempty"`
+	Negative   *Negative `json:"negative,omitempty"`
+	Severity   string    `json:"severity"`
+	Profiles   []string  `json:"profiles,omitempty"`
+	Cookies    bool      `json:"cookies,omitempty"`
+	References []string  `json:"references"`
+	Endpoint   string    `json:"endpoint,omitempty"`
+	Request    *Request  `json:"request,omitempty"`
+	Expect     *Expect   `json:"expect,omitempty"`
+	Steps      []Step    `json:"steps,omitempty"`
 	pathOnDisk string
+}
+
+// Negative describes how a case participates in the per-case negative control.
+// Exactly one of Guard and Exempt must be set when the object is present.
+type Negative struct {
+	// Guard names the capability whose absence this case must catch. When it
+	// is empty, the case guards every capability in Requires, or its group.
+	Guard string `json:"guard,omitempty"`
+
+	// Exempt documents why the case does not need to fail when its capability
+	// is disabled, such as an assertion that a feature is absent.
+	Exempt string `json:"exempt,omitempty"`
 }
 
 // Step is one request and its expectation in a sequential case.
@@ -177,6 +190,11 @@ func (c *Case) validate() error {
 		}
 		seenRequires[capability] = true
 	}
+	if c.Negative != nil {
+		if err := c.Negative.validate(); err != nil {
+			return err
+		}
+	}
 	if !ValidSeverity(c.Severity) {
 		return fmt.Errorf("unknown severity %q", c.Severity)
 	}
@@ -235,6 +253,22 @@ func (c *Case) validate() error {
 				return fmt.Errorf("cookies require the http transport; raw steps cannot use a cookie jar")
 			}
 		}
+	}
+	return nil
+}
+
+// validate checks that exactly one negative-control mode is set.
+func (n *Negative) validate() error {
+	guardSet := n.Guard != ""
+	exemptSet := n.Exempt != ""
+	if guardSet == exemptSet {
+		return fmt.Errorf("negative must set exactly one of guard or exempt")
+	}
+	if guardSet && !capabilityPattern.MatchString(n.Guard) {
+		return fmt.Errorf("invalid negative.guard %q", n.Guard)
+	}
+	if exemptSet && strings.TrimSpace(n.Exempt) == "" {
+		return fmt.Errorf("negative.exempt must explain the exemption")
 	}
 	return nil
 }
@@ -407,6 +441,43 @@ func (c *Case) RequiredCapabilities() []string {
 		return c.Requires
 	}
 	return []string{c.Group}
+}
+
+// NegativeGuards returns the root capabilities whose absence this case must
+// catch. An exempt case guards nothing. An explicit guard replaces the
+// derived set.
+func (c *Case) NegativeGuards() []string {
+	if c.Negative != nil {
+		if c.Negative.Exempt != "" {
+			return nil
+		}
+		if c.Negative.Guard != "" {
+			return []string{capabilityRoot(c.Negative.Guard)}
+		}
+	}
+	capabilities := c.RequiredCapabilities()
+	guards := make([]string, 0, len(capabilities))
+	seen := make(map[string]bool, len(capabilities))
+	for _, capability := range capabilities {
+		root := capabilityRoot(capability)
+		if seen[root] {
+			continue
+		}
+		seen[root] = true
+		guards = append(guards, root)
+	}
+	return guards
+}
+
+func capabilityRoot(capability string) string {
+	root, _, _ := strings.Cut(capability, ".")
+	return root
+}
+
+// NegativeExempt reports whether the case declares a negative-control
+// exemption.
+func (c *Case) NegativeExempt() bool {
+	return c.Negative != nil && c.Negative.Exempt != ""
 }
 
 // evalPath returns the path for a request, falling back to the case endpoint.

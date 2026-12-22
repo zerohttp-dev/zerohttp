@@ -4,6 +4,9 @@
   "id": "sse-method-001",
   "name": "An SSE endpoint rejects non-GET methods",
   "group": "sse",
+  "negative": {
+    "exempt": "The router answers this method before the middleware runs; disabling it does not change the response."
+  },
   "profiles": [
     "http",
     "tls"

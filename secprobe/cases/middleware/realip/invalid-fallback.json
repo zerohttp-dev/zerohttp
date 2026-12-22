@@ -4,6 +4,9 @@
   "id": "realip-invalid-fallback-001",
   "name": "An all-invalid forwarding header falls back to the peer",
   "group": "realip",
+  "negative": {
+    "exempt": "The case asserts fallback behavior without trusted forwarding data; the fallback matches the no-middleware path."
+  },
   "profiles": [
     "http",
     "tls"

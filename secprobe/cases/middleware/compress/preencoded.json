@@ -4,6 +4,9 @@
   "id": "compress-preencoded-001",
   "name": "An already encoded response is not compressed again",
   "group": "compress",
+  "negative": {
+    "exempt": "The case asserts that the middleware skips this condition; skipping is indistinguishable from the middleware being absent."
+  },
   "profiles": [
     "http",
     "tls"

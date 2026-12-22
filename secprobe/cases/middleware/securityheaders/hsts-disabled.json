@@ -4,6 +4,9 @@
   "id": "securityheaders-hsts-disabled-001",
   "name": "HSTS with MaxAge zero stays disabled behind a trusted proxy",
   "group": "securityheaders",
+  "negative": {
+    "exempt": "The case asserts that a header is absent for a disallowed or untrusted request; absence cannot distinguish a disabled middleware."
+  },
   "profiles": [
     "http",
     "tls"

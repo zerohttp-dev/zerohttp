@@ -4,6 +4,9 @@
   "id": "requestbodysize-excluded-chunked-001",
   "name": "An excluded path accepts an oversize chunked body",
   "group": "requestbodysize",
+  "negative": {
+    "exempt": "Excluded paths bypass the middleware by design; the same response is expected when it is absent."
+  },
   "profiles": [
     "http",
     "tls"

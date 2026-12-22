@@ -4,6 +4,9 @@
   "id": "cors-origin-non-origin-001",
   "name": "Origins with a path or query are rejected",
   "group": "cors",
+  "negative": {
+    "exempt": "The case asserts that a header is absent for a disallowed or untrusted request; absence cannot distinguish a disabled middleware."
+  },
   "profiles": [
     "http",
     "tls"

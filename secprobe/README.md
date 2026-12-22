@@ -106,9 +106,20 @@ SECPROBE_ENABLE=1 go run ./cmd/secprobe negative \
 ```
 
 The runner restarts the fixture for every claimed group, confirms
-`/tests/meta` reports the group as disabled, and requires at least one failure
-in that group with no failures outside it. Unsupported capabilities are
-skipped and never counted as passes.
+`/tests/meta` reports the group as disabled, and requires every case that
+guards that group to fail. A case guards its group by default, or every
+capability in `requires`. Use `negative.guard` to name a different capability,
+or `negative.exempt` with a reason when the case asserts that a route, header,
+or rejection condition is absent and cannot distinguish a missing middleware:
+
+```json
+"negative": {"guard": "cache"}
+"negative": {"exempt": "The case asserts that the default path is absent."}
+```
+
+A guarding case that still passes fails the control. Cases outside the group
+must keep passing. Groups whose guarding cases are all skipped under the
+profile are reported as skipped, never as passes.
 
 To disable one group manually against a running fixture:
 
@@ -117,7 +128,7 @@ SECPROBE_ENABLE=1 SECPROBE_DISABLE_MIDDLEWARE=cache go run ./cmd/fixture
 go run ./cmd/secprobe run --cases ./cases --fail-on low
 ```
 
-The run must fail. `TestNegativeControl` checks this for every group and also
+The run must fail. `TestNegativeControl` checks every group this way and
 asserts that unrelated groups keep passing.
 
 ## Case format
@@ -150,6 +161,13 @@ Every case must carry public `references` (RFC, specification section, or CWE).
 `group` is an open lowercase name. `requires` lists the capabilities needed to
 run the case and defaults to the group; when the fixture manifest does not
 claim a required capability, the case is reported as a skip.
+
+`negative` controls per-case negative validation. A case guards its group by
+default, or every capability in `requires`. Set `negative.guard` to name a
+different capability, or `negative.exempt` with a reason when the case asserts
+that a route, header, or rejection condition is absent and cannot distinguish a
+missing middleware. An exempt case is reported separately by the negative
+control instead of being required to fail.
 
 Header assertions are `equals`, `contains`, `matches` (regexp), or
 `absent: true`. Body assertions are `equals`, `json` (recursive subset), or

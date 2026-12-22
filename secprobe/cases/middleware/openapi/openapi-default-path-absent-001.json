@@ -4,6 +4,9 @@
   "id": "openapi-default-path-absent-001",
   "name": "The inferred default document path is absent when only custom paths are mounted",
   "group": "openapi",
+  "negative": {
+    "exempt": "The case asserts that an alternate route is absent; the route is also absent when the middleware is disabled."
+  },
   "profiles": [
     "http",
     "tls"

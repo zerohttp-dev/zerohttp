@@ -4,6 +4,9 @@
   "id": "versioning-excluded-prefix-001",
   "name": "An excluded prefix bypasses negotiation for the base path and paths below it",
   "group": "versioning",
+  "negative": {
+    "exempt": "Excluded paths bypass the middleware by design; the same response is expected when it is absent."
+  },
   "profiles": [
     "http",
     "tls"

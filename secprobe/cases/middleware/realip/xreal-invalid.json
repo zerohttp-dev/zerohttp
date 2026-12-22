@@ -4,6 +4,9 @@
   "id": "realip-xreal-invalid-001",
   "name": "An invalid X-Real-IP falls back to the peer",
   "group": "realip",
+  "negative": {
+    "exempt": "The case asserts fallback behavior without trusted forwarding data; the fallback matches the no-middleware path."
+  },
   "profiles": [
     "http",
     "tls"

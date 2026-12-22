@@ -4,6 +4,9 @@
   "id": "realip-no-headers-001",
   "name": "A trusted peer without forwarding headers keeps its address",
   "group": "realip",
+  "negative": {
+    "exempt": "The case asserts fallback behavior without trusted forwarding data; the fallback matches the no-middleware path."
+  },
   "profiles": [
     "http",
     "tls"

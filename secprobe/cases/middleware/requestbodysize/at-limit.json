@@ -4,6 +4,9 @@
   "id": "requestbodysize-at-limit-001",
   "name": "A body exactly at the limit is accepted and preserved",
   "group": "requestbodysize",
+  "negative": {
+    "exempt": "The case asserts that a request at the limit is accepted; acceptance is unchanged when the limit is absent."
+  },
   "profiles": [
     "http",
     "tls"

@@ -4,6 +4,9 @@
   "id": "idempotency-max-body-size-001",
   "name": "A body over MaxBodySize is not replayed",
   "group": "idempotency",
+  "negative": {
+    "exempt": "The case asserts that a request is ineligible for idempotency handling; it behaves the same without the middleware."
+  },
   "profiles": [
     "http",
     "tls"

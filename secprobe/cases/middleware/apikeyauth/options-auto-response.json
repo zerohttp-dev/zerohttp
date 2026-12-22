@@ -4,6 +4,9 @@
   "id": "apikeyauth-options-auto-response-001",
   "name": "OPTIONS is answered without invoking the protected handler",
   "group": "apikeyauth",
+  "negative": {
+    "exempt": "The router answers this method before the middleware runs; disabling it does not change the response."
+  },
   "profiles": [
     "http",
     "tls"

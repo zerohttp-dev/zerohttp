@@ -4,6 +4,9 @@
   "id": "loadshed-high-priority-probe-001",
   "name": "A high-priority request is admitted as a probe when the limit is saturated",
   "group": "loadshed",
+  "negative": {
+    "exempt": "The case asserts unchanged behavior on a path the middleware does not alter; the same response occurs without it."
+  },
   "profiles": [
     "http"
   ],

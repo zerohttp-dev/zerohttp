@@ -4,6 +4,9 @@
   "id": "securityheaders-hsts-spoofed-proto-001",
   "name": "Client-supplied forwarded proto does not enable HSTS",
   "group": "securityheaders",
+  "negative": {
+    "exempt": "The case asserts that a header is absent for a disallowed or untrusted request; absence cannot distinguish a disabled middleware."
+  },
   "severity": "high",
   "references": [
     "CWE-319",

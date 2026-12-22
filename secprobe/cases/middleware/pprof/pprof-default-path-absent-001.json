@@ -4,6 +4,9 @@
   "id": "pprof-default-path-absent-001",
   "name": "The default pprof path is absent when only custom prefixes are mounted",
   "group": "pprof",
+  "negative": {
+    "exempt": "The case asserts that an alternate route is absent; the route is also absent when the middleware is disabled."
+  },
   "profiles": [
     "http",
     "tls"

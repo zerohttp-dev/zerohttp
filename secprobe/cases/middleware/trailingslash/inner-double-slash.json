@@ -4,6 +4,9 @@
   "id": "trailingslash-double-slash-canonicalized-001",
   "name": "An interior double slash is canonicalized before the slash redirect runs",
   "group": "trailingslash",
+  "negative": {
+    "exempt": "The router's own path handling produces the same canonical response when the middleware is absent."
+  },
   "profiles": [
     "http",
     "tls"

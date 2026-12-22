@@ -217,14 +217,21 @@ func negativeCommand(args []string) error {
 		return err
 	}
 
+	passed := 0
+	skipped := 0
 	failed := 0
 	for _, result := range results {
 		fmt.Println(runner.DescribeNegative(result))
-		if !result.Passed() {
+		switch {
+		case result.SkippedResult():
+			skipped++
+		case result.Passed():
+			passed++
+		default:
 			failed++
 		}
 	}
-	fmt.Printf("\n%d groups passed, %d failed\n", len(results)-failed, failed)
+	fmt.Printf("\n%d groups passed, %d failed, %d skipped\n", passed, failed, skipped)
 	if failed > 0 {
 		os.Exit(1)
 	}
