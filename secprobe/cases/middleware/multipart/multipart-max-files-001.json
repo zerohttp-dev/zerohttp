@@ -1,0 +1,66 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "multipart-max-files-001",
+  "name": "The multipart file-count limit accepts the limit and rejects parts above it",
+  "group": "multipart",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-770",
+    "zerohttp binding documentation: multipart uploads"
+  ],
+  "endpoint": "/tests/multipart/max-files",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"attachments\"; filename=\"one.txt\"\r\nContent-Type: text/plain\r\n\r\none\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "description": "hello",
+            "attachments": [
+              {
+                "filename": "one.txt",
+                "size": 3,
+                "content_base64": "b25l"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"attachments\"; filename=\"one.txt\"\r\n\r\none\r\n--secprobe\r\nContent-Disposition: form-data; name=\"attachments\"; filename=\"two.txt\"\r\n\r\ntwo\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "Content-Type": {
+            "equals": "application/problem+json"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid request body"
+          }
+        }
+      }
+    }
+  ]
+}

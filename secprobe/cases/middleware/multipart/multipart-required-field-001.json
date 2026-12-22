@@ -1,0 +1,44 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "multipart-required-field-001",
+  "name": "A missing required multipart value returns a validation error",
+  "group": "multipart",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9457 section 3",
+    "zerohttp binding documentation: validation tags"
+  ],
+  "endpoint": "/tests/multipart/bind",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Content-Type": "multipart/form-data; boundary=secprobe"
+    },
+    "body": "--secprobe\r\nContent-Disposition: form-data; name=\"count\"\r\n\r\n3\r\n--secprobe--\r\n"
+  },
+  "expect": {
+    "status": 422,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 422,
+        "detail": "Validation failed",
+        "errors": [
+          {
+            "field": "description",
+            "detail": "required"
+          }
+        ]
+      }
+    }
+  }
+}

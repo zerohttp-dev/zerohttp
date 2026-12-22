@@ -1,0 +1,38 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "multipart-filename-nul-001",
+  "name": "A NUL byte in a filename rejects the multipart body",
+  "group": "multipart",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-93",
+    "RFC 7578 section 4.2"
+  ],
+  "endpoint": "/tests/multipart/bind",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Content-Type": "multipart/form-data; boundary=secprobe"
+    },
+    "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"document\"; filename=\"a\u0000b.txt\"\r\n\r\nfile-body\r\n--secprobe--\r\n"
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 400,
+        "detail": "Invalid request body"
+      }
+    }
+  }
+}

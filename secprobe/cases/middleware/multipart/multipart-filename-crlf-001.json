@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "multipart-filename-crlf-001",
+  "name": "A filename containing a line break does not bind a file or inject a header field",
+  "group": "multipart",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-93",
+    "RFC 7578 section 4.2"
+  ],
+  "endpoint": "/tests/multipart/bind",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Content-Type": "multipart/form-data; boundary=secprobe"
+    },
+    "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"document\"; filename=\"safe.txt\r\nX-Injected: 1\"\r\n\r\nfile-body\r\n--secprobe--\r\n"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/json"
+      }
+    },
+    "body": {
+      "equals": "{\"count\":0,\"description\":\"hello\"}"
+    }
+  }
+}

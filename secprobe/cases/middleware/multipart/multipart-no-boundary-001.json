@@ -1,0 +1,38 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "multipart-no-boundary-001",
+  "name": "multipart/form-data without a boundary is rejected",
+  "group": "multipart",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7578 section 4.1",
+    "RFC 2046 section 5.1.1"
+  ],
+  "endpoint": "/tests/multipart/bind",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Content-Type": "multipart/form-data"
+    },
+    "body": "x"
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 400,
+        "detail": "Invalid request body"
+      }
+    }
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "multipart-filename-quoted-001",
+  "name": "Quoted filename parameters preserve embedded quotes and semicolons",
+  "group": "multipart",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 7578 section 4.2"
+  ],
+  "endpoint": "/tests/multipart/bind",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"document\"; filename=\"a\\\"b.txt\"\r\n\r\nfile-body\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "document": {
+              "filename": "a\"b.txt",
+              "size": 9
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"document\"; filename=\"a;b.txt\"\r\n\r\nfile-body\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "document": {
+              "filename": "a;b.txt",
+              "size": 9
+            }
+          }
+        }
+      }
+    }
+  ]
+}

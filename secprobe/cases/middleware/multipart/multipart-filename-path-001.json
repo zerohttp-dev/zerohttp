@@ -1,0 +1,67 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "multipart-filename-path-001",
+  "name": "Directory and absolute path components are stripped from uploaded filenames",
+  "group": "multipart",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-22",
+    "RFC 7578 section 4.2"
+  ],
+  "endpoint": "/tests/multipart/bind",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"document\"; filename=\"../../etc/passwd\"\r\nContent-Type: text/plain\r\n\r\nfile-body\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Type": {
+            "equals": "application/json"
+          }
+        },
+        "body": {
+          "json": {
+            "description": "hello",
+            "document": {
+              "filename": "passwd",
+              "size": 9,
+              "content_type": "text/plain",
+              "content_base64": "ZmlsZS1ib2R5"
+            }
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"document\"; filename=\"/etc/passwd\"\r\nContent-Type: text/plain\r\n\r\nfile-body\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "document": {
+              "filename": "passwd",
+              "content_base64": "ZmlsZS1ib2R5"
+            }
+          }
+        }
+      }
+    }
+  ]
+}
