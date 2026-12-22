@@ -3,10 +3,13 @@ package circuitbreaker
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
@@ -43,6 +46,9 @@ type admission struct {
 	allowed    bool
 	state      CircuitState
 	generation uint64
+	// retryAfter is the remaining open period when the circuit rejected the
+	// request in the open state.
+	retryAfter time.Duration
 }
 
 // Breaker is a circuit breaker middleware with observable per-key state.
@@ -131,14 +137,14 @@ func (b *Breaker) Handler(next http.Handler) http.Handler {
 			// The table is full of open, half-open, or in-use circuits. Do not
 			// evict live state; reject the new key instead.
 			reg.Gauge("circuit_breaker_state", "key").WithLabelValues(label).Set(float64(StateOpen))
-			b.reject(w, r, reg, label)
+			b.reject(w, r, reg, label, 0)
 			return
 		}
 
 		reg.Gauge("circuit_breaker_state", "key").WithLabelValues(label).Set(float64(circ.getState()))
 
 		if !adm.allowed {
-			b.reject(w, r, reg, label)
+			b.reject(w, r, reg, label, adm.retryAfter)
 			return
 		}
 
@@ -174,8 +180,12 @@ func (b *Breaker) Handler(next http.Handler) http.Handler {
 	})
 }
 
-func (b *Breaker) reject(w http.ResponseWriter, r *http.Request, reg metrics.Registry, label string) {
+func (b *Breaker) reject(w http.ResponseWriter, r *http.Request, reg metrics.Registry, label string, retryAfter time.Duration) {
 	reg.Counter("circuit_breaker_requests_total", "key", "result").WithLabelValues(label, "rejected").Inc()
+	if retryAfter > 0 {
+		seconds := max(int(math.Ceil(retryAfter.Seconds())), 1)
+		w.Header().Set(httpx.HeaderRetryAfter, strconv.Itoa(seconds))
+	}
 	detail := problem.NewDetail(b.config.OpenStatusCode, b.config.OpenMessage)
 	_ = detail.RenderAuto(w, r) // Best effort - client may have disconnected
 }
@@ -331,7 +341,8 @@ func (c *circuit) admit() admission {
 				generation: c.stateGeneration,
 			}
 		}
-		return admission{}
+		remaining := c.config.RecoveryTimeout - time.Since(c.lastFailureTime)
+		return admission{retryAfter: remaining}
 	case StateHalfOpen:
 		// Check if we've reached the max concurrent requests limit
 		if c.halfOpenInFlight >= c.config.MaxHalfOpenRequests {

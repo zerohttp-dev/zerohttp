@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -999,4 +1000,25 @@ func TestCircuitBreaker_StateObservable(t *testing.T) {
 	zhtest.AssertWith(t, zhtest.Serve(middleware, zhtest.NewRequest(http.MethodGet, "/test").Build())).
 		Status(http.StatusOK)
 	zhtest.AssertEqual(t, StateClosed, breaker.GetState("/test"))
+}
+
+func TestCircuitBreaker_OpenRetryAfter(t *testing.T) {
+	handler := &circuitTestHandler{statusCode: http.StatusInternalServerError}
+	middleware := New(Config{
+		FailureThreshold: 1,
+		RecoveryTimeout:  30 * time.Second,
+	})(handler)
+
+	w := zhtest.Serve(middleware, zhtest.NewRequest(http.MethodGet, "/test").Build())
+	zhtest.AssertWith(t, w).Status(http.StatusInternalServerError)
+
+	w = zhtest.Serve(middleware, zhtest.NewRequest(http.MethodGet, "/test").Build())
+	zhtest.AssertWith(t, w).Status(http.StatusServiceUnavailable)
+
+	value := w.Header().Get(httpx.HeaderRetryAfter)
+	seconds, err := strconv.Atoi(value)
+	zhtest.AssertNoError(t, err)
+	if seconds < 29 || seconds > 30 {
+		t.Fatalf("Retry-After = %d, want 29 or 30", seconds)
+	}
 }

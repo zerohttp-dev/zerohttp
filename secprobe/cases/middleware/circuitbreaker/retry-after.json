@@ -1,0 +1,56 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "circuitbreaker-retry-after-001",
+  "name": "An open circuit reports the remaining recovery time in Retry-After",
+  "group": "circuitbreaker",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 10.2.3"
+  ],
+  "endpoint": "/tests/circuitbreaker/failing",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "retry-case"
+        }
+      },
+      "expect": {
+        "status": 500
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "retry-case"
+        }
+      },
+      "expect": {
+        "status": 500
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "retry-case"
+        }
+      },
+      "expect": {
+        "status": 503,
+        "headers": {
+          "Retry-After": {
+            "matches": "^(35[0-9]{2}|3600)$"
+          }
+        }
+      }
+    }
+  ]
+}

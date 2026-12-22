@@ -734,3 +734,33 @@ func TestNew_RejectsInvalidConfig(t *testing.T) {
 		zhtest.AssertPanic(t, func() { New(cfg) })
 	}
 }
+
+func TestTimeout_RetryAfter(t *testing.T) {
+	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	})
+
+	tests := []struct {
+		name       string
+		retryAfter *time.Duration
+		want       string
+	}{
+		{"default", nil, "1"},
+		{"custom", new(5 * time.Second), "5"},
+		{"omitted", new(time.Duration(0)), ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{Duration: 20 * time.Millisecond}
+			if tt.retryAfter != nil {
+				cfg.RetryAfter = tt.retryAfter
+			}
+
+			w := zhtest.Serve(New(cfg)(handler), zhtest.NewRequest(http.MethodGet, "/").Build())
+
+			zhtest.AssertWith(t, w).Status(http.StatusGatewayTimeout)
+			zhtest.AssertEqual(t, tt.want, w.Header().Get(httpx.HeaderRetryAfter))
+		})
+	}
+}

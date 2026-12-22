@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "timeout-retry-after-001",
+  "name": "A timeout response carries Retry-After",
+  "group": "timeout",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 10.2.3",
+    "RFC 9110 section 15.6.5"
+  ],
+  "endpoint": "/tests/timeout/slow",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 504,
+    "headers": {
+      "Retry-After": {
+        "equals": "1"
+      }
+    }
+  }
+}

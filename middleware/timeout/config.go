@@ -22,6 +22,12 @@ type Config struct {
 	// Default: "" (empty)
 	Message string
 
+	// RetryAfter is sent in the Retry-After header when a request times out.
+	// Set to 0 to omit the header. Must not be negative.
+	// Use a pointer to distinguish between "not set" and an explicit 0.
+	// Default: 1s
+	RetryAfter *time.Duration
+
 	// MaxBufferSize is the maximum number of response body bytes buffered
 	// before the response is flushed to the client. Flushing commits the
 	// status and headers, so a later timeout can no longer replace the
@@ -56,6 +62,7 @@ func DefaultConfig() Config {
 		Duration:      30 * time.Second,
 		StatusCode:    http.StatusGatewayTimeout,
 		Message:       "",
+		RetryAfter:    new(time.Second),
 		MaxBufferSize: new(int64(DefaultBufferSize)),
 		ExcludedPaths: []string{},
 		IncludedPaths: []string{},
@@ -75,6 +82,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.Message != "" {
 		d.Message = c.Message
+	}
+	if c.RetryAfter != nil {
+		d.RetryAfter = zconfig.ClonePtr(c.RetryAfter)
 	}
 	if c.MaxBufferSize != nil {
 		d.MaxBufferSize = zconfig.ClonePtr(c.MaxBufferSize)
@@ -98,5 +108,8 @@ func validateConfig(c Config) {
 	}
 	if c.MaxBufferSize != nil && *c.MaxBufferSize < 0 {
 		panic("timeout: MaxBufferSize must not be negative")
+	}
+	if c.RetryAfter != nil && *c.RetryAfter < 0 {
+		panic("timeout: retry after must not be negative")
 	}
 }

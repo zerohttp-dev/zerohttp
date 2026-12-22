@@ -1060,3 +1060,30 @@ func TestHS256Store_Close(t *testing.T) {
 	err := store.Close()
 	zhtest.AssertNoError(t, err)
 }
+
+func TestHS256Validator_RejectsCriticalHeader(t *testing.T) {
+	secret := []byte("my-secret-key-that-is-32-bytes-for-jwt!")
+	validator := HS256Validator(secret, HS256Config{})
+
+	tests := []struct {
+		name   string
+		header string
+	}{
+		{"extension list", `{"alg":"HS256","typ":"JWT","crit":["exp"]}`},
+		{"empty list", `{"alg":"HS256","typ":"JWT","crit":[]}`},
+		{"null", `{"alg":"HS256","typ":"JWT","crit":null}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			header := base64.RawURLEncoding.EncodeToString([]byte(tt.header))
+			payload := base64.RawURLEncoding.EncodeToString(fmt.Appendf(
+				nil, `{"sub":"user123","exp":%d}`, time.Now().Add(time.Hour).Unix(),
+			))
+			signature := base64.RawURLEncoding.EncodeToString(signHS256Bytes(header+"."+payload, secret))
+
+			_, err := validator(header + "." + payload + "." + signature)
+			zhtest.AssertErrorContains(t, err, "unsupported critical header")
+		})
+	}
+}

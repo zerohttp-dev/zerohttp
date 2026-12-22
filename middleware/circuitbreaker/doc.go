@@ -6,7 +6,8 @@
 // # States
 //
 //   - Closed: Normal operation, requests pass through
-//   - Open: Requests are rejected immediately (service failing)
+//   - Open: Requests are rejected immediately (service failing). Rejections
+//     carry a Retry-After header with the remaining recovery time.
 //   - Half-Open: Testing if service has recovered
 //
 // # Usage
