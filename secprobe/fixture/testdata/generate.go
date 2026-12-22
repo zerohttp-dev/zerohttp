@@ -80,8 +80,11 @@ func main() {
 	writeCertificate("client.pem", clientDER)
 	writeKey("client-key.pem", clientKey)
 
-	writeCRL("crl-empty.pem", 1, now.Add(-time.Hour), now.Add(24*time.Hour), caCert, caKey, nil)
-	writeCRL("crl-revoked.pem", 2, now.Add(-time.Hour), now.Add(24*time.Hour), caCert, caKey,
+	// The valid CRLs live as long as the CA. A short next-update turns the
+	// fixture into a time bomb: the mTLS cases start failing on the next day.
+	// crl-expired.pem is deliberately outside its validity window.
+	writeCRL("crl-empty.pem", 1, now.Add(-time.Hour), notAfter, caCert, caKey, nil)
+	writeCRL("crl-revoked.pem", 2, now.Add(-time.Hour), notAfter, caCert, caKey,
 		[]x509.RevocationListEntry{{
 			SerialNumber:   clientCert.SerialNumber,
 			RevocationTime: now.Add(-time.Hour),
