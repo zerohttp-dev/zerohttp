@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestlogger-invalid-query-redaction-001",
+  "name": "An unparseable query is replaced entirely instead of being logged raw",
+  "group": "requestlogger",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-532",
+    "CWE-200"
+  ],
+  "endpoint": "/tests/requestlogger/default",
+  "steps": [
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/requestlogger/default?token=%zz HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "close": true,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/requestlogger/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "fields": {
+              "uri": "/tests/requestlogger/default?REDACTED"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

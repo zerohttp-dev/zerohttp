@@ -74,6 +74,15 @@ func (s *State) requestLoggerFail(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+// requestLoggerSecretResponse writes a response body with a sensitive field so
+// cases can assert that response body logging masks it.
+func (s *State) requestLoggerSecretResponse(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"password": "hunter2",
+		"note":     "ok",
+	})
+}
+
 func (s *State) requestLoggerLast(w http.ResponseWriter, _ *http.Request) {
 	level, fields, _, found := s.logSink.snapshot()
 	s.writeJSON(w, http.StatusOK, map[string]any{

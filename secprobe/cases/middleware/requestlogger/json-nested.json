@@ -1,0 +1,53 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestlogger-json-nested-001",
+  "name": "Nested JSON objects are walked and only sensitive values are masked",
+  "group": "requestlogger",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-532",
+    "CWE-200"
+  ],
+  "endpoint": "/tests/requestlogger/default",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"user\":{\"password\":\"hunter2\",\"note\":\"ok\"},\"tokens\":[\"a\",\"b\"],\"token\":\"outer\"}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/requestlogger/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "fields": {
+              "request_body": "{\"user\":{\"password\":\"[REDACTED]\",\"note\":\"ok\"},\"tokens\":[\"a\",\"b\"],\"token\":\"[REDACTED]\"}"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

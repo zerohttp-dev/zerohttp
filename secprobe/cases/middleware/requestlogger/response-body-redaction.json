@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestlogger-response-body-redaction-001",
+  "name": "Sensitive response body fields are masked in the log",
+  "group": "requestlogger",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-532",
+    "CWE-200"
+  ],
+  "endpoint": "/tests/requestlogger/response",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "note": "ok",
+            "password": "hunter2"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/requestlogger/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "fields": {
+              "response_body": "{\"note\":\"ok\",\"password\":\"[REDACTED]\"}"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

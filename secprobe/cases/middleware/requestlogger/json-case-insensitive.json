@@ -1,0 +1,53 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestlogger-json-case-insensitive-001",
+  "name": "Sensitive JSON field matching ignores key case",
+  "group": "requestlogger",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-532",
+    "CWE-200"
+  ],
+  "endpoint": "/tests/requestlogger/default",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"PASSWORD\":\"hunter2\",\"Note\":\"ok\",\"Api_Key\":\"key-value\"}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/requestlogger/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "fields": {
+              "request_body": "{\"PASSWORD\":\"[REDACTED]\",\"Note\":\"ok\",\"Api_Key\":\"[REDACTED]\"}"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

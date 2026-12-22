@@ -97,6 +97,18 @@ func (s *State) registerObservability(app *zh.Server) {
 		ExcludedPaths: []string{"/tests/requestlogger/excluded"},
 	}))
 	app.GET("/tests/requestlogger/fail", http.HandlerFunc(s.requestLoggerFail), loggerMW(requestlogger.DefaultConfig()))
+
+	responseLoggerConfig := requestlogger.DefaultConfig()
+	responseLoggerConfig.Fields = append(responseLoggerConfig.Fields, requestlogger.FieldResponseBody)
+	responseLoggerConfig.LogResponseBody = true
+	app.GET("/tests/requestlogger/response", http.HandlerFunc(s.requestLoggerSecretResponse), loggerMW(responseLoggerConfig))
+
+	truncatedLoggerConfig := requestlogger.DefaultConfig()
+	truncatedLoggerConfig.Fields = append(truncatedLoggerConfig.Fields, requestlogger.FieldRequestBody)
+	truncatedLoggerConfig.LogRequestBody = true
+	truncatedLoggerConfig.MaxBodySize = new(16)
+	app.POST("/tests/requestlogger/truncated", http.HandlerFunc(s.requestLoggerEcho), loggerMW(truncatedLoggerConfig))
+
 	app.GET("/tests/requestlogger/last", http.HandlerFunc(s.requestLoggerLast))
 	app.GET("/tests/requestlogger/text", http.HandlerFunc(s.requestLoggerText))
 	// Tracing. Spans are recorded in-process and exposed by
