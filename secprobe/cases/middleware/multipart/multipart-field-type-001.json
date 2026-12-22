@@ -1,0 +1,65 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "multipart-field-type-001",
+  "name": "Malformed and out-of-range multipart numbers are rejected",
+  "group": "multipart",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-20",
+    "zerohttp binding documentation: validation tags"
+  ],
+  "endpoint": "/tests/multipart/bind",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"count\"\r\n\r\nabc\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "Content-Type": {
+            "equals": "application/problem+json"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "Invalid request body"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"count\"\r\n\r\n11\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 422,
+        "body": {
+          "json": {
+            "status": 422,
+            "errors": [
+              {
+                "field": "count",
+                "detail": "must be less than or equal to 10"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

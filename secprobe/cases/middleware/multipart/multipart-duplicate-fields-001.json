@@ -1,0 +1,58 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "multipart-duplicate-fields-001",
+  "name": "Duplicate multipart value and file fields bind the first occurrence deterministically",
+  "group": "multipart",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 7578 section 4.3",
+    "zerohttp binding documentation: multipart uploads"
+  ],
+  "endpoint": "/tests/multipart/bind",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nfirst\r\n--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nsecond\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "description": "first",
+            "count": 0
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"document\"; filename=\"one.txt\"\r\n\r\none\r\n--secprobe\r\nContent-Disposition: form-data; name=\"document\"; filename=\"two.txt\"\r\n\r\ntwo\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "document": {
+              "filename": "one.txt",
+              "size": 3,
+              "content_base64": "b25l"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

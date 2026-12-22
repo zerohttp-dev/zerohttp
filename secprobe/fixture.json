@@ -25,6 +25,7 @@
     "loadshed",
     "mediatype",
     "mtls",
+    "multipart",
     "nocache",
     "openapi",
     "pprof",

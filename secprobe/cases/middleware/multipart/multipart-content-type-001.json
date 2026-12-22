@@ -1,0 +1,39 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "multipart-content-type-001",
+  "name": "A non-multipart media type is rejected",
+  "group": "multipart",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.5.16",
+    "RFC 7578 section 4"
+  ],
+  "endpoint": "/tests/multipart/bind",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Content-Type": "text/plain"
+    },
+    "body": "hello"
+  },
+  "expect": {
+    "status": 415,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 415,
+        "detail": "Unsupported Content-Type: text/plain",
+        "title": "Unsupported Media Type"
+      }
+    }
+  }
+}

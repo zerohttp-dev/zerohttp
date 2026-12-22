@@ -1,0 +1,71 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "multipart-unknown-field-001",
+  "name": "Strict multipart binding rejects unknown value and file parts",
+  "group": "multipart",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-915",
+    "zerohttp binding documentation: unknown fields"
+  ],
+  "endpoint": "/tests/multipart/strict",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"extra\"\r\n\r\n1\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 422,
+        "headers": {
+          "Content-Type": {
+            "equals": "application/problem+json"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 422,
+            "detail": "Validation failed",
+            "errors": [
+              {
+                "field": "extra",
+                "detail": "extra inputs are not permitted"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "multipart/form-data; boundary=secprobe"
+        },
+        "body": "--secprobe\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nhello\r\n--secprobe\r\nContent-Disposition: form-data; name=\"extra\"; filename=\"x.txt\"\r\n\r\ndata\r\n--secprobe--\r\n"
+      },
+      "expect": {
+        "status": 422,
+        "body": {
+          "json": {
+            "status": 422,
+            "errors": [
+              {
+                "field": "extra",
+                "detail": "extra inputs are not permitted"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
