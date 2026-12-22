@@ -147,6 +147,42 @@
           }
         }
       }
+    },
+    "leak": {
+      "type": "object",
+      "description": "Checks that the case workload leaves no goroutines behind. The runner queries the endpoint before the steps and polls after them until the matched count is within maxDelta or the settle deadline expires. Most leak cases are exempt from negative control because the runtime property is unchanged when the middleware is absent.",
+      "additionalProperties": false,
+      "required": [
+        "match"
+      ],
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "pattern": "^/",
+          "description": "Goroutine count endpoint. Default: /tests/meta/goroutines."
+        },
+        "match": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Substring of the goroutine stacks to count, for example a handler or middleware package name."
+        },
+        "settleMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000,
+          "description": "Maximum time to wait for transient goroutines to exit. Default: 1000."
+        },
+        "maxDelta": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Largest acceptable increase over the baseline. Default: 0."
+        },
+        "minPeak": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Smallest matched increase that must be observed during a poll. Use it to prove the match string actually selects the workload. Default: 0."
+        }
+      }
     }
   },
   "oneOf": [

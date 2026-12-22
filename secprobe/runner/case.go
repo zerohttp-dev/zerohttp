@@ -15,22 +15,66 @@ import (
 
 // Case is one case file.
 type Case struct {
-	Schema     string    `json:"$schema,omitempty"`
-	Version    int       `json:"version"`
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	Group      string    `json:"group"`
-	Requires   []string  `json:"requires,omitempty"`
-	Negative   *Negative `json:"negative,omitempty"`
-	Severity   string    `json:"severity"`
-	Profiles   []string  `json:"profiles,omitempty"`
-	Cookies    bool      `json:"cookies,omitempty"`
-	References []string  `json:"references"`
-	Endpoint   string    `json:"endpoint,omitempty"`
-	Request    *Request  `json:"request,omitempty"`
-	Expect     *Expect   `json:"expect,omitempty"`
-	Steps      []Step    `json:"steps,omitempty"`
+	Schema     string         `json:"$schema,omitempty"`
+	Version    int            `json:"version"`
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	Group      string         `json:"group"`
+	Requires   []string       `json:"requires,omitempty"`
+	Negative   *Negative      `json:"negative,omitempty"`
+	Severity   string         `json:"severity"`
+	Profiles   []string       `json:"profiles,omitempty"`
+	Cookies    bool           `json:"cookies,omitempty"`
+	References []string       `json:"references"`
+	Endpoint   string         `json:"endpoint,omitempty"`
+	Request    *Request       `json:"request,omitempty"`
+	Expect     *Expect        `json:"expect,omitempty"`
+	Steps      []Step         `json:"steps,omitempty"`
+	Leak       *LeakAssertion `json:"leak,omitempty"`
 	pathOnDisk string
+}
+
+// LeakAssertion checks that a case's workload does not leave goroutines
+// behind. The runner queries the fixture before the steps and polls after
+// them until the count returns within MaxDelta or the settle deadline expires.
+type LeakAssertion struct {
+	// Endpoint returns the goroutine counts. Default: /tests/meta/goroutines.
+	Endpoint string `json:"endpoint,omitempty"`
+
+	// Match selects goroutines whose stack contains this substring. It
+	// filters out idle HTTP connection goroutines and is required.
+	Match string `json:"match"`
+
+	// SettleMillis bounds how long to wait for transient goroutines to exit.
+	// Default: 1000.
+	SettleMillis int `json:"settleMillis,omitempty"`
+
+	// MaxDelta is the largest acceptable increase over the baseline. Default: 0.
+	MaxDelta int `json:"maxDelta,omitempty"`
+
+	// MinPeak is the smallest matched increase that must be observed during a
+	// poll. It proves the match string actually selects the workload instead of
+	// passing trivially. Default: 0.
+	MinPeak int `json:"minPeak,omitempty"`
+}
+
+func (l *LeakAssertion) validate() error {
+	if l.Endpoint != "" && !strings.HasPrefix(l.Endpoint, "/") {
+		return fmt.Errorf("endpoint must start with /")
+	}
+	if l.Match == "" {
+		return fmt.Errorf("match is required")
+	}
+	if l.SettleMillis < 0 || l.SettleMillis > 60000 {
+		return fmt.Errorf("settleMillis must be between 0 and 60000")
+	}
+	if l.MaxDelta < 0 {
+		return fmt.Errorf("maxDelta must not be negative")
+	}
+	if l.MinPeak < 0 {
+		return fmt.Errorf("minPeak must not be negative")
+	}
+	return nil
 }
 
 // Negative describes how a case participates in the per-case negative control.
@@ -233,6 +277,11 @@ func (c *Case) validate() error {
 	}
 	if len(c.References) == 0 {
 		return fmt.Errorf("case must carry at least one public RFC/CWE reference")
+	}
+	if c.Leak != nil {
+		if err := c.Leak.validate(); err != nil {
+			return fmt.Errorf("leak: %w", err)
+		}
 	}
 
 	hasSingle := c.Request != nil || c.Expect != nil

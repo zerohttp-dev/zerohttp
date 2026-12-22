@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -270,6 +271,7 @@ func (s *State) register(app *zh.Server) {
 	s.registerCookies(app)
 	s.registerComposition(app)
 	app.GET("/tests/meta", http.HandlerFunc(s.meta))
+	app.GET("/tests/meta/goroutines", http.HandlerFunc(s.goroutines))
 	app.POST("/tests/meta/reset", http.HandlerFunc(s.reset))
 }
 
@@ -309,6 +311,43 @@ func (s *State) meta(w http.ResponseWriter, _ *http.Request) {
 		"errorFormat":      "problem+json",
 		"groups":           MiddlewareGroups,
 		"disabled":         disabled,
+	})
+}
+
+// goroutines reports how many goroutines are running, optionally counting
+// only stacks that contain the match query parameter. Leak cases use a narrow
+// match so idle HTTP connection goroutines do not affect the result.
+func (s *State) goroutines(w http.ResponseWriter, r *http.Request) {
+	match := r.URL.Query().Get("match")
+	runtime.GC()
+
+	size := 1 << 20
+	var stack []byte
+	for {
+		stack = make([]byte, size)
+		n := runtime.Stack(stack, true)
+		if n < len(stack) {
+			stack = stack[:n]
+			break
+		}
+		size *= 2
+	}
+
+	total := 0
+	matched := 0
+	for _, block := range strings.Split(string(stack), "\n\n") {
+		if strings.TrimSpace(block) == "" {
+			continue
+		}
+		total++
+		if match != "" && strings.Contains(block, match) {
+			matched++
+		}
+	}
+
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"total":   total,
+		"matched": matched,
 	})
 }
 

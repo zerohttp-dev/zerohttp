@@ -1,0 +1,61 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "bulkhead-queue-goroutines-return-001",
+  "name": "Queue waiters return to baseline after timing out",
+  "group": "bulkhead",
+  "profiles": [
+    "http"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400"
+  ],
+  "endpoint": "/tests/bulkhead/queued",
+  "leak": {
+    "match": "middleware/bulkhead.",
+    "settleMillis": 1000,
+    "maxDelta": 0
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "inner_status": 503
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "inner_status": 503
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "inner_status": 503
+          }
+        }
+      }
+    }
+  ]
+}

@@ -291,6 +291,32 @@ func runCase(
 	tlsConfig *tls.Config,
 	c *Case,
 ) ([]string, error) {
+	baseline := 0
+	if c.Leak != nil {
+		count, err := fetchLeakCount(ctx, client, baseURL, c.Leak)
+		if err != nil {
+			return nil, fmt.Errorf("leak baseline: %w", err)
+		}
+		baseline = count
+	}
+
+	failures, err := runSteps(ctx, client, baseURL, tlsConfig, c)
+	if err != nil {
+		return failures, err
+	}
+	if c.Leak != nil && len(failures) == 0 {
+		failures = append(failures, checkLeak(ctx, client, baseURL, c.Leak, baseline)...)
+	}
+	return failures, nil
+}
+
+func runSteps(
+	ctx context.Context,
+	client *http.Client,
+	baseURL string,
+	tlsConfig *tls.Config,
+	c *Case,
+) ([]string, error) {
 	vars := make(map[string]string)
 	var jar *cookieJar
 	if c.Cookies {
@@ -320,6 +346,91 @@ func runCase(
 		}
 	}
 	return failures, nil
+}
+
+// defaultLeakEndpoint reports goroutine counts for leak assertions.
+const defaultLeakEndpoint = "/tests/meta/goroutines"
+
+func fetchLeakCount(ctx context.Context, client *http.Client, baseURL string, leak *LeakAssertion) (int, error) {
+	endpoint := leak.Endpoint
+	if endpoint == "" {
+		endpoint = defaultLeakEndpoint
+	}
+	target, err := url.Parse(strings.TrimRight(baseURL, "/") + endpoint)
+	if err != nil {
+		return 0, err
+	}
+	query := target.Query()
+	query.Set("match", leak.Match)
+	target.RawQuery = query.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("%s returned %d", target.Path, resp.StatusCode)
+	}
+	var count struct {
+		Matched int `json:"matched"`
+	}
+	if err := json.Unmarshal(body, &count); err != nil {
+		return 0, fmt.Errorf("decode %s: %w", target.Path, err)
+	}
+	return count.Matched, nil
+}
+
+func checkLeak(ctx context.Context, client *http.Client, baseURL string, leak *LeakAssertion, baseline int) []string {
+	settle := time.Duration(leak.SettleMillis) * time.Millisecond
+	if settle <= 0 {
+		settle = time.Second
+	}
+	deadline := time.Now().Add(settle)
+	last := baseline
+	peak := baseline
+	for {
+		count, err := fetchLeakCount(ctx, client, baseURL, leak)
+		if err != nil {
+			return []string{fmt.Sprintf("leak check: %v", err)}
+		}
+		last = count
+		peak = max(peak, count)
+		if count-baseline <= leak.MaxDelta {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			last = count
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return []string{fmt.Sprintf("leak check: %v", ctx.Err())}
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if last-baseline > leak.MaxDelta {
+		return []string{fmt.Sprintf(
+			"leak: %d goroutines matching %q remained after %dms (baseline %d, delta %d, max %d)",
+			last, leak.Match, settle/time.Millisecond, baseline, last-baseline, leak.MaxDelta,
+		)}
+	}
+	if peak-baseline < leak.MinPeak {
+		return []string{fmt.Sprintf(
+			"leak: match %q never reached %d goroutines (peak delta %d)",
+			leak.Match, leak.MinPeak, peak-baseline,
+		)}
+	}
+	return nil
 }
 
 type response struct {

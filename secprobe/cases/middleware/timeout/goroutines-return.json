@@ -1,0 +1,65 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "timeout-goroutines-return-001",
+  "name": "Timed-out handler goroutines return to baseline",
+  "group": "timeout",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400",
+    "RFC 9110 section 15.6.5"
+  ],
+  "endpoint": "/tests/timeout/ignores",
+  "leak": {
+    "match": "timeoutIgnore",
+    "settleMillis": 1500,
+    "maxDelta": 0,
+    "minPeak": 1
+  },
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 504
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 504
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 504
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 504
+      }
+    },
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 504
+      }
+    }
+  ]
+}
