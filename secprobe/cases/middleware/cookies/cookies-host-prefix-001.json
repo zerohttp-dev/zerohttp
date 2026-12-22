@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cookies-host-prefix-001",
+  "name": "A __Host cookie is emitted with Secure, Path=/, and no Domain",
+  "group": "cookies",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-384",
+    "CWE-1275",
+    "RFC 6265 section 4.1.3",
+    "OWASP Session Management Cheat Sheet"
+  ],
+  "endpoint": "/tests/cookies/set-host-prefix",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Set-Cookie": {
+        "equals": "__Host-session=v; Path=/; HttpOnly; Secure; SameSite=Lax"
+      }
+    }
+  }
+}

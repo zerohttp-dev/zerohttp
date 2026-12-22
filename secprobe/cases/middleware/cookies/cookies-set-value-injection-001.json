@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cookies-set-value-injection-001",
+  "name": "A cookie value cannot add attributes or headers through semicolons",
+  "group": "cookies",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-93",
+    "RFC 6265 section 4.1.1"
+  ],
+  "endpoint": "/tests/cookies/set-injection",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Set-Cookie": {
+        "equals": "probe=\"x Path=/evil HttpOnly\"; Path=/; HttpOnly; Secure; SameSite=Lax"
+      }
+    }
+  }
+}

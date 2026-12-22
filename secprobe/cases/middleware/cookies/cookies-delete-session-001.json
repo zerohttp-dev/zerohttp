@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cookies-delete-session-001",
+  "name": "Session deletion uses an empty value and Max-Age=0 with hardened attributes",
+  "group": "cookies",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-613",
+    "RFC 6265 section 4.1.2.2"
+  ],
+  "endpoint": "/tests/cookies/delete",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Set-Cookie": {
+        "equals": "session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"
+      }
+    }
+  }
+}

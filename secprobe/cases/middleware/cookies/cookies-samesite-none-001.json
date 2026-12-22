@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cookies-samesite-none-001",
+  "name": "SameSite=None is emitted together with the Secure attribute",
+  "group": "cookies",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "CWE-1275",
+    "RFC 6265 section 4.1.1"
+  ],
+  "endpoint": "/tests/cookies/set-samesite-none",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Set-Cookie": {
+        "equals": "probe=v; Path=/; HttpOnly; Secure; SameSite=None"
+      }
+    }
+  }
+}
