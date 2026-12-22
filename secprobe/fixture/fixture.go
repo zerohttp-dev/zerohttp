@@ -264,6 +264,7 @@ func (s *State) register(app *zh.Server) {
 	s.registerOpenAPI(app)
 	s.registerMultipart(app)
 	s.registerCookies(app)
+	s.registerComposition(app)
 	app.GET("/tests/meta", http.HandlerFunc(s.meta))
 	app.POST("/tests/meta/reset", http.HandlerFunc(s.reset))
 }

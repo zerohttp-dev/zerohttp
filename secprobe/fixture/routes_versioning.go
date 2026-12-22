@@ -6,6 +6,7 @@ import (
 	"time"
 
 	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/cors"
 	"go.zerohttp.dev/zerohttp/v2/versioning"
 )
 
@@ -65,6 +66,9 @@ func (s *State) registerVersioning(app *zh.Server) {
 	v2.GET("/tests/versioning/redirect-scheme-relative", s.versionRedirect("/v2//evil.example/x"))
 	v2.GET("/tests/versioning/no-content", http.HandlerFunc(s.versionNoContent))
 	v2.GET("/tests/versioning/json-charset", http.HandlerFunc(s.versionJSONCharset))
+	v2.GET("/tests/versioning/composition-cors", s.versionEcho("v2"), s.middleware("cors", cors.New(cors.Config{
+		AllowedOrigins: []string{"https://app.example"},
+	})))
 
 	v3 := v.Group(app, "v3")
 	v3.GET("/tests/versioning/users", s.versionEcho("v3"))

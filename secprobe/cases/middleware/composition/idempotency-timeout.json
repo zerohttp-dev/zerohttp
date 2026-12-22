@@ -1,0 +1,72 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-idempotency-timeout-001",
+  "name": "A timed-out response is recorded and replayed without another execution",
+  "group": "composition",
+  "requires": [
+    "idempotency",
+    "timeout"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 9.2.2",
+    "RFC 9110 section 15.5.9"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/composition/idempotency-timeout",
+        "headers": {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "composition-timeout-1"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 504,
+        "headers": {
+          "X-Idempotency-Replay": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "status": 504,
+            "title": "Gateway Timeout"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/composition/idempotency-timeout",
+        "headers": {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "composition-timeout-1"
+        },
+        "body": "{\"x\":1}"
+      },
+      "expect": {
+        "status": 504,
+        "headers": {
+          "X-Idempotency-Replay": {
+            "equals": "true"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 504,
+            "title": "Gateway Timeout"
+          }
+        }
+      }
+    }
+  ]
+}

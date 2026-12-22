@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-versioning-cors-001",
+  "name": "Version negotiation and CORS both contribute to Vary on a rewritten path",
+  "group": "composition",
+  "requires": [
+    "versioning",
+    "cors"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-524",
+    "RFC 9110 section 12.5.5",
+    "RFC 9111 section 4.1"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/versioning/composition-cors",
+        "headers": {
+          "Origin": "https://app.example"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Access-Control-Allow-Origin": {
+            "equals": "https://app.example"
+          },
+          "Vary": {
+            "matches": "API-Version.*Origin|Origin.*API-Version"
+          }
+        },
+        "body": {
+          "json": {
+            "version": "v2",
+            "original_path": "/tests/versioning/composition-cors",
+            "path": "/v2/tests/versioning/composition-cors"
+          }
+        }
+      }
+    }
+  ]
+}

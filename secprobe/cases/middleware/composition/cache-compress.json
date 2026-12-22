@@ -1,0 +1,88 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-cache-compress-001",
+  "name": "Encoded and identity responses are cached as separate variants",
+  "group": "composition",
+  "requires": [
+    "cache",
+    "compress"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111 section 4.1",
+    "RFC 9110 section 8.4"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/cache-compress",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Encoding": {
+            "equals": "gzip"
+          },
+          "Cache-Status": {
+            "contains": "stored"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/cache-compress",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Encoding": {
+            "equals": "gzip"
+          },
+          "Cache-Status": {
+            "contains": "hit"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/cache-compress",
+        "headers": {
+          "Accept-Encoding": "identity"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Cache-Status": {
+            "contains": "stored"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 2,
+            "ok": true
+          }
+        }
+      }
+    }
+  ]
+}
