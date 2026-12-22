@@ -1,0 +1,65 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "signedurl-duplicate-parameters-001",
+  "name": "Duplicate signature and expiry parameters use the first value deterministically",
+  "group": "signedurl",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 3986 section 3.4",
+    "RFC 2104",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/signedurl/static",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/signedurl/static?exp=4102444800&sig=fKOtRLEpeur9Uf1J9mQpJm8V7faebaHjXZ8sIDUip7M&sig=garbage"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "query": ""
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/signedurl/static?exp=4102444800&sig=garbage&sig=fKOtRLEpeur9Uf1J9mQpJm8V7faebaHjXZ8sIDUip7M"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "json": {
+            "status": 403,
+            "detail": "invalid or expired signature"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/signedurl/static?exp=4102444800&exp=1&sig=fKOtRLEpeur9Uf1J9mQpJm8V7faebaHjXZ8sIDUip7M"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "query": ""
+          }
+        }
+      }
+    }
+  ]
+}
