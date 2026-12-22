@@ -1,0 +1,41 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestlogger-agent-control-characters-001",
+  "name": "Control characters in a logged User-Agent are escaped",
+  "group": "requestlogger",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-117",
+    "CWE-532"
+  ],
+  "endpoint": "/tests/requestlogger/default",
+  "steps": [
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/requestlogger/default HTTP/1.1\r\nHost: {{authority}}\r\nUser-Agent: probe\tagent\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "close": true
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/requestlogger/text"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "matches": "^level=INFO msg=\"Request completed\" method=GET uri=/tests/requestlogger/default .*user_agent=\"probe\\\\tagent\".*$"
+        }
+      }
+    }
+  ]
+}

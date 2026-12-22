@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "compress-zero-quality-exact-001",
+  "name": "An exact zero quality refuses one coding but not the other",
+  "group": "compress",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 12.5.3"
+  ],
+  "endpoint": "/tests/compress/json",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept-Encoding": "gzip;q=0, deflate"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Encoding": {
+        "equals": "deflate"
+      },
+      "Vary": {
+        "contains": "Accept-Encoding"
+      }
+    }
+  }
+}
