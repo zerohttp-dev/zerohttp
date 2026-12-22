@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -230,6 +231,34 @@ func (m *Manifest) Groups() []string {
 		groups = append(groups, root)
 	}
 	return groups
+}
+
+// UnguardedCapabilities returns declared capabilities that no non-exempt case
+// guards. Guard matching is by root capability, so a case that requires
+// "cache.vary" guards "cache".
+func (m *Manifest) UnguardedCapabilities(cases []*Case) []string {
+	guarded := make(map[string]bool)
+	for _, c := range cases {
+		if c == nil {
+			continue
+		}
+		for _, capability := range c.NegativeGuards() {
+			guarded[capability] = true
+		}
+	}
+
+	var unguarded []string
+	seen := make(map[string]bool)
+	for _, capability := range m.Capabilities {
+		capability = strings.TrimSpace(capability)
+		if capability == "" || guarded[capabilityRoot(capability)] || seen[capability] {
+			continue
+		}
+		seen[capability] = true
+		unguarded = append(unguarded, capability)
+	}
+	sort.Strings(unguarded)
+	return unguarded
 }
 
 // MissingCapabilities returns the capabilities a case needs that the manifest

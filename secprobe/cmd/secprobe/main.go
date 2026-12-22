@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"go.zerohttp.dev/secprobe/runner"
@@ -27,6 +28,8 @@ func main() {
 		err = negativeCommand(os.Args[2:])
 	case "list":
 		err = listCommand(os.Args[2:])
+	case "coverage":
+		err = coverageCommand(os.Args[2:])
 	case "-h", "--help", "help":
 		usage()
 		return
@@ -43,10 +46,11 @@ func usage() {
 	fmt.Fprint(os.Stderr, `secprobe runs security conformance cases against a test fixture.
 
 Usage:
-  secprobe run --base-url http://127.0.0.1:8099 --cases ./cases [--manifest fixture.json] [--profile http|tls|mtls] [--compat compat/adapter.json] [--fail-on high] [--junit report.xml] [-v]
+  secprobe run --base-url http://127.0.0.1:8099 --cases ./cases [--manifest fixture.json] [--profile http|tls|mtls] [--compat compat/adapter.json] [--fail-on high] [--junit report.xml] [--sarif report.sarif] [-v]
   secprobe validate --cases ./cases [--manifest fixture.json] [--profile http|tls|mtls]
   secprobe negative --manifest fixture.json --server-cmd "go run ./cmd/fixture" --cases ./cases [--base-url URL]
   secprobe list --cases ./cases [--group cors] [--severity high]
+  secprobe coverage --cases ./cases [--format markdown|json] [--output coverage.md]
 `)
 }
 
@@ -61,6 +65,7 @@ func runCommand(args []string) error {
 	profile := flags.String("profile", "http", "transport profile: http, tls, or mtls")
 	compatPath := flags.String("compat", "", "compat file with declared per-case overrides")
 	junitPath := flags.String("junit", "", "write a JUnit XML report to this file")
+	sarifPath := flags.String("sarif", "", "write a SARIF 2.1.0 report to this file")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -100,6 +105,20 @@ func runCommand(args []string) error {
 		}
 		if err := file.Close(); err != nil {
 			return fmt.Errorf("close junit report: %w", err)
+		}
+	}
+
+	if *sarifPath != "" {
+		file, err := os.Create(*sarifPath)
+		if err != nil {
+			return fmt.Errorf("create sarif report: %w", err)
+		}
+		if err := runner.WriteSARIF(file, results); err != nil {
+			_ = file.Close()
+			return fmt.Errorf("write sarif report: %w", err)
+		}
+		if err := file.Close(); err != nil {
+			return fmt.Errorf("close sarif report: %w", err)
 		}
 	}
 
@@ -173,6 +192,13 @@ func validateCommand(args []string) error {
 		}
 	}
 	fmt.Printf("%d runnable under profile %s, %d skipped by manifest %s\n", runnable, *profile, skipped, manifest.Name)
+
+	unguarded := manifest.UnguardedCapabilities(cases)
+	if len(unguarded) > 0 {
+		return fmt.Errorf("manifest %s declares capabilities with no guarding cases: %s",
+			manifest.Name, strings.Join(unguarded, ", "))
+	}
+	fmt.Printf("%d declared capabilities have guarding cases\n", len(manifest.Capabilities))
 	return nil
 }
 
@@ -250,6 +276,46 @@ func loadCompat(path string) (*runner.Compat, error) {
 		return nil, nil
 	}
 	return runner.LoadCompat(path)
+}
+
+func coverageCommand(args []string) error {
+	flags := flag.NewFlagSet("coverage", flag.ContinueOnError)
+	casesDir := flags.String("cases", "cases", "directory containing case files")
+	format := flags.String("format", "markdown", "report format: markdown or json")
+	outputPath := flags.String("output", "", "write the report to this file instead of stdout")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+
+	cases, err := runner.LoadDir(*casesDir)
+	if err != nil {
+		return err
+	}
+	report := runner.BuildCoverage(cases)
+
+	write := func(output *os.File) error {
+		switch *format {
+		case "markdown", "md":
+			return runner.WriteCoverageMarkdown(output, report)
+		case "json":
+			return runner.WriteCoverageJSON(output, report)
+		default:
+			return fmt.Errorf("invalid --format %q (want markdown or json)", *format)
+		}
+	}
+
+	if *outputPath == "" {
+		return write(os.Stdout)
+	}
+	file, err := os.Create(*outputPath)
+	if err != nil {
+		return fmt.Errorf("create coverage report: %w", err)
+	}
+	writeErr := write(file)
+	if closeErr := file.Close(); writeErr == nil {
+		writeErr = closeErr
+	}
+	return writeErr
 }
 
 func listCommand(args []string) error {
