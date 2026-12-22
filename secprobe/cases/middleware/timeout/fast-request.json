@@ -4,6 +4,9 @@
   "id": "timeout-fast-request-001",
   "name": "A handler that finishes in time returns its response",
   "group": "timeout",
+  "negative": {
+    "exempt": "The case asserts unchanged behavior on a path the middleware does not alter; the same response occurs without it."
+  },
   "profiles": [
     "http",
     "tls"

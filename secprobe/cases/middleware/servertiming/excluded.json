@@ -4,6 +4,9 @@
   "id": "servertiming-excluded-001",
   "name": "An excluded path emits no Server-Timing header",
   "group": "servertiming",
+  "negative": {
+    "exempt": "Excluded paths bypass the middleware by design; the same response is expected when it is absent."
+  },
   "profiles": [
     "http",
     "tls"

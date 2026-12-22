@@ -4,6 +4,9 @@
   "id": "requestbodysize-chunked-at-limit-001",
   "name": "A chunked body exactly at the limit is accepted",
   "group": "requestbodysize",
+  "negative": {
+    "exempt": "The case asserts that a request at the limit is accepted; acceptance is unchanged when the limit is absent."
+  },
   "profiles": [
     "http",
     "tls"

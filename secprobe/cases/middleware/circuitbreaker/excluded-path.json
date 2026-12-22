@@ -4,6 +4,9 @@
   "id": "circuitbreaker-excluded-path-001",
   "name": "An excluded path never opens the circuit",
   "group": "circuitbreaker",
+  "negative": {
+    "exempt": "Excluded paths bypass the middleware by design; the same response is expected when it is absent."
+  },
   "profiles": [
     "http",
     "tls"

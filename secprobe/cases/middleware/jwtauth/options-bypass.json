@@ -4,6 +4,9 @@
   "id": "jwtauth-options-bypass-001",
   "name": "OPTIONS requests skip JWT authentication",
   "group": "jwtauth",
+  "negative": {
+    "exempt": "The router answers this method before the middleware runs; disabling it does not change the response."
+  },
   "profiles": [
     "http",
     "tls"

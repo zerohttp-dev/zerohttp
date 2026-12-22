@@ -4,6 +4,9 @@
   "id": "setheader-handler-override-001",
   "name": "A handler can override a configured header",
   "group": "setheader",
+  "negative": {
+    "exempt": "The case asserts unchanged behavior on a path the middleware does not alter; the same response occurs without it."
+  },
   "profiles": [
     "http",
     "tls"

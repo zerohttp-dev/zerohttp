@@ -48,7 +48,8 @@ func TestMVPFixtureCases(t *testing.T) {
 }
 
 // TestNegativeControl disables one middleware group at a time and proves that
-// at least one case in that group fails. Unrelated groups must keep passing.
+// every non-exempt case guarding the group fails. Unrelated groups must keep
+// passing.
 func TestNegativeControl(t *testing.T) {
 	for _, group := range fixture.MiddlewareGroups {
 		t.Run(group, func(t *testing.T) {
@@ -65,21 +66,21 @@ func TestNegativeControl(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var groupFailures, unrelatedFailures int
-			for _, result := range results {
-				if result.Passed() {
-					continue
-				}
-				if result.Case.Group == group {
-					groupFailures++
-					continue
-				}
-				unrelatedFailures++
-				t.Errorf("%s failed while %s was disabled: %v %v",
-					result.Case.ID, group, result.Err, result.Failures)
+			result := runner.SummarizeNegative(group, results)
+			if result.RunErr != nil {
+				t.Fatal(result.RunErr)
 			}
-			if groupFailures == 0 {
-				t.Fatalf("disabling %s produced no failures; the cases do not catch the bug", group)
+			if result.SkippedResult() {
+				t.Skip(result.SkipReason)
+			}
+			if result.OutsideFailures > 0 {
+				t.Errorf("cases failed while %s was disabled: %v", group, result.OutsideFailureIDs)
+			}
+			if result.GuardPasses > 0 {
+				t.Errorf("guarding cases still passed while %s was disabled: %v", group, result.UnexpectedPasses)
+			}
+			if result.GuardFailures == 0 {
+				t.Fatalf("disabling %s produced no guarding-case failures", group)
 			}
 		})
 	}

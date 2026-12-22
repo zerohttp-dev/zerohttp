@@ -4,6 +4,9 @@
   "id": "securityheaders-excluded-path-001",
   "name": "An excluded path receives no security headers",
   "group": "securityheaders",
+  "negative": {
+    "exempt": "Excluded paths bypass the middleware by design; the same response is expected when it is absent."
+  },
   "profiles": [
     "http",
     "tls"

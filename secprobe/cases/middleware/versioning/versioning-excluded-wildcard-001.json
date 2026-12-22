@@ -4,6 +4,9 @@
   "id": "versioning-excluded-wildcard-001",
   "name": "A wildcard exclusion covers sibling paths with the same prefix and bypasses deprecation",
   "group": "versioning",
+  "negative": {
+    "exempt": "Excluded paths bypass the middleware by design; the same response is expected when it is absent."
+  },
   "profiles": [
     "http",
     "tls"

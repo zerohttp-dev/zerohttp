@@ -4,6 +4,9 @@
   "id": "pprof-auth-encoded-slash-001",
   "name": "An encoded slash does not route around the pprof mount",
   "group": "pprof",
+  "negative": {
+    "exempt": "The case asserts that an alternate route is absent; the route is also absent when the middleware is disabled."
+  },
   "profiles": [
     "http",
     "tls"

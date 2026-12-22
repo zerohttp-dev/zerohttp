@@ -4,6 +4,9 @@
   "id": "hmacauth-unsupported-methods-001",
   "name": "TRACE and CONNECT are rejected on the protected route",
   "group": "hmacauth",
+  "negative": {
+    "exempt": "The router answers this method before the middleware runs; disabling it does not change the response."
+  },
   "profiles": [
     "http",
     "tls"

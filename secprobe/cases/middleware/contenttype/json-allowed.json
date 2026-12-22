@@ -4,6 +4,9 @@
   "id": "contenttype-json-allowed-001",
   "name": "An allowed content type reaches the handler",
   "group": "contenttype",
+  "negative": {
+    "exempt": "The case asserts that an accepted request succeeds; the same response is expected when the middleware is absent."
+  },
   "profiles": [
     "http",
     "tls"

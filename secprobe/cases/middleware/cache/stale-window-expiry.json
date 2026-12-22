@@ -4,6 +4,9 @@
   "id": "cache-stale-window-expiry-001",
   "name": "A stale entry is not served after the stale-while-revalidate window",
   "group": "cache",
+  "negative": {
+    "exempt": "The case asserts the origin call sequence after the stale window; the same sequence occurs without caching."
+  },
   "profiles": [
     "http",
     "tls"

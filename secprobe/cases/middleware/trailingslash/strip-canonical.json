@@ -4,6 +4,9 @@
   "id": "trailingslash-strip-canonical-001",
   "name": "A canonical path passes through the strip action unchanged",
   "group": "trailingslash",
+  "negative": {
+    "exempt": "The router's own path handling produces the same canonical response when the middleware is absent."
+  },
   "profiles": [
     "http",
     "tls"

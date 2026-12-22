@@ -4,6 +4,9 @@
   "id": "cors-disallowed-origin-001",
   "name": "Disallowed origin receives no CORS authorization",
   "group": "cors",
+  "negative": {
+    "exempt": "The case asserts that a header is absent for a disallowed or untrusted request; absence cannot distinguish a disabled middleware."
+  },
   "profiles": [
     "http",
     "tls"

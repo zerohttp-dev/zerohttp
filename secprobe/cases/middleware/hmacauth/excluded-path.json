@@ -4,6 +4,9 @@
   "id": "hmacauth-excluded-path-001",
   "name": "An excluded path skips HMAC authentication",
   "group": "hmacauth",
+  "negative": {
+    "exempt": "Excluded paths bypass the middleware by design; the same response is expected when it is absent."
+  },
   "profiles": [
     "http",
     "tls"

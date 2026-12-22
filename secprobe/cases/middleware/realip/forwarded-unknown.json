@@ -4,6 +4,9 @@
   "id": "realip-forwarded-unknown-001",
   "name": "The unknown Forwarded identifier falls back to the peer",
   "group": "realip",
+  "negative": {
+    "exempt": "The case asserts fallback behavior without trusted forwarding data; the fallback matches the no-middleware path."
+  },
   "profiles": [
     "http",
     "tls"

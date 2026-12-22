@@ -4,6 +4,9 @@
   "id": "host-allowed-port-001",
   "name": "A port in AllowedHosts is stripped before matching",
   "group": "host",
+  "negative": {
+    "exempt": "The case asserts that an accepted request succeeds; the same response is expected when the middleware is absent."
+  },
   "profiles": [
     "http",
     "tls"

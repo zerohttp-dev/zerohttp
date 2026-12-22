@@ -4,6 +4,9 @@
   "id": "contentencoding-gzip-allowed-001",
   "name": "An allowed gzip request encoding reaches the handler unchanged",
   "group": "contentencoding",
+  "negative": {
+    "exempt": "The case asserts that an accepted request succeeds; the same response is expected when the middleware is absent."
+  },
   "profiles": [
     "http",
     "tls"

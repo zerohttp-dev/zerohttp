@@ -4,6 +4,9 @@
   "id": "realip-untrusted-peer-001",
   "name": "Forwarding headers from an untrusted peer are ignored",
   "group": "realip",
+  "negative": {
+    "exempt": "The case asserts fallback behavior without trusted forwarding data; the fallback matches the no-middleware path."
+  },
   "profiles": [
     "http",
     "tls"
