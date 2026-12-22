@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "setheader-crlf-handler-value-001",
+  "name": "Header sanitization does not alter the value visible to the handler",
+  "group": "setheader",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-113",
+    "RFC 9110 section 5.5"
+  ],
+  "endpoint": "/tests/setheader/crlf",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Test": {
+        "equals": "one  two"
+      }
+    },
+    "body": {
+      "json": {
+        "test": "one\r\ntwo"
+      }
+    }
+  }
+}

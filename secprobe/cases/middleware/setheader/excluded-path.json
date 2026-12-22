@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "setheader-excluded-path-001",
+  "name": "An excluded path does not receive configured headers",
+  "group": "setheader",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 5.5"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/setheader/default"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Frame-Options": {
+            "equals": "DENY"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/setheader/excluded"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Frame-Options": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "frame": ""
+          }
+        }
+      }
+    }
+  ]
+}

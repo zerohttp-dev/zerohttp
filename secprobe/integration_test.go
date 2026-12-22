@@ -41,7 +41,7 @@ func TestMVPFixtureCases(t *testing.T) {
 		}
 	}
 
-	const wantCases = 590
+	const wantCases = 621
 	if len(results) != wantCases {
 		t.Fatalf("ran %d cases, want %d", len(results), wantCases)
 	}
@@ -297,7 +297,7 @@ func TestTLSProfileCorpus(t *testing.T) {
 		}
 	}
 
-	const wantCases = 569
+	const wantCases = 600
 	if len(results) != wantCases {
 		t.Fatalf("ran %d TLS cases, want %d", len(results), wantCases)
 	}

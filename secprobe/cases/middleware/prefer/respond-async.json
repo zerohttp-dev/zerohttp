@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "prefer-respond-async-001",
+  "name": "respond-async is parsed and acknowledged",
+  "group": "prefer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 7240 section 2",
+    "RFC 7240 section 4.1"
+  ],
+  "endpoint": "/tests/prefer/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Prefer": "respond-async"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Preference-Applied": {
+        "equals": "respond-async"
+      }
+    },
+    "body": {
+      "json": {
+        "parsed": true,
+        "respond_async": true
+      }
+    }
+  }
+}

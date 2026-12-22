@@ -1,0 +1,47 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "nocache-custom-validators-001",
+  "name": "A custom header map removes only the configured response validator",
+  "group": "nocache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111 section 5.2.2.4",
+    "RFC 9111 section 5.2.2.1"
+  ],
+  "endpoint": "/tests/nocache/custom",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "If-None-Match": "\"x\"",
+      "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Cache-Control": {
+        "equals": "no-store"
+      },
+      "X-Custom": {
+        "equals": "on"
+      },
+      "ETag": {
+        "absent": true
+      },
+      "Last-Modified": {
+        "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+      }
+    },
+    "body": {
+      "json": {
+        "inm": "\"x\"",
+        "ims": "Wed, 21 Oct 2015 07:28:00 GMT"
+      }
+    }
+  }
+}

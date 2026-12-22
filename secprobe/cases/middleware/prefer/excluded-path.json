@@ -1,0 +1,64 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "prefer-excluded-path-001",
+  "name": "An excluded path does not parse or apply preferences",
+  "group": "prefer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 7240 section 2",
+    "RFC 7240 section 4.1"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/prefer/default",
+        "headers": {
+          "Prefer": "respond-async"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Preference-Applied": {
+            "equals": "respond-async"
+          }
+        },
+        "body": {
+          "json": {
+            "parsed": true,
+            "respond_async": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/prefer/excluded",
+        "headers": {
+          "Prefer": "respond-async"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Preference-Applied": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "parsed": false,
+            "respond_async": false
+          }
+        }
+      }
+    }
+  ]
+}

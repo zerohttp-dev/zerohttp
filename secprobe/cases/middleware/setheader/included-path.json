@@ -1,0 +1,45 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "setheader-included-path-001",
+  "name": "Only paths under the included prefix receive configured headers",
+  "group": "setheader",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 5.5"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/setheader/included/hit"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Frame-Options": {
+            "equals": "DENY"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/setheader/included-outside"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Frame-Options": {
+            "absent": true
+          }
+        }
+      }
+    }
+  ]
+}

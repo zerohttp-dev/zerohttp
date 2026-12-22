@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "prefer-invalid-handling-001",
+  "name": "A malformed handling value is invalid and not applied",
+  "group": "prefer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 7240 section 2",
+    "RFC 7240 section 4.3"
+  ],
+  "endpoint": "/tests/prefer/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Prefer": "handling=bogus"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Preference-Applied": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "parsed": true,
+        "invalid": 1
+      }
+    }
+  }
+}

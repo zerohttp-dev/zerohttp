@@ -1,0 +1,38 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "prefer-wait-001",
+  "name": "A wait preference records its delta-seconds value",
+  "group": "prefer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 7240 section 2",
+    "RFC 7240 section 4.2"
+  ],
+  "endpoint": "/tests/prefer/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Prefer": "wait=5"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Preference-Applied": {
+        "equals": "wait=5"
+      }
+    },
+    "body": {
+      "json": {
+        "parsed": true,
+        "has_wait": true,
+        "wait_seconds": 5
+      }
+    }
+  }
+}

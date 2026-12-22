@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "setheader-handler-sees-001",
+  "name": "Configured headers are visible to the handler before it writes",
+  "group": "setheader",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 5.5"
+  ],
+  "endpoint": "/tests/setheader/default",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "frame": "DENY",
+        "content_type_options": "nosniff"
+      }
+    }
+  }
+}

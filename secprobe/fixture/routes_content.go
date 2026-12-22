@@ -284,6 +284,12 @@ func (s *State) registerContent(app *zh.Server) {
 		Sunset: deprecatedAt,
 	}))
 	app.GET("/tests/deprecation/empty", deprecationEcho, deprecationMW(deprecation.Config{}))
+	app.GET("/tests/deprecation/only-deprecation", deprecationEcho, deprecationMW(deprecation.Config{
+		Deprecation: deprecatedAt,
+	}))
+	app.GET("/tests/deprecation/only-link", deprecationEcho, deprecationMW(deprecation.Config{
+		Link: "https://example.com/deprecation",
+	}))
 	app.GET("/tests/deprecation/excluded", deprecationEcho, deprecationMW(deprecation.Config{
 		Deprecation:   deprecatedAt,
 		ExcludedPaths: []string{"/tests/deprecation/excluded"},

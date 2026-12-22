@@ -1,0 +1,61 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "nocache-included-validators-001",
+  "name": "Included paths strip request conditions while outside paths preserve them",
+  "group": "nocache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111 section 5.2.2.4",
+    "RFC 9111 section 5.2.2.1"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/nocache/included/hit",
+        "headers": {
+          "If-None-Match": "\"x\"",
+          "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": {
+            "contains": "no-store"
+          }
+        },
+        "body": {
+          "json": {
+            "inm": "",
+            "ims": ""
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/nocache/included-outside",
+        "headers": {
+          "If-None-Match": "\"x\"",
+          "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "inm": "\"x\"",
+            "ims": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        }
+      }
+    }
+  ]
+}

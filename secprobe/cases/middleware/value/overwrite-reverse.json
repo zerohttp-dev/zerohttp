@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "value-overwrite-reverse-001",
+  "name": "Reversing middleware order reverses the winning value",
+  "group": "value",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "Go context package documentation"
+  ],
+  "endpoint": "/tests/value/overwrite-reverse",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "version": "first",
+        "has_version": true
+      }
+    }
+  }
+}

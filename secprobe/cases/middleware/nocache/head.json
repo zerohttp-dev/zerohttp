@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "nocache-head-001",
+  "name": "A HEAD response carries the no-cache headers without a body",
+  "group": "nocache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111 section 5.2.2.4",
+    "RFC 9110 section 9.3.2"
+  ],
+  "endpoint": "/tests/nocache/default",
+  "request": {
+    "method": "HEAD"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Cache-Control": {
+        "equals": "no-cache, no-store, no-transform, must-revalidate, private, max-age=0"
+      },
+      "Pragma": {
+        "equals": "no-cache"
+      },
+      "Expires": {
+        "equals": "Thu, 01 Jan 1970 00:00:00 GMT"
+      },
+      "X-Accel-Expires": {
+        "equals": "0"
+      }
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "deprecation-head-001",
+  "name": "A HEAD response carries the deprecation headers without a body",
+  "group": "deprecation",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9745 section 2",
+    "RFC 8594 section 3",
+    "RFC 9110 section 9.3.2"
+  ],
+  "endpoint": "/tests/deprecation/default",
+  "request": {
+    "method": "HEAD"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Deprecation": {
+        "equals": "@1700000000"
+      },
+      "Sunset": {
+        "equals": "Tue, 14 Nov 2023 22:13:20 GMT"
+      },
+      "Link": {
+        "equals": "<https://example.com/deprecation>; rel=\"deprecation\""
+      }
+    }
+  }
+}

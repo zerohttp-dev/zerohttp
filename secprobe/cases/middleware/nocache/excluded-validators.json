@@ -1,0 +1,69 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "nocache-excluded-validators-001",
+  "name": "An excluded path preserves request conditions and response validators",
+  "group": "nocache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111 section 5.2.2.4",
+    "RFC 9111 section 5.2.2.1"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/nocache/default",
+        "headers": {
+          "If-None-Match": "\"x\"",
+          "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": {
+            "contains": "no-store"
+          },
+          "ETag": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "inm": "",
+            "ims": ""
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/nocache/excluded",
+        "headers": {
+          "If-None-Match": "\"x\"",
+          "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "equals": "\"handler-v1\""
+          }
+        },
+        "body": {
+          "json": {
+            "inm": "\"x\"",
+            "ims": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        }
+      }
+    }
+  ]
+}

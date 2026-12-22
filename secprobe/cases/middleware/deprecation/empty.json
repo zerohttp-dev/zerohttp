@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "deprecation-empty-001",
+  "name": "An empty configuration adds no deprecation headers",
+  "group": "deprecation",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9745 section 2",
+    "RFC 8594 section 3"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/deprecation/default"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Deprecation": {
+            "equals": "@1700000000"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/deprecation/empty"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Deprecation": {
+            "absent": true
+          },
+          "Sunset": {
+            "absent": true
+          },
+          "Link": {
+            "absent": true
+          }
+        }
+      }
+    }
+  ]
+}

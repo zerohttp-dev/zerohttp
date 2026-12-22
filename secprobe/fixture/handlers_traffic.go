@@ -20,6 +20,7 @@ func (s *State) bodyEcho(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }
+
 func (s *State) rateEcho(w http.ResponseWriter, _ *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"call": s.rateLimitCalls.next(),
@@ -43,6 +44,18 @@ func (s *State) timeoutWait(w http.ResponseWriter, r *http.Request) {
 	s.timeoutEcho(w, r)
 }
 
+// timeoutWaitLong is the fallback for routes that must time out. The long
+// fallback keeps the handler waiting until the middleware cancels the context,
+// even when the test runner is briefly starved and the timer callback is late.
+func (s *State) timeoutWaitLong(w http.ResponseWriter, r *http.Request) {
+	select {
+	case <-r.Context().Done():
+		return
+	case <-time.After(10 * time.Second):
+	}
+	s.timeoutEcho(w, r)
+}
+
 func (s *State) timeoutIgnore(w http.ResponseWriter, r *http.Request) {
 	time.Sleep(300 * time.Millisecond)
 	s.timeoutEcho(w, r)
@@ -57,6 +70,7 @@ func (s *State) timeoutCommitted(w http.ResponseWriter, _ *http.Request) {
 	}
 	time.Sleep(300 * time.Millisecond)
 }
+
 func (s *State) requestIDEcho(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"call":           s.requestIDCalls.next(),

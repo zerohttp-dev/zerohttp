@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "value-without-001",
+  "name": "A route without injected values sees no values",
+  "group": "value",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "Go context package documentation"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/value/with"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "version": "1.0.0",
+            "has_version": true,
+            "call_value": 42,
+            "has_call": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/value/without"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "has_version": false,
+            "has_call": false,
+            "has_pointer": false
+          }
+        }
+      }
+    }
+  ]
+}

@@ -73,8 +73,12 @@ func (s *State) registerComposition(app *zh.Server) {
 
 	// A timed-out response is recorded by idempotency and replayed without
 	// executing the handler again.
+	timeoutWait := http.HandlerFunc(s.timeoutWaitLong)
+	if s.groupDisabled("timeout") {
+		timeoutWait = http.HandlerFunc(s.timeoutWait)
+	}
 	app.POST("/tests/composition/idempotency-timeout",
-		http.HandlerFunc(s.timeoutWait),
+		timeoutWait,
 		s.middleware("idempotency", idempotency.New(idempotency.Config{Store: s.idemStore})),
 		s.middleware("timeout", timeout.New(timeout.Config{Duration: 20 * time.Millisecond})),
 	)

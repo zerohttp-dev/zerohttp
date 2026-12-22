@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "nocache-excluded-path-001",
+  "name": "An excluded path keeps its cacheable response headers",
+  "group": "nocache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111 section 5.2.2.4"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/nocache/default"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": {
+            "equals": "no-cache, no-store, no-transform, must-revalidate, private, max-age=0"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/nocache/excluded"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": {
+            "absent": true
+          },
+          "Pragma": {
+            "absent": true
+          },
+          "Expires": {
+            "absent": true
+          }
+        }
+      }
+    }
+  ]
+}
