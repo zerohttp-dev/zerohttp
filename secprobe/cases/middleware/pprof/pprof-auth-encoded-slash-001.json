@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-auth-encoded-slash-001",
+  "name": "An encoded slash does not route around the pprof mount",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 3986 section 2.2",
+    "zerohttp pprof documentation: prefixes"
+  ],
+  "endpoint": "/tests/pprof%2Fprotected/heap",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 404
+      }
+    }
+  }
+}

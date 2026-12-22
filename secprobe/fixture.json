@@ -26,6 +26,7 @@
     "mediatype",
     "mtls",
     "nocache",
+    "pprof",
     "ordering",
     "prefer",
     "ratelimit",
