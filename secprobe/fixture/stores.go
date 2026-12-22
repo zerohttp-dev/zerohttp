@@ -13,12 +13,20 @@ import (
 
 // resetStore is a cache store whose contents can be dropped between cases.
 type resetStore struct {
-	mu    sync.RWMutex
-	inner cache.Store
+	mu      sync.RWMutex
+	inner   cache.Store
+	options cache.MemoryStoreOptions
 }
 
 func newResetStore() *resetStore {
-	return &resetStore{inner: cache.NewMemoryStore(cache.DefaultMaxEntries)}
+	return newResetStoreWithOptions(cache.MemoryStoreOptions{MaxEntries: cache.DefaultMaxEntries})
+}
+
+func newResetStoreWithOptions(options cache.MemoryStoreOptions) *resetStore {
+	return &resetStore{
+		inner:   cache.NewMemoryStoreWithOptions(options),
+		options: options,
+	}
 }
 
 func (s *resetStore) Get(ctx context.Context, key string) (cache.Record, bool, error) {
@@ -50,7 +58,7 @@ func (s *resetStore) Close() error {
 // to this wrapper, so replacing the inner store is enough.
 func (s *resetStore) Reset() {
 	s.mu.Lock()
-	s.inner = cache.NewMemoryStore(cache.DefaultMaxEntries)
+	s.inner = cache.NewMemoryStoreWithOptions(s.options)
 	s.mu.Unlock()
 }
 
