@@ -1,0 +1,34 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "compress-duplicate-coding-001",
+  "name": "Duplicate coding entries use the highest quality value deterministically",
+  "group": "compress",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 12.5.3",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/compress/json",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept-Encoding": "gzip;q=0, gzip;q=1"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Encoding": {
+        "equals": "gzip"
+      },
+      "Vary": {
+        "contains": "Accept-Encoding"
+      }
+    }
+  }
+}
