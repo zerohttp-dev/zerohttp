@@ -1,0 +1,34 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-method-binding-001",
+  "name": "A signature bound to GET cannot authorize POST",
+  "group": "hmacauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "critical",
+  "references": [
+    "RFC 2104",
+    "CWE-347"
+  ],
+  "endpoint": "/tests/hmacauth/method",
+  "request": {
+    "method": "POST",
+    "host": "fixture",
+    "headers": {
+      "Authorization": "HMAC-SHA256 Credential=alice/2026-12-18T00:00:00Z, SignedHeaders=host;x-timestamp, Signature=BkecyaJTM8/R8jwwgUD0fF3/SbI4hJVanImJ/Wp80Fo=",
+      "X-Timestamp": "2026-12-18T00:00:00Z"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "title": "Signature Mismatch"
+      }
+    }
+  }
+}

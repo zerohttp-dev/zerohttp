@@ -66,6 +66,10 @@ func (s *State) registerAuth(app *zh.Server) {
 	app.POST("/tests/idempotency/required", http.HandlerFunc(s.idemEcho), idemMW(idempotency.Config{Required: true}))
 	app.POST("/tests/idempotency/optional", http.HandlerFunc(s.idemEcho), idemMW(idempotency.Config{}))
 	app.POST("/tests/idempotency/one", http.HandlerFunc(s.idemEcho), idemMW(idempotency.Config{}))
+	app.POST("/tests/idempotency/ttl", http.HandlerFunc(s.idemEcho), idemMW(idempotency.Config{
+		TTL: 200 * time.Millisecond,
+	}))
+	app.POST("/tests/idempotency/concurrent", http.HandlerFunc(s.idemConcurrent), idemMW(idempotency.Config{}))
 	app.POST("/tests/idempotency/two", http.HandlerFunc(s.idemEcho), idemMW(idempotency.Config{}))
 	app.POST("/tests/idempotency/set-cookie", http.HandlerFunc(s.idemSetCookie), idemMW(idempotency.Config{}))
 	app.POST("/tests/idempotency/fail", http.HandlerFunc(s.idemFail), idemMW(idempotency.Config{}))
@@ -121,6 +125,7 @@ func (s *State) registerAuth(app *zh.Server) {
 		BindScheme: new(false),
 	})
 	app.GET("/tests/signedurl/static", signedEcho, s.middleware("signedurl", staticSigned.Middleware()))
+	app.POST("/tests/signedurl/static", signedEcho, s.middleware("signedurl", staticSigned.Middleware()))
 	app.GET("/tests/signedurl/query", signedEcho, s.middleware("signedurl", staticSigned.Middleware()))
 	boundSigned := signedurl.NewSigner(signedurl.Config{
 		Secret:     []byte(signedURLSecret),
@@ -261,6 +266,25 @@ func (s *State) registerAuth(app *zh.Server) {
 		RequiredHeaders: []string{"x-timestamp"},
 		OptionalHeaders: []string{},
 		ExcludedPaths:   []string{"/tests/hmacauth/excluded"},
+	}))
+	hmacRotatedStore := func(accessKeyID string) []string {
+		if accessKeyID == "alice" {
+			return []string{hmacSecret, hmacOldSecret}
+		}
+		return nil
+	}
+	app.GET("/tests/hmacauth/rotated", hmacKeyEcho, s.middleware("hmacauth", hmacauth.New(hmacauth.Config{
+		CredentialStore: hmacRotatedStore,
+		MaxSkew:         wideSkew,
+		ClockSkewGrace:  wideSkew,
+		RequiredHeaders: []string{"x-timestamp"},
+		OptionalHeaders: []string{},
+	})))
+	app.POST("/tests/hmacauth/method", hmacKeyEcho, hmacMW(hmacauth.Config{
+		MaxSkew:         wideSkew,
+		ClockSkewGrace:  wideSkew,
+		RequiredHeaders: []string{"x-timestamp"},
+		OptionalHeaders: []string{},
 	}))
 	// Mutual TLS client certificate enforcement.
 	mtlsEcho := http.HandlerFunc(s.mtlsEcho)

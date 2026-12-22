@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-extra-query-001",
+  "name": "An unsigned query parameter invalidates the signature",
+  "group": "hmacauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 2104",
+    "CWE-347"
+  ],
+  "endpoint": "/tests/hmacauth/valid",
+  "request": {
+    "method": "GET",
+    "host": "fixture",
+    "path": "/tests/hmacauth/valid?admin=true",
+    "headers": {
+      "Authorization": "HMAC-SHA256 Credential=alice/2026-12-18T00:00:00Z, SignedHeaders=host;x-timestamp, Signature=Z3R1OwdIqIFHzZZ9J1zy4ArR9kkRqgpKqbS1ZEpIMR8=",
+      "X-Timestamp": "2026-12-18T00:00:00Z"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "body": {
+      "json": {
+        "status": 401,
+        "title": "Signature Mismatch"
+      }
+    }
+  }
+}

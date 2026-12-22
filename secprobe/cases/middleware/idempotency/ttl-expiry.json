@@ -1,0 +1,70 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "idempotency-ttl-expiry-001",
+  "name": "A stored response is not replayed after its TTL expires",
+  "group": "idempotency",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 9.2.2"
+  ],
+  "endpoint": "/tests/idempotency/ttl",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "ttl-case"
+        },
+        "body": "{}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Idempotency-Key": "ttl-case"
+        },
+        "body": "{}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "delayMillis": 300,
+        "headers": {
+          "Idempotency-Key": "ttl-case"
+        },
+        "body": "{}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "call": 2
+          }
+        }
+      }
+    }
+  ]
+}
