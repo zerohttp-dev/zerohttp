@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "prefer-unknown-001",
+  "name": "An unknown preference is preserved but not applied",
+  "group": "prefer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 7240 section 2",
+    "RFC 7240 section 3"
+  ],
+  "endpoint": "/tests/prefer/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Prefer": "unknown-token"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Preference-Applied": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "parsed": true,
+        "unknown": 1
+      }
+    }
+  }
+}

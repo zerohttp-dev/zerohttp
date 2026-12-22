@@ -123,10 +123,16 @@ func (s *State) registerTraffic(app *zh.Server) {
 		}
 		return s.middleware("timeout", timeout.New(cfg))
 	}
+	// With the timeout group disabled, use the short fallback so the negative
+	// control fails quickly instead of waiting for the long safety fallback.
+	timeoutWait := http.HandlerFunc(s.timeoutWaitLong)
+	if s.groupDisabled("timeout") {
+		timeoutWait = http.HandlerFunc(s.timeoutWait)
+	}
 	app.GET("/tests/timeout/fast", http.HandlerFunc(s.timeoutEcho), timeoutMW(timeout.Config{}))
-	app.GET("/tests/timeout/slow", http.HandlerFunc(s.timeoutWait), timeoutMW(timeout.Config{}))
+	app.GET("/tests/timeout/slow", timeoutWait, timeoutMW(timeout.Config{}))
 	app.GET("/tests/timeout/ignores", http.HandlerFunc(s.timeoutIgnore), timeoutMW(timeout.Config{}))
-	app.GET("/tests/timeout/custom", http.HandlerFunc(s.timeoutWait), timeoutMW(timeout.Config{
+	app.GET("/tests/timeout/custom", timeoutWait, timeoutMW(timeout.Config{
 		StatusCode: http.StatusServiceUnavailable,
 		Message:    "Deadline exceeded",
 	}))
@@ -136,10 +142,10 @@ func (s *State) registerTraffic(app *zh.Server) {
 	timeoutIncludedMW := timeoutMW(timeout.Config{
 		IncludedPaths: []string{"/tests/timeout/included/"},
 	})
-	app.GET("/tests/timeout/included/hit", http.HandlerFunc(s.timeoutWait), timeoutIncludedMW)
+	app.GET("/tests/timeout/included/hit", timeoutWait, timeoutIncludedMW)
 	app.GET("/tests/timeout/included-outside", http.HandlerFunc(s.timeoutEcho), timeoutIncludedMW)
 	app.GET("/tests/timeout/committed", http.HandlerFunc(s.timeoutCommitted), timeoutMW(timeout.Config{}))
-	app.HEAD("/tests/timeout/head", http.HandlerFunc(s.timeoutWait), timeoutMW(timeout.Config{}))
+	app.HEAD("/tests/timeout/head", timeoutWait, timeoutMW(timeout.Config{}))
 	// Request IDs.
 	requestIDEcho := http.HandlerFunc(s.requestIDEcho)
 	fixedRequestID := func() string { return "generated-0001" }
@@ -197,4 +203,14 @@ func (s *State) registerTraffic(app *zh.Server) {
 	)
 	app.GET("/tests/value/without", valueEcho)
 	app.GET("/tests/value/nil", valueEcho, s.middleware("value", value.With(valuePointerKey, (*string)(nil))))
+	app.GET("/tests/value/overwrite", valueEcho,
+		s.middleware("value", value.With(valueVersionKey, "first")),
+		s.middleware("value", value.With(valueVersionKey, "second")),
+	)
+	app.GET("/tests/value/overwrite-reverse", valueEcho,
+		s.middleware("value", value.With(valueVersionKey, "second")),
+		s.middleware("value", value.With(valueVersionKey, "first")),
+	)
+	app.GET("/tests/value/zero", valueEcho, s.middleware("value", value.With(valueCallKey, 0)))
+	app.GET("/tests/value/empty", valueEcho, s.middleware("value", value.With(valueVersionKey, "")))
 }

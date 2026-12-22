@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "value-empty-string-001",
+  "name": "An empty string is distinguishable from an absent value",
+  "group": "value",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "Go context package documentation"
+  ],
+  "endpoint": "/tests/value/empty",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "version": "",
+        "has_version": true
+      }
+    }
+  }
+}

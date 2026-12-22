@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "deprecation-only-deprecation-001",
+  "name": "A Deprecation-only configuration omits Sunset and Link",
+  "group": "deprecation",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9745 section 2",
+    "RFC 8594 section 3"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/deprecation/default"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Deprecation": {
+            "equals": "@1700000000"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/deprecation/only-deprecation"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Deprecation": {
+            "equals": "@1700000000"
+          },
+          "Sunset": {
+            "absent": true
+          },
+          "Link": {
+            "absent": true
+          }
+        }
+      }
+    }
+  ]
+}

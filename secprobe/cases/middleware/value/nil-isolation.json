@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "value-nil-isolation-001",
+  "name": "A nil pointer injection does not leak other keys",
+  "group": "value",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "Go context package documentation"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/value/with"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "version": "1.0.0",
+            "has_version": true,
+            "has_pointer": false
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/value/nil"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "has_pointer": true,
+            "pointer_nil": true,
+            "has_version": false,
+            "has_call": false
+          }
+        }
+      }
+    }
+  ]
+}

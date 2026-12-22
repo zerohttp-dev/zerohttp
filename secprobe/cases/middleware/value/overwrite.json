@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "value-overwrite-001",
+  "name": "A later middleware value replaces an earlier value for the same key",
+  "group": "value",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "Go context package documentation"
+  ],
+  "endpoint": "/tests/value/overwrite",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "version": "second",
+        "has_version": true
+      }
+    }
+  }
+}

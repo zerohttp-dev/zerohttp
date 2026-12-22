@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "nocache-included-path-001",
+  "name": "Only paths under the included prefix get no-cache headers",
+  "group": "nocache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111 section 5.2.2.4"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/nocache/included/hit"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": {
+            "equals": "no-cache, no-store, no-transform, must-revalidate, private, max-age=0"
+          },
+          "Pragma": {
+            "equals": "no-cache"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/nocache/included-outside"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": {
+            "absent": true
+          },
+          "Pragma": {
+            "absent": true
+          }
+        }
+      }
+    }
+  ]
+}

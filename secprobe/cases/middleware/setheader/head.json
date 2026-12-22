@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "setheader-head-001",
+  "name": "A HEAD response carries configured headers without a body",
+  "group": "setheader",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 5.5",
+    "RFC 9110 section 9.3.2"
+  ],
+  "endpoint": "/tests/setheader/default",
+  "request": {
+    "method": "HEAD"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Frame-Options": {
+        "equals": "DENY"
+      },
+      "X-Content-Type-Options": {
+        "equals": "nosniff"
+      }
+    }
+  }
+}

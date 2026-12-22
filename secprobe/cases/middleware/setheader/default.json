@@ -1,0 +1,36 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "setheader-default-001",
+  "name": "Configured headers reach the response and the handler",
+  "group": "setheader",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 5.5"
+  ],
+  "endpoint": "/tests/setheader/default",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Frame-Options": {
+        "equals": "DENY"
+      },
+      "X-Content-Type-Options": {
+        "equals": "nosniff"
+      }
+    },
+    "body": {
+      "json": {
+        "frame": "DENY",
+        "content_type_options": "nosniff"
+      }
+    }
+  }
+}
