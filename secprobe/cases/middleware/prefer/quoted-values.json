@@ -1,0 +1,43 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "prefer-quoted-values-001",
+  "name": "Quoted preference values are parsed and echoed in Preference-Applied",
+  "group": "prefer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7240 section 2",
+    "RFC 7240 section 3"
+  ],
+  "endpoint": "/tests/prefer/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Prefer": "return=\"minimal\", handling=\"lenient\", wait=\"2\""
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Preference-Applied": {
+        "equals": "wait=2, handling=lenient, return=minimal"
+      }
+    },
+    "body": {
+      "json": {
+        "parsed": true,
+        "respond_async": false,
+        "has_wait": true,
+        "wait_seconds": 2,
+        "handling": "lenient",
+        "return": "minimal",
+        "unknown": 0,
+        "invalid": 0
+      }
+    }
+  }
+}

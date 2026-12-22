@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-vary-001",
+  "name": "Vary is emitted once per field on conditional and full responses",
+  "group": "etag",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.5",
+    "RFC 9111 section 4.1"
+  ],
+  "endpoint": "/tests/etag/vary",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "equals": "\"pre-v1\""
+          },
+          "Vary": {
+            "matches": "^Accept-Encoding, Authorization$"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-None-Match": "\"pre-v1\""
+        }
+      },
+      "expect": {
+        "status": 304,
+        "headers": {
+          "ETag": {
+            "equals": "\"pre-v1\""
+          },
+          "Vary": {
+            "matches": "^Accept-Encoding, Authorization$"
+          }
+        }
+      }
+    }
+  ]
+}

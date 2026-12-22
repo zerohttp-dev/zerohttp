@@ -197,6 +197,11 @@ func (s *State) registerAuth(app *zh.Server) {
 		return s.middleware("apikeyauth", apikeyauth.New(cfg))
 	}
 	app.GET("/tests/apikeyauth/header", apiKeyEcho, apiKeyMW(apikeyauth.Config{Keys: apiKeys}))
+	app.GET("/tests/apikeyauth/rotated", apiKeyEcho, apiKeyMW(apikeyauth.Config{Keys: []apikeyauth.Key{
+		{ID: "alice", Secret: "key-alpha", Scopes: []string{"read"}},
+		{ID: "alice", Secret: "key-alpha-old", Scopes: []string{"read"}},
+		{ID: "bob", Secret: "key-beta", Scopes: []string{"write"}},
+	}}))
 	app.GET("/tests/apikeyauth/query", apiKeyEcho, apiKeyMW(apikeyauth.Config{
 		Keys:       apiKeys,
 		QueryParam: "api_key",
