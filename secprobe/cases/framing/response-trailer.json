@@ -1,0 +1,35 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-response-trailer-001",
+  "name": "Response trailers are delivered after the body",
+  "group": "framing",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9112 section 7.1.2"
+  ],
+  "endpoint": "/tests/framing/trailer",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/framing/trailer HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 200,
+    "close": true,
+    "trailers": {
+      "X-Checksum": {
+        "equals": "abc123"
+      },
+      "X-Note": {
+        "equals": "done"
+      }
+    },
+    "body": {
+      "equals": "trailer-body"
+    }
+  }
+}

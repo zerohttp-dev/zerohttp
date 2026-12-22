@@ -275,6 +275,7 @@ func (s *State) registerCore(app *zh.Server) {
 	// Framing header echo. This route has no middleware so parser-level cases
 	// stay independent of any group that the negative control disables.
 	app.GET("/tests/framing/header-echo", http.HandlerFunc(s.framingEcho))
+	app.GET("/tests/framing/trailer", http.HandlerFunc(s.framingTrailer))
 
 	// Cross-middleware ordering. These attach middleware unconditionally so a
 	// negative control run for one component does not leak failures into the

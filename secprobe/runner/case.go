@@ -2,6 +2,7 @@
 package runner
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -77,20 +78,40 @@ type Request struct {
 
 // Expect describes the assertions for one response.
 type Expect struct {
-	Status  int                        `json:"status"`
-	Headers map[string]HeaderAssertion `json:"headers,omitempty"`
-	Body    *BodyAssertion             `json:"body,omitempty"`
+	Status   int                        `json:"status"`
+	Headers  map[string]HeaderAssertion `json:"headers,omitempty"`
+	Trailers map[string]HeaderAssertion `json:"trailers,omitempty"`
+	TLS      *TLSAssertion              `json:"tls,omitempty"`
+	Duration *DurationAssertion         `json:"duration,omitempty"`
+	Body     *BodyAssertion             `json:"body,omitempty"`
 	// Close requires the server to close the TCP connection after the
 	// response. It is only supported with the raw transport.
 	Close bool `json:"close,omitempty"`
 }
 
-// HeaderAssertion is one header assertion. Exactly one field is set.
+// HeaderAssertion is one header or trailer assertion. Exactly one field is set.
 type HeaderAssertion struct {
 	Equals   *string `json:"equals,omitempty"`
 	Contains *string `json:"contains,omitempty"`
 	Matches  *string `json:"matches,omitempty"`
 	Absent   bool    `json:"absent,omitempty"`
+	Count    *int    `json:"count,omitempty"`
+}
+
+// TLSAssertion checks the negotiated TLS connection. Version names use the
+// form returned by tls.VersionName, such as "TLS 1.3". Cipher names use the
+// form returned by tls.CipherSuiteName.
+type TLSAssertion struct {
+	MinVersion string   `json:"minVersion,omitempty"`
+	MaxVersion string   `json:"maxVersion,omitempty"`
+	Ciphers    []string `json:"ciphers,omitempty"`
+}
+
+// DurationAssertion bounds the wall-clock time of one request. Bounds should
+// be generous enough to survive CI scheduling delays.
+type DurationAssertion struct {
+	MinMillis int `json:"minMillis,omitempty"`
+	MaxMillis int `json:"maxMillis,omitempty"`
 }
 
 // BodyAssertion is one response body assertion. Exactly one field is set.
@@ -230,6 +251,11 @@ func (c *Case) validate() error {
 		if err := c.Expect.validate(); err != nil {
 			return fmt.Errorf("expect: %w", err)
 		}
+		if c.Expect.TLS != nil {
+			if err := c.validateTLSAssertionProfile(); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 
@@ -240,6 +266,11 @@ func (c *Case) validate() error {
 		}
 		if err := step.Expect.validate(); err != nil {
 			return fmt.Errorf("step %d expect: %w", i+1, err)
+		}
+		if step.Expect.TLS != nil {
+			if err := c.validateTLSAssertionProfile(); err != nil {
+				return err
+			}
 		}
 		for name, capture := range step.Capture {
 			if err := validateCapture(name, capture); err != nil {
@@ -374,8 +405,93 @@ func (e *Expect) validate() error {
 			return err
 		}
 	}
+	for name, assertion := range e.Trailers {
+		if err := validateHeaderAssertion(name, assertion); err != nil {
+			return fmt.Errorf("trailer %w", err)
+		}
+	}
+	if e.TLS != nil {
+		if err := e.TLS.validate(); err != nil {
+			return err
+		}
+	}
+	if e.Duration != nil {
+		if err := e.Duration.validate(); err != nil {
+			return err
+		}
+	}
 	if e.Body != nil {
 		return e.Body.validate()
+	}
+	return nil
+}
+
+// validateTLSAssertionProfile ensures TLS assertions only run where the
+// runner can observe a TLS connection state.
+func (c *Case) validateTLSAssertionProfile() error {
+	if len(c.Profiles) == 0 {
+		return fmt.Errorf("tls assertions require a tls or mtls profile")
+	}
+	for _, profile := range c.Profiles {
+		switch profile {
+		case "tls", "mtls":
+		default:
+			return fmt.Errorf("tls assertions require tls or mtls profiles, got %q", profile)
+		}
+	}
+	return nil
+}
+
+var tlsVersionRanks = map[string]int{
+	"TLS 1.0": tls.VersionTLS10,
+	"TLS 1.1": tls.VersionTLS11,
+	"TLS 1.2": tls.VersionTLS12,
+	"TLS 1.3": tls.VersionTLS13,
+}
+
+func tlsVersionRank(name string) (int, bool) {
+	rank, ok := tlsVersionRanks[name]
+	return rank, ok
+}
+
+func (d *DurationAssertion) validate() error {
+	if d.MinMillis == 0 && d.MaxMillis == 0 {
+		return fmt.Errorf("duration must set minMillis or maxMillis")
+	}
+	if d.MinMillis < 0 || d.MaxMillis < 0 {
+		return fmt.Errorf("duration bounds must not be negative")
+	}
+	if d.MinMillis > 0 && d.MaxMillis > 0 && d.MinMillis > d.MaxMillis {
+		return fmt.Errorf("duration minMillis is above maxMillis")
+	}
+	return nil
+}
+
+func (t *TLSAssertion) validate() error {
+	if t.MinVersion == "" && t.MaxVersion == "" && len(t.Ciphers) == 0 {
+		return fmt.Errorf("tls must set minVersion, maxVersion, or ciphers")
+	}
+	if t.MinVersion != "" {
+		if _, ok := tlsVersionRank(t.MinVersion); !ok {
+			return fmt.Errorf("tls: unknown minVersion %q", t.MinVersion)
+		}
+	}
+	if t.MaxVersion != "" {
+		if _, ok := tlsVersionRank(t.MaxVersion); !ok {
+			return fmt.Errorf("tls: unknown maxVersion %q", t.MaxVersion)
+		}
+	}
+	if t.MinVersion != "" && t.MaxVersion != "" {
+		minRank, _ := tlsVersionRank(t.MinVersion)
+		maxRank, _ := tlsVersionRank(t.MaxVersion)
+		if minRank > maxRank {
+			return fmt.Errorf("tls: minVersion %q is above maxVersion %q", t.MinVersion, t.MaxVersion)
+		}
+	}
+	for _, cipher := range t.Ciphers {
+		if strings.TrimSpace(cipher) == "" {
+			return fmt.Errorf("tls: cipher name is empty")
+		}
 	}
 	return nil
 }
@@ -395,6 +511,12 @@ func validateHeaderAssertion(name string, assertion HeaderAssertion) error {
 		count++
 	}
 	if assertion.Absent {
+		count++
+	}
+	if assertion.Count != nil {
+		if *assertion.Count < 0 {
+			return fmt.Errorf("header %q count must not be negative", name)
+		}
 		count++
 	}
 	if count != 1 {

@@ -11,6 +11,12 @@ type cookieView struct {
 	Value string `json:"value"`
 }
 
+func cookieMultiSetter(w http.ResponseWriter, _ *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: "first", Value: "1", Path: "/", Secure: true, HttpOnly: true})
+	http.SetCookie(w, &http.Cookie{Name: "second", Value: "2", Path: "/", Secure: true, HttpOnly: true})
+	w.WriteHeader(http.StatusNoContent)
+}
+
 type cookieEchoResponse struct {
 	First       string       `json:"first"`
 	Found       bool         `json:"found"`
@@ -27,6 +33,7 @@ func (s *State) registerCookies(app *zh.Server) {
 	}
 
 	app.GET("/tests/cookies/echo", http.HandlerFunc(s.cookiesEcho))
+	app.GET("/tests/cookies/set-multiple", http.HandlerFunc(cookieMultiSetter))
 	app.GET("/tests/cookies/set-comma", cookieSetter(&http.Cookie{
 		Name:     "probe",
 		Value:    "a,b",
