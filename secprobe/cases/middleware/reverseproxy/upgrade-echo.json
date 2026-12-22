@@ -1,0 +1,41 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "reverseproxy-upgrade-echo-001",
+  "name": "An upgrade handshake is tunneled and bytes are echoed",
+  "group": "reverseproxy",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 7.8",
+    "RFC 9112 section 9.3"
+  ],
+  "endpoint": "/tests/reverseproxy/upgrade",
+  "request": {
+    "transport": "upgrade",
+    "method": "GET",
+    "headers": {
+      "Connection": "Upgrade",
+      "Upgrade": "secprobe-echo"
+    },
+    "upgrade": {
+      "send": "hello",
+      "readBytes": 5,
+      "readTimeoutMillis": 1000
+    }
+  },
+  "expect": {
+    "status": 101,
+    "headers": {
+      "Upgrade": {
+        "equals": "secprobe-echo"
+      }
+    },
+    "body": {
+      "equals": "hello"
+    }
+  }
+}

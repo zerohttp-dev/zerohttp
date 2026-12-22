@@ -3,6 +3,7 @@ package fixture
 import (
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"time"
@@ -327,6 +328,41 @@ func (s *State) registerContent(app *zh.Server) {
 		return s.middleware("reverseproxy", reverseproxy.New(cfg))
 	}
 	app.GET("/tests/reverseproxy/default", proxyNext, proxyMW(reverseproxy.Config{}))
+	// The echo transport completes a 101 handshake over a duplex pipe so the
+	// proxy's upgrade tunneling is exercised without a second listener.
+	upgradeTransport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		clientConn, upstreamConn := net.Pipe()
+		go func() {
+			defer func() { _ = upstreamConn.Close() }()
+			buf := make([]byte, 1024)
+			for {
+				n, err := upstreamConn.Read(buf)
+				if n > 0 {
+					if _, writeErr := upstreamConn.Write(buf[:n]); writeErr != nil {
+						return
+					}
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
+		return &http.Response{
+			Status:     "101 Switching Protocols",
+			StatusCode: http.StatusSwitchingProtocols,
+			Proto:      "HTTP/1.1",
+			ProtoMajor: 1,
+			ProtoMinor: 1,
+			Header: http.Header{
+				"Connection": []string{"Upgrade"},
+				"Upgrade":    []string{"secprobe-echo"},
+			},
+			Body:          clientConn,
+			ContentLength: -1,
+			Request:       r,
+		}, nil
+	})
+	app.GET("/tests/reverseproxy/upgrade", proxyNext, proxyMW(reverseproxy.Config{Transport: upgradeTransport}))
 	app.GET("/tests/reverseproxy/forwarded", proxyNext, proxyMW(reverseproxy.Config{}))
 	app.GET("/tests/reverseproxy/no-forwarded", proxyNext, proxyMW(reverseproxy.Config{
 		ForwardHeaders: new(false),

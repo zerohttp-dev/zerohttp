@@ -525,6 +525,9 @@ func doRequest(
 	if request.Transport == "raw" {
 		return doRawRequest(ctx, baseURL, tlsConfig, request)
 	}
+	if request.Transport == "upgrade" {
+		return doUpgradeRequest(ctx, baseURL, tlsConfig, c, request)
+	}
 
 	url := strings.TrimRight(baseURL, "/") + c.evalPath(&request)
 
@@ -575,6 +578,108 @@ func doRequest(
 		result.TLS = &state
 	}
 	return result, nil
+}
+
+func doUpgradeRequest(
+	ctx context.Context,
+	baseURL string,
+	tlsConfig *tls.Config,
+	c *Case,
+	request Request,
+) (*response, error) {
+	target, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	if target.Scheme != "http" && target.Scheme != "https" {
+		return nil, fmt.Errorf("upgrade transport requires an http or https base URL")
+	}
+	if target.Host == "" {
+		return nil, fmt.Errorf("base URL has no host")
+	}
+	if target.Scheme == "https" && tlsConfig == nil {
+		return nil, fmt.Errorf("upgrade transport over https requires a TLS profile")
+	}
+
+	dialer := &net.Dialer{}
+	conn, err := dialer.DialContext(ctx, "tcp", target.Host)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close() }()
+
+	var tlsState *tls.ConnectionState
+	if target.Scheme == "https" {
+		cfg := tlsConfig.Clone()
+		if cfg.ServerName == "" {
+			cfg.ServerName = target.Hostname()
+		}
+		tlsConn := tls.Client(conn, cfg)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			return nil, err
+		}
+		conn = tlsConn
+		state := tlsConn.ConnectionState()
+		tlsState = &state
+	}
+
+	path := c.evalPath(&request)
+	httpRequest, err := http.NewRequestWithContext(ctx, request.Method, target.Scheme+"://"+target.Host+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if request.Host != "" {
+		httpRequest.Host = request.Host
+	}
+	for name, value := range request.Headers {
+		httpRequest.Header.Set(name, value)
+	}
+
+	timeout := time.Second
+	if request.Upgrade.ReadTimeoutMillis > 0 {
+		timeout = time.Duration(request.Upgrade.ReadTimeoutMillis) * time.Millisecond
+	}
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return nil, err
+	}
+	if err := httpRequest.Write(conn); err != nil {
+		return nil, err
+	}
+
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, httpRequest)
+	if err != nil {
+		return nil, err
+	}
+
+	var body []byte
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		if request.Upgrade.Send != "" {
+			if _, err := io.WriteString(conn, request.Upgrade.Send); err != nil {
+				return nil, fmt.Errorf("write upgrade bytes: %w", err)
+			}
+		}
+		if request.Upgrade.ReadBytes > 0 {
+			body = make([]byte, request.Upgrade.ReadBytes)
+			if _, err := io.ReadFull(reader, body); err != nil {
+				return nil, fmt.Errorf("read upgrade bytes: %w", err)
+			}
+		}
+	} else {
+		body, err = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return &response{
+		StatusCode: resp.StatusCode,
+		Header:     resp.Header,
+		Trailer:    resp.Trailer,
+		Body:       body,
+		TLS:        tlsState,
+	}, nil
 }
 
 func doRawRequest(ctx context.Context, baseURL string, tlsConfig *tls.Config, request Request) (*response, error) {
