@@ -50,8 +50,7 @@ go run ./cmd/secprobe run \
 
 `--manifest` filters cases by the manifest's declared capabilities, reports
 missing capabilities as skips, and refuses to run against a fixture that was
-started with a group disabled. `--compat` applies declared per-case assertion
-overrides and skips.
+started with a group disabled.
 
 Pass `--junit report.xml` to also write a JUnit XML report. It contains one
 `testsuite` and one `testcase` per case, with the case group as `classname` and

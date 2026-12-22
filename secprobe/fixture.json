@@ -52,7 +52,8 @@
   ],
   "transports": [
     "http",
-    "raw"
+    "raw",
+    "upgrade"
   ],
   "disableEnv": "SECPROBE_DISABLE_MIDDLEWARE",
   "profiles": {

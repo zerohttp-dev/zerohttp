@@ -306,7 +306,7 @@ func (s *State) meta(w http.ResponseWriter, _ *http.Request) {
 		"frameworkVersion": "v2",
 		"adapterVersion":   "0.7.0",
 		"capabilities":     capabilities,
-		"transports":       []string{"http", "raw"},
+		"transports":       []string{"http", "raw", "upgrade"},
 		"profiles":         s.profiles,
 		"errorFormat":      "problem+json",
 		"groups":           MiddlewareGroups,

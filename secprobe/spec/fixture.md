@@ -95,10 +95,3 @@ negative mode restarts the fixture once per group, confirms `/tests/meta`
 reports the group as disabled, and requires at least one failure inside that
 group and no failures outside it. Groups with no middleware to disable, such as
 `framing` and `ordering`, are not part of the negative control.
-
-## Compat
-
-A compat file can override an individual case or skip it. Every override needs
-a `reason`. Overrides may adjust representation-level assertions, such as a
-different status wording or error body, but must never turn a rejection into a
-success.
