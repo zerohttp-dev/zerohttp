@@ -1,0 +1,67 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-if-none-match-list-001",
+  "name": "If-None-Match matches any entity-tag in a comma-separated list",
+  "group": "etag",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 13.1.2",
+    "RFC 9110 section 15.4.5"
+  ],
+  "endpoint": "/tests/etag/precomputed",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-None-Match": "\"other\", \"pre-v1\""
+        }
+      },
+      "expect": {
+        "status": 304,
+        "headers": {
+          "ETag": {
+            "equals": "\"pre-v1\""
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-None-Match": "\"other\", W/\"pre-v1\""
+        }
+      },
+      "expect": {
+        "status": 304,
+        "headers": {
+          "ETag": {
+            "equals": "\"pre-v1\""
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-None-Match": "\"other\""
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "equals": "\"pre-v1\""
+          }
+        }
+      }
+    }
+  ]
+}

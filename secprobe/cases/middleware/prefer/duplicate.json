@@ -1,0 +1,38 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "prefer-duplicate-001",
+  "name": "A repeated preference resolves deterministically to the last value",
+  "group": "prefer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 7240 section 2"
+  ],
+  "endpoint": "/tests/prefer/default",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Prefer": "return=minimal, return=representation"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Preference-Applied": {
+        "equals": "return=representation"
+      }
+    },
+    "body": {
+      "json": {
+        "parsed": true,
+        "return": "representation",
+        "unknown": 0,
+        "invalid": 0
+      }
+    }
+  }
+}

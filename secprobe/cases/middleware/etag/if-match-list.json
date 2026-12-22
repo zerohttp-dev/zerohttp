@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-if-match-list-001",
+  "name": "If-Match uses strong comparison across a comma-separated list",
+  "group": "etag",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 13.1.1",
+    "RFC 9110 section 15.5.8"
+  ],
+  "endpoint": "/tests/etag/precomputed",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Match": "\"other\", \"pre-v1\""
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "equals": "\"pre-v1\""
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Match": "W/\"pre-v1\", \"other\""
+        }
+      },
+      "expect": {
+        "status": 412,
+        "headers": {
+          "ETag": {
+            "equals": "\"pre-v1\""
+          }
+        }
+      }
+    }
+  ]
+}

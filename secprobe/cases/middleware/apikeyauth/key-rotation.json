@@ -1,0 +1,71 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-key-rotation-001",
+  "name": "Rotation aliases share one identity and retired secrets are rejected",
+  "group": "apikeyauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-798"
+  ],
+  "endpoint": "/tests/apikeyauth/rotated",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-API-Key": "key-alpha-old"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "id": "alice",
+            "scopes": [
+              "read"
+            ],
+            "auth": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-API-Key": "key-alpha"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "id": "alice",
+            "scopes": [
+              "read"
+            ],
+            "auth": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-API-Key": "key-alpha-retired"
+        }
+      },
+      "expect": {
+        "status": 401
+      }
+    }
+  ]
+}

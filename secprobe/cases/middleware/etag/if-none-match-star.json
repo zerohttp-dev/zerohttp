@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-if-none-match-star-001",
+  "name": "If-None-Match star matches any existing representation",
+  "group": "etag",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 13.1.2",
+    "RFC 9110 section 15.4.5"
+  ],
+  "endpoint": "/tests/etag/precomputed",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-None-Match": "*"
+        }
+      },
+      "expect": {
+        "status": 304,
+        "headers": {
+          "ETag": {
+            "equals": "\"pre-v1\""
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/etag/default",
+        "headers": {
+          "If-None-Match": "*"
+        }
+      },
+      "expect": {
+        "status": 304,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          }
+        }
+      }
+    }
+  ]
+}

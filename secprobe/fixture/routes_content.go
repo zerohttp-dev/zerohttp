@@ -152,6 +152,12 @@ func (s *State) registerContent(app *zh.Server) {
 	app.GET("/tests/etag/precomputed", etagEcho, s.middleware("etag", etag.New(etag.Config{
 		Validator: precomputedValidator,
 	})))
+	app.GET("/tests/etag/vary", etagEcho, s.middleware("etag", etag.New(etag.Config{
+		Validator: precomputedValidator,
+		// The second entry duplicates the first case-insensitively, so a
+		// correct Vary set contains each field name once.
+		Vary: []string{"Accept-Encoding", "accept-encoding", "Authorization"},
+	})))
 	app.GET("/tests/etag/notfound", http.HandlerFunc(s.etagNotFound), s.middleware("etag", etag.New()))
 	app.POST("/tests/etag/post", etagEcho, s.middleware("etag", etag.New()))
 	app.GET("/tests/etag/excluded", etagEcho, s.middleware("etag", etag.New(etag.Config{
