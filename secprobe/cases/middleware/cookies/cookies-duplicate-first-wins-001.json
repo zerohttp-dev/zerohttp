@@ -1,0 +1,81 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cookies-duplicate-first-wins-001",
+  "name": "Duplicate session cookies resolve to the first occurrence in header order",
+  "group": "cookies",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-384",
+    "RFC 6265 section 5.4"
+  ],
+  "endpoint": "/tests/cookies/echo",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Cookie": "session=attacker; session=victim"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "first": "attacker",
+            "found": true,
+            "all": [
+              {
+                "name": "session",
+                "value": "attacker"
+              },
+              {
+                "name": "session",
+                "value": "victim"
+              }
+            ],
+            "header_count": 1,
+            "headers": [
+              "session=attacker; session=victim"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Cookie": "session=victim; session=attacker"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "first": "victim",
+            "found": true,
+            "all": [
+              {
+                "name": "session",
+                "value": "victim"
+              },
+              {
+                "name": "session",
+                "value": "attacker"
+              }
+            ],
+            "header_count": 1,
+            "headers": [
+              "session=victim; session=attacker"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

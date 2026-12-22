@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cookies-set-invalid-domain-001",
+  "name": "An invalid Domain attribute is dropped without injecting header fields",
+  "group": "cookies",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-93",
+    "RFC 6265 section 4.1.2.3"
+  ],
+  "endpoint": "/tests/cookies/set-invalid-domain",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Set-Cookie": {
+        "equals": "probe=ok; Path=/; HttpOnly; Secure; SameSite=Lax"
+      },
+      "X-Injected": {
+        "absent": true
+      }
+    }
+  }
+}

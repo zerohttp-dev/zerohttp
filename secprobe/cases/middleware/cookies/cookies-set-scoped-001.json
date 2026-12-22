@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cookies-set-scoped-001",
+  "name": "Domain and Path attributes are emitted as configured for a scoped cookie",
+  "group": "cookies",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 6265 section 4.1.1",
+    "RFC 6265 section 4.1.2.3"
+  ],
+  "endpoint": "/tests/cookies/set-scoped",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Set-Cookie": {
+        "equals": "probe=v; Path=/tests/cookies; Domain=example.com; HttpOnly; Secure; SameSite=Lax"
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cookies-secure-prefix-001",
+  "name": "A __Secure cookie carries the Secure attribute with its scoped path",
+  "group": "cookies",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "CWE-614",
+    "RFC 6265 section 4.1.3"
+  ],
+  "endpoint": "/tests/cookies/set-secure-prefix",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Set-Cookie": {
+        "equals": "__Secure-session=v; Path=/tests/cookies; HttpOnly; Secure; SameSite=Lax"
+      }
+    }
+  }
+}

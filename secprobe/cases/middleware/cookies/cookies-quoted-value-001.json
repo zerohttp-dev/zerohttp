@@ -1,0 +1,42 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cookies-quoted-value-001",
+  "name": "A quoted cookie value is unquoted during request parsing",
+  "group": "cookies",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 6265 section 4.1.1",
+    "RFC 6265 section 5.4"
+  ],
+  "endpoint": "/tests/cookies/echo",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Cookie": "session=\"a b\""
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "first": "a b",
+        "found": true,
+        "all": [
+          {
+            "name": "session",
+            "value": "a b"
+          }
+        ],
+        "header_count": 1,
+        "headers": [
+          "session=\"a b\""
+        ]
+      }
+    }
+  }
+}
