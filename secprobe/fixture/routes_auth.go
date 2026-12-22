@@ -24,6 +24,9 @@ func (s *State) registerAuth(app *zh.Server) {
 	jwtMW := s.middleware("jwtauth", jwtauth.New(jwtauth.Config{Store: jwtStore}))
 	app.GET("/tests/jwtauth/protected", http.HandlerFunc(s.jwtEcho), jwtMW)
 	app.OPTIONS("/tests/jwtauth/protected", http.HandlerFunc(s.jwtEcho), jwtMW)
+	// Mints a correctly signed token with an unsupported critical header so
+	// the rejection path can be exercised without a pre-signed fixture.
+	app.GET("/tests/jwtauth/crit-token", http.HandlerFunc(s.jwtCritToken))
 	cookieJWTMiddleware := s.middleware("jwtauth", jwtauth.New(jwtauth.Config{
 		Store:     jwtStore,
 		Extractor: jwtauth.HeaderOrCookieExtractor("access_token"),

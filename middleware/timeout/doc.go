@@ -1,7 +1,8 @@
 // Package timeout provides request timeout middleware.
 //
 // Cancels requests that exceed a specified duration, returning
-// HTTP 504 Gateway Timeout.
+// HTTP 504 Gateway Timeout. The timeout response carries a Retry-After header
+// by default; set Config.RetryAfter to change it or disable it.
 //
 // # Buffering and committed responses
 //

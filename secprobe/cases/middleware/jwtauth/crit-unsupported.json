@@ -1,0 +1,56 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-crit-unsupported-001",
+  "name": "A token with an unsupported critical header is rejected",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 7515 section 4.1.11",
+    "RFC 8725 section 3.1",
+    "CWE-345"
+  ],
+  "endpoint": "/tests/jwtauth/crit-token",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "capture": {
+        "token": {
+          "json": "token"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/jwtauth/protected",
+        "headers": {
+          "Authorization": "Bearer {{token}}"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Bearer error=\"invalid_token\""
+          }
+        },
+        "body": {
+          "json": {
+            "title": "Invalid Token",
+            "status": 401
+          }
+        }
+      }
+    }
+  ]
+}

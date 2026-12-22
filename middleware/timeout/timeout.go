@@ -6,12 +6,15 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"math"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"go.zerohttp.dev/zerohttp/v2/httpx"
 	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
@@ -161,6 +164,10 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 }
 
 func renderTimeout(w http.ResponseWriter, r *http.Request, c Config) {
+	if c.RetryAfter != nil && *c.RetryAfter > 0 {
+		seconds := max(int(math.Ceil(c.RetryAfter.Seconds())), 1)
+		w.Header().Set(httpx.HeaderRetryAfter, strconv.Itoa(seconds))
+	}
 	_ = problem.NewDetail(c.StatusCode, c.Message).RenderAuto(w, r) // Best effort - client may have disconnected
 }
 

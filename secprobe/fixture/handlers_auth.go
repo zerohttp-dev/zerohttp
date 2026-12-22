@@ -1,6 +1,10 @@
 package fixture
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -13,6 +17,29 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/hmacauth"
 	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 )
+
+// jwtCritToken mints a correctly signed HS256 token whose header carries an
+// unsupported crit extension. A conforming validator must reject it.
+func (s *State) jwtCritToken(w http.ResponseWriter, _ *http.Request) {
+	payload, err := json.Marshal(map[string]any{
+		"iss": "secprobe",
+		"aud": "secprobe-tests",
+		"sub": "alice",
+		"exp": int64(4102444800),
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT","crit":["exp"]}`))
+	body := base64.RawURLEncoding.EncodeToString(payload)
+	mac := hmac.New(sha256.New, []byte(jwtSecret))
+	mac.Write([]byte(header + "." + body))
+	token := header + "." + body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+
+	s.writeJSON(w, http.StatusOK, map[string]any{"token": token})
+}
 
 func (s *State) mtlsEcho(w http.ResponseWriter, r *http.Request) {
 	payload := map[string]any{"ok": true, "cert": false}

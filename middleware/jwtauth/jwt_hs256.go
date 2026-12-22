@@ -322,8 +322,9 @@ func parseHS256Token(tokenString string, secret []byte, opts HS256Config) (JWTCl
 	}
 
 	var header struct {
-		Alg string `json:"alg"`
-		Typ string `json:"typ"`
+		Alg  string          `json:"alg"`
+		Typ  string          `json:"typ"`
+		Crit json.RawMessage `json:"crit"`
 	}
 	if err := json.Unmarshal(headerJSON, &header); err != nil {
 		return nil, fmt.Errorf("invalid header JSON: %w", err)
@@ -331,6 +332,13 @@ func parseHS256Token(tokenString string, secret []byte, opts HS256Config) (JWTCl
 
 	if header.Alg != "HS256" {
 		return nil, fmt.Errorf("unsupported algorithm: %s", header.Alg)
+	}
+
+	// This implementation understands no JOSE extensions, so any critical
+	// header parameter makes the token invalid (RFC 7515 section 4.1.11).
+	// Reject every spelling, including an empty list and null.
+	if len(header.Crit) != 0 {
+		return nil, errors.New("unsupported critical header")
 	}
 
 	payloadJSON, err := base64.RawURLEncoding.DecodeString(payloadB64)
