@@ -16,6 +16,7 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/circuitbreaker"
 	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 	"go.zerohttp.dev/zerohttp/v2/middleware/value"
+	"go.zerohttp.dev/zerohttp/v2/sse"
 )
 
 // DefaultAddr is the loopback address the fixture listens on by default.
@@ -90,7 +91,7 @@ var MiddlewareGroups = []string{
 	"recover", "setheader", "value", "digest", "mtls", "contentcharset",
 	"deprecation", "prefer", "reverseproxy", "circuitbreaker",
 	"requestlogger", "servertiming", "bulkhead", "loadshed", "tracer",
-	"versioning", "defaults",
+	"versioning", "sse", "defaults",
 }
 
 // Options configures the fixture.
@@ -239,6 +240,9 @@ func New(opts Options) *zh.Server {
 		HTTP:                      zh.HTTPConfig{Addr: addr},
 		DisableBuiltinMiddlewares: true,
 		Logger:                    slog.New(&requestLogHandler{sink: state.logSink}),
+		Extensions: zh.ExtensionsConfig{
+			SSEProvider: sse.NewDefaultProvider(),
+		},
 	})
 	state.register(app)
 	return app
@@ -255,6 +259,7 @@ func (s *State) register(app *zh.Server) {
 	s.registerConcurrency(app)
 	s.registerDefaults(app)
 	s.registerVersioning(app)
+	s.registerSSE(app)
 	app.GET("/tests/meta", http.HandlerFunc(s.meta))
 	app.POST("/tests/meta/reset", http.HandlerFunc(s.reset))
 }

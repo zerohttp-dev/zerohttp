@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "sse-nul-data-001",
+  "name": "A NUL byte in data is carried inside a data field without splitting the event",
+  "group": "sse",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "WHATWG HTML Living Standard: Server-sent events, event stream interpretation"
+  ],
+  "endpoint": "/tests/sse/nul",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "equals": "data: a\u0000b\n\n"
+    }
+  }
+}

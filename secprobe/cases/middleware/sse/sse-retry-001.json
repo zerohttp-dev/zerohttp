@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "sse-retry-001",
+  "name": "The retry field carries the connection default or the event override",
+  "group": "sse",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "WHATWG HTML Living Standard: Server-sent events, reconnection time"
+  ],
+  "endpoint": "/tests/sse/retry",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "equals": "retry: 5000\ndata: default\n\nretry: 2500\ndata: explicit\n\n"
+    }
+  }
+}

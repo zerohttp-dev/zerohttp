@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "sse-last-event-id-overflow-001",
+  "name": "A Last-Event-ID larger than int64 is rejected without a panic",
+  "group": "sse",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "WHATWG HTML Living Standard: Server-sent events, Last-Event-ID",
+    "RFC 9457 section 3"
+  ],
+  "endpoint": "/tests/sse/replay",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Last-Event-ID": "999999999999999999999999999"
+    }
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 400,
+        "detail": "Invalid Last-Event-ID"
+      }
+    }
+  }
+}

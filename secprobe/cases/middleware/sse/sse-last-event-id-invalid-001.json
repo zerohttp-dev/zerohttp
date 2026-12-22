@@ -1,0 +1,38 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "sse-last-event-id-invalid-001",
+  "name": "A malformed Last-Event-ID returns a normal HTTP error before the stream starts",
+  "group": "sse",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "WHATWG HTML Living Standard: Server-sent events, Last-Event-ID",
+    "RFC 9457 section 3"
+  ],
+  "endpoint": "/tests/sse/replay",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Last-Event-ID": "not-a-number"
+    }
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 400,
+        "detail": "Invalid Last-Event-ID",
+        "title": "Bad Request"
+      }
+    }
+  }
+}

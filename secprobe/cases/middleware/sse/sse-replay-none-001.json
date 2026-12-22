@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "sse-replay-none-001",
+  "name": "A connection without Last-Event-ID starts with live events only",
+  "group": "sse",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "WHATWG HTML Living Standard: Server-sent events, Last-Event-ID"
+  ],
+  "endpoint": "/tests/sse/replay",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "text/event-stream"
+      },
+      "Cache-Control": {
+        "equals": "no-cache"
+      }
+    },
+    "body": {
+      "equals": "event: done\ndata: done\n\n"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "sse-replay-expired-001",
+  "name": "Replay cannot return events whose retention TTL has elapsed",
+  "group": "sse",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "zerohttp SSE documentation: MemoryReplayer TTL"
+  ],
+  "endpoint": "/tests/sse/replay-expired",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Last-Event-ID": "0"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "equals": "event: done\ndata: done\n\n"
+    }
+  }
+}
