@@ -1,0 +1,53 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "digest-head-001",
+  "name": "A HEAD response carries no digest fields",
+  "group": "digest",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 9.3.2",
+    "RFC 9530 section 3"
+  ],
+  "endpoint": "/tests/digest/default",
+  "steps": [
+    {
+      "request": {
+        "method": "HEAD",
+        "path": "/tests/digest/default"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Digest": {
+            "absent": true
+          },
+          "Repr-Digest": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/digest/default"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Digest": {
+            "contains": "sha-256"
+          },
+          "Repr-Digest": {
+            "contains": "sha-256"
+          }
+        }
+      }
+    }
+  ]
+}

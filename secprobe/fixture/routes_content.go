@@ -95,6 +95,7 @@ func (s *State) registerContent(app *zh.Server) {
 		return s.middleware("compress", compress.New(cfg))
 	}
 	app.GET("/tests/compress/json", http.HandlerFunc(s.compressEcho), compressMW(compress.Config{}))
+	app.HEAD("/tests/compress/json", http.HandlerFunc(s.compressEcho), compressMW(compress.Config{}))
 	app.GET("/tests/compress/png", http.HandlerFunc(s.compressPNG), compressMW(compress.Config{}))
 	app.GET("/tests/compress/preencoded", http.HandlerFunc(s.compressPreencoded), compressMW(compress.Config{}))
 	app.GET("/tests/compress/error", http.HandlerFunc(s.compressNotFound), compressMW(compress.Config{}))
@@ -196,6 +197,7 @@ func (s *State) registerContent(app *zh.Server) {
 		return s.middleware("digest", digest.New(cfg))
 	}
 	app.GET("/tests/digest/default", digestEcho("digest-body", nil), digestMW(digest.Config{}))
+	app.HEAD("/tests/digest/default", digestEcho("digest-body", nil), digestMW(digest.Config{}))
 	app.GET("/tests/digest/sha512", digestEcho("digest-body", nil), digestMW(digest.Config{
 		Algorithms: []digest.Algorithm{digest.SHA256, digest.SHA512},
 	}))
