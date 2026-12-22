@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-issuer-type-001",
+  "name": "A correctly signed token with a non-string issuer is rejected",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7519 section 4.1.1",
+    "CWE-704"
+  ],
+  "endpoint": "/tests/jwtauth/protected",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOjEyMywiYXVkIjoic2VjcHJvYmUtdGVzdHMiLCJzdWIiOiJhbGljZSIsImV4cCI6NDEwMjQ0NDgwMH0.VFCVdAfMF-jC3c53g3EM_xFk6TJL952hIgfXwKapAhA"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {
+        "equals": "Bearer error=\"invalid_token\""
+      }
+    },
+    "body": {
+      "json": {
+        "title": "Invalid Token",
+        "status": 401
+      }
+    }
+  }
+}

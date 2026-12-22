@@ -1,0 +1,58 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-header-key-injection-001",
+  "name": "jku and x5u header parameters cannot supply an attacker key",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "critical",
+  "references": [
+    "RFC 8725 section 3",
+    "CWE-347"
+  ],
+  "endpoint": "/tests/jwtauth/protected",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImF0dGFja2VyIiwiamt1IjoiaHR0cHM6Ly9ldmlsLmV4YW1wbGUvandrcy5qc29uIn0.eyJpc3MiOiJzZWNwcm9iZSIsImF1ZCI6InNlY3Byb2JlLXRlc3RzIiwic3ViIjoiYWxpY2UiLCJleHAiOjQxMDI0NDQ4MDB9.eCFZSOj7nAyQElGsSz8lJCXOO00NSMPDkV0sFVsZqfs"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Bearer error=\"invalid_token\""
+          }
+        },
+        "body": {
+          "json": {
+            "title": "Invalid Token",
+            "status": 401
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImF0dGFja2VyIiwieDV1IjoiaHR0cHM6Ly9ldmlsLmV4YW1wbGUvY2VydC5wZW0ifQ.eyJpc3MiOiJzZWNwcm9iZSIsImF1ZCI6InNlY3Byb2JlLXRlc3RzIiwic3ViIjoiYWxpY2UiLCJleHAiOjQxMDI0NDQ4MDB9.OymhOtuBxMqsktKpPsqSFkAmnFUwfbhkpNn5fOKURAQ"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "json": {
+            "title": "Invalid Token",
+            "status": 401
+          }
+        }
+      }
+    }
+  ]
+}
