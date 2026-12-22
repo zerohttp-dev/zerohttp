@@ -228,18 +228,6 @@ Bound the wall-clock time of a request with `duration`:
 Use generous bounds so CI scheduling delays do not create flakiness. The queue
 timeout case uses a lower bound to prove that a queued request actually waits.
 
-Check that a workload does not leave goroutines behind with `leak`:
-
-```json
-"leak": {"match": "timeoutIgnore", "settleMillis": 1500, "maxDelta": 0, "minPeak": 1}
-```
-
-The runner reads `matched` from `/tests/meta/goroutines` before the steps and
-polls after them until the increase is within `maxDelta` or the settle deadline
-expires. `match` selects goroutine stacks by substring, which ignores idle HTTP
-connection goroutines. `minPeak` proves the match observed the workload at
-least once; it is useful for handlers that outlive their response.
-
 The runner sends `Accept: application/json` by default
 so problem-detail assertions exercise JSON rendering. Set `delayMillis` on a
 request to wait before sending it. The reference fixture prefers its

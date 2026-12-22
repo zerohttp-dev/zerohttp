@@ -273,10 +273,11 @@
       "properties": {
         "transport": {
           "type": "string",
-          "description": "http (default) uses the normal HTTP client; raw writes complete bytes to the connection after any profile TLS handshake.",
+          "description": "http (default) uses the normal HTTP client; raw writes complete bytes to the connection after any profile TLS handshake; upgrade performs a protocol upgrade handshake and exchanges bytes after 101.",
           "enum": [
             "http",
-            "raw"
+            "raw",
+            "upgrade"
           ]
         },
         "method": {
@@ -320,6 +321,29 @@
           "type": "integer",
           "minimum": 0,
           "description": "Delay in milliseconds before sending the request. Useful for cache freshness and circuit recovery cases."
+        },
+        "upgrade": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Bytes exchanged after a 101 response. Only valid with transport upgrade. The bytes read back become the response body.",
+          "properties": {
+            "send": {
+              "type": "string",
+              "description": "Bytes written over the upgraded connection before reading."
+            },
+            "readBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1048576,
+              "description": "Number of bytes read back. Default: 0."
+            },
+            "readTimeoutMillis": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 60000,
+              "description": "Bounds the handshake and byte exchange. Default: 1000."
+            }
+          }
         }
       },
       "allOf": [

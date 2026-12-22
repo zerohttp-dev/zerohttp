@@ -118,6 +118,21 @@ type Request struct {
 	Chunked     bool              `json:"chunked,omitempty"`
 	Raw         string            `json:"raw,omitempty"`
 	DelayMillis int               `json:"delayMillis,omitempty"`
+	Upgrade     *UpgradeRequest   `json:"upgrade,omitempty"`
+}
+
+// UpgradeRequest describes the bytes exchanged after a 101 Switching Protocols
+// response. The bytes read back become the response body.
+type UpgradeRequest struct {
+	// Send is written over the upgraded connection before reading.
+	Send string `json:"send,omitempty"`
+
+	// ReadBytes is the number of bytes read back. Default: 0.
+	ReadBytes int `json:"readBytes,omitempty"`
+
+	// ReadTimeoutMillis bounds the handshake and the byte exchange.
+	// Default: 1000.
+	ReadTimeoutMillis int `json:"readTimeoutMillis,omitempty"`
 }
 
 // Expect describes the assertions for one response.
@@ -416,13 +431,32 @@ func (c *Case) validateRequest(req *Request, _ int) error {
 		if req.Raw == "" {
 			return fmt.Errorf("raw request must set raw")
 		}
-		if req.Method != "" || req.Path != "" || req.Host != "" || len(req.Headers) > 0 || req.Body != "" || req.Chunked {
+		if req.Method != "" || req.Path != "" || req.Host != "" || len(req.Headers) > 0 || req.Body != "" || req.Chunked || req.Upgrade != nil {
 			return fmt.Errorf("raw request must not set HTTP request fields")
 		}
 		return nil
 	case "http":
 		if req.Raw != "" {
 			return fmt.Errorf("http request must not set raw")
+		}
+		if req.Upgrade != nil {
+			return fmt.Errorf("upgrade settings require the upgrade transport")
+		}
+	case "upgrade":
+		if req.Raw != "" {
+			return fmt.Errorf("upgrade request must not set raw")
+		}
+		if req.Upgrade == nil {
+			return fmt.Errorf("upgrade transport requires upgrade settings")
+		}
+		if req.Body != "" || req.Chunked {
+			return fmt.Errorf("upgrade request must not set a body")
+		}
+		if req.Upgrade.ReadBytes < 0 || req.Upgrade.ReadBytes > 1<<20 {
+			return fmt.Errorf("upgrade readBytes must be between 0 and %d", 1<<20)
+		}
+		if req.Upgrade.ReadTimeoutMillis < 0 || req.Upgrade.ReadTimeoutMillis > 60000 {
+			return fmt.Errorf("upgrade readTimeoutMillis must be between 0 and 60000")
 		}
 	default:
 		return fmt.Errorf("unknown transport %q", req.Transport)
