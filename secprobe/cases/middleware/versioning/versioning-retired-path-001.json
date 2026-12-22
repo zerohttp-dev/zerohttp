@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-retired-path-001",
+  "name": "A retired version in the path returns 410 even when the header names a live version",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 15.5.11",
+    "RFC 9457 section 3",
+    "RFC 8288 section 3",
+    "zerohttp versioning documentation: retired versions"
+  ],
+  "endpoint": "/v3/tests/versioning/users",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "API-Version": "v2"
+    }
+  },
+  "expect": {
+    "status": 410,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      },
+      "Link": {
+        "equals": "</v2/tests/versioning/users>; rel=\"successor-version\""
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 410,
+        "detail": "API version is no longer available",
+        "version": "v3",
+        "supported_versions": [
+          "v1",
+          "v2",
+          "v3"
+        ]
+      }
+    }
+  }
+}

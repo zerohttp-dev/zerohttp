@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-media-type-fallback-001",
+  "name": "An unsupported vendor media type with a wildcard fallback uses the current version",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 12.5.1",
+    "zerohttp versioning documentation: media type negotiation"
+  ],
+  "endpoint": "/tests/versioning/users",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept": "application/vnd.secprobe.v99+json, */*"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/json"
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "version": "v2",
+        "path": "/v2/tests/versioning/users"
+      }
+    }
+  }
+}

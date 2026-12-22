@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-header-deprecated-001",
+  "name": "A deprecated version selected by header carries deprecation, sunset, and successor metadata",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9745 section 2",
+    "RFC 8594 section 3",
+    "RFC 8288 section 3",
+    "zerohttp versioning documentation: deprecation and retirement"
+  ],
+  "endpoint": "/tests/versioning/users?a=1&a=2",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "API-Version": "v1"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/json"
+      },
+      "Deprecation": {
+        "equals": "@1735689600"
+      },
+      "Sunset": {
+        "equals": "Thu, 01 Jan 2026 00:00:00 GMT"
+      },
+      "Link": {
+        "equals": "<https://example.com/migrate-to-v2>; rel=\"deprecation\", </v2/tests/versioning/users>; rel=\"successor-version\""
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "version": "v1",
+        "path": "/v1/tests/versioning/users",
+        "original_path": "/tests/versioning/users",
+        "query": "a=1&a=2",
+        "api_version": "v1"
+      }
+    }
+  }
+}

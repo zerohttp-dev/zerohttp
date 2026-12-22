@@ -1,0 +1,49 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-excluded-exact-001",
+  "name": "An exact excluded path bypasses negotiation even with an invalid version header",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.1",
+    "zerohttp versioning documentation: ExcludedPaths"
+  ],
+  "endpoint": "/tests/versioning/excluded",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "API-Version": "v99"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/json"
+      },
+      "Vary": {
+        "absent": true
+      },
+      "Deprecation": {
+        "absent": true
+      },
+      "Sunset": {
+        "absent": true
+      },
+      "Link": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "excluded": true,
+        "path": "/tests/versioning/excluded"
+      }
+    }
+  }
+}

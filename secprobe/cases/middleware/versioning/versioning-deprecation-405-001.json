@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-deprecation-405-001",
+  "name": "A 405 in a deprecated version carries deprecation metadata",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 15.5.6",
+    "RFC 9745 section 2",
+    "RFC 8594 section 3",
+    "RFC 8288 section 3",
+    "zerohttp versioning documentation: deprecation and retirement"
+  ],
+  "endpoint": "/v1/tests/versioning/users",
+  "request": {
+    "method": "DELETE"
+  },
+  "expect": {
+    "status": 405,
+    "headers": {
+      "Allow": {
+        "equals": "GET, HEAD, OPTIONS"
+      },
+      "Content-Type": {
+        "equals": "application/problem+json"
+      },
+      "Deprecation": {
+        "equals": "@1735689600"
+      },
+      "Sunset": {
+        "equals": "Thu, 01 Jan 2026 00:00:00 GMT"
+      },
+      "Link": {
+        "equals": "<https://example.com/migrate-to-v2>; rel=\"deprecation\", </v2/tests/versioning/users>; rel=\"successor-version\""
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 405
+      }
+    }
+  }
+}

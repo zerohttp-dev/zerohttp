@@ -1,0 +1,50 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-path-wins-invalid-header-001",
+  "name": "An invalid API-Version header does not reject a request whose path selects a valid version",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.1",
+    "zerohttp versioning documentation: negotiation order"
+  ],
+  "endpoint": "/v2/tests/versioning/users",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "API-Version": "v99"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/json"
+      },
+      "Deprecation": {
+        "absent": true
+      },
+      "Sunset": {
+        "absent": true
+      },
+      "Link": {
+        "absent": true
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "version": "v2",
+        "path": "/v2/tests/versioning/users",
+        "api_version": "v99"
+      }
+    }
+  }
+}

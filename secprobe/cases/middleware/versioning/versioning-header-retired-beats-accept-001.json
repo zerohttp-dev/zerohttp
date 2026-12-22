@@ -1,0 +1,46 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-header-retired-beats-accept-001",
+  "name": "A retired version in the API-Version header wins over a live vendor media type",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 15.5.11",
+    "RFC 9457 section 3",
+    "RFC 8288 section 3",
+    "zerohttp versioning documentation: negotiation order"
+  ],
+  "endpoint": "/tests/versioning/users",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "API-Version": "v3",
+      "Accept": "application/vnd.secprobe.v2+json"
+    }
+  },
+  "expect": {
+    "status": 410,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      },
+      "Link": {
+        "equals": "</v2/tests/versioning/users>; rel=\"successor-version\""
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 410,
+        "version": "v3"
+      }
+    }
+  }
+}

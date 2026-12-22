@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-media-type-unsupported-001",
+  "name": "An unsupported vendor media type returns 406 instead of falling back to the current version",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.1",
+    "RFC 9110 section 15.5.7",
+    "RFC 9457 section 3",
+    "zerohttp versioning documentation: media type negotiation"
+  ],
+  "endpoint": "/tests/versioning/users",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept": "application/vnd.secprobe.v99+json"
+    }
+  },
+  "expect": {
+    "status": 406,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 406,
+        "detail": "Unsupported API media type",
+        "requested_media_type": "application/vnd.secprobe.v99+json",
+        "supported_media_types": [
+          "application/vnd.secprobe.v1+json",
+          "application/vnd.secprobe.v2+json",
+          "application/vnd.secprobe.v3+json"
+        ]
+      }
+    }
+  }
+}

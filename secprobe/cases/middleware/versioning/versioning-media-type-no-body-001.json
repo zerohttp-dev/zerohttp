@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-media-type-no-body-001",
+  "name": "Media type negotiation leaves bodyless responses unchanged",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 8.3",
+    "RFC 9110 section 15.3.5",
+    "zerohttp versioning documentation: media type negotiation"
+  ],
+  "endpoint": "/tests/versioning/no-content",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept": "application/vnd.secprobe.v2+json"
+    }
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/json"
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    }
+  }
+}

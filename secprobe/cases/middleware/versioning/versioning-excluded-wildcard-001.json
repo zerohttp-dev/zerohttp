@@ -1,0 +1,45 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-excluded-wildcard-001",
+  "name": "A wildcard exclusion covers sibling paths with the same prefix and bypasses deprecation",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "zerohttp versioning documentation: ExcludedPaths"
+  ],
+  "endpoint": "/tests/versioning/metrics-admin",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "API-Version": "v1"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Vary": {
+        "absent": true
+      },
+      "Deprecation": {
+        "absent": true
+      },
+      "Sunset": {
+        "absent": true
+      },
+      "Link": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "excluded": true,
+        "path": "/tests/versioning/metrics-admin"
+      }
+    }
+  }
+}
