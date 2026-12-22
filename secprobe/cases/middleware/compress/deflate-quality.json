@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "compress-deflate-quality-001",
+  "name": "Quality values select the preferred supported coding",
+  "group": "compress",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.3"
+  ],
+  "endpoint": "/tests/compress/json",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept-Encoding": "gzip;q=0.5, deflate;q=0.9"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Encoding": {
+        "equals": "deflate"
+      },
+      "Vary": {
+        "contains": "Accept-Encoding"
+      }
+    }
+  }
+}

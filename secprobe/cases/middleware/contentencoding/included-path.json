@@ -1,0 +1,56 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contentencoding-included-path-001",
+  "name": "IncludedPaths limits encoding validation to a prefix",
+  "group": "contentencoding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.4.1"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contentencoding/included/hit",
+        "headers": {
+          "Content-Encoding": "br"
+        },
+        "body": "abc"
+      },
+      "expect": {
+        "status": 415,
+        "body": {
+          "json": {
+            "status": 415,
+            "detail": "Unsupported content encoding"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contentencoding/included-outside",
+        "headers": {
+          "Content-Encoding": "br"
+        },
+        "body": "abc"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "bytes": 3,
+            "body": "abc",
+            "encoding": "br"
+          }
+        }
+      }
+    }
+  ]
+}

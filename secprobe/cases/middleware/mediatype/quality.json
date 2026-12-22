@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mediatype-quality-001",
+  "name": "Quality values for unsupported ranges do not reject an allowed type",
+  "group": "mediatype",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.1"
+  ],
+  "endpoint": "/tests/mediatype/json",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept": "application/json;q=0.5, text/plain;q=0.9"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Response-Type": {
+        "equals": "application/json"
+      }
+    }
+  }
+}

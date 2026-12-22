@@ -1,0 +1,75 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "ordering-requestid-on-rate-limit-001",
+  "name": "A rate-limited response carries a generated request ID",
+  "group": "ordering",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "CWE-778"
+  ],
+  "endpoint": "/tests/ordering/requestid-rate-limit",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic YWxpY2U6bm9wZQ=="
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "X-Request-Id": {
+            "matches": "^[0-9a-f]{32}$"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic YWxpY2U6bm9wZQ=="
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "X-Request-Id": {
+            "matches": "^[0-9a-f]{32}$"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic YWxpY2U6d29uZGVybGFuZA=="
+        }
+      },
+      "expect": {
+        "status": 429,
+        "headers": {
+          "X-Request-Id": {
+            "matches": "^[0-9a-f]{32}$"
+          },
+          "Retry-After": {
+            "matches": "^[0-9]+$"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 429,
+            "detail": "Rate limit exceeded"
+          }
+        }
+      }
+    }
+  ]
+}

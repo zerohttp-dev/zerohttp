@@ -103,6 +103,22 @@ func (s *State) recoverOK(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+// recoverFraming sets headers that describe a body that is never written, so
+// the recovery path must clear them before rendering the error response.
+func (s *State) recoverFraming(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Length", "999")
+	w.Header().Set("Trailer", "X-Checksum")
+	s.recoverCalls.next()
+	panic("secprobe secret panic with framing headers")
+}
+
+// recoverPanicNil panics with a nil value, which Go turns into a non-nil
+// runtime.PanicNilError. Recovery must still produce a generic 500.
+func (s *State) recoverPanicNil(w http.ResponseWriter, _ *http.Request) {
+	s.recoverCalls.next()
+	panic(nil)
+}
+
 func (s *State) setHeaderEcho(w http.ResponseWriter, _ *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"call":                 s.setHeaderCalls.next(),

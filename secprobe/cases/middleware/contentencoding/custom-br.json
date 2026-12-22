@@ -1,0 +1,61 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contentencoding-custom-br-001",
+  "name": "A custom encoding list accepts br and rejects gzip",
+  "group": "contentencoding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.4.1"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contentencoding/br",
+        "headers": {
+          "Content-Encoding": "br"
+        },
+        "body": "abc"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "bytes": 3,
+            "body": "abc",
+            "encoding": "br"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contentencoding/br",
+        "headers": {
+          "Content-Encoding": "gzip"
+        },
+        "body": "abc"
+      },
+      "expect": {
+        "status": 415,
+        "headers": {
+          "Accept-Encoding": {
+            "equals": "br"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 415,
+            "detail": "Unsupported content encoding"
+          }
+        }
+      }
+    }
+  ]
+}

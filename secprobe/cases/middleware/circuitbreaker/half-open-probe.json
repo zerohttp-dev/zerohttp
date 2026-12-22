@@ -1,0 +1,73 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "circuitbreaker-half-open-probe-001",
+  "name": "A request is admitted as a half-open probe after the recovery timeout",
+  "group": "circuitbreaker",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400"
+  ],
+  "endpoint": "/tests/circuitbreaker/toggle-recovery",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "recovery-case",
+          "X-Origin": "fail"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "json": {
+            "status": 500,
+            "detail": "origin failure"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "recovery-case",
+          "X-Origin": "fail"
+        }
+      },
+      "expect": {
+        "status": 503,
+        "body": {
+          "json": {
+            "status": 503,
+            "detail": "circuit open"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "delayMillis": 600,
+        "headers": {
+          "X-Circuit-Key": "recovery-case",
+          "X-Origin": "fail"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "json": {
+            "status": 500,
+            "detail": "origin failure"
+          }
+        }
+      }
+    }
+  ]
+}

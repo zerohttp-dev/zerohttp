@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contenttype-suffix-001",
+  "name": "A suffix wildcard accepts matching structured syntax suffixes only",
+  "group": "contenttype",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.3"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contenttype/suffix",
+        "headers": {
+          "Content-Type": "application/vnd.api+json"
+        },
+        "body": "abc"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "equals": "abc"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contenttype/suffix",
+        "headers": {
+          "Content-Type": "application/vnd.api+xml"
+        },
+        "body": "abc"
+      },
+      "expect": {
+        "status": 415,
+        "body": {
+          "json": {
+            "status": 415,
+            "supportedTypes": [
+              "application/*+json"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -60,6 +60,54 @@ func (s *State) registerObservability(app *zh.Server) {
 		KeyExtractor:        breakerKey,
 	}, "/tests/circuitbreaker/custom-open|custom-case"))
 
+	// IncludedPaths limits circuit breaking to a prefix.
+	includedBreakerConfig := circuitbreaker.Config{
+		FailureThreshold:    1,
+		RecoveryTimeout:     time.Hour,
+		SuccessThreshold:    1,
+		MaxHalfOpenRequests: 1,
+		OpenStatusCode:      http.StatusServiceUnavailable,
+		OpenMessage:         "circuit open",
+		KeyExtractor:        breakerKey,
+		IncludedPaths:       []string{"/tests/circuitbreaker/included/"},
+	}
+	app.GET("/tests/circuitbreaker/included/failing", http.HandlerFunc(s.circuitFail), breakerMW(includedBreakerConfig, "/tests/circuitbreaker/included/failing|included-case"))
+	app.GET("/tests/circuitbreaker/included-outside", http.HandlerFunc(s.circuitFail), breakerMW(includedBreakerConfig, "/tests/circuitbreaker/included-outside|included-case"))
+
+	// Open circuits are never evicted, so a full key table rejects new keys.
+	app.GET("/tests/circuitbreaker/max-keys", http.HandlerFunc(s.circuitFail), breakerMW(circuitbreaker.Config{
+		FailureThreshold:    1,
+		RecoveryTimeout:     time.Hour,
+		SuccessThreshold:    1,
+		MaxHalfOpenRequests: 1,
+		OpenStatusCode:      http.StatusServiceUnavailable,
+		OpenMessage:         "circuit open",
+		KeyExtractor:        breakerKey,
+		MaxKeys:             new(1),
+	}, "/tests/circuitbreaker/max-keys|maxkeys-a", "/tests/circuitbreaker/max-keys|maxkeys-b"))
+
+	// Clients errors do not count as failures; server errors open the circuit.
+	app.GET("/tests/circuitbreaker/toggle-status", http.HandlerFunc(s.circuitToggle), breakerMW(circuitbreaker.Config{
+		FailureThreshold:    1,
+		RecoveryTimeout:     time.Hour,
+		SuccessThreshold:    1,
+		MaxHalfOpenRequests: 1,
+		OpenStatusCode:      http.StatusServiceUnavailable,
+		OpenMessage:         "circuit open",
+		KeyExtractor:        breakerKey,
+	}, "/tests/circuitbreaker/toggle-status|status-case"))
+
+	// A half-open probe is admitted once the recovery timeout elapses.
+	app.GET("/tests/circuitbreaker/toggle-recovery", http.HandlerFunc(s.circuitToggle), breakerMW(circuitbreaker.Config{
+		FailureThreshold:    1,
+		RecoveryTimeout:     500 * time.Millisecond,
+		SuccessThreshold:    1,
+		MaxHalfOpenRequests: 1,
+		OpenStatusCode:      http.StatusServiceUnavailable,
+		OpenMessage:         "circuit open",
+		KeyExtractor:        breakerKey,
+	}, "/tests/circuitbreaker/toggle-recovery|recovery-case"))
+
 	// Server-Timing metrics.
 	timingMW := func(cfg servertiming.Config) zh.MiddlewareFunc {
 		return s.middleware("servertiming", servertiming.New(cfg))

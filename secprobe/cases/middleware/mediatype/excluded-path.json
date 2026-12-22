@@ -1,0 +1,44 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mediatype-excluded-path-001",
+  "name": "An excluded path skips Accept validation",
+  "group": "mediatype",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.1"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/mediatype/json",
+        "headers": {
+          "Accept": "text/plain"
+        }
+      },
+      "expect": {
+        "status": 406,
+        "body": {
+          "equals": "The requested media type is not supported\n"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/mediatype/excluded",
+        "headers": {
+          "Accept": "text/plain"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "circuitbreaker-max-keys-exhausted-001",
+  "name": "A full table of open circuits rejects new keys",
+  "group": "circuitbreaker",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-400",
+    "CWE-770"
+  ],
+  "endpoint": "/tests/circuitbreaker/max-keys",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "maxkeys-a"
+        }
+      },
+      "expect": {
+        "status": 500
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "maxkeys-a"
+        }
+      },
+      "expect": {
+        "status": 503,
+        "body": {
+          "json": {
+            "status": 503,
+            "detail": "circuit open"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "maxkeys-b"
+        }
+      },
+      "expect": {
+        "status": 503,
+        "body": {
+          "json": {
+            "status": 503,
+            "detail": "circuit open"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "maxkeys-c"
+        }
+      },
+      "expect": {
+        "status": 503,
+        "body": {
+          "json": {
+            "status": 503,
+            "detail": "circuit open"
+          }
+        }
+      }
+    }
+  ]
+}

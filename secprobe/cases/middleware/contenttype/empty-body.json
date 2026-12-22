@@ -1,0 +1,42 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contenttype-empty-body-001",
+  "name": "A request without a body does not need a Content-Type",
+  "group": "contenttype",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.3"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contenttype/json"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contenttype/json",
+        "body": "abc"
+      },
+      "expect": {
+        "status": 415,
+        "body": {
+          "json": {
+            "status": 415,
+            "detail": "Unsupported content type"
+          }
+        }
+      }
+    }
+  ]
+}

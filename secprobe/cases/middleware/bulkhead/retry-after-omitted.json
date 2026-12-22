@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "bulkhead-retry-after-omitted-001",
+  "name": "A zero RetryAfter omits the Retry-After header",
+  "group": "bulkhead",
+  "profiles": [
+    "http"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 10.2.3"
+  ],
+  "endpoint": "/tests/bulkhead/no-retry",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "inner_status": 503,
+        "inner_retry_after": ""
+      }
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contentencoding-case-insensitive-001",
+  "name": "Content coding matching is case-insensitive",
+  "group": "contentencoding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.4.1"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contentencoding/default",
+        "headers": {
+          "Content-Encoding": "GZIP"
+        },
+        "body": "abc"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "bytes": 3,
+            "body": "abc",
+            "encoding": "GZIP"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contentencoding/default",
+        "headers": {
+          "Content-Encoding": "br"
+        },
+        "body": "abc"
+      },
+      "expect": {
+        "status": 415,
+        "body": {
+          "json": {
+            "status": 415,
+            "detail": "Unsupported content encoding"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "ordering-auth-before-trailing-slash-001",
+  "name": "Authentication runs before trailing-slash canonicalization when ordered outermost",
+  "group": "ordering",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 15.4.9",
+    "CWE-287"
+  ],
+  "endpoint": "/tests/ordering/auth-first/child/",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/ordering/auth-first/child/"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "contains": "Basic"
+          },
+          "Location": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/ordering/auth-first/child/ HTTP/1.1\r\nHost: {{authority}}\r\nAuthorization: Basic YWxpY2U6d29uZGVybGFuZA==\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 308,
+        "headers": {
+          "Location": {
+            "equals": "/tests/ordering/auth-first/child"
+          }
+        },
+        "close": true
+      }
+    }
+  ]
+}

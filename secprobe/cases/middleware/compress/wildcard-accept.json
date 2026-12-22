@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "compress-wildcard-accept-001",
+  "name": "A wildcard Accept-Encoding selects the preferred algorithm",
+  "group": "compress",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 12.5.3"
+  ],
+  "endpoint": "/tests/compress/json",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept-Encoding": "*"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Encoding": {
+        "equals": "gzip"
+      }
+    }
+  }
+}

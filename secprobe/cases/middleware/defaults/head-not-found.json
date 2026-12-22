@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "defaults-head-not-found-001",
+  "name": "A HEAD request for a missing route receives secure 404 headers",
+  "group": "defaults",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 9.3.2",
+    "CWE-693"
+  ],
+  "endpoint": "/tests/defaults/missing",
+  "request": {
+    "method": "HEAD"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "X-Content-Type-Options": {
+        "equals": "nosniff"
+      },
+      "Content-Security-Policy": {
+        "contains": "default-src 'none'"
+      },
+      "X-Request-Id": {
+        "matches": "^[\\x21-\\x7e]+$"
+      },
+      "Server": {
+        "absent": true
+      }
+    }
+  }
+}
