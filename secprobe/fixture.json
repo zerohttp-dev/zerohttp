@@ -39,6 +39,7 @@
     "servertiming",
     "setheader",
     "signedurl",
+    "sse",
     "timeout",
     "tracer",
     "trailingslash",

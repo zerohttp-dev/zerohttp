@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "sse-replay-topic-scope-001",
+  "name": "Replay scoped to a topic does not deliver events retained for another topic",
+  "group": "sse",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "zerohttp SSE documentation: WithTopics",
+    "zerohttp SSE documentation: MemoryReplayer"
+  ],
+  "endpoint": "/tests/sse/replay-topics",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Last-Event-ID": "0"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "equals": "id: 1\nevent: message\ndata: alpha-one\n\nid: 3\nevent: message\ndata: alpha-two\n\nevent: done\ndata: done\n\n"
+    }
+  }
+}

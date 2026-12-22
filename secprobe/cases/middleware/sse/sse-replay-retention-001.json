@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "sse-replay-retention-001",
+  "name": "Replay cannot return events dropped from the bounded retention buffer",
+  "group": "sse",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "zerohttp SSE documentation: MemoryReplayer maxEvents"
+  ],
+  "endpoint": "/tests/sse/replay-retention",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Last-Event-ID": "0"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "equals": "id: 4\nevent: message\ndata: four\n\nid: 5\nevent: message\ndata: five\n\nevent: done\ndata: done\n\n"
+    }
+  }
+}

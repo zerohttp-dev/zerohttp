@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "sse-field-injection-001",
+  "name": "Line breaks in an event ID or name cannot inject extra fields or events",
+  "group": "sse",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-93",
+    "WHATWG HTML Living Standard: Server-sent events, event stream format"
+  ],
+  "endpoint": "/tests/sse/injection",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "equals": "data: ok\n\n: id rejected\n: name rejected\n"
+    }
+  }
+}

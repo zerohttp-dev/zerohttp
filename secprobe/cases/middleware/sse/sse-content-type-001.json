@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "sse-content-type-001",
+  "name": "An SSE response uses the event stream media type and is not cached",
+  "group": "sse",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "WHATWG HTML Living Standard: Server-sent events",
+    "RFC 9110 section 8.3"
+  ],
+  "endpoint": "/tests/sse/basic",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "text/event-stream"
+      },
+      "Cache-Control": {
+        "equals": "no-cache"
+      }
+    }
+  }
+}

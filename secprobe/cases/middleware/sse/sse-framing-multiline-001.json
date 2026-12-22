@@ -1,0 +1,25 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "sse-framing-multiline-001",
+  "name": "Multiline data and CR line endings are framed as separate data fields",
+  "group": "sse",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "WHATWG HTML Living Standard: Server-sent events"
+  ],
+  "endpoint": "/tests/sse/basic",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "equals": "id: 1\nevent: message\ndata: hello\n\nevent: message\ndata: line1\ndata: line2\n\nevent: message\ndata: a\ndata: b\ndata: c\n\ndata: tail\n\n"
+    }
+  }
+}
