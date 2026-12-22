@@ -5,9 +5,9 @@ go 1.27.0
 require (
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-chi/chi/v5 v5.5.0
-	github.com/gofiber/fiber/v3 v3.7.0
+	github.com/gofiber/fiber/v3 v3.8.0
 	github.com/labstack/echo/v4 v4.16.6
-	github.com/valyala/fasthttp v1.82.0
+	github.com/valyala/fasthttp v1.83.0
 	go.zerohttp.dev/zerohttp/v2 v2.4.1
 )
 
