@@ -22,7 +22,6 @@ type NegativeOptions struct {
 	ServerCmd    string
 	DisableEnv   string
 	Manifest     *Manifest
-	Compat       *Compat
 	Client       *http.Client
 	ReadyTimeout time.Duration
 	Output       io.Writer
@@ -203,7 +202,6 @@ func runNegativeGroup(ctx context.Context, opts NegativeOptions, group string) G
 		CasesDir:      opts.CasesDir,
 		Client:        opts.Client,
 		Manifest:      opts.Manifest,
-		Compat:        opts.Compat,
 		AllowDisabled: true,
 	})
 	stopCommand(cmd, waitCh)

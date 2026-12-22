@@ -125,7 +125,7 @@ func (m *Manifest) validate() error {
 	transports := make(map[string]bool, len(m.Transports))
 	for _, transport := range m.Transports {
 		switch transport {
-		case "http", "raw":
+		case "http", "raw", "upgrade":
 		default:
 			return fmt.Errorf("unknown transport %q", transport)
 		}
@@ -136,7 +136,7 @@ func (m *Manifest) validate() error {
 	}
 
 	switch m.ErrorFormat {
-	case "", "problem+json", "compat":
+	case "", "problem+json":
 	default:
 		return fmt.Errorf("unknown errorFormat %q", m.ErrorFormat)
 	}

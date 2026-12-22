@@ -63,9 +63,6 @@ type Options struct {
 	// fixture metadata check before the run.
 	Manifest *Manifest
 
-	// Compat, when set, applies declared per-case assertion overrides and skips.
-	Compat *Compat
-
 	// AllowDisabled permits running against a fixture that reports disabled
 	// groups. It exists for the negative control and is not for conformance
 	// runs.
@@ -127,11 +124,6 @@ func Run(ctx context.Context, opts Options) ([]CaseResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if opts.Compat != nil {
-		if err := opts.Compat.ValidateCases(allCases); err != nil {
-			return nil, err
-		}
-	}
 	cases := casesForProfile(allCases, opts.Profile)
 	if opts.ShardCount > 0 {
 		if err := validateShard(opts.ShardIndex, opts.ShardCount); err != nil {
@@ -153,16 +145,6 @@ func Run(ctx context.Context, opts Options) ([]CaseResult, error) {
 	results := make([]CaseResult, 0, len(cases))
 	for _, c := range cases {
 		result := CaseResult{Case: c}
-		if skip, reason, err := opts.Compat.Apply(c); err != nil {
-			result.Err = err
-			results = append(results, result)
-			continue
-		} else if skip {
-			result.Skipped = true
-			result.SkipReason = reason
-			results = append(results, result)
-			continue
-		}
 		if opts.Manifest != nil {
 			if missing := opts.Manifest.MissingCapabilities(c); len(missing) > 0 {
 				result.Skipped = true

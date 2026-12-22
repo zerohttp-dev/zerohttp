@@ -47,7 +47,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `secprobe runs security conformance cases against a test fixture.
 
 Usage:
-  secprobe run --base-url http://127.0.0.1:8099 --cases ./cases [--manifest fixture.json] [--profile http|tls|mtls] [--compat compat/adapter.json] [--fail-on high] [--junit report.xml] [--sarif report.sarif] [--shard 1/4] [-v]
+  secprobe run --base-url http://127.0.0.1:8099 --cases ./cases [--manifest fixture.json] [--profile http|tls|mtls] [--fail-on high] [--junit report.xml] [--sarif report.sarif] [--shard 1/4] [-v]
   secprobe validate --cases ./cases [--manifest fixture.json] [--profile http|tls|mtls]
   secprobe negative --manifest fixture.json --server-cmd "go run ./cmd/fixture" --cases ./cases [--base-url URL]
   secprobe list --cases ./cases [--group cors] [--severity high]
@@ -64,7 +64,6 @@ func runCommand(args []string) error {
 	noReset := flags.Bool("no-reset", false, "do not reset the fixture before each case")
 	manifestPath := flags.String("manifest", "", "fixture manifest for capability filtering")
 	profile := flags.String("profile", "http", "transport profile: http, tls, or mtls")
-	compatPath := flags.String("compat", "", "compat file with declared per-case overrides")
 	junitPath := flags.String("junit", "", "write a JUnit XML report to this file")
 	sarifPath := flags.String("sarif", "", "write a SARIF 2.1.0 report to this file")
 	shard := flags.String("shard", "", "run one shard of the corpus as index/count, for example 1/4")
@@ -83,10 +82,6 @@ func runCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	compat, err := loadCompat(*compatPath)
-	if err != nil {
-		return err
-	}
 
 	results, err := runner.Run(context.Background(), runner.Options{
 		BaseURL:    *baseURL,
@@ -94,7 +89,6 @@ func runCommand(args []string) error {
 		NoReset:    *noReset,
 		Manifest:   manifest,
 		Profile:    *profile,
-		Compat:     compat,
 		ShardIndex: shardIndex,
 		ShardCount: shardCount,
 	})
@@ -215,7 +209,6 @@ func negativeCommand(args []string) error {
 	baseURL := flags.String("base-url", "http://127.0.0.1:8099", "fixture base URL")
 	casesDir := flags.String("cases", "cases", "directory containing case files")
 	manifestPath := flags.String("manifest", "", "fixture manifest")
-	compatPath := flags.String("compat", "", "compat file with declared per-case overrides")
 	serverCmd := flags.String("server-cmd", "", "command that starts the fixture on --base-url")
 	disableEnv := flags.String("disable-env", "", "environment variable used to disable a group")
 	readyTimeout := flags.Duration("ready-timeout", 20*time.Second, "time to wait for each fixture start")
@@ -232,10 +225,6 @@ func negativeCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	compat, err := loadCompat(*compatPath)
-	if err != nil {
-		return err
-	}
 
 	results, err := runner.RunNegative(context.Background(), runner.NegativeOptions{
 		BaseURL:      *baseURL,
@@ -243,7 +232,6 @@ func negativeCommand(args []string) error {
 		ServerCmd:    *serverCmd,
 		DisableEnv:   *disableEnv,
 		Manifest:     manifest,
-		Compat:       compat,
 		ReadyTimeout: *readyTimeout,
 		Output:       os.Stderr,
 	})
@@ -299,13 +287,6 @@ func loadManifest(path string) (*runner.Manifest, error) {
 		return nil, nil
 	}
 	return runner.LoadManifest(path)
-}
-
-func loadCompat(path string) (*runner.Compat, error) {
-	if path == "" {
-		return nil, nil
-	}
-	return runner.LoadCompat(path)
 }
 
 func coverageCommand(args []string) error {
