@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-duplicate-authorization-001",
+  "name": "Duplicate Authorization headers use the first value deterministically",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 5.3",
+    "RFC 9112 section 3.2",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/jwtauth/protected",
+  "steps": [
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/jwtauth/protected HTTP/1.1\r\nHost: {{authority}}\r\nAuthorization: Bearer garbage\r\nAuthorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImV4cCI6NDEwMjQ0NDgwMCwiaXNzIjoic2VjcHJvYmUiLCJzdWIiOiJhbGljZSJ9.vXZtK0pFdx7E7eNY0R2IA_oppdTDIh81R6ho2HNFQLI\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Bearer error=\"invalid_token\""
+          }
+        },
+        "close": true
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/jwtauth/protected HTTP/1.1\r\nHost: {{authority}}\r\nAuthorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJzZWNwcm9iZS10ZXN0cyIsImV4cCI6NDEwMjQ0NDgwMCwiaXNzIjoic2VjcHJvYmUiLCJzdWIiOiJhbGljZSJ9.vXZtK0pFdx7E7eNY0R2IA_oppdTDIh81R6ho2HNFQLI\r\nAuthorization: Bearer garbage\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "close": true,
+        "body": {
+          "equals": "{\"iss\":\"secprobe\",\"sub\":\"alice\"}"
+        }
+      }
+    }
+  ]
+}

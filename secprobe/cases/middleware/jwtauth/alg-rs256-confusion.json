@@ -1,0 +1,38 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-alg-rs256-confusion-001",
+  "name": "An RS256 label with an HMAC signature is rejected",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "critical",
+  "references": [
+    "RFC 8725 section 2.1",
+    "RFC 7519 section 5.2",
+    "CWE-347"
+  ],
+  "endpoint": "/tests/jwtauth/protected",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzZWNwcm9iZSIsImF1ZCI6InNlY3Byb2JlLXRlc3RzIiwic3ViIjoiYWxpY2UiLCJleHAiOjQxMDI0NDQ4MDB9.q9K3277GmIZ-dKC61_yWL0ieEaVuFOuMDbwb1xxrBf0"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {
+        "equals": "Bearer error=\"invalid_token\""
+      }
+    },
+    "body": {
+      "json": {
+        "title": "Invalid Token",
+        "status": 401
+      }
+    }
+  }
+}
