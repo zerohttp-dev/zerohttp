@@ -13,6 +13,7 @@ import (
 	"time"
 
 	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/cache"
 	"go.zerohttp.dev/zerohttp/v2/middleware/circuitbreaker"
 	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 	"go.zerohttp.dev/zerohttp/v2/middleware/value"
@@ -111,7 +112,8 @@ type Options struct {
 
 // State holds the mutable fixture state that /tests/meta/reset clears.
 type State struct {
-	store *resetStore
+	store        *resetStore
+	variantStore *resetStore
 
 	idemStore *resetIdempotencyStore
 	idemCalls counter
@@ -205,6 +207,7 @@ func New(opts Options) *zh.Server {
 	}
 	state := &State{
 		store:            newResetStore(),
+		variantStore:     newResetStoreWithOptions(cache.MemoryStoreOptions{MaxEntries: cache.DefaultMaxEntries, MaxVariantsPerBaseKey: 1}),
 		idemStore:        newResetIdempotencyStore(),
 		disabledGroups:   append([]string(nil), opts.DisabledGroups...),
 		disabledGroupSet: make(map[string]bool, len(opts.DisabledGroups)),
@@ -310,6 +313,7 @@ func (s *State) meta(w http.ResponseWriter, _ *http.Request) {
 
 func (s *State) reset(w http.ResponseWriter, _ *http.Request) {
 	s.store.Reset()
+	s.variantStore.Reset()
 	s.logSink.reset()
 	s.traceSink.reset()
 	s.clock.Reset()

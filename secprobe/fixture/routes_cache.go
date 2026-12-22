@@ -21,6 +21,11 @@ func (s *State) registerCache(app *zh.Server) {
 	app.GET("/tests/cache/invalid-max-age", http.HandlerFunc(s.cacheInvalidMaxAge), cacheMW(cache.Config{}))
 	app.GET("/tests/cache/cookie", http.HandlerFunc(s.cacheCookie), cacheMW(cache.Config{CacheSetCookie: new(true)}))
 	app.GET("/tests/cache/vary", http.HandlerFunc(s.cacheVary), cacheMW(cache.Config{}))
+	app.GET("/tests/cache/variant-limit", http.HandlerFunc(s.cacheVary), s.middleware("cache", cache.New(cache.Config{
+		Store:             s.variantStore,
+		Now:               s.clock.Now,
+		MaxVariantsPerKey: new(1),
+	})))
 	app.GET("/tests/cache/conditional", http.HandlerFunc(s.cacheConditional), cacheMW(cache.Config{}))
 	invalidateMW := cacheMW(cache.Config{})
 	app.GET("/tests/cache/invalidate", http.HandlerFunc(s.cacheInvalidateGet), invalidateMW)
