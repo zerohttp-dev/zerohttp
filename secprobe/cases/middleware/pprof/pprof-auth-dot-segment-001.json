@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-auth-dot-segment-001",
+  "name": "Dot segments do not bypass pprof authentication",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-306",
+    "RFC 3986 section 6.2.2.3",
+    "zerohttp pprof documentation: authentication"
+  ],
+  "endpoint": "/tests/pprof/protected/../protected/heap",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {
+        "equals": "Basic realm=\"pprof\""
+      }
+    }
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-trusted-proxy-001",
+  "name": "TrustProxy uses the forwarded address for the allowlist and still requires authentication",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-348",
+    "zerohttp pprof documentation: TrustProxy",
+    "zerohttp pprof documentation: authentication"
+  ],
+  "endpoint": "/tests/pprof/trusted/",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic c2VjcHJvYmUtcHByb2Y6c2VjcHJvYmUtcHByb2YtcGFzc3dvcmQ=",
+          "X-Forwarded-For": "203.0.113.9"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Type": {
+            "equals": "text/html; charset=utf-8"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic c2VjcHJvYmUtcHByb2Y6c2VjcHJvYmUtcHByb2YtcGFzc3dvcmQ="
+        }
+      },
+      "expect": {
+        "status": 403
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Forwarded-For": "203.0.113.9"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Basic realm=\"pprof\""
+          }
+        }
+      }
+    }
+  ]
+}

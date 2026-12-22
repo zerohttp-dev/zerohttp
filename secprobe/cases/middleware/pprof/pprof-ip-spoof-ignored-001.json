@@ -1,0 +1,44 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-ip-spoof-ignored-001",
+  "name": "Forwarded address headers do not bypass the allowlist when TrustProxy is off",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-290",
+    "CWE-348",
+    "zerohttp pprof documentation: TrustProxy"
+  ],
+  "endpoint": "/tests/pprof/denied/",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic c2VjcHJvYmUtcHByb2Y6c2VjcHJvYmUtcHByb2YtcGFzc3dvcmQ=",
+          "X-Forwarded-For": "127.0.0.1"
+        }
+      },
+      "expect": {
+        "status": 403
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic c2VjcHJvYmUtcHByb2Y6c2VjcHJvYmUtcHByb2YtcGFzc3dvcmQ=",
+          "X-Real-IP": "127.0.0.1"
+        }
+      },
+      "expect": {
+        "status": 403
+      }
+    }
+  ]
+}

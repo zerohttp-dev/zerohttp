@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-auth-required-001",
+  "name": "Profiling endpoints reject requests without valid credentials",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-306",
+    "RFC 7617 section 2",
+    "zerohttp pprof documentation: authentication"
+  ],
+  "endpoint": "/tests/pprof/protected/",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Basic realm=\"pprof\""
+          }
+        },
+        "body": {
+          "equals": ""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Authorization": "Basic Zm9vOmJhcg=="
+        }
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Basic realm=\"pprof\""
+          }
+        }
+      }
+    }
+  ]
+}

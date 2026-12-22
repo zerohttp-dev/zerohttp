@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-auth-trailing-slash-001",
+  "name": "A trailing slash does not bypass pprof authentication",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-306",
+    "zerohttp pprof documentation: authentication"
+  ],
+  "endpoint": "/tests/pprof/protected/heap/",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {
+        "equals": "Basic realm=\"pprof\""
+      }
+    }
+  }
+}

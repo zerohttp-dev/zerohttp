@@ -1,0 +1,37 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-auth-accepted-001",
+  "name": "Valid credentials reach the pprof index",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 7617 section 2",
+    "zerohttp pprof documentation: authentication"
+  ],
+  "endpoint": "/tests/pprof/protected/",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "Basic c2VjcHJvYmUtcHByb2Y6c2VjcHJvYmUtcHByb2YtcGFzc3dvcmQ="
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "text/html; charset=utf-8"
+      },
+      "X-Content-Type-Options": {
+        "equals": "nosniff"
+      }
+    },
+    "body": {
+      "matches": "Types of profiles available"
+    }
+  }
+}

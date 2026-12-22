@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-disabled-profile-001",
+  "name": "A disabled profile is unreachable while an enabled profile remains available",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "zerohttp pprof documentation: disabled profiles"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/pprof/disabled/mutex",
+        "headers": {
+          "Authorization": "Basic c2VjcHJvYmUtcHByb2Y6c2VjcHJvYmUtcHByb2YtcGFzc3dvcmQ="
+        }
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "Content-Type": {
+            "equals": "text/plain; charset=utf-8"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/pprof/disabled/goroutine?debug=1",
+        "headers": {
+          "Authorization": "Basic c2VjcHJvYmUtcHByb2Y6c2VjcHJvYmUtcHByb2YtcGFzc3dvcmQ="
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Type": {
+            "equals": "text/plain; charset=utf-8"
+          }
+        },
+        "body": {
+          "matches": "goroutine profile: total"
+        }
+      }
+    }
+  ]
+}

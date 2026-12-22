@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-ip-denied-001",
+  "name": "An IP outside the allowlist is denied even with valid credentials",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-284",
+    "CWE-306",
+    "zerohttp pprof documentation: AllowedIPs"
+  ],
+  "endpoint": "/tests/pprof/denied/",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Authorization": "Basic c2VjcHJvYmUtcHByb2Y6c2VjcHJvYmUtcHByb2YtcGFzc3dvcmQ="
+    }
+  },
+  "expect": {
+    "status": 403,
+    "headers": {
+      "WWW-Authenticate": {
+        "absent": true
+      }
+    },
+    "body": {
+      "equals": ""
+    }
+  }
+}

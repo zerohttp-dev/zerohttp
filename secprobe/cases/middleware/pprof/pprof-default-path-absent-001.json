@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-default-path-absent-001",
+  "name": "The default pprof path is absent when only custom prefixes are mounted",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "zerohttp pprof documentation: custom prefix",
+    "zerohttp pprof documentation: separate admin server"
+  ],
+  "endpoint": "/debug/pprof/",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 404
+      }
+    }
+  }
+}

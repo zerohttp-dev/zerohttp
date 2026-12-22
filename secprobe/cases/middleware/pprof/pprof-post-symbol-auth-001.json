@@ -1,0 +1,57 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-post-symbol-auth-001",
+  "name": "The POST symbol endpoint requires authentication",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-306",
+    "zerohttp pprof documentation: endpoints"
+  ],
+  "endpoint": "/tests/pprof/protected/symbol",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": "symbol=main.main"
+      },
+      "expect": {
+        "status": 401,
+        "headers": {
+          "WWW-Authenticate": {
+            "equals": "Basic realm=\"pprof\""
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "headers": {
+          "Authorization": "Basic c2VjcHJvYmUtcHByb2Y6c2VjcHJvYmUtcHByb2YtcGFzc3dvcmQ=",
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": "symbol=main.main"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Type": {
+            "equals": "text/plain; charset=utf-8"
+          }
+        },
+        "body": {
+          "matches": "num_symbols:"
+        }
+      }
+    }
+  ]
+}

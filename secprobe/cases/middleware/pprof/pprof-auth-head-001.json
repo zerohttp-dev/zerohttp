@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "pprof-auth-head-001",
+  "name": "HEAD does not bypass pprof authentication",
+  "group": "pprof",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-306",
+    "RFC 9110 section 9.3.2",
+    "zerohttp pprof documentation: authentication"
+  ],
+  "endpoint": "/tests/pprof/protected/",
+  "request": {
+    "method": "HEAD"
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "WWW-Authenticate": {
+        "equals": "Basic realm=\"pprof\""
+      }
+    }
+  }
+}
