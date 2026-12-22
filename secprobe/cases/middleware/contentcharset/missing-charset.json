@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contentcharset-missing-charset-001",
+  "name": "A content type without a charset parameter is accepted",
+  "group": "contentcharset",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.3.2"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contentcharset/default",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "x"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contentcharset/default",
+        "headers": {
+          "Content-Type": "text/plain; charset=iso-8859-1"
+        },
+        "body": "x"
+      },
+      "expect": {
+        "status": 415,
+        "body": {
+          "json": {
+            "status": 415,
+            "detail": "Unsupported charset"
+          }
+        }
+      }
+    }
+  ]
+}

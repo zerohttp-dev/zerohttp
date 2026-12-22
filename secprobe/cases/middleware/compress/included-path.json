@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "compress-included-path-001",
+  "name": "IncludedPaths limits compression to a prefix",
+  "group": "compress",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.3"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/compress/included/hit",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Encoding": {
+            "equals": "gzip"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/compress/included-outside",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Vary": {
+            "absent": true
+          }
+        }
+      }
+    }
+  ]
+}

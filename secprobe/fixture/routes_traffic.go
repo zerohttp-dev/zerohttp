@@ -169,6 +169,8 @@ func (s *State) registerTraffic(app *zh.Server) {
 	app.GET("/tests/recover/panic", http.HandlerFunc(s.recoverPanic), recoverMW())
 	app.GET("/tests/recover/ok", http.HandlerFunc(s.recoverOK), recoverMW())
 	app.GET("/tests/recover/committed", http.HandlerFunc(s.recoverCommitted), recoverMW())
+	app.GET("/tests/recover/framing", http.HandlerFunc(s.recoverFraming), recoverMW())
+	app.GET("/tests/recover/panic-nil", http.HandlerFunc(s.recoverPanicNil), recoverMW())
 
 	// Static response headers.
 	setHeaderEcho := http.HandlerFunc(s.setHeaderEcho)

@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mediatype-subtype-wildcard-001",
+  "name": "A subtype wildcard negotiates the configured concrete type",
+  "group": "mediatype",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.1"
+  ],
+  "endpoint": "/tests/mediatype/json",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept": "application/*"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Response-Type": {
+        "equals": "application/json"
+      }
+    }
+  }
+}

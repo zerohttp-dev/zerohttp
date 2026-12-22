@@ -32,6 +32,25 @@ func (s *State) circuitFail(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+// circuitToggle lets a single route produce client errors, server errors, or
+// successes so circuit state transitions can be exercised without restarts.
+func (s *State) circuitToggle(w http.ResponseWriter, r *http.Request) {
+	switch r.Header.Get("X-Origin") {
+	case "fail":
+		s.writeJSON(w, http.StatusInternalServerError, map[string]any{
+			"status": http.StatusInternalServerError,
+			"detail": "origin failure",
+		})
+	case "client":
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{
+			"status": http.StatusBadRequest,
+			"detail": "bad request",
+		})
+	default:
+		s.ok(w, r)
+	}
+}
+
 func (s *State) serverTimingEcho(w http.ResponseWriter, r *http.Request) {
 	servertiming.Add(r.Context(), servertiming.Metric{
 		Name:        "db",

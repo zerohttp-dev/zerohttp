@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contentcharset-json-charset-001",
+  "name": "Charset validation also applies to non-text media types",
+  "group": "contentcharset",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.3.2"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contentcharset/default",
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "body": "{}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/contentcharset/default",
+        "headers": {
+          "Content-Type": "application/json; charset=iso-8859-1"
+        },
+        "body": "{}"
+      },
+      "expect": {
+        "status": 415,
+        "body": {
+          "json": {
+            "status": 415,
+            "detail": "Unsupported charset"
+          }
+        }
+      }
+    }
+  ]
+}

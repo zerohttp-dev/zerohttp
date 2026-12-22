@@ -1,0 +1,45 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "loadshed-included-path-001",
+  "name": "IncludedPaths limits load shedding to a prefix",
+  "group": "loadshed",
+  "profiles": [
+    "http"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400",
+    "CWE-770"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/loadshed/included"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "inner_status": 503
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/loadshed/included-outside"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "inner_status": 200
+          }
+        }
+      }
+    }
+  ]
+}

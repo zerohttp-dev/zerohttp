@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "bulkhead-retry-after-custom-001",
+  "name": "A rejection uses the configured Retry-After value",
+  "group": "bulkhead",
+  "profiles": [
+    "http"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 10.2.3",
+    "CWE-400"
+  ],
+  "endpoint": "/tests/bulkhead/custom",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "inner_status": 429,
+        "inner_retry_after": "7"
+      }
+    }
+  }
+}

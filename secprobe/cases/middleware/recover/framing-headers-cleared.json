@@ -1,0 +1,34 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "recover-framing-headers-cleared-001",
+  "name": "A recovered panic clears handler framing headers before rendering",
+  "group": "recover",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9112 section 6.3",
+    "CWE-209"
+  ],
+  "endpoint": "/tests/recover/framing",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 500,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      },
+      "Trailer": {
+        "absent": true
+      }
+    },
+    "body": {
+      "equals": "{\"detail\":\"Internal server error\",\"status\":500,\"title\":\"Internal Server Error\"}\n"
+    }
+  }
+}

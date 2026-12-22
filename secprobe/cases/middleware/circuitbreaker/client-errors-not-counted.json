@@ -1,0 +1,84 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "circuitbreaker-client-errors-not-counted-001",
+  "name": "Client errors do not trip the circuit but server errors do",
+  "group": "circuitbreaker",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400"
+  ],
+  "endpoint": "/tests/circuitbreaker/toggle-status",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "status-case",
+          "X-Origin": "client"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "body": {
+          "json": {
+            "status": 400,
+            "detail": "bad request"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "status-case",
+          "X-Origin": "client"
+        }
+      },
+      "expect": {
+        "status": 400
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "status-case",
+          "X-Origin": "fail"
+        }
+      },
+      "expect": {
+        "status": 500,
+        "body": {
+          "json": {
+            "status": 500,
+            "detail": "origin failure"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "X-Circuit-Key": "status-case",
+          "X-Origin": "client"
+        }
+      },
+      "expect": {
+        "status": 503,
+        "body": {
+          "json": {
+            "status": 503,
+            "detail": "circuit open"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "circuitbreaker-included-path-001",
+  "name": "IncludedPaths limits circuit breaking to a prefix",
+  "group": "circuitbreaker",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/circuitbreaker/included/failing",
+        "headers": {
+          "X-Circuit-Key": "included-case"
+        }
+      },
+      "expect": {
+        "status": 500
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/circuitbreaker/included/failing",
+        "headers": {
+          "X-Circuit-Key": "included-case"
+        }
+      },
+      "expect": {
+        "status": 503,
+        "body": {
+          "json": {
+            "status": 503,
+            "detail": "circuit open"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/circuitbreaker/included-outside",
+        "headers": {
+          "X-Circuit-Key": "included-case"
+        }
+      },
+      "expect": {
+        "status": 500
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/circuitbreaker/included-outside",
+        "headers": {
+          "X-Circuit-Key": "included-case"
+        }
+      },
+      "expect": {
+        "status": 500
+      }
+    }
+  ]
+}

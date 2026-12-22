@@ -1,0 +1,34 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "ordering-cors-on-auth-failure-001",
+  "name": "CORS headers are present on an authentication failure",
+  "group": "ordering",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "Fetch Living Standard",
+    "CWE-287"
+  ],
+  "endpoint": "/tests/ordering/auth-cors",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Origin": "https://app.example"
+    }
+  },
+  "expect": {
+    "status": 401,
+    "headers": {
+      "Access-Control-Allow-Origin": {
+        "equals": "https://app.example"
+      },
+      "WWW-Authenticate": {
+        "contains": "Basic"
+      }
+    }
+  }
+}

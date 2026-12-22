@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "compress-uncompressible-type-001",
+  "name": "A non-compressible media type is served without an encoding",
+  "group": "compress",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 8.4"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/compress/png",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Vary": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/compress/json",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Encoding": {
+            "equals": "gzip"
+          }
+        }
+      }
+    }
+  ]
+}

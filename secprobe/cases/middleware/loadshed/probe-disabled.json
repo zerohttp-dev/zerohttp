@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "loadshed-probe-disabled-001",
+  "name": "A high-priority request is shed when probing is disabled",
+  "group": "loadshed",
+  "profiles": [
+    "http"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400",
+    "CWE-770"
+  ],
+  "endpoint": "/tests/loadshed/no-probe",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "inner_status": 503,
+        "inner_retry_after": "1"
+      }
+    }
+  }
+}

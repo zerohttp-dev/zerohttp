@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contenttype-missing-rejected-001",
+  "name": "A request body without a Content-Type is rejected",
+  "group": "contenttype",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.3"
+  ],
+  "endpoint": "/tests/contenttype/json",
+  "request": {
+    "method": "POST",
+    "body": "abc"
+  },
+  "expect": {
+    "status": 415,
+    "body": {
+      "json": {
+        "status": 415,
+        "detail": "Unsupported content type"
+      }
+    }
+  }
+}

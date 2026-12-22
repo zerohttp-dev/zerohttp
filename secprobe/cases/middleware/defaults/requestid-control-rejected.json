@@ -1,0 +1,36 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "defaults-requestid-control-rejected-001",
+  "name": "The built-in request ID middleware replaces a control character",
+  "group": "defaults",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-117",
+    "CWE-693"
+  ],
+  "endpoint": "/tests/defaults/echo",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "X-Request-Id": "bad\tid"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Request-Id": {
+        "matches": "^[0-9a-f]{32}$"
+      }
+    },
+    "body": {
+      "json": {
+        "ok": true
+      }
+    }
+  }
+}

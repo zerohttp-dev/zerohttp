@@ -11,6 +11,7 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/ratelimit"
 	"go.zerohttp.dev/zerohttp/v2/middleware/realip"
 	"go.zerohttp.dev/zerohttp/v2/middleware/requestbodysize"
+	"go.zerohttp.dev/zerohttp/v2/middleware/requestid"
 	"go.zerohttp.dev/zerohttp/v2/middleware/securityheaders"
 	"go.zerohttp.dev/zerohttp/v2/middleware/trailingslash"
 )
@@ -301,6 +302,38 @@ func (s *State) registerCore(app *zh.Server) {
 		orderingOK,
 		requestbodysize.New(requestbodysize.Config{MaxBytes: 64}),
 		orderingAuth,
+	)
+
+	// Header and redirect middleware set their output before authentication
+	// runs, so rejection responses still carry the headers a client needs.
+	app.GET("/tests/ordering/auth-securityheaders", orderingOK, securityheaders.New(securityheaders.Config{}), orderingAuth)
+	app.GET("/tests/ordering/auth-cors", orderingOK, orderingCORS, orderingAuth)
+
+	// A request ID is attached before rate limiting, so even a rejection is
+	// traceable. Authentication runs after the limiter, so failures consume
+	// quota.
+	requestIDStore := newResetRateStore(ratelimit.FixedWindow, time.Hour, 2)
+	s.rateStores = append(s.rateStores, requestIDStore)
+	app.GET(
+		"/tests/ordering/requestid-rate-limit",
+		orderingOK,
+		requestid.New(requestid.Config{}),
+		ratelimit.New(ratelimit.Config{
+			Algorithm: ratelimit.FixedWindow,
+			Rate:      2,
+			Window:    time.Hour,
+			Store:     requestIDStore,
+		}),
+		orderingAuth,
+	)
+
+	// Authentication is outermost, so an unauthenticated request is rejected
+	// instead of being redirected by the canonicalizer.
+	app.GET(
+		"/tests/ordering/auth-first/{rest...}",
+		orderingOK,
+		orderingAuth,
+		trailingslash.New(trailingslash.Config{}),
 	)
 
 	// Failed authentication attempts consume the same quota as successful

@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "mediatype-validate-missing-001",
+  "name": "Content type validation rejects a body without a Content-Type",
+  "group": "mediatype",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.3"
+  ],
+  "endpoint": "/tests/mediatype/validate",
+  "request": {
+    "method": "POST",
+    "body": "abc"
+  },
+  "expect": {
+    "status": 415,
+    "body": {
+      "json": {
+        "status": 415,
+        "detail": "The request body content type is not supported"
+      }
+    }
+  }
+}

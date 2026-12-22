@@ -51,9 +51,44 @@ func (s *State) registerConcurrency(app *zh.Server) {
 		QueueSize:  0,
 		StatusCode: http.StatusTooManyRequests,
 		Message:    "bulkhead busy",
+		RetryAfter: new(7 * time.Second),
 	}, "custom")
 	app.GET("/tests/bulkhead/custom-inner", http.HandlerFunc(s.ok), customBulkMW)
 	app.GET("/tests/bulkhead/custom", http.HandlerFunc(s.bulkheadCustom), customBulkMW)
+
+	includedBulkMW := bulkheadMW(bulkhead.Config{
+		Limit:         1,
+		QueueSize:     0,
+		StatusCode:    http.StatusServiceUnavailable,
+		Message:       "bulkhead full",
+		IncludedPaths: []string{"/tests/bulkhead/included/"},
+	}, "included")
+	app.GET("/tests/bulkhead/included/inner", http.HandlerFunc(s.ok), includedBulkMW)
+	app.GET("/tests/bulkhead/included", http.HandlerFunc(s.bulkheadIncluded), includedBulkMW)
+	app.GET("/tests/bulkhead/included-outside-inner", http.HandlerFunc(s.ok), includedBulkMW)
+	app.GET("/tests/bulkhead/included-outside", http.HandlerFunc(s.bulkheadIncludedOutside), includedBulkMW)
+
+	noRetryBulkMW := bulkheadMW(bulkhead.Config{
+		Limit:      1,
+		QueueSize:  0,
+		StatusCode: http.StatusServiceUnavailable,
+		Message:    "bulkhead full",
+		RetryAfter: new(time.Duration(0)),
+	}, "no-retry")
+	app.GET("/tests/bulkhead/no-retry-inner", http.HandlerFunc(s.ok), noRetryBulkMW)
+	app.GET("/tests/bulkhead/no-retry", http.HandlerFunc(s.bulkheadNoRetry), noRetryBulkMW)
+
+	wildBulkMW := bulkheadMW(bulkhead.Config{
+		Limit:         1,
+		QueueSize:     0,
+		StatusCode:    http.StatusServiceUnavailable,
+		Message:       "bulkhead full",
+		ExcludedPaths: []string{"/tests/bulkhead/wild/skip/"},
+	}, "wild")
+	app.GET("/tests/bulkhead/wild/skip/inner", http.HandlerFunc(s.ok), wildBulkMW)
+	app.GET("/tests/bulkhead/wild/skip", http.HandlerFunc(s.bulkheadWildSkip), wildBulkMW)
+	app.GET("/tests/bulkhead/wild/inner", http.HandlerFunc(s.ok), wildBulkMW)
+	app.GET("/tests/bulkhead/wild/nested", http.HandlerFunc(s.bulkheadWildNested), wildBulkMW)
 
 	// Load shedding. Adaptive limits are pinned to one slot so the nested
 	// self-request is shed deterministically; probes and reserved priority are
@@ -107,4 +142,56 @@ func (s *State) registerConcurrency(app *zh.Server) {
 	}, "custom")
 	app.GET("/tests/loadshed/custom-inner", http.HandlerFunc(s.ok), customShedMW)
 	app.GET("/tests/loadshed/custom", http.HandlerFunc(s.loadshedCustom), customShedMW)
+
+	includedShedMW := shedMW(loadshed.Config{
+		MinLimit:      1,
+		MaxLimit:      1,
+		InitialLimit:  1,
+		StatusCode:    http.StatusServiceUnavailable,
+		Message:       "load shed",
+		IncludedPaths: []string{"/tests/loadshed/included/"},
+	}, "included")
+	app.GET("/tests/loadshed/included/inner", http.HandlerFunc(s.ok), includedShedMW)
+	app.GET("/tests/loadshed/included", http.HandlerFunc(s.loadshedIncluded), includedShedMW)
+	app.GET("/tests/loadshed/included-outside-inner", http.HandlerFunc(s.ok), includedShedMW)
+	app.GET("/tests/loadshed/included-outside", http.HandlerFunc(s.loadshedIncludedOutside), includedShedMW)
+
+	noRetryShedMW := shedMW(loadshed.Config{
+		MinLimit:     1,
+		MaxLimit:     1,
+		InitialLimit: 1,
+		StatusCode:   http.StatusServiceUnavailable,
+		Message:      "load shed",
+		RetryAfter:   new(time.Duration(0)),
+	}, "no-retry")
+	app.GET("/tests/loadshed/no-retry-inner", http.HandlerFunc(s.ok), noRetryShedMW)
+	app.GET("/tests/loadshed/no-retry", http.HandlerFunc(s.loadshedNoRetry), noRetryShedMW)
+
+	// High-priority requests still saturate when probing is disabled.
+	noProbeShedMW := shedMW(loadshed.Config{
+		MinLimit:     1,
+		MaxLimit:     1,
+		InitialLimit: 1,
+		PriorityFunc: func(r *http.Request) bool {
+			return r.Header.Get("X-Priority") == "high"
+		},
+		StatusCode: http.StatusServiceUnavailable,
+		Message:    "load shed",
+	}, "no-probe")
+	app.GET("/tests/loadshed/no-probe-inner", http.HandlerFunc(s.ok), noProbeShedMW)
+	app.GET("/tests/loadshed/no-probe", http.HandlerFunc(s.loadshedNoProbe), noProbeShedMW)
+
+	// Low-priority requests are never admitted as probes.
+	lowShedMW := shedMW(loadshed.Config{
+		MinLimit:         1,
+		MaxLimit:         1,
+		InitialLimit:     1,
+		MaxProbes:        1,
+		ProbeProbability: 1,
+		PriorityFunc:     func(*http.Request) bool { return false },
+		StatusCode:       http.StatusServiceUnavailable,
+		Message:          "load shed",
+	}, "low")
+	app.GET("/tests/loadshed/low-inner", http.HandlerFunc(s.ok), lowShedMW)
+	app.GET("/tests/loadshed/low", http.HandlerFunc(s.loadshedLow), lowShedMW)
 }

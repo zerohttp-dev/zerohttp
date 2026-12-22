@@ -69,3 +69,43 @@ func (s *State) loadshedExcluded(w http.ResponseWriter, r *http.Request) {
 func (s *State) loadshedCustom(w http.ResponseWriter, r *http.Request) {
 	s.nestedResult(w, r, "/tests/loadshed/custom-inner", nil)
 }
+
+func (s *State) bulkheadIncluded(w http.ResponseWriter, r *http.Request) {
+	s.nestedResult(w, r, "/tests/bulkhead/included/inner", nil)
+}
+
+func (s *State) bulkheadIncludedOutside(w http.ResponseWriter, r *http.Request) {
+	s.nestedResult(w, r, "/tests/bulkhead/included-outside-inner", nil)
+}
+
+func (s *State) bulkheadNoRetry(w http.ResponseWriter, r *http.Request) {
+	s.nestedResult(w, r, "/tests/bulkhead/no-retry-inner", nil)
+}
+
+func (s *State) bulkheadWildSkip(w http.ResponseWriter, r *http.Request) {
+	s.nestedResult(w, r, "/tests/bulkhead/wild/skip/inner", nil)
+}
+
+func (s *State) bulkheadWildNested(w http.ResponseWriter, r *http.Request) {
+	s.nestedResult(w, r, "/tests/bulkhead/wild/inner", nil)
+}
+
+func (s *State) loadshedIncluded(w http.ResponseWriter, r *http.Request) {
+	s.nestedResult(w, r, "/tests/loadshed/included/inner", nil)
+}
+
+func (s *State) loadshedIncludedOutside(w http.ResponseWriter, r *http.Request) {
+	s.nestedResult(w, r, "/tests/loadshed/included-outside-inner", nil)
+}
+
+func (s *State) loadshedNoRetry(w http.ResponseWriter, r *http.Request) {
+	s.nestedResult(w, r, "/tests/loadshed/no-retry-inner", nil)
+}
+
+func (s *State) loadshedNoProbe(w http.ResponseWriter, r *http.Request) {
+	s.nestedResult(w, r, "/tests/loadshed/no-probe-inner", map[string]string{"X-Priority": "high"})
+}
+
+func (s *State) loadshedLow(w http.ResponseWriter, r *http.Request) {
+	s.nestedResult(w, r, "/tests/loadshed/low-inner", nil)
+}
