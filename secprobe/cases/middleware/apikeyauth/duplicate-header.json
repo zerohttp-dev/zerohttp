@@ -1,0 +1,47 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "apikeyauth-duplicate-header-001",
+  "name": "Duplicate API key headers use the first value deterministically",
+  "group": "apikeyauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 5.3",
+    "RFC 9112 section 3.2",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/apikeyauth/header",
+  "steps": [
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/apikeyauth/header HTTP/1.1\r\nHost: {{authority}}\r\nX-API-Key: not-a-configured-key\r\nX-API-Key: key-alpha\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 401,
+        "close": true
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/apikeyauth/header HTTP/1.1\r\nHost: {{authority}}\r\nX-API-Key: key-alpha\r\nX-API-Key: not-a-configured-key\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "id": "alice",
+            "auth": true
+          }
+        },
+        "close": true
+      }
+    }
+  ]
+}

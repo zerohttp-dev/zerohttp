@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "contenttype-malformed-parameter-001",
+  "name": "A malformed Content-Type parameter is rejected with 415",
+  "group": "contenttype",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.3",
+    "CWE-20"
+  ],
+  "endpoint": "/tests/contenttype/json",
+  "request": {
+    "method": "POST",
+    "headers": {
+      "Content-Type": "application/json; charset=\"utf-8"
+    },
+    "body": "abc"
+  },
+  "expect": {
+    "status": 415
+  }
+}

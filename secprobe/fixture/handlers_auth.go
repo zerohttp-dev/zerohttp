@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -18,27 +17,51 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 )
 
+// signFixtureHS256 signs a raw JOSE header and payload with the fixture JWT
+// secret. Tests use it to mint tokens that a conforming validator must reject.
+func signFixtureHS256(headerJSON, payloadJSON string) string {
+	header := base64.RawURLEncoding.EncodeToString([]byte(headerJSON))
+	body := base64.RawURLEncoding.EncodeToString([]byte(payloadJSON))
+	mac := hmac.New(sha256.New, []byte(jwtSecret))
+	mac.Write([]byte(header + "." + body))
+	return header + "." + body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
 // jwtCritToken mints a correctly signed HS256 token whose header carries an
 // unsupported crit extension. A conforming validator must reject it.
 func (s *State) jwtCritToken(w http.ResponseWriter, _ *http.Request) {
-	payload, err := json.Marshal(map[string]any{
-		"iss": "secprobe",
-		"aud": "secprobe-tests",
-		"sub": "alice",
-		"exp": int64(4102444800),
-	})
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT","crit":["exp"]}`))
-	body := base64.RawURLEncoding.EncodeToString(payload)
-	mac := hmac.New(sha256.New, []byte(jwtSecret))
-	mac.Write([]byte(header + "." + body))
-	token := header + "." + body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-
+	token := signFixtureHS256(
+		`{"alg":"HS256","typ":"JWT","crit":["exp"]}`,
+		`{"iss":"secprobe","aud":"secprobe-tests","sub":"alice","exp":4102444800}`,
+	)
 	s.writeJSON(w, http.StatusOK, map[string]any{"token": token})
+}
+
+// jwtDuplicateExpTokens mints tokens with a duplicated exp claim. RFC 7519
+// permits a parser to use the lexically last duplicate, so the pair reports
+// which value wins deterministically.
+func (s *State) jwtDuplicateExpTokens(w http.ResponseWriter, _ *http.Request) {
+	const (
+		header = `{"alg":"HS256","typ":"JWT"}`
+		prefix = `{"iss":"secprobe","aud":"secprobe-tests","sub":"alice",`
+	)
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"last_valid":   signFixtureHS256(header, prefix+`"exp":1,"exp":4102444800}`),
+		"last_expired": signFixtureHS256(header, prefix+`"exp":4102444800,"exp":1}`),
+	})
+}
+
+// jwtDuplicateAudienceTokens mints tokens with a duplicated aud claim. The
+// lexically last value decides whether the audience is accepted.
+func (s *State) jwtDuplicateAudienceTokens(w http.ResponseWriter, _ *http.Request) {
+	const (
+		header = `{"alg":"HS256","typ":"JWT"}`
+		suffix = `,"sub":"alice","exp":4102444800}`
+	)
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"last_valid":   signFixtureHS256(header, `{"iss":"secprobe","aud":"evil","aud":"secprobe-tests"`+suffix),
+		"last_invalid": signFixtureHS256(header, `{"iss":"secprobe","aud":"secprobe-tests","aud":"evil"`+suffix),
+	})
 }
 
 func (s *State) mtlsEcho(w http.ResponseWriter, r *http.Request) {
