@@ -1,0 +1,39 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-media-type-charset-001",
+  "name": "Media type negotiation preserves charset parameters",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 8.3.2",
+    "zerohttp versioning documentation: media type negotiation"
+  ],
+  "endpoint": "/tests/versioning/json-charset",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept": "application/vnd.secprobe.v2+json"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/vnd.secprobe.v2+json; charset=utf-8"
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "version": "v2"
+      }
+    }
+  }
+}

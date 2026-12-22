@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-redirect-scheme-relative-001",
+  "name": "Rewriting a redirect must not turn a version-internal path into a scheme-relative URL",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-601",
+    "RFC 3986 section 4.2",
+    "RFC 9110 section 10.2.2",
+    "zerohttp versioning documentation: redirect rewriting"
+  ],
+  "endpoint": "/tests/versioning/redirect-scheme-relative",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/versioning/redirect-scheme-relative HTTP/1.1\r\nHost: {{authority}}\r\nAPI-Version: v2\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 302,
+    "headers": {
+      "Location": {
+        "equals": "/evil.example/x"
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "close": true
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-header-invalid-no-fallback-001",
+  "name": "An unsupported API-Version header is rejected instead of falling back to Accept",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.1",
+    "RFC 9457 section 3",
+    "zerohttp versioning documentation: negotiation order"
+  ],
+  "endpoint": "/tests/versioning/users",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "API-Version": "v99",
+      "Accept": "application/vnd.secprobe.v1+json"
+    }
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/problem+json"
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 400,
+        "detail": "Unsupported API version",
+        "requested_version": "v99",
+        "supported_versions": [
+          "v1",
+          "v2",
+          "v3"
+        ]
+      }
+    }
+  }
+}

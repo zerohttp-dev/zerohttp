@@ -1,0 +1,74 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-header-normalized-001",
+  "name": "Version header values are trimmed and normalized before lookup",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 5.5",
+    "zerohttp versioning documentation: version names"
+  ],
+  "endpoint": "/tests/versioning/users",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "API-Version": "1"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "version": "v1",
+            "path": "/v1/tests/versioning/users"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "API-Version": "V2"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "version": "v2",
+            "path": "/v2/tests/versioning/users"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "API-Version": " v1 "
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Deprecation": {
+            "equals": "@1735689600"
+          }
+        },
+        "body": {
+          "json": {
+            "version": "v1"
+          }
+        }
+      }
+    }
+  ]
+}

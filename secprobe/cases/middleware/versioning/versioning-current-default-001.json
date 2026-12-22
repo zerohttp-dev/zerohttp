@@ -1,0 +1,38 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-current-default-001",
+  "name": "A request without a version selector uses the current version",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 12.5.5",
+    "zerohttp versioning documentation: negotiation order"
+  ],
+  "endpoint": "/tests/versioning/users",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/json"
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "version": "v2",
+        "path": "/v2/tests/versioning/users",
+        "original_path": "/tests/versioning/users"
+      }
+    }
+  }
+}

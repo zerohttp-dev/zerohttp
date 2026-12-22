@@ -1,0 +1,57 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-excluded-prefix-001",
+  "name": "An excluded prefix bypasses negotiation for the base path and paths below it",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "zerohttp versioning documentation: ExcludedPaths"
+  ],
+  "endpoint": "/tests/versioning/prefix",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Vary": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "excluded": true,
+            "path": "/tests/versioning/prefix"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/versioning/prefix/item"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Vary": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "excluded": true,
+            "path": "/tests/versioning/prefix/item"
+          }
+        }
+      }
+    }
+  ]
+}

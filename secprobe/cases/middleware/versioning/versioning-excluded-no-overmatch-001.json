@@ -1,0 +1,34 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-excluded-no-overmatch-001",
+  "name": "A prefix exclusion does not swallow a sibling path that only shares a prefix",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "zerohttp versioning documentation: ExcludedPaths"
+  ],
+  "endpoint": "/tests/versioning/prefix-other",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "version": "v2",
+        "path": "/v2/tests/versioning/prefix-other",
+        "original_path": "/tests/versioning/prefix-other"
+      }
+    }
+  }
+}

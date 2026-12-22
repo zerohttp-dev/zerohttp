@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-media-type-select-001",
+  "name": "A vendor media type in Accept selects the version and rewrites the JSON content type",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.1",
+    "RFC 9110 section 8.3",
+    "RFC 9745 section 2",
+    "zerohttp versioning documentation: media type negotiation"
+  ],
+  "endpoint": "/tests/versioning/users",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept": "application/vnd.secprobe.v1+json"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/vnd.secprobe.v1+json"
+      },
+      "Deprecation": {
+        "equals": "@1735689600"
+      },
+      "Sunset": {
+        "equals": "Thu, 01 Jan 2026 00:00:00 GMT"
+      },
+      "Link": {
+        "equals": "<https://example.com/migrate-to-v2>; rel=\"deprecation\", </v2/tests/versioning/users>; rel=\"successor-version\""
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "version": "v1",
+        "path": "/v1/tests/versioning/users",
+        "original_path": "/tests/versioning/users"
+      }
+    }
+  }
+}

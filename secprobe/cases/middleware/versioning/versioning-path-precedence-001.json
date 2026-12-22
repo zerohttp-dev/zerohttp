@@ -1,0 +1,53 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-path-precedence-001",
+  "name": "A version in the path wins over the API-Version header",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.1",
+    "RFC 9745 section 2",
+    "RFC 8594 section 3",
+    "RFC 8288 section 3",
+    "zerohttp versioning documentation: negotiation order"
+  ],
+  "endpoint": "/v1/tests/versioning/users",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "API-Version": "v2"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/json"
+      },
+      "Deprecation": {
+        "equals": "@1735689600"
+      },
+      "Sunset": {
+        "equals": "Thu, 01 Jan 2026 00:00:00 GMT"
+      },
+      "Link": {
+        "equals": "<https://example.com/migrate-to-v2>; rel=\"deprecation\", </v2/tests/versioning/users>; rel=\"successor-version\""
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "version": "v1",
+        "path": "/v1/tests/versioning/users",
+        "api_version": "v2"
+      }
+    }
+  }
+}

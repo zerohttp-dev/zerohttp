@@ -42,7 +42,8 @@
     "timeout",
     "tracer",
     "trailingslash",
-    "value"
+    "value",
+    "versioning"
   ],
   "transports": [
     "http",

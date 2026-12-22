@@ -1,0 +1,39 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-media-type-qvalue-001",
+  "name": "Media type negotiation honors quality values",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 12.5.1",
+    "zerohttp versioning documentation: media type negotiation"
+  ],
+  "endpoint": "/tests/versioning/users",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "Accept": "application/vnd.secprobe.v1+json;q=0.5, application/vnd.secprobe.v2+json;q=0.9"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/vnd.secprobe.v2+json"
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "version": "v2"
+      }
+    }
+  }
+}

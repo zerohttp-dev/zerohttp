@@ -1,0 +1,47 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-header-precedence-accept-001",
+  "name": "The API-Version header wins over Accept and does not rewrite the content type",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 12.5.1",
+    "zerohttp versioning documentation: negotiation order"
+  ],
+  "endpoint": "/tests/versioning/users",
+  "request": {
+    "method": "GET",
+    "headers": {
+      "API-Version": "v1",
+      "Accept": "application/vnd.secprobe.v2+json"
+    }
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/json"
+      },
+      "Deprecation": {
+        "equals": "@1735689600"
+      },
+      "Link": {
+        "equals": "<https://example.com/migrate-to-v2>; rel=\"deprecation\", </v2/tests/versioning/users>; rel=\"successor-version\""
+      },
+      "Vary": {
+        "equals": "API-Version, Accept"
+      }
+    },
+    "body": {
+      "json": {
+        "version": "v1",
+        "path": "/v1/tests/versioning/users"
+      }
+    }
+  }
+}

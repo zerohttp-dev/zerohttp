@@ -1,0 +1,64 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "versioning-path-normalized-001",
+  "name": "Non-canonical path versions select the registered version and keep deprecation metadata",
+  "group": "versioning",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 3986 section 3.3",
+    "zerohttp versioning documentation: version names",
+    "zerohttp versioning documentation: path negotiation"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/V1/tests/versioning/users"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Deprecation": {
+            "equals": "@1735689600"
+          },
+          "Vary": {
+            "equals": "API-Version, Accept"
+          }
+        },
+        "body": {
+          "json": {
+            "version": "v1",
+            "path": "/v1/tests/versioning/users",
+            "original_path": "/V1/tests/versioning/users"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/1/tests/versioning/users"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Deprecation": {
+            "equals": "@1735689600"
+          }
+        },
+        "body": {
+          "json": {
+            "version": "v1",
+            "path": "/v1/tests/versioning/users",
+            "original_path": "/1/tests/versioning/users"
+          }
+        }
+      }
+    }
+  ]
+}

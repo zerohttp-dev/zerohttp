@@ -90,7 +90,7 @@ var MiddlewareGroups = []string{
 	"recover", "setheader", "value", "digest", "mtls", "contentcharset",
 	"deprecation", "prefer", "reverseproxy", "circuitbreaker",
 	"requestlogger", "servertiming", "bulkhead", "loadshed", "tracer",
-	"defaults",
+	"versioning", "defaults",
 }
 
 // Options configures the fixture.
@@ -254,6 +254,7 @@ func (s *State) register(app *zh.Server) {
 	s.registerObservability(app)
 	s.registerConcurrency(app)
 	s.registerDefaults(app)
+	s.registerVersioning(app)
 	app.GET("/tests/meta", http.HandlerFunc(s.meta))
 	app.POST("/tests/meta/reset", http.HandlerFunc(s.reset))
 }
