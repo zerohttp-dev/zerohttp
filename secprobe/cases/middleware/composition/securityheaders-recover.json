@@ -1,0 +1,96 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-securityheaders-recover-001",
+  "name": "Security headers cover router errors and a recovered panic",
+  "group": "composition",
+  "requires": [
+    "securityheaders",
+    "recover"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-693",
+    "RFC 9110 section 15.6.1"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/security/ok"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Content-Type-Options": {
+            "equals": "nosniff"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/security/missing"
+      },
+      "expect": {
+        "status": 404,
+        "headers": {
+          "X-Content-Type-Options": {
+            "equals": "nosniff"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 404,
+            "title": "Not Found"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/composition/security/only-get"
+      },
+      "expect": {
+        "status": 405,
+        "headers": {
+          "X-Content-Type-Options": {
+            "equals": "nosniff"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 405,
+            "title": "Method Not Allowed"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/security/panic"
+      },
+      "expect": {
+        "status": 500,
+        "headers": {
+          "X-Content-Type-Options": {
+            "equals": "nosniff"
+          }
+        },
+        "body": {
+          "json": {
+            "status": 500,
+            "title": "Internal Server Error"
+          }
+        }
+      }
+    }
+  ]
+}

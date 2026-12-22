@@ -1,0 +1,82 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-csrf-contenttype-001",
+  "name": "Content type validation runs before CSRF and CSRF still rejects a missing token",
+  "group": "composition",
+  "requires": [
+    "contenttype",
+    "csrf"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-352",
+    "CWE-436",
+    "RFC 9110 section 8.3"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/composition/csrf-contenttype",
+        "headers": {
+          "Content-Type": "text/plain"
+        },
+        "body": "x"
+      },
+      "expect": {
+        "status": 415,
+        "body": {
+          "json": {
+            "status": 415,
+            "detail": "Unsupported content type"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/composition/csrf-contenttype",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{}"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "json": {
+            "status": 403,
+            "detail": "CSRF token is missing or invalid"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/composition/csrf-contenttype",
+        "headers": {
+          "Content-Type": "application/json",
+          "Cookie": "__Host-csrf_token=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA",
+          "X-CSRF-Token": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWZF6BbL_VdQxDe5yUcLOGOWlbdlt2ULeorJxW-FacunHA"
+        },
+        "body": "{}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "token_set": true
+          }
+        }
+      }
+    }
+  ]
+}

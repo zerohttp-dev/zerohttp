@@ -3,6 +3,7 @@ package fixture
 import (
 	"io"
 	"net/http"
+	"strings"
 )
 
 func (s *State) encodingEcho(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +44,13 @@ func (s *State) compressPreencoded(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Encoding", "gzip")
 	_, _ = w.Write([]byte("PRECOMPRESSED"))
+}
+
+// compositionDigestBody is large enough to compress and predictable enough to
+// assert digest presence without depending on the encoded bytes.
+func (s *State) compositionDigestBody(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, strings.Repeat("composition-digest-compress-", 64))
 }
 
 func (s *State) compressNotFound(w http.ResponseWriter, _ *http.Request) {

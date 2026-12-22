@@ -1,0 +1,42 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-proxy-securityheaders-001",
+  "name": "A proxied response keeps security headers and the upstream body",
+  "group": "composition",
+  "requires": [
+    "reverseproxy",
+    "securityheaders"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-693",
+    "RFC 9110 section 7.6.1"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/proxy-security"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Content-Type-Options": {
+            "equals": "nosniff"
+          }
+        },
+        "body": {
+          "json": {
+            "method": "GET",
+            "path": "/tests/composition/proxy-security"
+          }
+        }
+      }
+    }
+  ]
+}

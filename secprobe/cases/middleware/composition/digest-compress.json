@@ -1,0 +1,69 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-digest-compress-001",
+  "name": "Digest covers the encoded body and Repr-Digest is omitted when compressed",
+  "group": "composition",
+  "requires": [
+    "digest",
+    "compress"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9530 section 3",
+    "RFC 9110 section 8.4",
+    "CWE-354"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/digest-compress",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Encoding": {
+            "equals": "gzip"
+          },
+          "Content-Digest": {
+            "matches": "^sha-256=:[A-Za-z0-9+/=]+:$"
+          },
+          "Repr-Digest": {
+            "absent": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/digest-compress",
+        "headers": {
+          "Accept-Encoding": "identity"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Content-Digest": {
+            "matches": "^sha-256=:[A-Za-z0-9+/=]+:$"
+          },
+          "Repr-Digest": {
+            "matches": "^sha-256=:[A-Za-z0-9+/=]+:$"
+          }
+        }
+      }
+    }
+  ]
+}
