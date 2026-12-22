@@ -59,6 +59,12 @@ the case ID as `name`. Assertion failures become `failure` elements, runner
 errors become `error`, and skipped cases become `skipped` with the reason.
 Case durations include the reset before each case.
 
+Pass `--sarif report.sarif` to write a SARIF 2.1.0 log for code scanning.
+Failures and runner errors become results whose level follows the case
+severity, skipped cases use level `none`, and each rule carries the case
+references as tags plus a `security-severity` score. The result location points
+at the case file.
+
 Select a TLS profile with `--profile`:
 
 ```sh
@@ -80,6 +86,22 @@ Validate case files without a server:
 go run ./cmd/secprobe validate --cases ./cases
 go run ./cmd/secprobe list --cases ./cases --group cache
 ```
+
+Validation with `--manifest` also fails when the manifest declares a
+capability that no non-exempt case guards. A case guards its group by default,
+or the capability named by `negative.guard`; capability matching uses the root
+before any dot.
+
+Generate a coverage matrix from the case references:
+
+```sh
+go run ./cmd/secprobe coverage --cases ./cases --format markdown
+go run ./cmd/secprobe coverage --cases ./cases --format json --output coverage.json
+```
+
+The report lists case, guarding-case, and high-severity counts per group, then
+indexes every `CWE-N` and `ASVS X.Y.Z` reference with the cases and groups that
+cite it, and the highest severity among them.
 
 Run the integration and negative-control tests:
 
@@ -256,4 +278,5 @@ trailers, HTTP/1.0 Host rules, and declared-oversize bodies that never arrive.
 
 ## Not yet implemented
 
-- CI wiring for the JUnit report.
+- CI wiring for the JUnit and SARIF reports in downstream projects.
+- Duplicate-header, trailer, and TLS version or cipher assertions.

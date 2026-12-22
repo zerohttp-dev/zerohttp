@@ -480,6 +480,11 @@ func (c *Case) NegativeExempt() bool {
 	return c.Negative != nil && c.Negative.Exempt != ""
 }
 
+// SourcePath returns the case file path recorded while loading the corpus.
+func (c *Case) SourcePath() string {
+	return c.pathOnDisk
+}
+
 // evalPath returns the path for a request, falling back to the case endpoint.
 func (c *Case) evalPath(req *Request) string {
 	if req.Path != "" {
