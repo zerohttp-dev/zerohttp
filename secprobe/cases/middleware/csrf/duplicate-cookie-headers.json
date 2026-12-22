@@ -1,0 +1,71 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "csrf-duplicate-cookie-headers-001",
+  "name": "Duplicate CSRF cookie headers use the first value deterministically",
+  "group": "csrf",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 6265 section 5.4",
+    "CWE-352",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/csrf/protected",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "capture": {
+        "csrf": {
+          "cookie": "__Host-csrf_token"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "token_set": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "POST /tests/csrf/protected HTTP/1.1\r\nHost: {{authority}}\r\nCookie: __Host-csrf_token={{csrf}}\r\nCookie: __Host-csrf_token=attacker\r\nX-CSRF-Token: {{csrf}}\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "token_set": true
+          }
+        },
+        "close": true
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "POST /tests/csrf/protected HTTP/1.1\r\nHost: {{authority}}\r\nCookie: __Host-csrf_token=attacker\r\nCookie: __Host-csrf_token={{csrf}}\r\nX-CSRF-Token: {{csrf}}\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 403,
+        "body": {
+          "json": {
+            "status": 403,
+            "detail": "CSRF token is missing or invalid"
+          }
+        },
+        "close": true
+      }
+    }
+  ]
+}

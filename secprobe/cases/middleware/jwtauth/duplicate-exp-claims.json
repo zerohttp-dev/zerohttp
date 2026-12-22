@@ -1,0 +1,72 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "jwtauth-duplicate-exp-claims-001",
+  "name": "A duplicated exp claim resolves to the last value deterministically",
+  "group": "jwtauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 7519 section 4",
+    "RFC 8725 section 3.1",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/jwtauth/duplicate-exp-tokens",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "capture": {
+        "last_valid": {
+          "json": "last_valid"
+        },
+        "last_expired": {
+          "json": "last_expired"
+        }
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/jwtauth/protected",
+        "headers": {
+          "Authorization": "Bearer {{last_expired}}"
+        }
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "json": {
+            "title": "Invalid Token",
+            "status": 401
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/jwtauth/protected",
+        "headers": {
+          "Authorization": "Bearer {{last_valid}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "iss": "secprobe",
+            "sub": "alice"
+          }
+        }
+      }
+    }
+  ]
+}

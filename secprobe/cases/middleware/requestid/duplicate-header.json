@@ -1,0 +1,62 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "requestid-duplicate-header-001",
+  "name": "Duplicate request ID headers use the first value deterministically",
+  "group": "requestid",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 5.3",
+    "RFC 9112 section 3.2",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/requestid/default",
+  "steps": [
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/requestid/default HTTP/1.1\r\nHost: {{authority}}\r\nX-Request-Id: client-abc\r\nX-Request-Id: client-def\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Request-Id": {
+            "equals": "client-abc"
+          }
+        },
+        "body": {
+          "json": {
+            "id": "client-abc",
+            "request_id": "client-abc"
+          }
+        },
+        "close": true
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/requestid/default HTTP/1.1\r\nHost: {{authority}}\r\nX-Request-Id: client-def\r\nX-Request-Id: client-abc\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Request-Id": {
+            "equals": "client-def"
+          }
+        },
+        "body": {
+          "json": {
+            "id": "client-def",
+            "request_id": "client-def"
+          }
+        },
+        "close": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "hmacauth-duplicate-timestamp-001",
+  "name": "A duplicated signed timestamp header invalidates the signature",
+  "group": "hmacauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 5.3",
+    "RFC 9112 section 3.2",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/hmacauth/valid",
+  "steps": [
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/hmacauth/valid HTTP/1.1\r\nHost: {{authority}}\r\nX-Timestamp: 2026-12-18T00:00:00Z\r\nX-Timestamp: 2026-12-18T00:00:00Z\r\nAuthorization: HMAC-SHA256 Credential=alice/2026-12-18T00:00:00Z, SignedHeaders=x-timestamp, Signature=lwCcSyR5+28pHEXYx7/clMbTJAcNONTKlLQ5yp/iLGg=\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "json": {
+            "status": 401,
+            "title": "Signature Mismatch"
+          }
+        },
+        "close": true
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/hmacauth/valid HTTP/1.1\r\nHost: {{authority}}\r\nX-Timestamp: 2026-12-18T00:00:00Z\r\nX-Timestamp: 2020-01-01T00:00:00Z\r\nAuthorization: HMAC-SHA256 Credential=alice/2026-12-18T00:00:00Z, SignedHeaders=x-timestamp, Signature=lwCcSyR5+28pHEXYx7/clMbTJAcNONTKlLQ5yp/iLGg=\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 401,
+        "body": {
+          "json": {
+            "status": 401,
+            "title": "Signature Mismatch"
+          }
+        },
+        "close": true
+      }
+    }
+  ]
+}

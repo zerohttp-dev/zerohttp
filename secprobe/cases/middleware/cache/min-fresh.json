@@ -1,0 +1,81 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cache-min-fresh-001",
+  "name": "The min-fresh request directive forces a miss when freshness is too low",
+  "group": "cache",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9111 section 5.2.1.3"
+  ],
+  "endpoint": "/tests/cache/hit",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/cache/hit"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/clock/advance",
+        "body": "{\"milliseconds\":10000}"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/cache/hit",
+        "headers": {
+          "Cache-Control": "min-fresh=60"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "call": 2
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/cache/hit",
+        "headers": {
+          "Cache-Control": "min-fresh=30"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "Cache-Status": {
+            "matches": "^zerohttp; hit"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 2
+          }
+        }
+      }
+    }
+  ]
+}

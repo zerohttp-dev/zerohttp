@@ -1,0 +1,53 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "tracer-malformed-traceparent-001",
+  "name": "A malformed trusted traceparent is ignored and a new trace starts",
+  "group": "tracer",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-20",
+    "CWE-345",
+    "W3C Trace Context Level 1 section 3.2.2"
+  ],
+  "endpoint": "/tests/tracer/recorded",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/recorded",
+        "headers": {
+          "traceparent": "00-4BF92F3577B34DA6A3CE929D0E0E4736-00F067AA0BA902B7-01"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/tracer/last"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "found": true,
+            "incoming": false,
+            "incoming_trace_id": ""
+          }
+        }
+      }
+    }
+  ]
+}

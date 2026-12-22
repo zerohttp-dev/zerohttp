@@ -1,0 +1,47 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "basicauth-duplicate-authorization-001",
+  "name": "Duplicate Authorization headers use the first value deterministically",
+  "group": "basicauth",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 5.3",
+    "RFC 9112 section 3.2",
+    "CWE-444"
+  ],
+  "endpoint": "/tests/basicauth/basic",
+  "steps": [
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/basicauth/basic HTTP/1.1\r\nHost: {{authority}}\r\nAuthorization: Basic YWxpY2U6bm9wZQ==\r\nAuthorization: Basic YWxpY2U6d29uZGVybGFuZA==\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 401,
+        "close": true
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/basicauth/basic HTTP/1.1\r\nHost: {{authority}}\r\nAuthorization: Basic YWxpY2U6d29uZGVybGFuZA==\r\nAuthorization: Basic YWxpY2U6bm9wZQ==\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "ok": true,
+            "user": "alice",
+            "auth": true
+          }
+        },
+        "close": true
+      }
+    }
+  ]
+}
