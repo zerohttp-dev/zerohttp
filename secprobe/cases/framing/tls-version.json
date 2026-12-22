@@ -1,0 +1,26 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "framing-tls-version-001",
+  "name": "The TLS profile negotiates a modern protocol version",
+  "group": "framing",
+  "profiles": [
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 8446 section 4.2.1",
+    "RFC 5246 section 7.4.1.2"
+  ],
+  "endpoint": "/tests/meta",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 200,
+    "tls": {
+      "minVersion": "TLS 1.2",
+      "maxVersion": "TLS 1.3"
+    }
+  }
+}

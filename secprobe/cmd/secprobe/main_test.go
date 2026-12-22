@@ -93,6 +93,7 @@ func TestRunCommandWritesSARIF(t *testing.T) {
 		"--base-url", server.URL,
 		"--cases", casesDir,
 		"--sarif", reportPath,
+		"--shard", "1/1",
 		"--fail-on", "critical",
 	})
 	if err != nil {
@@ -170,6 +171,20 @@ func TestCoverageCommandWritesJSON(t *testing.T) {
 	}
 	if len(coverage.ASVS) != 1 || coverage.ASVS[0].ID != "ASVS-5.2.1" {
 		t.Errorf("ASVS = %+v", coverage.ASVS)
+	}
+}
+
+func TestParseShard(t *testing.T) {
+	if index, count, err := parseShard(""); err != nil || index != 0 || count != 0 {
+		t.Fatalf("empty shard = %d/%d, %v", index, count, err)
+	}
+	if index, count, err := parseShard("2/4"); err != nil || index != 2 || count != 4 {
+		t.Fatalf("shard 2/4 = %d/%d, %v", index, count, err)
+	}
+	for _, value := range []string{"0/4", "5/4", "1/0", "1", "a/4", "1/b"} {
+		if _, _, err := parseShard(value); err == nil {
+			t.Errorf("parseShard(%q) was accepted", value)
+		}
 	}
 }
 

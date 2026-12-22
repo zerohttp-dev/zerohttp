@@ -103,6 +103,16 @@ func (s *State) recoverOK(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+// framingTrailer declares two response trailers and fills them after the body.
+func (s *State) framingTrailer(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Trailer", "X-Checksum, X-Note")
+	w.Header().Set("Content-Type", "text/plain")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, "trailer-body")
+	w.Header().Set("X-Checksum", "abc123")
+	w.Header().Set("X-Note", "done")
+}
+
 // recoverFraming sets headers that describe a body that is never written, so
 // the recovery path must clear them before rendering the error response.
 func (s *State) recoverFraming(w http.ResponseWriter, _ *http.Request) {

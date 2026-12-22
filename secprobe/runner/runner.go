@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net"
 	"net/http"
@@ -74,6 +75,11 @@ type Options struct {
 	// TLS profiles require a Manifest that declares the profile and its CA
 	// (and client certificate for mtls) relative paths.
 	Profile string
+
+	// ShardIndex and ShardCount select one 1-based shard of the corpus for
+	// parallel CI runs. Both zero disables sharding.
+	ShardIndex int
+	ShardCount int
 }
 
 // Normalize fills defaults.
@@ -127,6 +133,14 @@ func Run(ctx context.Context, opts Options) ([]CaseResult, error) {
 		}
 	}
 	cases := casesForProfile(allCases, opts.Profile)
+	if opts.ShardCount > 0 {
+		if err := validateShard(opts.ShardIndex, opts.ShardCount); err != nil {
+			return nil, err
+		}
+		cases = shardCases(cases, opts.ShardIndex, opts.ShardCount)
+	} else if opts.ShardIndex != 0 {
+		return nil, fmt.Errorf("shard index requires a shard count")
+	}
 	if len(cases) == 0 {
 		return nil, fmt.Errorf("no cases run under profile %q", opts.Profile)
 	}
@@ -171,6 +185,34 @@ func Run(ctx context.Context, opts Options) ([]CaseResult, error) {
 		results = append(results, result)
 	}
 	return results, nil
+}
+
+func validateShard(index, count int) error {
+	if count < 1 {
+		return fmt.Errorf("shard count must be positive")
+	}
+	if index < 1 || index > count {
+		return fmt.Errorf("shard index %d is outside 1..%d", index, count)
+	}
+	return nil
+}
+
+// shardFor assigns a case ID to a 1-based shard. FNV-1a keeps the assignment
+// stable across runs and independent of case order.
+func shardFor(caseID string, count int) int {
+	hash := fnv.New64a()
+	_, _ = hash.Write([]byte(caseID))
+	return int(hash.Sum64()%uint64(count)) + 1 //nolint:gosec // count is validated positive before sharding
+}
+
+func shardCases(cases []*Case, index, count int) []*Case {
+	selected := make([]*Case, 0, len(cases)/count+1)
+	for _, c := range cases {
+		if shardFor(c.ID, count) == index {
+			selected = append(selected, c)
+		}
+	}
+	return selected
 }
 
 // fixtureMetadata is the subset of GET /tests/meta the runner consumes.
@@ -283,8 +325,10 @@ func runCase(
 type response struct {
 	StatusCode int
 	Header     http.Header
+	Trailer    http.Header
 	Body       []byte
 	Closed     bool
+	TLS        *tls.ConnectionState
 }
 
 func runStep(
@@ -321,7 +365,9 @@ func runStep(
 		case <-timer.C:
 		}
 	}
+	requestStart := time.Now()
 	resp, err := doRequest(ctx, client, baseURL, tlsConfig, c, resolved)
+	requestDuration := time.Since(requestStart)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -330,6 +376,7 @@ func runStep(
 	}
 
 	failures := checkResponse(resp, expect)
+	failures = append(failures, checkDuration(requestDuration, expect.Duration)...)
 	if expect.Close {
 		if request.Transport != "raw" {
 			failures = append(failures, "connection: close assertion requires the raw transport")
@@ -406,11 +453,17 @@ func doRequest(
 		return nil, err
 	}
 	resp.Body.Close()
-	return &response{
+	result := &response{
 		StatusCode: resp.StatusCode,
 		Header:     resp.Header,
+		Trailer:    resp.Trailer,
 		Body:       responseBody,
-	}, nil
+	}
+	if resp.TLS != nil {
+		state := *resp.TLS
+		result.TLS = &state
+	}
+	return result, nil
 }
 
 func doRawRequest(ctx context.Context, baseURL string, tlsConfig *tls.Config, request Request) (*response, error) {
@@ -441,6 +494,7 @@ func doRawRequest(ctx context.Context, baseURL string, tlsConfig *tls.Config, re
 		_ = conn.Close()
 		return nil, err
 	}
+	var tlsState *tls.ConnectionState
 	if target.Scheme == "https" {
 		config := tlsConfig.Clone()
 		if config.ServerName == "" {
@@ -451,6 +505,8 @@ func doRawRequest(ctx context.Context, baseURL string, tlsConfig *tls.Config, re
 			_ = conn.Close()
 			return nil, fmt.Errorf("TLS handshake: %w", err)
 		}
+		state := tlsConn.ConnectionState()
+		tlsState = &state
 		conn = tlsConn
 	}
 	defer conn.Close()
@@ -483,8 +539,10 @@ func doRawRequest(ctx context.Context, baseURL string, tlsConfig *tls.Config, re
 	return &response{
 		StatusCode: httpResponse.StatusCode,
 		Header:     httpResponse.Header,
+		Trailer:    httpResponse.Trailer,
 		Body:       body,
 		Closed:     closed,
+		TLS:        tlsState,
 	}, nil
 }
 
@@ -527,40 +585,103 @@ func checkResponse(resp *response, expect Expect) []string {
 		failures = append(failures, fmt.Sprintf("status: want %d, got %d", expect.Status, resp.StatusCode))
 	}
 
-	headerNames := make([]string, 0, len(expect.Headers))
-	for name := range expect.Headers {
-		headerNames = append(headerNames, name)
-	}
-	sort.Strings(headerNames)
-	for _, name := range headerNames {
-		assertion := expect.Headers[name]
-		values := resp.Header.Values(name)
-		joined := strings.Join(values, ", ")
-		switch {
-		case assertion.Absent:
-			if len(values) > 0 {
-				failures = append(failures, fmt.Sprintf("header %s: want absent, got %q", name, joined))
-			}
-		case assertion.Equals != nil:
-			if joined != *assertion.Equals {
-				failures = append(failures, fmt.Sprintf("header %s: want equals %q, got %q", name, *assertion.Equals, joined))
-			}
-		case assertion.Contains != nil:
-			if !strings.Contains(joined, *assertion.Contains) {
-				failures = append(failures, fmt.Sprintf("header %s: want contains %q, got %q", name, *assertion.Contains, joined))
-			}
-		case assertion.Matches != nil:
-			ok, err := regexp.MatchString(*assertion.Matches, joined)
-			if err != nil {
-				failures = append(failures, fmt.Sprintf("header %s: invalid regexp %q: %v", name, *assertion.Matches, err))
-			} else if !ok {
-				failures = append(failures, fmt.Sprintf("header %s: want matches %q, got %q", name, *assertion.Matches, joined))
-			}
-		}
+	failures = append(failures, checkHeaderSet("header", resp.Header, expect.Headers)...)
+	failures = append(failures, checkHeaderSet("trailer", resp.Trailer, expect.Trailers)...)
+	if expect.TLS != nil {
+		failures = append(failures, checkTLS(resp.TLS, *expect.TLS)...)
 	}
 
 	if expect.Body != nil {
 		failures = append(failures, checkBody(resp.Body, *expect.Body)...)
+	}
+	return failures
+}
+
+func checkHeaderSet(scope string, actual http.Header, assertions map[string]HeaderAssertion) []string {
+	var failures []string
+	names := make([]string, 0, len(assertions))
+	for name := range assertions {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		assertion := assertions[name]
+		values := actual.Values(name)
+		joined := strings.Join(values, ", ")
+		switch {
+		case assertion.Absent:
+			if len(values) > 0 {
+				failures = append(failures, fmt.Sprintf("%s %s: want absent, got %q", scope, name, joined))
+			}
+		case assertion.Equals != nil:
+			if joined != *assertion.Equals {
+				failures = append(failures, fmt.Sprintf("%s %s: want equals %q, got %q", scope, name, *assertion.Equals, joined))
+			}
+		case assertion.Contains != nil:
+			if !strings.Contains(joined, *assertion.Contains) {
+				failures = append(failures, fmt.Sprintf("%s %s: want contains %q, got %q", scope, name, *assertion.Contains, joined))
+			}
+		case assertion.Matches != nil:
+			ok, err := regexp.MatchString(*assertion.Matches, joined)
+			if err != nil {
+				failures = append(failures, fmt.Sprintf("%s %s: invalid regexp %q: %v", scope, name, *assertion.Matches, err))
+			} else if !ok {
+				failures = append(failures, fmt.Sprintf("%s %s: want matches %q, got %q", scope, name, *assertion.Matches, joined))
+			}
+		case assertion.Count != nil:
+			if len(values) != *assertion.Count {
+				failures = append(failures, fmt.Sprintf("%s %s: want count %d, got %d (%q)", scope, name, *assertion.Count, len(values), joined))
+			}
+		}
+	}
+	return failures
+}
+
+func checkDuration(elapsed time.Duration, assertion *DurationAssertion) []string {
+	if assertion == nil {
+		return nil
+	}
+	millis := elapsed.Milliseconds()
+	var failures []string
+	if assertion.MinMillis > 0 && millis < int64(assertion.MinMillis) {
+		failures = append(failures, fmt.Sprintf("duration: want at least %dms, got %dms", assertion.MinMillis, millis))
+	}
+	if assertion.MaxMillis > 0 && millis > int64(assertion.MaxMillis) {
+		failures = append(failures, fmt.Sprintf("duration: want at most %dms, got %dms", assertion.MaxMillis, millis))
+	}
+	return failures
+}
+
+func checkTLS(state *tls.ConnectionState, assertion TLSAssertion) []string {
+	if state == nil {
+		return []string{"tls: connection is not TLS"}
+	}
+	var failures []string
+	version := tls.VersionName(state.Version)
+	if assertion.MinVersion != "" {
+		minRank, _ := tlsVersionRank(assertion.MinVersion)
+		if int(state.Version) < minRank {
+			failures = append(failures, fmt.Sprintf("tls version: want at least %s, got %s", assertion.MinVersion, version))
+		}
+	}
+	if assertion.MaxVersion != "" {
+		maxRank, _ := tlsVersionRank(assertion.MaxVersion)
+		if int(state.Version) > maxRank {
+			failures = append(failures, fmt.Sprintf("tls version: want at most %s, got %s", assertion.MaxVersion, version))
+		}
+	}
+	if len(assertion.Ciphers) > 0 {
+		cipher := tls.CipherSuiteName(state.CipherSuite)
+		allowed := false
+		for _, candidate := range assertion.Ciphers {
+			if candidate == cipher {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			failures = append(failures, fmt.Sprintf("tls cipher: %s is not in %v", cipher, assertion.Ciphers))
+		}
 	}
 	return failures
 }

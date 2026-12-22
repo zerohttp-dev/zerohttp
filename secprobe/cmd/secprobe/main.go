@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,7 +47,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `secprobe runs security conformance cases against a test fixture.
 
 Usage:
-  secprobe run --base-url http://127.0.0.1:8099 --cases ./cases [--manifest fixture.json] [--profile http|tls|mtls] [--compat compat/adapter.json] [--fail-on high] [--junit report.xml] [--sarif report.sarif] [-v]
+  secprobe run --base-url http://127.0.0.1:8099 --cases ./cases [--manifest fixture.json] [--profile http|tls|mtls] [--compat compat/adapter.json] [--fail-on high] [--junit report.xml] [--sarif report.sarif] [--shard 1/4] [-v]
   secprobe validate --cases ./cases [--manifest fixture.json] [--profile http|tls|mtls]
   secprobe negative --manifest fixture.json --server-cmd "go run ./cmd/fixture" --cases ./cases [--base-url URL]
   secprobe list --cases ./cases [--group cors] [--severity high]
@@ -66,12 +67,17 @@ func runCommand(args []string) error {
 	compatPath := flags.String("compat", "", "compat file with declared per-case overrides")
 	junitPath := flags.String("junit", "", "write a JUnit XML report to this file")
 	sarifPath := flags.String("sarif", "", "write a SARIF 2.1.0 report to this file")
+	shard := flags.String("shard", "", "run one shard of the corpus as index/count, for example 1/4")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	threshold := runner.SeverityRank(*failOn)
 	if threshold < 0 {
 		return fmt.Errorf("invalid --fail-on severity %q", *failOn)
+	}
+	shardIndex, shardCount, err := parseShard(*shard)
+	if err != nil {
+		return err
 	}
 	manifest, err := loadManifest(*manifestPath)
 	if err != nil {
@@ -83,12 +89,14 @@ func runCommand(args []string) error {
 	}
 
 	results, err := runner.Run(context.Background(), runner.Options{
-		BaseURL:  *baseURL,
-		CasesDir: *casesDir,
-		NoReset:  *noReset,
-		Manifest: manifest,
-		Profile:  *profile,
-		Compat:   compat,
+		BaseURL:    *baseURL,
+		CasesDir:   *casesDir,
+		NoReset:    *noReset,
+		Manifest:   manifest,
+		Profile:    *profile,
+		Compat:     compat,
+		ShardIndex: shardIndex,
+		ShardCount: shardCount,
 	})
 	if err != nil {
 		return err
@@ -262,6 +270,28 @@ func negativeCommand(args []string) error {
 		os.Exit(1)
 	}
 	return nil
+}
+
+func parseShard(value string) (int, int, error) {
+	if value == "" {
+		return 0, 0, nil
+	}
+	parts := strings.Split(value, "/")
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("invalid --shard %q (want index/count)", value)
+	}
+	index, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return 0, 0, fmt.Errorf("invalid --shard index %q", parts[0])
+	}
+	count, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return 0, 0, fmt.Errorf("invalid --shard count %q", parts[1])
+	}
+	if count < 1 || index < 1 || index > count {
+		return 0, 0, fmt.Errorf("invalid --shard %q (want 1 <= index <= count)", value)
+	}
+	return index, count, nil
 }
 
 func loadManifest(path string) (*runner.Manifest, error) {

@@ -1,0 +1,27 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "cookies-set-multiple-001",
+  "name": "Two cookies are sent as two Set-Cookie header values",
+  "group": "cookies",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 6265 section 3"
+  ],
+  "endpoint": "/tests/cookies/set-multiple",
+  "request": {
+    "method": "GET"
+  },
+  "expect": {
+    "status": 204,
+    "headers": {
+      "Set-Cookie": {
+        "count": 2
+      }
+    }
+  }
+}

@@ -72,6 +72,13 @@ go run ./cmd/secprobe run --cases ./cases --manifest fixture.json --profile tls
 go run ./cmd/secprobe run --cases ./cases --manifest fixture.json --profile mtls
 ```
 
+Split a run across CI jobs with `--shard index/count`. Cases are assigned by a
+stable hash of their ID, so every case runs in exactly one shard:
+
+```sh
+go run ./cmd/secprobe run --cases ./cases --shard 1/4
+```
+
 The runner rewrites `--base-url` to `https` and adds the manifest's
 `portOffset`: 1 for `tls`, 2 for `mtls`. The `mtls` profile loads the client
 certificate and key declared in the manifest. Cases without a `profiles` array
@@ -191,10 +198,35 @@ that a route, header, or rejection condition is absent and cannot distinguish a
 missing middleware. An exempt case is reported separately by the negative
 control instead of being required to fail.
 
-Header assertions are `equals`, `contains`, `matches` (regexp), or
-`absent: true`. Body assertions are `equals`, `json` (recursive subset), or
-`matches`. Header names are case-insensitive; multi-value headers are compared
-as a comma-joined value. The runner sends `Accept: application/json` by default
+Header and trailer assertions are `equals`, `contains`, `matches` (regexp),
+`absent: true`, or `count` for the number of field values. Body assertions are
+`equals`, `json` (recursive subset), or `matches`. Header names are
+case-insensitive; multi-value headers are compared as a comma-joined value
+unless `count` is used. Trailers are read after the body, so they work with the
+HTTP client and the raw transport.
+
+Set `tls` on an expectation to assert the negotiated connection:
+
+```json
+"tls": {
+  "minVersion": "TLS 1.2",
+  "maxVersion": "TLS 1.3",
+  "ciphers": ["TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"]
+}
+```
+
+Version names use the `tls.VersionName` spelling and cipher names use
+`tls.CipherSuiteName`. Cases with TLS assertions must list only `tls` or
+`mtls` profiles.
+
+Bound the wall-clock time of a request with `duration`:
+
+```json
+"duration": {"minMillis": 40, "maxMillis": 5000}
+```
+
+Use generous bounds so CI scheduling delays do not create flakiness. The queue
+timeout case uses a lower bound to prove that a queued request actually waits. The runner sends `Accept: application/json` by default
 so problem-detail assertions exercise JSON rendering. Set `delayMillis` on a
 request to wait before sending it. The reference fixture prefers its
 `POST /tests/clock/advance` endpoint for cache freshness cases, which advances
@@ -279,4 +311,3 @@ trailers, HTTP/1.0 Host rules, and declared-oversize bodies that never arrive.
 ## Not yet implemented
 
 - CI wiring for the JUnit and SARIF reports in downstream projects.
-- Duplicate-header, trailer, and TLS version or cipher assertions.

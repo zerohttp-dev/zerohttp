@@ -21,6 +21,10 @@
       },
       "expect": {
         "status": 200,
+        "duration": {
+          "minMillis": 40,
+          "maxMillis": 5000
+        },
         "body": {
           "matches": "queue timeout.*\"inner_status\":503"
         }
