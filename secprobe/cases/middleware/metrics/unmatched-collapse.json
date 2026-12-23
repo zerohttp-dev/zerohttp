@@ -1,0 +1,68 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "metrics-unmatched-collapse-001",
+  "name": "Arbitrary request paths collapse to a single unmatched label",
+  "group": "metrics",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-770",
+    "CWE-400"
+  ],
+  "endpoint": "/tests/metrics/probe/card/attacker-aaa",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/probe/card/attacker-aaa"
+      },
+      "expect": {
+        "status": 404
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/probe/card/attacker-bbb/ccc"
+      },
+      "expect": {
+        "status": 404
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/labels/card"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "methods": [
+              "GET"
+            ],
+            "paths": [
+              "unmatched"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/scrape/card"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "matches": "http_requests_total\\{method=\"GET\",path=\"unmatched\",status=\"404\"\\} 2"
+        }
+      }
+    }
+  ]
+}

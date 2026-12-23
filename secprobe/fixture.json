@@ -25,6 +25,7 @@
     "jwtauth",
     "loadshed",
     "mediatype",
+    "metrics",
     "mtls",
     "multipart",
     "nocache",

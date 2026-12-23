@@ -95,6 +95,7 @@ var MiddlewareGroups = []string{
 	"deprecation", "prefer", "reverseproxy", "circuitbreaker",
 	"requestlogger", "servertiming", "bulkhead", "loadshed", "tracer",
 	"versioning", "sse", "pprof", "openapi", "multipart", "cookies", "defaults",
+	"metrics",
 }
 
 // Options configures the fixture.
@@ -181,6 +182,9 @@ type State struct {
 	cacheWindowCalls       counter
 	traceSink              *traceSink
 	clock                  *testClock
+	metricsMu              sync.Mutex
+	metricsLanes           map[string]*metricsLane
+	routePattern           func(*http.Request) (string, bool)
 }
 
 type breakerReset struct {
@@ -281,6 +285,7 @@ func (s *State) register(app *zh.Server) {
 	s.registerComposition(app)
 	s.registerStatic(app)
 	s.registerPagination(app)
+	s.registerMetrics(app)
 	app.GET("/tests/meta", http.HandlerFunc(s.meta))
 	app.GET("/tests/meta/goroutines", http.HandlerFunc(s.goroutines))
 	app.POST("/tests/meta/reset", http.HandlerFunc(s.reset))
@@ -431,6 +436,9 @@ func (s *State) reset(w http.ResponseWriter, _ *http.Request) {
 	s.nonceMu.Lock()
 	s.lastNonce = ""
 	s.nonceMu.Unlock()
+	s.metricsMu.Lock()
+	s.metricsLanes = nil
+	s.metricsMu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }
 
