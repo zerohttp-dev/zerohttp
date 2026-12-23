@@ -1,0 +1,32 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "binding-type-mismatch-001",
+  "name": "A value of the wrong type is rejected",
+  "group": "binding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-20"
+  ],
+  "endpoint": "/tests/binding/json",
+  "request": {
+    "method": "POST",
+    "path": "/tests/binding/json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"age\":\"twenty\"}"
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    }
+  }
+}

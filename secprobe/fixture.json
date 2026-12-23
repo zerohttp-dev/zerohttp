@@ -4,6 +4,7 @@
   "capabilities": [
     "apikeyauth",
     "basicauth",
+    "binding",
     "bulkhead",
     "cache",
     "circuitbreaker",

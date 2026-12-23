@@ -1,0 +1,33 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "binding-content-type-suffix-001",
+  "name": "A structured JSON suffix media type is accepted",
+  "group": "binding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 6839",
+    "RFC 9110 section 8.3"
+  ],
+  "endpoint": "/tests/binding/json",
+  "request": {
+    "method": "POST",
+    "path": "/tests/binding/json",
+    "headers": {
+      "Content-Type": "application/json-patch+json"
+    },
+    "body": "{\"name\":\"a\"}"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "name": "a"
+      }
+    }
+  }
+}

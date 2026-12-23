@@ -1,0 +1,32 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "binding-unknown-field-ignored-001",
+  "name": "The ignore option drops unknown fields without exposing them",
+  "group": "binding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "CWE-20"
+  ],
+  "endpoint": "/tests/binding/ignore",
+  "request": {
+    "method": "POST",
+    "path": "/tests/binding/ignore",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"name\":\"a\",\"admin\":true}"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "name": "a"
+      }
+    }
+  }
+}

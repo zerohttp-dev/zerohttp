@@ -217,14 +217,15 @@ func (m *Manifest) SupportsTransport(transport string) bool {
 
 // Groups returns the root capabilities used for the negative control. Framing
 // tests the HTTP stack rather than a middleware that can be disabled, ordering
-// attaches middleware unconditionally, and static and pagination routes are
-// mounted without a middleware, so none of them is a disableable group.
+// attaches middleware unconditionally, and binding, static, and pagination
+// routes are mounted without a middleware, so none of them is a disableable
+// group.
 func (m *Manifest) Groups() []string {
 	var groups []string
 	seen := make(map[string]bool)
 	for _, capability := range m.Capabilities {
 		root, _, _ := strings.Cut(capability, ".")
-		if root == "framing" || root == "ordering" || root == "pagination" || root == "static" || seen[root] {
+		if root == "binding" || root == "framing" || root == "ordering" || root == "pagination" || root == "static" || seen[root] {
 			continue
 		}
 		seen[root] = true

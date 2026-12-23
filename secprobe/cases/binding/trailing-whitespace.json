@@ -1,0 +1,32 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "binding-trailing-whitespace-001",
+  "name": "Trailing whitespace after the JSON value is accepted",
+  "group": "binding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 8259 section 2"
+  ],
+  "endpoint": "/tests/binding/json",
+  "request": {
+    "method": "POST",
+    "path": "/tests/binding/json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"name\":\"a\"}\n\t \n"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "name": "a"
+      }
+    }
+  }
+}

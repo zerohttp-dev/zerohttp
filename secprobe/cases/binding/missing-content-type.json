@@ -1,0 +1,54 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "binding-missing-content-type-001",
+  "name": "A body without a content type is parsed as JSON",
+  "group": "binding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 8.3"
+  ],
+  "endpoint": "/tests/binding/json",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/binding/json",
+        "headers": {
+          "Content-Type": ""
+        },
+        "body": "{\"name\":\"a\"}"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "name": "a"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/binding/json",
+        "headers": {
+          "Content-Type": ""
+        }
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "name": "",
+            "age": 0
+          }
+        }
+      }
+    }
+  ]
+}
