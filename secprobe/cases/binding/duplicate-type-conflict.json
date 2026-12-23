@@ -1,0 +1,50 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "binding-duplicate-type-conflict-001",
+  "name": "Duplicate keys with a type conflict fail closed in either order",
+  "group": "binding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-436",
+    "CWE-20"
+  ],
+  "endpoint": "/tests/binding/json",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/binding/json",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"age\":1,\"age\":\"not-a-number\"}"
+      },
+      "expect": {
+        "status": 400,
+        "headers": {
+          "Content-Type": {
+            "contains": "application/problem+json"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/binding/json",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"age\":\"not-a-number\",\"age\":1}"
+      },
+      "expect": {
+        "status": 400
+      }
+    }
+  ]
+}

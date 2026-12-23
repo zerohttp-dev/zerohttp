@@ -1,0 +1,35 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "binding-null-values-001",
+  "name": "Null fields bind to zero values rather than failing",
+  "group": "binding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 8259 section 3.3",
+    "CWE-20"
+  ],
+  "endpoint": "/tests/binding/json",
+  "request": {
+    "method": "POST",
+    "path": "/tests/binding/json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"name\":null,\"age\":null,\"tags\":null}"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "name": "",
+        "age": 0,
+        "tags": null
+      }
+    }
+  }
+}

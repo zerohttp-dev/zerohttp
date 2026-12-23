@@ -1,0 +1,33 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "binding-integer-overflow-001",
+  "name": "An integer above the target range is rejected",
+  "group": "binding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-190",
+    "CWE-20"
+  ],
+  "endpoint": "/tests/binding/json",
+  "request": {
+    "method": "POST",
+    "path": "/tests/binding/json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"age\":9223372036854775808}"
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    }
+  }
+}

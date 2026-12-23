@@ -1,0 +1,33 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "binding-trailing-data-001",
+  "name": "A second JSON value after the first is rejected",
+  "group": "binding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 8259 section 2",
+    "CWE-20"
+  ],
+  "endpoint": "/tests/binding/json",
+  "request": {
+    "method": "POST",
+    "path": "/tests/binding/json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"name\":\"alice\"}{\"name\":\"bob\"}"
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    }
+  }
+}

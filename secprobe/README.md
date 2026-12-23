@@ -17,8 +17,8 @@ addresses unless `SECPROBE_ALLOW_REMOTE=1`, and must never be deployed.
 - `spec/fixture.md` documents the fixture surface and runner conventions.
 - `fixture.json` is the fixture manifest.
 - `cases/middleware/<group>/` contains middleware cases, `cases/framing/`
-  contains raw protocol framing cases, and `cases/static/` and
-  `cases/pagination/` contain helper package cases.
+  contains raw protocol framing cases, and `cases/binding/`, `cases/static/`,
+  and `cases/pagination/` contain core helper cases.
 - `schema/case.schema.json` documents the case format.
 - `runner/` loads cases and executes them over HTTP, raw, or upgrade
   transports, including TLS profiles.

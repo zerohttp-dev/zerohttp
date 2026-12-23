@@ -1,0 +1,43 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "binding-unknown-field-001",
+  "name": "Unknown JSON fields are rejected by default",
+  "group": "binding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-20"
+  ],
+  "endpoint": "/tests/binding/json",
+  "request": {
+    "method": "POST",
+    "path": "/tests/binding/json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"name\":\"a\",\"admin\":true}"
+  },
+  "expect": {
+    "status": 422,
+    "headers": {
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 422,
+        "errors": [
+          {
+            "field": "admin",
+            "detail": "extra inputs are not permitted"
+          }
+        ]
+      }
+    }
+  }
+}

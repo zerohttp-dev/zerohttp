@@ -1,0 +1,32 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "binding-case-insensitive-field-001",
+  "name": "Field names match case-insensitively",
+  "group": "binding",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 8259 section 4"
+  ],
+  "endpoint": "/tests/binding/json",
+  "request": {
+    "method": "POST",
+    "path": "/tests/binding/json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"NAME\":\"alice\"}"
+  },
+  "expect": {
+    "status": 200,
+    "body": {
+      "json": {
+        "name": "alice"
+      }
+    }
+  }
+}
