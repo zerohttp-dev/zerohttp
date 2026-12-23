@@ -16,8 +16,9 @@ addresses unless `SECPROBE_ALLOW_REMOTE=1`, and must never be deployed.
   `go run generate.go` in that directory to regenerate all of them.
 - `spec/fixture.md` documents the fixture surface and runner conventions.
 - `fixture.json` is the fixture manifest.
-- `cases/middleware/<group>/` contains middleware cases, and `cases/framing/`
-  contains raw protocol framing cases.
+- `cases/middleware/<group>/` contains middleware cases, `cases/framing/`
+  contains raw protocol framing cases, and `cases/static/` contains static
+  file serving cases.
 - `schema/case.schema.json` documents the case format.
 - `runner/` loads cases and executes them over HTTP transports or raw
   connections, including TLS profiles.

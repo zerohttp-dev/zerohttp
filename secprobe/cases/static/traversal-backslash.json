@@ -1,0 +1,28 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-traversal-backslash-001",
+  "name": "An encoded backslash cannot traverse the static root",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-22"
+  ],
+  "endpoint": "/tests/static/dir/..%5csecret.txt",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/static/dir/..%5csecret.txt HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    }
+  }
+}

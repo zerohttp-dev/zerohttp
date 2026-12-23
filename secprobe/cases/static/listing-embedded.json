@@ -1,0 +1,29 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-listing-embedded-001",
+  "name": "Directory listings are disabled for embedded files",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-548",
+    "OWASP WSTG v4.7"
+  ],
+  "endpoint": "/tests/static/fs/listing/",
+  "request": {
+    "method": "GET",
+    "path": "/tests/static/fs/listing/"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    }
+  }
+}
