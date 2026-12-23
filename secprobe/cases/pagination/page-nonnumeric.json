@@ -1,0 +1,34 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-page-nonnumeric-001",
+  "name": "A non-numeric page is rejected as a binding failure",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-20"
+  ],
+  "endpoint": "/tests/pagination/default?page=abc",
+  "request": {
+    "method": "GET",
+    "path": "/tests/pagination/default?page=abc"
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 400,
+        "title": "Bad Request"
+      }
+    }
+  }
+}

@@ -280,6 +280,7 @@ func (s *State) register(app *zh.Server) {
 	s.registerCookies(app)
 	s.registerComposition(app)
 	s.registerStatic(app)
+	s.registerPagination(app)
 	app.GET("/tests/meta", http.HandlerFunc(s.meta))
 	app.GET("/tests/meta/goroutines", http.HandlerFunc(s.goroutines))
 	app.POST("/tests/meta/reset", http.HandlerFunc(s.reset))
@@ -308,7 +309,7 @@ func (s *State) meta(w http.ResponseWriter, _ *http.Request) {
 		disabled = []string{}
 	}
 	capabilities := append([]string(nil), MiddlewareGroups...)
-	capabilities = append(capabilities, "framing", "ordering", "static")
+	capabilities = append(capabilities, "framing", "ordering", "pagination", "static")
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"contract":         1,
 		"name":             "zerohttp",

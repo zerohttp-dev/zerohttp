@@ -1,0 +1,41 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-perpage-capped-001",
+  "name": "An oversized per_page is capped at the configured maximum",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400",
+    "CWE-20"
+  ],
+  "endpoint": "/tests/pagination/default?per_page=1000",
+  "request": {
+    "method": "GET",
+    "path": "/tests/pagination/default?per_page=1000"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Per-Page": {
+        "equals": "100"
+      },
+      "X-Total-Pages": {
+        "equals": "3"
+      },
+      "Link": {
+        "contains": "per_page=100"
+      }
+    },
+    "body": {
+      "json": {
+        "per_page": 100,
+        "limit": 100
+      }
+    }
+  }
+}

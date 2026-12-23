@@ -1,0 +1,64 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-custom-config-001",
+  "name": "A custom page size and cap are applied consistently",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-400"
+  ],
+  "endpoint": "/tests/pagination/custom",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/pagination/custom"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Per-Page": {
+            "equals": "10"
+          },
+          "X-Total-Pages": {
+            "equals": "10"
+          }
+        },
+        "body": {
+          "json": {
+            "per_page": 10,
+            "limit": 10
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/pagination/custom?per_page=1000"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "X-Per-Page": {
+            "equals": "20"
+          },
+          "X-Total-Pages": {
+            "equals": "5"
+          }
+        },
+        "body": {
+          "json": {
+            "per_page": 20,
+            "limit": 20
+          }
+        }
+      }
+    }
+  ]
+}

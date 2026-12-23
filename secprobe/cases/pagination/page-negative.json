@@ -1,0 +1,38 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-page-negative-001",
+  "name": "A negative page is rejected before use",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-20"
+  ],
+  "endpoint": "/tests/pagination/default?page=-1",
+  "request": {
+    "method": "GET",
+    "path": "/tests/pagination/default?page=-1"
+  },
+  "expect": {
+    "status": 422,
+    "headers": {
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 422,
+        "errors": [
+          {
+            "field": "page"
+          }
+        ]
+      }
+    }
+  }
+}

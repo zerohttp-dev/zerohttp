@@ -1,0 +1,37 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-page-zero-001",
+  "name": "A zero page uses the first page",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 8288 section 3"
+  ],
+  "endpoint": "/tests/pagination/default?page=0",
+  "request": {
+    "method": "GET",
+    "path": "/tests/pagination/default?page=0"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Page": {
+        "equals": "1"
+      },
+      "X-Prev-Page": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "page": 1,
+        "skip": 0
+      }
+    }
+  }
+}

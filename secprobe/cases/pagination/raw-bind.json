@@ -1,0 +1,35 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-raw-bind-001",
+  "name": "A handler using the low-level binder returns a client error for bad input",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-20",
+    "CWE-703"
+  ],
+  "endpoint": "/tests/pagination/raw?page=abc",
+  "request": {
+    "method": "GET",
+    "path": "/tests/pagination/raw?page=abc"
+  },
+  "expect": {
+    "status": 400,
+    "headers": {
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    },
+    "body": {
+      "json": {
+        "status": 400,
+        "title": "Bad Request"
+      }
+    }
+  }
+}
