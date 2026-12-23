@@ -1476,3 +1476,40 @@ func TestBinder_Multipart_FileTagOptions(t *testing.T) {
 	zhtest.AssertNotNil(t, dst.Document)
 	zhtest.AssertEqual(t, "test.txt", dst.Document.Filename)
 }
+
+func TestBinder_ClientErrorsAreBindErrors(t *testing.T) {
+	t.Run("query type mismatch", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/?page=abc", nil)
+		var dst struct {
+			Page int `query:"page"`
+		}
+		err := Bind.Query(req, &dst)
+		if err == nil {
+			t.Fatal("expected bind error")
+		}
+		zhtest.AssertTrue(t, IsBindError(err))
+	})
+
+	t.Run("json syntax error", func(t *testing.T) {
+		var dst struct {
+			Name string `json:"name"`
+		}
+		err := Bind.JSON(strings.NewReader("{"), &dst)
+		if err == nil {
+			t.Fatal("expected bind error")
+		}
+		zhtest.AssertTrue(t, IsBindError(err))
+	})
+
+	t.Run("unknown field keeps its own classification", func(t *testing.T) {
+		var dst struct {
+			Name string `json:"name"`
+		}
+		err := Bind.JSON(strings.NewReader(`{"other":true}`), &dst)
+		if err == nil {
+			t.Fatal("expected bind error")
+		}
+		zhtest.AssertTrue(t, IsUnknownFieldError(err))
+		zhtest.AssertFalse(t, IsBindError(err))
+	})
+}

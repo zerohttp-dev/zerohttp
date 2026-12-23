@@ -13,7 +13,7 @@
 //	    var req struct {
 //	        pagination.Request
 //	    }
-//	    if err := zh.Bind.Query(r, &req); err != nil {
+//	    if err := zh.BindAndValidate(r, &req); err != nil {
 //	        return err
 //	    }
 //
