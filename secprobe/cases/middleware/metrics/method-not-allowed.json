@@ -1,0 +1,58 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "metrics-method-not-allowed-001",
+  "name": "A rejected method keeps the route pattern as its path label",
+  "group": "metrics",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-770"
+  ],
+  "endpoint": "/tests/metrics/probe/reject/ok",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/metrics/probe/reject/ok"
+      },
+      "expect": {
+        "status": 405
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/labels/reject"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "methods": [
+              "POST"
+            ],
+            "paths": [
+              "/tests/metrics/probe/{lane}/ok"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/scrape/reject"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "matches": "http_requests_total\\{method=\"POST\",path=\"/tests/metrics/probe/\\{lane\\}/ok\",status=\"405\"\\} 1"
+        }
+      }
+    }
+  ]
+}

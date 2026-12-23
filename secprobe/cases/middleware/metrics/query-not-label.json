@@ -1,0 +1,46 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "metrics-query-not-label-001",
+  "name": "Query strings do not become metric label values",
+  "group": "metrics",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-770"
+  ],
+  "endpoint": "/tests/metrics/probe/query/view/42?token=secret-query-value",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/probe/query/view/42?token=secret-query-value"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/labels/query"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "methods": [
+              "GET"
+            ],
+            "paths": [
+              "/tests/metrics/probe/{lane}/view/{id}"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

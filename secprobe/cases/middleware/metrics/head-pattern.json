@@ -1,0 +1,46 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "metrics-head-pattern-001",
+  "name": "HEAD requests use the GET route pattern",
+  "group": "metrics",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "CWE-770"
+  ],
+  "endpoint": "/tests/metrics/probe/head/ok",
+  "steps": [
+    {
+      "request": {
+        "method": "HEAD",
+        "path": "/tests/metrics/probe/head/ok"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/labels/head"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "methods": [
+              "HEAD"
+            ],
+            "paths": [
+              "/tests/metrics/probe/{lane}/ok"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "metrics-method-collapse-001",
+  "name": "Unknown request methods collapse to the other label",
+  "group": "metrics",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-770"
+  ],
+  "endpoint": "/tests/metrics/probe/method/ok",
+  "steps": [
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "BREW /tests/metrics/probe/method/ok HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 405
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/labels/method"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "json": {
+            "methods": [
+              "other"
+            ],
+            "paths": [
+              "/tests/metrics/probe/{lane}/ok"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/scrape/method"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "matches": "http_requests_total\\{method=\"other\",path=\"/tests/metrics/probe/\\{lane\\}/ok\",status=\"405\"\\} 1"
+        }
+      }
+    }
+  ]
+}

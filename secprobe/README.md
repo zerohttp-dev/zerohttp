@@ -1,11 +1,11 @@
 # secprobe
 
 secprobe is a zerohttp security conformance testkit: a reference fixture, a
-framework-neutral runner, and shared JSON cases for security-sensitive HTTP
-behavior. The fixture runs the cases over plain HTTP, TLS, and mutual TLS.
+declarative case runner, and shared JSON cases for security-sensitive HTTP
+behavior. The runner drives the fixture over plain HTTP, TLS, and mutual TLS.
 
-The fixtures are security test services. The binaries refuse to start unless
-`SECPROBE_ENABLE=1` is set, bind loopback by default, refuse non-loopback
+The fixture is a security test service. Its binary refuses to start unless
+`SECPROBE_ENABLE=1` is set, binds loopback by default, refuses non-loopback
 addresses unless `SECPROBE_ALLOW_REMOTE=1`, and must never be deployed.
 
 ## Layout
@@ -20,12 +20,12 @@ addresses unless `SECPROBE_ALLOW_REMOTE=1`, and must never be deployed.
   contains raw protocol framing cases, and `cases/static/` and
   `cases/pagination/` contain helper package cases.
 - `schema/case.schema.json` documents the case format.
-- `runner/` loads cases and executes them over HTTP transports or raw
-  connections, including TLS profiles.
+- `runner/` loads cases and executes them over HTTP, raw, or upgrade
+  transports, including TLS profiles.
 - `cmd/fixture` runs the zerohttp fixture.
 - `cmd/secprobe` runs or validates the cases.
 - `integration_test.go` proves every zerohttp case passes and that each
-  group's cases fail when that middleware is disabled.
+  disableable middleware group's cases fail when that middleware is disabled.
 
 ## Run it
 

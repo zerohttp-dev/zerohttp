@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "metrics-size-labels-001",
+  "name": "Request and response sizes are recorded for matching routes",
+  "group": "metrics",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "CWE-770"
+  ],
+  "endpoint": "/tests/metrics/probe/size/echo",
+  "steps": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/tests/metrics/probe/size/echo",
+        "body": "hello"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/scrape/size"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "matches": "http_request_size_bytes_count\\{method=\"POST\",path=\"/tests/metrics/probe/\\{lane\\}/echo\"\\} 1"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/metrics/scrape/size"
+      },
+      "expect": {
+        "status": 200,
+        "body": {
+          "matches": "http_response_size_bytes_count\\{method=\"POST\",path=\"/tests/metrics/probe/\\{lane\\}/echo\",status=\"200\"\\} 1"
+        }
+      }
+    }
+  ]
+}
