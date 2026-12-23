@@ -1,0 +1,32 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-link-injection-001",
+  "name": "Control characters in query values cannot inject headers through links",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-113",
+    "RFC 8288 section 3"
+  ],
+  "endpoint": "/tests/pagination/default?filter=%0d%0aX-Evil%3A%20yes&page=2",
+  "request": {
+    "method": "GET",
+    "path": "/tests/pagination/default?filter=%0d%0aX-Evil%3A%20yes&page=2"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Evil": {
+        "absent": true
+      },
+      "Link": {
+        "contains": "filter=%0D%0AX-Evil%3A+yes"
+      }
+    }
+  }
+}

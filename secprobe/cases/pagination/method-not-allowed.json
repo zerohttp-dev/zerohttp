@@ -1,0 +1,32 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-method-001",
+  "name": "Unsafe methods are rejected on pagination routes",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 10.2.1",
+    "CWE-650"
+  ],
+  "endpoint": "/tests/pagination/default",
+  "request": {
+    "method": "POST",
+    "path": "/tests/pagination/default"
+  },
+  "expect": {
+    "status": 405,
+    "headers": {
+      "Allow": {
+        "contains": "GET"
+      },
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-link-query-preserved-001",
+  "name": "Pagination links preserve unrelated query parameters",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 8288 section 3"
+  ],
+  "endpoint": "/tests/pagination/default?filter=alpha&page=2",
+  "request": {
+    "method": "GET",
+    "path": "/tests/pagination/default?filter=alpha&page=2"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Link": {
+        "contains": "filter=alpha&page=1&per_page=25"
+      }
+    }
+  }
+}

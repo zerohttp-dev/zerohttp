@@ -254,6 +254,9 @@ func bindError(err error) error {
 	if err == nil {
 		return nil
 	}
+	if validator.IsBindError(err) {
+		return err
+	}
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		return err
 	}

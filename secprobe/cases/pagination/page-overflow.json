@@ -1,0 +1,41 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-page-overflow-001",
+  "name": "A maximal page number clamps the offset without overflowing",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-190",
+    "CWE-400"
+  ],
+  "endpoint": "/tests/pagination/default?page=9223372036854775807",
+  "request": {
+    "method": "GET",
+    "path": "/tests/pagination/default?page=9223372036854775807"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Page": {
+        "equals": "9223372036854775807"
+      },
+      "X-Prev-Page": {
+        "equals": "9223372036854775806"
+      },
+      "X-Next-Page": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "page": 9223372036854775807,
+        "skip": 9223372036854775807
+      }
+    }
+  }
+}

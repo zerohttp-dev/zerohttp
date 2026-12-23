@@ -46,6 +46,11 @@ var Bind Binder = &defaultBinder{}
 // Binder handles request binding and parsing for various content types.
 // It provides methods to decode request data into Go structs.
 //
+// Binding failures are classified as client errors, so a handler can return
+// them unchanged and the default error handler responds with 400. Unknown
+// fields, unsupported media types, validation errors, and body-too-large
+// errors keep their more specific statuses.
+//
 // Each method accepts [BindOption] values. JSON rejects unknown fields by
 // default. Form, query, and multipart binding ignore unknown keys by default;
 // pass [WithUnknownFields] to change the policy.
@@ -95,18 +100,47 @@ type defaultBinder struct{}
 // value. Trailing whitespace is allowed; any other byte is not.
 var errUnexpectedTrailingData = errors.New("unexpected data after JSON value")
 
+// bindClientError marks request binding failures so a handler that returns a
+// binder error directly gets a 400 instead of a 500 from the default error
+// handler. Errors that classify themselves with a more specific status are
+// left unchanged: unknown fields (422), unsupported media types (415),
+// validation errors (422), and body-too-large errors (413).
+func bindClientError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := errors.AsType[*validator.BindError](err); ok {
+		return err
+	}
+	if _, ok := errors.AsType[*validator.UnknownFieldError](err); ok {
+		return err
+	}
+	if _, ok := errors.AsType[*validator.UnsupportedMediaTypeError](err); ok {
+		return err
+	}
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return err
+	}
+	if _, ok := errors.AsType[validator.ValidationErrorer](err); ok {
+		return err
+	}
+	return &validator.BindError{Err: err}
+}
+
 // JSON decodes JSON request body into the destination struct.
 // It configures the decoder to disallow unknown fields for stricter validation.
 // Returns an error if the JSON is malformed, contains unknown fields, or has
 // non-whitespace data after the first value.
-func (b *defaultBinder) JSON(r io.Reader, dst any, opts ...BindOption) error {
+func (b *defaultBinder) JSON(r io.Reader, dst any, opts ...BindOption) (err error) {
+	defer func() { err = bindClientError(err) }()
+
 	cfg := applyBindOptions(bindConfig{unknownFields: UnknownFieldsReject}, opts)
 
 	decoder := json.NewDecoder(r)
 	if cfg.unknownFields != UnknownFieldsIgnore {
 		decoder.DisallowUnknownFields()
 	}
-	err := decoder.Decode(dst)
+	err = decoder.Decode(dst)
 	if err == nil {
 		// The decoder may have read past the value. Those bytes are already
 		// buffered, so inspect them without another Read that could block on a
@@ -188,7 +222,9 @@ func onlyJSONWhitespace(r io.Reader) (bool, error) {
 
 // Form binds form data from the request body and query string to a
 // destination struct.
-func (b *defaultBinder) Form(r *http.Request, dst any, opts ...BindOption) error {
+func (b *defaultBinder) Form(r *http.Request, dst any, opts ...BindOption) (err error) {
+	defer func() { err = bindClientError(err) }()
+
 	cfg := applyBindOptions(bindConfig{unknownFields: UnknownFieldsIgnore}, opts)
 
 	if err := r.ParseForm(); err != nil {
@@ -198,7 +234,9 @@ func (b *defaultBinder) Form(r *http.Request, dst any, opts ...BindOption) error
 }
 
 // Multipart parses multipart form data including file uploads.
-func (b *defaultBinder) Multipart(r *http.Request, dst any, opts ...BindOption) error {
+func (b *defaultBinder) Multipart(r *http.Request, dst any, opts ...BindOption) (err error) {
+	defer func() { err = bindClientError(err) }()
+
 	cfg := applyBindOptions(bindConfig{
 		unknownFields: UnknownFieldsIgnore,
 		maxMemory:     DefaultMultipartMaxMemory,
@@ -248,14 +286,18 @@ func cleanupMultipartForm(r *http.Request) {
 // Uses `query` struct tags for field mapping. Fields without tags are mapped
 // using snake_case conversion of the field name.
 // Returns an error if binding fails due to type mismatch.
-func (b *defaultBinder) Query(r *http.Request, dst any, opts ...BindOption) error {
+func (b *defaultBinder) Query(r *http.Request, dst any, opts ...BindOption) (err error) {
+	defer func() { err = bindClientError(err) }()
+
 	cfg := applyBindOptions(bindConfig{unknownFields: UnknownFieldsIgnore}, opts)
 	return bindValues(r.URL.Query(), dst, "query", cfg)
 }
 
 // Path binds path parameters from the request to a destination struct.
 // Uses `path` struct tags for field mapping.
-func (b *defaultBinder) Path(r *http.Request, dst any) error {
+func (b *defaultBinder) Path(r *http.Request, dst any) (err error) {
+	defer func() { err = bindClientError(err) }()
+
 	return bindPath(r, dst)
 }
 

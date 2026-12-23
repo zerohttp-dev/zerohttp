@@ -1,0 +1,42 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-last-page-001",
+  "name": "The last page omits the next page header",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 8288 section 3"
+  ],
+  "endpoint": "/tests/pagination/default?page=10",
+  "request": {
+    "method": "GET",
+    "path": "/tests/pagination/default?page=10"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Page": {
+        "equals": "10"
+      },
+      "X-Prev-Page": {
+        "equals": "9"
+      },
+      "X-Next-Page": {
+        "absent": true
+      },
+      "Link": {
+        "matches": "rel=\"first\".*rel=\"prev\".*rel=\"last\""
+      }
+    },
+    "body": {
+      "json": {
+        "skip": 225
+      }
+    }
+  }
+}

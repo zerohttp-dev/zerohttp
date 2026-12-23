@@ -1,0 +1,39 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-beyond-last-001",
+  "name": "A page beyond the last page has no next link",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 8288 section 3"
+  ],
+  "endpoint": "/tests/pagination/default?page=11",
+  "request": {
+    "method": "GET",
+    "path": "/tests/pagination/default?page=11"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Page": {
+        "equals": "11"
+      },
+      "X-Prev-Page": {
+        "equals": "10"
+      },
+      "X-Next-Page": {
+        "absent": true
+      }
+    },
+    "body": {
+      "json": {
+        "skip": 250
+      }
+    }
+  }
+}

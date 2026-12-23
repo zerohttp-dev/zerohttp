@@ -1,0 +1,42 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "pagination-empty-total-001",
+  "name": "An empty result set still reports one total page",
+  "group": "pagination",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 8288 section 3"
+  ],
+  "endpoint": "/tests/pagination/empty",
+  "request": {
+    "method": "GET",
+    "path": "/tests/pagination/empty"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "X-Total": {
+        "equals": "0"
+      },
+      "X-Total-Pages": {
+        "equals": "1"
+      },
+      "X-Next-Page": {
+        "absent": true
+      },
+      "Link": {
+        "matches": "rel=\"first\".*rel=\"last\""
+      }
+    },
+    "body": {
+      "json": {
+        "skip": 0
+      }
+    }
+  }
+}

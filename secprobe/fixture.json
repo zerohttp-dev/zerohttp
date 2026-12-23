@@ -29,6 +29,7 @@
     "multipart",
     "nocache",
     "openapi",
+    "pagination",
     "pprof",
     "ordering",
     "prefer",

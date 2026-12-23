@@ -94,4 +94,5 @@ authoritative validator.
 negative mode restarts the fixture once per group, confirms `/tests/meta`
 reports the group as disabled, and requires at least one failure inside that
 group and no failures outside it. Groups with no middleware to disable, such as
-`framing`, `ordering`, and `static`, are not part of the negative control.
+`framing`, `ordering`, `pagination`, and `static`, are not part of the negative
+control.

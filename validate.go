@@ -137,7 +137,7 @@ func BindAndValidate(r *http.Request, dst any, opts ...BindOption) error {
 			return bindErr
 		}
 		// Wrap as binding error (400)
-		return &validator.BindError{Err: bindErr}
+		return bindClientError(bindErr)
 	}
 
 	if valErr := ValidatorForRequest(r).Struct(dst); valErr != nil {
