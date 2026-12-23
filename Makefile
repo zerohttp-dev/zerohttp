@@ -1,4 +1,4 @@
-.PHONY: dev audit cover cover-html fmt lint pre-commit test bench tidy update-deps
+.PHONY: dev audit cover cover-html fmt lint pre-commit test secprobe bench tidy update-deps
 
 .DEFAULT: help
 help:
@@ -18,6 +18,8 @@ help:
 	@echo "	run pre-commit hooks"
 	@echo "make test"
 	@echo "	run all tests"
+	@echo "make secprobe"
+	@echo "	run the secprobe conformance suite"
 	@echo "make bench"
 	@echo "	run all benchmarks"
 	@echo "make tidy"
@@ -44,6 +46,7 @@ audit:
 	$(GOVULNCHECK) ./...
 	cd examples && $(GOVULNCHECK) ./...
 	cd benchmarks && $(GOVULNCHECK) ./...
+	cd secprobe && $(GOVULNCHECK) ./...
 
 cover:
 	$(GOTESTSUM) $(TESTFLAGS) $(COVERFLAGS)
@@ -65,6 +68,9 @@ test:
 	$(GOTESTSUM) $(TESTFLAGS)
 	cd examples && $(GOTESTSUM) $(TESTFLAGS)
 
+secprobe:
+	cd secprobe && $(GOTESTSUM) $(TESTFLAGS)
+
 bench:
 	go test -bench=. -benchmem -run=^$$ ./...
 
@@ -72,6 +78,7 @@ tidy:
 	go mod tidy -v
 	cd examples && go mod tidy -v
 	cd benchmarks && go mod tidy -v
+	cd secprobe && go mod tidy -v
 
 update-deps: tidy
 	go get -u ./...
