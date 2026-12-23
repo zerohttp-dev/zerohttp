@@ -1,0 +1,34 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-head-001",
+  "name": "HEAD returns file metadata without a body",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 9.3.2"
+  ],
+  "endpoint": "/tests/static/fs/hello.txt",
+  "request": {
+    "method": "HEAD",
+    "path": "/tests/static/fs/hello.txt"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Length": {
+        "equals": "13"
+      },
+      "ETag": {
+        "matches": "^\"[0-9a-f]+\"$"
+      }
+    },
+    "body": {
+      "equals": ""
+    }
+  }
+}

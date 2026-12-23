@@ -44,6 +44,7 @@
     "setheader",
     "signedurl",
     "sse",
+    "static",
     "timeout",
     "tracer",
     "trailingslash",

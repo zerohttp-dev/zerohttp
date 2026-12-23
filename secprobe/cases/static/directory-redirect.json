@@ -1,0 +1,31 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-directory-redirect-001",
+  "name": "A directory without a trailing slash redirects to the canonical path",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 15.4.2"
+  ],
+  "endpoint": "/tests/static/fs/sub",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/static/fs/sub HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 301,
+    "headers": {
+      "Location": {
+        "equals": "/tests/static/fs/sub/"
+      },
+      "Cache-Control": {
+        "absent": true
+      }
+    }
+  }
+}

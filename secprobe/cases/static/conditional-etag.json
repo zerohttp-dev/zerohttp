@@ -1,0 +1,55 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-conditional-etag-001",
+  "name": "A matching If-None-Match returns 304 with cache metadata",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 13.1.2"
+  ],
+  "endpoint": "/tests/static/fs/hello.txt",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/static/fs/hello.txt"
+      },
+      "expect": {
+        "status": 200
+      },
+      "capture": {
+        "etag": {
+          "header": "ETag"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/static/fs/hello.txt",
+        "headers": {
+          "If-None-Match": "{{etag}}"
+        }
+      },
+      "expect": {
+        "status": 304,
+        "headers": {
+          "Cache-Control": {
+            "equals": "public, max-age=60"
+          },
+          "ETag": {
+            "matches": "^\"[0-9a-f]+\"$"
+          }
+        },
+        "body": {
+          "equals": ""
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-serve-embedded-001",
+  "name": "Embedded files are served with cache metadata and a content ETag",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 8.8.3",
+    "RFC 9110 section 5.2"
+  ],
+  "endpoint": "/tests/static/fs/hello.txt",
+  "request": {
+    "method": "GET",
+    "path": "/tests/static/fs/hello.txt"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "contains": "text/plain"
+      },
+      "Cache-Control": {
+        "equals": "public, max-age=60"
+      },
+      "Accept-Ranges": {
+        "equals": "bytes"
+      },
+      "ETag": {
+        "matches": "^\"[0-9a-f]+\"$"
+      }
+    },
+    "body": {
+      "equals": "hello static\n"
+    }
+  }
+}

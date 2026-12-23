@@ -1,0 +1,40 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-range-001",
+  "name": "A byte range returns partial content with the expected bounds",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 14"
+  ],
+  "endpoint": "/tests/static/fs/hello.txt",
+  "request": {
+    "method": "GET",
+    "path": "/tests/static/fs/hello.txt",
+    "headers": {
+      "Range": "bytes=0-4"
+    }
+  },
+  "expect": {
+    "status": 206,
+    "headers": {
+      "Content-Range": {
+        "equals": "bytes 0-4/13"
+      },
+      "Content-Length": {
+        "equals": "5"
+      },
+      "Accept-Ranges": {
+        "equals": "bytes"
+      }
+    },
+    "body": {
+      "equals": "hello"
+    }
+  }
+}

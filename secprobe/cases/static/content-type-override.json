@@ -1,0 +1,31 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-content-type-override-001",
+  "name": "Configured extension mappings override the derived content type",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 8.3"
+  ],
+  "endpoint": "/tests/static/fs/file.probe",
+  "request": {
+    "method": "GET",
+    "path": "/tests/static/fs/file.probe"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "equals": "application/x-secprobe"
+      }
+    },
+    "body": {
+      "equals": "probe\n"
+    }
+  }
+}

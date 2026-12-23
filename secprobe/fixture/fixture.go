@@ -245,6 +245,15 @@ func New(opts Options) *zh.Server {
 		HTTP:                      zh.HTTPConfig{Addr: addr},
 		DisableBuiltinMiddlewares: true,
 		Logger:                    slog.New(&requestLogHandler{sink: state.logSink}),
+		StaticCacheControl: func(_ string, fallback bool) string {
+			if fallback {
+				return "no-cache"
+			}
+			return "public, max-age=60"
+		},
+		StaticContentTypes: map[string]string{
+			".probe": "application/x-secprobe",
+		},
 		Extensions: zh.ExtensionsConfig{
 			SSEProvider: sse.NewDefaultProvider(),
 		},
@@ -270,6 +279,7 @@ func (s *State) register(app *zh.Server) {
 	s.registerMultipart(app)
 	s.registerCookies(app)
 	s.registerComposition(app)
+	s.registerStatic(app)
 	app.GET("/tests/meta", http.HandlerFunc(s.meta))
 	app.GET("/tests/meta/goroutines", http.HandlerFunc(s.goroutines))
 	app.POST("/tests/meta/reset", http.HandlerFunc(s.reset))
@@ -298,7 +308,7 @@ func (s *State) meta(w http.ResponseWriter, _ *http.Request) {
 		disabled = []string{}
 	}
 	capabilities := append([]string(nil), MiddlewareGroups...)
-	capabilities = append(capabilities, "framing", "ordering")
+	capabilities = append(capabilities, "framing", "ordering", "static")
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"contract":         1,
 		"name":             "zerohttp",

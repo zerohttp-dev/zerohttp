@@ -1,0 +1,29 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-traversal-encoded-slash-001",
+  "name": "An encoded slash after dot segments cannot escape the static root",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "CWE-22",
+    "OWASP WSTG v4.7"
+  ],
+  "endpoint": "/tests/static/dir/%2e%2e%2fsecret.txt",
+  "request": {
+    "transport": "raw",
+    "raw": "GET /tests/static/dir/%2e%2e%2fsecret.txt HTTP/1.1\r\nHost: {{authority}}\r\nConnection: close\r\n\r\n"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-method-not-allowed-001",
+  "name": "Unsafe methods are rejected for static files",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 10.2.1",
+    "CWE-650"
+  ],
+  "endpoint": "/tests/static/fs/hello.txt",
+  "request": {
+    "method": "POST",
+    "path": "/tests/static/fs/hello.txt"
+  },
+  "expect": {
+    "status": 405,
+    "headers": {
+      "Allow": {
+        "contains": "GET"
+      },
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    }
+  }
+}

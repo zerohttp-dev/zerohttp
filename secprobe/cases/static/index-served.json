@@ -1,0 +1,31 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-index-served-001",
+  "name": "A directory index is served for a trailing-slash request",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 8.3"
+  ],
+  "endpoint": "/tests/static/fs/sub/",
+  "request": {
+    "method": "GET",
+    "path": "/tests/static/fs/sub/"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "contains": "text/html"
+      }
+    },
+    "body": {
+      "equals": "<h1>sub</h1>\n"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-serve-disk-001",
+  "name": "FilesDir serves files from a confined on-disk root",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "low",
+  "references": [
+    "RFC 9110 section 8.8.2"
+  ],
+  "endpoint": "/tests/static/dir/hello.txt",
+  "request": {
+    "method": "GET",
+    "path": "/tests/static/dir/hello.txt"
+  },
+  "expect": {
+    "status": 200,
+    "headers": {
+      "Content-Type": {
+        "contains": "text/plain"
+      },
+      "Last-Modified": {
+        "matches": ".+"
+      }
+    },
+    "body": {
+      "equals": "hello static\n"
+    }
+  }
+}

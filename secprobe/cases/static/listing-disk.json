@@ -1,0 +1,29 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-listing-disk-001",
+  "name": "Directory listings are disabled for on-disk files",
+  "group": "static",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "CWE-548",
+    "OWASP WSTG v4.7"
+  ],
+  "endpoint": "/tests/static/dir/listing/",
+  "request": {
+    "method": "GET",
+    "path": "/tests/static/dir/listing/"
+  },
+  "expect": {
+    "status": 404,
+    "headers": {
+      "Content-Type": {
+        "contains": "application/problem+json"
+      }
+    }
+  }
+}
