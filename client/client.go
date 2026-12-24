@@ -609,7 +609,7 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 			!c.refresh.isAuthPath(req.Path) {
 			if state.refreshed {
 				c.notifyUnauthorized()
-				return nil, apiErr
+				return nil, decodeError(req, apiErr)
 			}
 			if err := c.refresh.refresh(ctx, revision, false); err != nil {
 				if isUnauthorizedProblem(err) {
@@ -618,7 +618,7 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return nil, err
 				}
-				return nil, apiErr
+				return nil, decodeError(req, apiErr)
 			}
 			state.refreshed = true
 			continue
@@ -631,8 +631,26 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 			continue
 		}
 
-		return nil, apiErr
+		return nil, decodeError(req, apiErr)
 	}
+}
+
+// decodeError returns the typed error requested by req, or the base error when
+// the request does not carry an error decoder.
+func decodeError(req Request, apiErr *Error) error {
+	decoder := req.ErrorDecoder
+	if decoder == nil {
+		return apiErr
+	}
+	if err := decoder.DecodeError(apiErr); err != nil {
+		return &DecodeError{
+			StatusCode:  apiErr.StatusCode,
+			ContentType: apiErr.Header.Get("Content-Type"),
+			Body:        apiErr.Body,
+			Err:         err,
+		}
+	}
+	return decoder
 }
 
 type response struct {

@@ -39,6 +39,9 @@ type Request struct {
 	BodyReader  io.Reader
 	ContentType string
 	Accept      string
+	// ErrorDecoder, when set, decodes a non-2xx response into a typed error.
+	// Generated clients set it; applications rarely need to.
+	ErrorDecoder ErrorDecoder
 }
 
 // RequestEditor may modify an outgoing HTTP request after the client has

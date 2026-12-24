@@ -36,6 +36,7 @@ type goMethod struct {
 	Security      [][]goSecurityScheme
 	SecuritySet   bool
 	ResponseKind  responseKind
+	ErrorDecoder  string
 }
 
 type goParam struct {
@@ -336,6 +337,15 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			}
 		}
 
+		var errorDecoder string
+		if len(op.Failures) > 0 {
+			pointer := jsonPointer("paths", op.Path, strings.ToLower(op.Method), "responses")
+			errorDecoder, err = g.buildFailure(methodName, pointer, op.Failures)
+			if err != nil {
+				return nil, err
+			}
+		}
+
 		rawQuery := slices.ContainsFunc(queryParams, func(param goParam) bool {
 			return param.AllowReserved
 		})
@@ -377,6 +387,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			Security:      methodSecurity,
 			SecuritySet:   securitySet,
 			ResponseKind:  responseKind,
+			ErrorDecoder:  errorDecoder,
 		})
 	}
 	g.security = buildSecurityConstants(api, g.tb.names)
@@ -630,6 +641,9 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 			fmt.Fprintf(&b, "\t\tAccept: %q,\n", method.Accept)
 		}
 		b.WriteString("\t}\n")
+		if method.ErrorDecoder != "" {
+			fmt.Fprintf(&b, "\treq.ErrorDecoder = &%s{}\n", method.ErrorDecoder)
+		}
 		writeRequestBody(&b, method)
 		writeSecurity(&b, method)
 
@@ -913,6 +927,9 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 		if def.Kind == typeResult {
 			imports = append(imports, resultImportPaths(def)...)
 		}
+		if def.Kind == typeFailure {
+			imports = append(imports, failureImportPaths(def)...)
+		}
 	}
 	imports = uniqueStrings(imports)
 
@@ -950,6 +967,8 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 			writeUnion(&b, def)
 		case typeResult:
 			writeResult(&b, def)
+		case typeFailure:
+			writeFailure(&b, def)
 		}
 
 		if len(def.Enum) > 0 {

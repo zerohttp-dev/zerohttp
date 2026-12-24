@@ -34,6 +34,7 @@ type operationIR struct {
 	RequestBody       *requestBodyIR
 	Success           *responseIR
 	Successes         []*responseIR
+	Failures          []*responseIR
 	NeedsResult       bool
 	Security          []openapi.SecurityRequirement
 	Servers           []openapi.Server
@@ -249,6 +250,10 @@ func buildOperation(
 	if err != nil {
 		return nil, err
 	}
+	failures, err := buildFailures(method, path, responses, allowAny)
+	if err != nil {
+		return nil, err
+	}
 	if method == http.MethodHead {
 		// HTTP HEAD responses never carry a body, even when the operation
 		// documents the representation a GET would return.
@@ -302,6 +307,7 @@ func buildOperation(
 		RequestBody:       body,
 		Success:           success,
 		Successes:         successes,
+		Failures:          failures,
 		NeedsResult:       needResult,
 		Security:          cloneSecurity(security),
 		Servers:           append([]openapi.Server(nil), servers...),
@@ -674,41 +680,103 @@ func buildResponses(method, path string, responses openapi.Responses, allowAny b
 
 	successes := make([]*responseIR, 0, len(entries))
 	for _, e := range entries {
-		response := &responseIR{
-			Status:      e.status,
-			Description: e.resp.Description,
-			Headers:     e.resp.Headers,
+		response, err := buildResponse(method, path, e.status, e.resp, allowAny)
+		if err != nil {
+			return nil, err
 		}
-		if len(e.resp.Content) == 0 {
-			response.Kind = responseNone
-			successes = append(successes, response)
-			continue
-		}
-
-		mediaType, content, kind, ok := pickResponseContent(e.resp.Content)
-		if !ok {
-			return nil, fmt.Errorf(
-				"clientgen: %s %s: response %s has no supported content",
-				method, path, e.status,
-			)
-		}
-		schema := content.Schema
-		if kind == responseJSON && schema == nil {
-			if !allowAny {
-				return nil, fmt.Errorf(
-					"clientgen: %s %s: response %s %s has no schema (use -allow-any to emit json.RawMessage)",
-					method, path, e.status, mediaType,
-				)
-			}
-			schema = &openapi.Schema{}
-		}
-		response.MediaType = mediaType
-		response.Schema = schema
-		response.HasContent = true
-		response.Kind = kind
 		successes = append(successes, response)
 	}
 	return successes, nil
+}
+
+// buildFailures returns every documented non-2xx response. Exact codes come
+// first, then status ranges, then default. A failure response that is not
+// decodable as JSON or text contributes only its status, headers, and raw body.
+func buildFailures(method, path string, responses openapi.Responses, allowAny bool) ([]*responseIR, error) {
+	type entry struct {
+		status string
+		resp   *openapi.Response
+		rank   int
+		code   int
+	}
+
+	entries := make([]entry, 0, len(responses))
+	for status, resp := range responses {
+		if resp == nil {
+			continue
+		}
+		switch {
+		case status == "default":
+			entries = append(entries, entry{status: status, resp: resp, rank: 2})
+		case isStatusRange(status, '1'), isStatusRange(status, '3'),
+			isStatusRange(status, '4'), isStatusRange(status, '5'):
+			entries = append(entries, entry{status: status, resp: resp, rank: 1, code: int(status[0] - '0')})
+		default:
+			code, err := strconv.Atoi(status)
+			if err != nil || code < 100 || code > 599 || (code >= 200 && code <= 299) {
+				continue
+			}
+			entries = append(entries, entry{status: status, resp: resp, code: code})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].rank != entries[j].rank {
+			return entries[i].rank < entries[j].rank
+		}
+		if entries[i].code != entries[j].code {
+			return entries[i].code < entries[j].code
+		}
+		return entries[i].status < entries[j].status
+	})
+
+	failures := make([]*responseIR, 0, len(entries))
+	for _, e := range entries {
+		response, err := buildResponse(method, path, e.status, e.resp, allowAny)
+		if err != nil {
+			return nil, err
+		}
+		failures = append(failures, response)
+	}
+	return failures, nil
+}
+
+func isStatusRange(status string, first byte) bool {
+	return len(status) == 3 && status[0] == first && status[1] == 'X' && status[2] == 'X'
+}
+
+func buildResponse(method, path, status string, resp *openapi.Response, allowAny bool) (*responseIR, error) {
+	response := &responseIR{
+		Status:      status,
+		Description: resp.Description,
+		Headers:     resp.Headers,
+	}
+	if len(resp.Content) == 0 {
+		response.Kind = responseNone
+		return response, nil
+	}
+
+	mediaType, content, kind, ok := pickResponseContent(resp.Content)
+	if !ok {
+		return nil, fmt.Errorf(
+			"clientgen: %s %s: response %s has no supported content",
+			method, path, status,
+		)
+	}
+	schema := content.Schema
+	if kind == responseJSON && schema == nil {
+		if !allowAny {
+			return nil, fmt.Errorf(
+				"clientgen: %s %s: response %s %s has no schema (use -allow-any to emit json.RawMessage)",
+				method, path, status, mediaType,
+			)
+		}
+		schema = &openapi.Schema{}
+	}
+	response.MediaType = mediaType
+	response.Schema = schema
+	response.HasContent = true
+	response.Kind = kind
+	return response, nil
 }
 
 func pickRequestBodyContent(

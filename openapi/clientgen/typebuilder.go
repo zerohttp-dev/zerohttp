@@ -24,6 +24,7 @@ const (
 	typeAlias
 	typeUnion
 	typeResult
+	typeFailure
 )
 
 type unionIR struct {
@@ -72,6 +73,7 @@ type typeIR struct {
 	AdditionalType  string
 	Union           *unionIR
 	Result          *resultIR
+	Failure         *failureIR
 }
 
 type enumValue struct {

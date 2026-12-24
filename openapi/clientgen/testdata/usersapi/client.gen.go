@@ -45,6 +45,7 @@ func (c *Client) ListUsers(ctx context.Context, params *ListUsersParams) (*Users
 		Path:   path,
 		Query:  query,
 	}
+	req.ErrorDecoder = &ListUsersError{}
 	var out UsersListResponse
 	if err := c.Client.Do(ctx, req, &out); err != nil {
 		return nil, err
@@ -61,6 +62,7 @@ func (c *Client) CreateUser(ctx context.Context, body *UserCreateRequest) (*User
 		Method: http.MethodPost,
 		Path:   path,
 	}
+	req.ErrorDecoder = &CreateUserError{}
 	req.JSON = body
 	var out UserResponse
 	if err := c.Client.Do(ctx, req, &out); err != nil {
@@ -78,6 +80,7 @@ func (c *Client) GetUser(ctx context.Context, id int64) (*UserResponse, error) {
 		Method: http.MethodGet,
 		Path:   path,
 	}
+	req.ErrorDecoder = &GetUserError{}
 	var out UserResponse
 	if err := c.Client.Do(ctx, req, &out); err != nil {
 		return nil, err
@@ -94,5 +97,6 @@ func (c *Client) DeleteUser(ctx context.Context, id int64) error {
 		Method: http.MethodDelete,
 		Path:   path,
 	}
+	req.ErrorDecoder = &DeleteUserError{}
 	return c.Client.Do(ctx, req, nil)
 }

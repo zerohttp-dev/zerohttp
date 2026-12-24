@@ -23,6 +23,14 @@ type Error struct {
 	Request    *http.Request
 }
 
+// ErrorDecoder decodes a non-2xx response into a typed error. Generated
+// clients implement it to expose documented error bodies and statuses;
+// applications rarely implement it directly.
+type ErrorDecoder interface {
+	error
+	DecodeError(base *Error) error
+}
+
 // Error implements error.
 func (e *Error) Error() string {
 	if e == nil {
