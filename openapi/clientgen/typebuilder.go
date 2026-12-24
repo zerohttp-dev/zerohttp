@@ -39,10 +39,12 @@ type enumValue struct {
 }
 
 type fieldIR struct {
-	Name string
-	Type string
-	Tag  string
-	Doc  string
+	Name     string
+	Type     string
+	Tag      string
+	Doc      string
+	JSONName string
+	Optional bool
 }
 
 type typeBuilder struct {
@@ -421,10 +423,18 @@ func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr st
 			return nil, err
 		}
 		isRequired := required[propName]
+		optional := false
 		if !isRequired {
-			// Optional properties must be distinguishable from zero values so
-			// a request does not clear fields the caller left unset.
-			fieldType = optionalType(fieldType)
+			if schemaIsNullable(prop) {
+				// Absent, null, and value are three distinct states for an
+				// optional nullable member.
+				fieldType = "zhclient.Optional[" + strings.TrimPrefix(fieldType, "*") + "]"
+				optional = true
+			} else {
+				// Optional properties must be distinguishable from zero values
+				// so a request does not clear fields the caller left unset.
+				fieldType = optionalType(fieldType)
+			}
 		}
 		tag, err := jsonFieldTag(propName, !isRequired)
 		if err != nil {
@@ -432,10 +442,12 @@ func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr st
 		}
 
 		fields = append(fields, fieldIR{
-			Name: fieldName,
-			Type: fieldType,
-			Tag:  tag,
-			Doc:  prop.Description,
+			Name:     fieldName,
+			Type:     fieldType,
+			Tag:      tag,
+			Doc:      prop.Description,
+			JSONName: propName,
+			Optional: optional,
 		})
 	}
 	return fields, nil
@@ -803,6 +815,19 @@ func isNullSchema(schema *openapi.Schema) bool {
 		schema.Ref == "" &&
 		len(schema.Type) == 1 &&
 		schema.Type[0] == openapi.TypeNull
+}
+
+// schemaIsNullable reports whether a schema accepts JSON null, either through
+// a type union or a nullable anyOf wrapper.
+func schemaIsNullable(schema *openapi.Schema) bool {
+	if schema == nil {
+		return false
+	}
+	if containsType(schema.Type, openapi.TypeNull) {
+		return true
+	}
+	return len(schema.AnyOf) == 2 &&
+		(isNullSchema(schema.AnyOf[0]) || isNullSchema(schema.AnyOf[1]))
 }
 
 func containsType(types openapi.Type, want string) bool {

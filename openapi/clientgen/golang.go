@@ -621,6 +621,9 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 	for _, name := range names {
 		def := g.tb.types[name]
 		imports = append(imports, typeImportPaths(def)...)
+		if hasOptionalFields(def) {
+			imports = append(imports, `"encoding/json"`)
+		}
 	}
 	imports = uniqueStrings(imports)
 
@@ -663,9 +666,35 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 			}
 			b.WriteString(")\n")
 		}
+
+		if hasOptionalFields(def) {
+			b.WriteString("\n")
+			fmt.Fprintf(&b, "func (m %s) MarshalJSON() ([]byte, error) {\n", def.Name)
+			fmt.Fprintf(&b, "\ttype plain %s\n", def.Name)
+			b.WriteString("\tdata, err := json.Marshal(plain(m))\n")
+			b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+			b.WriteString("\tvar members map[string]json.RawMessage\n")
+			b.WriteString("\tif err := json.Unmarshal(data, &members); err != nil {\n\t\treturn nil, err\n\t}\n")
+			for _, field := range def.Fields {
+				if !field.Optional {
+					continue
+				}
+				fmt.Fprintf(&b, "\tif !m.%s.IsSet() {\n\t\tdelete(members, %q)\n\t}\n", field.Name, field.JSONName)
+			}
+			b.WriteString("\treturn json.Marshal(members)\n}\n")
+		}
 	}
 
 	return b.String()
+}
+
+func hasOptionalFields(def *typeIR) bool {
+	for _, field := range def.Fields {
+		if field.Optional {
+			return true
+		}
+	}
+	return false
 }
 
 func renderParamsFile(opts Options, g *goBuilder, header string) string {
@@ -756,6 +785,9 @@ func typeImportPathsForString(goType string) []string {
 	}
 	if strings.Contains(goType, "time.") {
 		paths = append(paths, `"time"`)
+	}
+	if strings.Contains(goType, "zhclient.Optional") {
+		paths = append(paths, `zhclient "go.zerohttp.dev/client/v2"`)
 	}
 	return paths
 }

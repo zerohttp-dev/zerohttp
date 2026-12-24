@@ -2,6 +2,11 @@
 
 package usersapi
 
+import (
+	"encoding/json"
+	zhclient "go.zerohttp.dev/client/v2"
+)
+
 // UserCreateRequest is generated from the OpenAPI document.
 type UserCreateRequest struct {
 	// Age in years
@@ -23,5 +28,21 @@ type UserResponse struct {
 // UsersListResponse is generated from the OpenAPI document.
 type UsersListResponse struct {
 	// Users matching the request
-	Users []UserResponse `json:"users,omitempty"`
+	Users zhclient.Optional[[]UserResponse] `json:"users,omitempty"`
+}
+
+func (m UsersListResponse) MarshalJSON() ([]byte, error) {
+	type plain UsersListResponse
+	data, err := json.Marshal(plain(m))
+	if err != nil {
+		return nil, err
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return nil, err
+	}
+	if !m.Users.IsSet() {
+		delete(members, "users")
+	}
+	return json.Marshal(members)
 }
