@@ -11,16 +11,60 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"runtime/debug"
 	"strings"
 )
 
-// Version is the client runtime version. Release builds can set it with
-// -ldflags -X.
+const modulePath = "go.zerohttp.dev/client/v2"
+
+// Version is the client runtime version. When the runtime is imported as a
+// module dependency, the version recorded in the build information is used.
+// Release builds can override it with -ldflags -X.
 var Version = "devel"
 
 // DefaultUserAgent is sent when no user agent is configured. It tracks
-// [Version], so release builds that set Version with -ldflags update it too.
+// [Version].
 var DefaultUserAgent = "zhclient/" + Version
+
+func init() {
+	if Version == "devel" {
+		if version := moduleVersion(); version != "" {
+			Version = version
+		}
+	}
+	DefaultUserAgent = "zhclient/" + Version
+}
+
+func moduleVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	return versionFromBuildInfo(info)
+}
+
+func versionFromBuildInfo(info *debug.BuildInfo) string {
+	if info == nil {
+		return ""
+	}
+	if version := usableVersion(info.Main); version != "" {
+		return version
+	}
+	for _, dep := range info.Deps {
+		if dep == nil || dep.Path != modulePath {
+			continue
+		}
+		return usableVersion(*dep)
+	}
+	return ""
+}
+
+func usableVersion(mod debug.Module) string {
+	if mod.Path != modulePath || mod.Version == "" || mod.Version == "(devel)" {
+		return ""
+	}
+	return mod.Version
+}
 
 // DefaultMaxErrorBytes limits how much of an error response body is retained.
 const DefaultMaxErrorBytes int64 = 1 << 20
