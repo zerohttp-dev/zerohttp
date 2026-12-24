@@ -224,5 +224,11 @@ are:
 - Nested objects in form and multipart bodies.
 - Streaming responses combined with response headers or multiple success
   statuses.
-- Object and array enum schemas, non-discriminated typed unions, and `not`.
-- Unconstrained schemas, unless `-allow-any` is set.
+- Object and array enum schemas, non-discriminated typed unions, `not`, `anyOf`
+  except for nullable schemas, and unions expressed as a `type` array.
+- `$ref` siblings other than annotations, `x-*` extensions, `readOnly`, and
+  `writeOnly`.
+- Unrecognized JSON Schema keywords. Validation is strict and covers component
+  schemas, parameters, headers, request bodies, and every response media type,
+  including media types that generation does not select.
+- Unconstrained schemas, unless `Options.AllowAny` is set.

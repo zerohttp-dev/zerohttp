@@ -1109,6 +1109,37 @@ func TestSchemaUnmarshalJSONPreservesNumbers(t *testing.T) {
 	}
 }
 
+func TestSchemaUnrecognizedKeywords(t *testing.T) {
+	var schema Schema
+	if err := json.Unmarshal([]byte(`{
+		"type": "array",
+		"prefixItems": [{"type": "string"}],
+		"nullable": true,
+		"$comment": "annotation",
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"xml": {"name": "items"},
+		"example": ["a"],
+		"x-internal": true
+	}`), &schema); err != nil {
+		t.Fatalf("Unmarshal() error = %v", err)
+	}
+	want := []string{"nullable", "prefixItems"}
+	if got := schema.UnrecognizedKeywords(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("UnrecognizedKeywords() = %v, want %v", got, want)
+	}
+	encoded, err := json.Marshal(schema)
+	if err != nil {
+		t.Fatalf("Marshal() error = %v", err)
+	}
+	if strings.Contains(string(encoded), "prefixItems") || strings.Contains(string(encoded), "x-internal") {
+		t.Fatalf("Marshal() = %s", encoded)
+	}
+	var nilSchema *Schema
+	if got := nilSchema.UnrecognizedKeywords(); got != nil {
+		t.Fatalf("nil UnrecognizedKeywords() = %v", got)
+	}
+}
+
 func TestSchemaUnmarshalJSONRejectsInvalid(t *testing.T) {
 	var schema Schema
 	if err := schema.UnmarshalJSON([]byte(`{"type":`)); err == nil {
