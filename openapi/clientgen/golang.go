@@ -638,6 +638,14 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 			}
 			b.WriteString("}\n")
 		}
+
+		if len(def.Enum) > 0 {
+			b.WriteString("\nconst (\n")
+			for _, value := range def.Enum {
+				fmt.Fprintf(&b, "\t%s %s = %s\n", value.Name, def.Name, value.Literal)
+			}
+			b.WriteString(")\n")
+		}
 	}
 
 	return b.String()
