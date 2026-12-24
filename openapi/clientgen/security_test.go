@@ -65,6 +65,13 @@ func securityDocument() *openapi.Document {
 				OperationID: "getGlobal",
 				Responses:   empty(),
 			}},
+			"/both": &openapi.PathItem{Get: &openapi.Operation{
+				OperationID: "getBoth",
+				Security: []openapi.SecurityRequirement{
+					{"bearerAuth": nil, "apiKeyAuth": nil},
+				},
+				Responses: empty(),
+			}},
 		},
 	}
 }
@@ -160,6 +167,13 @@ func TestSecurity(t *testing.T) {
 			if got := r.Header.Get("X-API-Key"); got != "key" {
 				t.Errorf("global X-API-Key = %q", got)
 			}
+		case "/both":
+			if got := r.Header.Get("Authorization"); got != "Bearer token" {
+				t.Errorf("both Authorization = %q", got)
+			}
+			if got := r.Header.Get("X-API-Key"); got != "key" {
+				t.Errorf("both X-API-Key = %q", got)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -207,6 +221,9 @@ func TestSecurity(t *testing.T) {
 	if err := c.GetGlobal(ctx); err != nil {
 		t.Fatalf("GetGlobal() error = %v", err)
 	}
+	if err := c.GetBoth(ctx); err != nil {
+		t.Fatalf("GetBoth() error = %v", err)
+	}
 
 	global, err := NewClient(zhclient.WithBaseURL(srv.URL), zhclient.WithBearerToken("global"))
 	if err != nil {
@@ -225,6 +242,16 @@ func TestSecurity(t *testing.T) {
 	}
 	if err := missing.GetItems(ctx); err == nil {
 		t.Fatal("GetItems() succeeded without the required scheme")
+	}
+	partial, err := NewClient(
+		zhclient.WithBaseURL(srv.URL),
+		zhclient.WithSecurityBearerToken("bearerAuth", "token"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := partial.GetBoth(ctx); err == nil {
+		t.Fatal("GetBoth() succeeded without every scheme in the AND requirement")
 	}
 }
 `
