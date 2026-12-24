@@ -29,8 +29,10 @@ type goMethod struct {
 	Cookies       []goParam
 	BodyArg       string
 	BodyRequired  bool
+	BodyKind      bodyKind
 	ContentType   string
 	Accept        string
+	ResponseKind  responseKind
 }
 
 type goParam struct {
@@ -231,23 +233,39 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 
 		bodyArg := ""
 		bodyRequired := false
+		bodyKind := bodyJSON
 		contentType := ""
 		if op.RequestBody != nil {
-			ptr := jsonPointer(
-				"paths", op.Path, strings.ToLower(op.Method), "requestBody",
-				"content", op.RequestBody.MediaType, "schema",
-			)
-			bodyType, err := g.tb.goType(op.RequestBody.Schema, methodName+"Request", ptr)
-			if err != nil {
-				return nil, err
-			}
-			if !isNilable(bodyType) {
-				bodyType = "*" + bodyType
+			bodyKind = op.RequestBody.Kind
+			var bodyType string
+			switch bodyKind {
+			case bodyStream:
+				bodyType = "io.Reader"
+			case bodyBinary:
+				bodyType = "[]byte"
+			default:
+				if op.RequestBody.Schema != nil {
+					ptr := jsonPointer(
+						"paths", op.Path, strings.ToLower(op.Method), "requestBody",
+						"content", op.RequestBody.MediaType, "schema",
+					)
+					var err error
+					bodyType, err = g.tb.goType(op.RequestBody.Schema, methodName+"Request", ptr)
+					if err != nil {
+						return nil, err
+					}
+				} else {
+					bodyType = "string"
+				}
+				if !isNilable(bodyType) {
+					bodyType = "*" + bodyType
+				}
 			}
 			args = append(args, goArg{Name: "body", Type: bodyType})
 			bodyArg = "body"
 			bodyRequired = op.RequestBody.Required
-			if op.RequestBody.MediaType != "application/json" {
+			if bodyKind != bodyMultipart &&
+				(bodyKind != bodyJSON || op.RequestBody.MediaType != "application/json") {
 				contentType = op.RequestBody.MediaType
 			}
 		}
@@ -255,20 +273,31 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 		responseType := ""
 		responseValue := ""
 		accept := ""
+		responseKind := responseJSON
 		if op.Success != nil && op.Success.HasContent {
-			ptr := jsonPointer(
-				"paths", op.Path, strings.ToLower(op.Method), "responses",
-				op.Success.Status, "content", op.Success.MediaType, "schema",
-			)
-			t, err := g.tb.goType(op.Success.Schema, methodName+"Response", ptr)
-			if err != nil {
-				return nil, err
+			responseKind = op.Success.Kind
+			switch responseKind {
+			case responseJSON:
+				ptr := jsonPointer(
+					"paths", op.Path, strings.ToLower(op.Method), "responses",
+					op.Success.Status, "content", op.Success.MediaType, "schema",
+				)
+				t, err := g.tb.goType(op.Success.Schema, methodName+"Response", ptr)
+				if err != nil {
+					return nil, err
+				}
+				if !isNilable(t) {
+					t = "*" + t
+				}
+				responseType = t
+				responseValue = strings.TrimPrefix(t, "*")
+			case responseText:
+				responseType = "string"
+				responseValue = "string"
+			case responseStream:
+				responseType = "*zhclient.Stream"
+				responseValue = "zhclient.Stream"
 			}
-			if !isNilable(t) {
-				t = "*" + t
-			}
-			responseType = t
-			responseValue = strings.TrimPrefix(t, "*")
 			if op.Success.MediaType != "application/json" {
 				accept = op.Success.MediaType
 			}
@@ -287,8 +316,10 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			Cookies:       cookieParams,
 			BodyArg:       bodyArg,
 			BodyRequired:  bodyRequired,
+			BodyKind:      bodyKind,
 			ContentType:   contentType,
 			Accept:        accept,
+			ResponseKind:  responseKind,
 		})
 	}
 
@@ -401,6 +432,9 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		if len(method.Query) > 0 {
 			imports = append(imports, `"net/url"`)
 		}
+		if method.BodyKind == bodyStream || method.ResponseKind == responseText {
+			imports = append(imports, `"io"`)
+		}
 		for _, arg := range method.Args {
 			imports = append(imports, typeImportPathsForString(arg.Type)...)
 		}
@@ -495,9 +529,6 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		if len(method.Cookies) > 0 {
 			b.WriteString("\t\tCookies: cookies,\n")
 		}
-		if method.BodyArg != "" && method.BodyRequired {
-			b.WriteString("\t\tJSON:   body,\n")
-		}
 		if method.ContentType != "" {
 			fmt.Fprintf(&b, "\t\tContentType: %q,\n", method.ContentType)
 		}
@@ -505,29 +536,71 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 			fmt.Fprintf(&b, "\t\tAccept: %q,\n", method.Accept)
 		}
 		b.WriteString("\t}\n")
-		if method.BodyArg != "" && !method.BodyRequired {
-			b.WriteString("\tif body != nil {\n")
-			b.WriteString("\t\treq.JSON = body\n")
-			b.WriteString("\t}\n")
-		}
+		writeRequestBody(&b, method)
 
-		if method.Response != "" {
-			fmt.Fprintf(&b, "\tvar out %s\n", method.ResponseValue)
-			b.WriteString("\tif err := c.Client.Do(ctx, req, &out); err != nil {\n")
-			b.WriteString("\t\treturn nil, err\n")
-			b.WriteString("\t}\n")
-			if strings.HasPrefix(method.Response, "*") {
-				b.WriteString("\treturn &out, nil\n")
+		switch method.ResponseKind {
+		case responseStream:
+			b.WriteString("\treturn c.Client.DoStream(ctx, req)\n")
+		case responseText:
+			b.WriteString("\tstream, err := c.Client.DoStream(ctx, req)\n")
+			b.WriteString("\tif err != nil {\n\t\treturn \"\", err\n\t}\n")
+			b.WriteString("\tdefer stream.Close()\n")
+			b.WriteString("\tdata, err := io.ReadAll(stream.Body)\n")
+			b.WriteString("\tif err != nil {\n\t\treturn \"\", err\n\t}\n")
+			b.WriteString("\treturn string(data), nil\n")
+		default:
+			if method.Response != "" {
+				fmt.Fprintf(&b, "\tvar out %s\n", method.ResponseValue)
+				b.WriteString("\tif err := c.Client.Do(ctx, req, &out); err != nil {\n")
+				b.WriteString("\t\treturn nil, err\n")
+				b.WriteString("\t}\n")
+				if strings.HasPrefix(method.Response, "*") {
+					b.WriteString("\treturn &out, nil\n")
+				} else {
+					b.WriteString("\treturn out, nil\n")
+				}
 			} else {
-				b.WriteString("\treturn out, nil\n")
+				b.WriteString("\treturn c.Client.Do(ctx, req, nil)\n")
 			}
-		} else {
-			b.WriteString("\treturn c.Client.Do(ctx, req, nil)\n")
 		}
 		b.WriteString("}\n")
 	}
 
 	return b.String()
+}
+
+func writeRequestBody(b *strings.Builder, method goMethod) {
+	if method.BodyArg == "" {
+		return
+	}
+	errReturn := "return err"
+	if method.Response != "" {
+		errReturn = "return nil, err"
+	}
+	switch method.BodyKind {
+	case bodyStream:
+		b.WriteString("\tif body != nil {\n\t\treq.BodyReader = body\n\t}\n")
+	case bodyBinary:
+		b.WriteString("\treq.Body = body\n")
+	case bodyText:
+		b.WriteString("\treq.Body = []byte(zhclient.Value(body))\n")
+	case bodyForm:
+		b.WriteString("\tif body != nil {\n")
+		b.WriteString("\t\tdata, err := zhclient.FormBody(body)\n")
+		b.WriteString("\t\tif err != nil {\n\t\t\t" + errReturn + "\n\t\t}\n")
+		b.WriteString("\t\treq.Body = data\n\t}\n")
+	case bodyMultipart:
+		b.WriteString("\tif body != nil {\n")
+		b.WriteString("\t\tdata, contentType, err := zhclient.MultipartBody(body)\n")
+		b.WriteString("\t\tif err != nil {\n\t\t\t" + errReturn + "\n\t\t}\n")
+		b.WriteString("\t\treq.Body = data\n\t\treq.ContentType = contentType\n\t}\n")
+	default:
+		if method.BodyRequired {
+			b.WriteString("\treq.JSON = body\n")
+		} else {
+			b.WriteString("\tif body != nil {\n\t\treq.JSON = body\n\t}\n")
+		}
+	}
 }
 
 func writeQueryParam(b *strings.Builder, param goParam) {

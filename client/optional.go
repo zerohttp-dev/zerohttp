@@ -49,6 +49,14 @@ func (o Optional[T]) Value() T {
 	return o.value
 }
 
+// FormValue reports the present non-null value for form encoding.
+func (o Optional[T]) FormValue() (any, bool) {
+	if !o.set || o.null {
+		return nil, false
+	}
+	return o.value, true
+}
+
 // Or returns the value when present and non-null, and fallback otherwise.
 func (o Optional[T]) Or(fallback T) T {
 	if o.set && !o.null {

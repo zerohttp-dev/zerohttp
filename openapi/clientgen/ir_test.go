@@ -187,11 +187,16 @@ func TestBuildRequestBody(t *testing.T) {
 	}{
 		{name: "nil", body: nil},
 		{
-			name: "no json",
+			name: "text",
 			body: &openapi.RequestBody{Content: map[string]*openapi.MediaType{
 				"text/plain": {Schema: stringSchema},
 			}},
-			wantErr: "no JSON content",
+			check: func(t *testing.T, got *requestBodyIR) {
+				t.Helper()
+				if got == nil || got.Kind != bodyText || got.MediaType != "text/plain" {
+					t.Fatalf("body = %+v", got)
+				}
+			},
 		},
 		{
 			name: "missing schema",
@@ -346,11 +351,16 @@ func TestBuildSuccess(t *testing.T) {
 			wantErr: "mix content",
 		},
 		{
-			name: "non json",
+			name: "text",
 			responses: openapi.Responses{
 				"200": textResponse,
 			},
-			wantErr: "no JSON content",
+			check: func(t *testing.T, got *responseIR) {
+				t.Helper()
+				if got == nil || !got.HasContent || got.Kind != responseText || got.MediaType != "text/plain" {
+					t.Fatalf("response = %+v", got)
+				}
+			},
 		},
 		{
 			name: "missing schema",
@@ -592,13 +602,11 @@ func TestBuildOperation(t *testing.T) {
 			name: "invalid body",
 			op: &openapi.Operation{
 				OperationID: "postItem",
-				RequestBody: &openapi.RequestBody{Content: map[string]*openapi.MediaType{
-					"text/plain": {Schema: stringSchema},
-				}},
-				Responses: openapi.Responses{"200": jsonResponse(stringSchema)},
+				RequestBody: &openapi.RequestBody{Content: map[string]*openapi.MediaType{}},
+				Responses:   openapi.Responses{"200": jsonResponse(stringSchema)},
 			},
 			path:    "/items",
-			wantErr: "no JSON content",
+			wantErr: "no supported content",
 		},
 		{
 			name: "invalid success",
@@ -673,7 +681,7 @@ func TestBuildIR_NilMediaType(t *testing.T) {
 	doc := testDoc("getItem", jsonResponse(stringSchema()))
 	doc.Paths["/items"].Get.Responses["200"].Content["application/json"] = nil
 	_, err := buildIR(doc, false)
-	if err == nil || !strings.Contains(err.Error(), "no JSON content") {
+	if err == nil || !strings.Contains(err.Error(), "no supported content") {
 		t.Fatalf("buildIR() = %v, want a JSON content error", err)
 	}
 
@@ -682,7 +690,7 @@ func TestBuildIR_NilMediaType(t *testing.T) {
 		Content: map[string]*openapi.MediaType{"application/json": nil},
 	}
 	_, err = buildIR(doc, false)
-	if err == nil || !strings.Contains(err.Error(), "no JSON content") {
+	if err == nil || !strings.Contains(err.Error(), "no supported content") {
 		t.Fatalf("buildIR() = %v, want a JSON content error", err)
 	}
 }

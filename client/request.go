@@ -5,6 +5,7 @@ import (
 	"encoding"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -18,7 +19,7 @@ import (
 // a raw URL path, so path parameters must be escaped with [PathParam].
 // Query, Header, and Cookies carry operation parameters supplied by the
 // caller. JSON, when non-nil, is marshaled as the request body; Body is used
-// as-is when JSON is nil.
+// as-is when JSON is nil, and BodyReader streams the body when both are nil.
 type Request struct {
 	Method      string
 	Path        string
@@ -27,6 +28,7 @@ type Request struct {
 	Cookies     []*http.Cookie
 	JSON        any
 	Body        []byte
+	BodyReader  io.Reader
 	ContentType string
 	Accept      string
 }

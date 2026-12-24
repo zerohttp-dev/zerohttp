@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,7 +51,19 @@ type requestBodyIR struct {
 	Required  bool
 	MediaType string
 	Schema    *openapi.Schema
+	Kind      bodyKind
 }
+
+type bodyKind int
+
+const (
+	bodyJSON bodyKind = iota
+	bodyForm
+	bodyMultipart
+	bodyText
+	bodyBinary
+	bodyStream
+)
 
 type responseIR struct {
 	Status      string
@@ -58,7 +71,17 @@ type responseIR struct {
 	MediaType   string
 	Schema      *openapi.Schema
 	HasContent  bool
+	Kind        responseKind
 }
+
+type responseKind int
+
+const (
+	responseJSON responseKind = iota
+	responseNone
+	responseText
+	responseStream
+)
 
 var operationMethods = []struct {
 	name string
@@ -408,25 +431,42 @@ func buildRequestBody(method, path string, body *openapi.RequestBody, allowAny b
 		return nil, nil
 	}
 
-	mediaType, content, ok := pickJSONContent(body.Content)
+	mediaType, content, kind, ok := pickRequestBodyContent(body.Content)
 	if !ok {
-		return nil, fmt.Errorf("clientgen: %s %s: request body has no JSON content", method, path)
+		return nil, fmt.Errorf("clientgen: %s %s: request body has no supported content", method, path)
 	}
 	schema := content.Schema
-	if schema == nil {
-		if !allowAny {
+	switch kind {
+	case bodyJSON:
+		if schema == nil {
+			if !allowAny {
+				return nil, fmt.Errorf(
+					"clientgen: %s %s: request body %s has no schema (use -allow-any to emit json.RawMessage)",
+					method, path, mediaType,
+				)
+			}
+			schema = &openapi.Schema{}
+		}
+	case bodyForm, bodyMultipart:
+		if schema == nil {
 			return nil, fmt.Errorf(
-				"clientgen: %s %s: request body %s has no schema (use -allow-any to emit json.RawMessage)",
+				"clientgen: %s %s: request body %s has no schema",
 				method, path, mediaType,
 			)
 		}
-		schema = &openapi.Schema{}
+		if len(schema.Type) > 0 && !slices.Contains(schema.Type, openapi.TypeObject) {
+			return nil, fmt.Errorf(
+				"clientgen: %s %s: request body %s must be an object",
+				method, path, mediaType,
+			)
+		}
 	}
 
 	return &requestBodyIR{
 		Required:  body.Required,
 		MediaType: mediaType,
 		Schema:    schema,
+		Kind:      kind,
 	}, nil
 }
 
@@ -502,6 +542,7 @@ func buildSuccess(method, path string, responses openapi.Responses, allowAny boo
 		entry     entry
 		mediaType string
 		schema    *openapi.Schema
+		kind      responseKind
 	}
 	candidates := make([]candidate, 0, len(entries))
 	noContent := 0
@@ -509,19 +550,19 @@ func buildSuccess(method, path string, responses openapi.Responses, allowAny boo
 	for _, e := range entries {
 		if len(e.resp.Content) == 0 {
 			noContent++
-			candidates = append(candidates, candidate{entry: e})
+			candidates = append(candidates, candidate{entry: e, kind: responseNone})
 			continue
 		}
 
-		mediaType, content, ok := pickJSONContent(e.resp.Content)
+		mediaType, content, kind, ok := pickResponseContent(e.resp.Content)
 		if !ok {
 			return nil, fmt.Errorf(
-				"clientgen: %s %s: response %s has no JSON content",
+				"clientgen: %s %s: response %s has no supported content",
 				method, path, e.status,
 			)
 		}
 		schema := content.Schema
-		if schema == nil {
+		if kind == responseJSON && schema == nil {
 			if !allowAny {
 				return nil, fmt.Errorf(
 					"clientgen: %s %s: response %s %s has no schema (use -allow-any to emit json.RawMessage)",
@@ -534,6 +575,7 @@ func buildSuccess(method, path string, responses openapi.Responses, allowAny boo
 			entry:     e,
 			mediaType: mediaType,
 			schema:    schema,
+			kind:      kind,
 		})
 	}
 
@@ -544,6 +586,7 @@ func buildSuccess(method, path string, responses openapi.Responses, allowAny boo
 			Status:      first.status,
 			Description: first.resp.Description,
 			HasContent:  false,
+			Kind:        responseNone,
 		}, nil
 	case noContent > 0:
 		return nil, fmt.Errorf(
@@ -554,7 +597,13 @@ func buildSuccess(method, path string, responses openapi.Responses, allowAny boo
 
 	first := candidates[0]
 	for _, candidate := range candidates[1:] {
-		if !reflect.DeepEqual(first.schema, candidate.schema) {
+		if first.kind != candidate.kind {
+			return nil, fmt.Errorf(
+				"clientgen: %s %s: success responses %s and %s use different media types",
+				method, path, first.entry.status, candidate.entry.status,
+			)
+		}
+		if first.kind == responseJSON && !reflect.DeepEqual(first.schema, candidate.schema) {
 			return nil, fmt.Errorf(
 				"clientgen: %s %s: success responses %s and %s have different schemas",
 				method, path, first.entry.status, candidate.entry.status,
@@ -568,7 +617,107 @@ func buildSuccess(method, path string, responses openapi.Responses, allowAny boo
 		MediaType:   first.mediaType,
 		Schema:      first.schema,
 		HasContent:  true,
+		Kind:        first.kind,
 	}, nil
+}
+
+func pickRequestBodyContent(
+	content map[string]*openapi.MediaType,
+) (string, *openapi.MediaType, bodyKind, bool) {
+	keys := make([]string, 0, len(content))
+	for key := range content {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	bestRank := 1 << 30
+	var bestKey string
+	var bestMediaType *openapi.MediaType
+	var bestKind bodyKind
+	found := false
+	for _, key := range keys {
+		mediaType := content[key]
+		if mediaType == nil {
+			continue
+		}
+		rank, kind := bodyMediaRank(mediaBase(key))
+		if rank < bestRank {
+			bestRank = rank
+			bestKey = key
+			bestMediaType = mediaType
+			bestKind = kind
+			found = true
+		}
+	}
+	return bestKey, bestMediaType, bestKind, found
+}
+
+func bodyMediaRank(base string) (int, bodyKind) {
+	switch {
+	case base == "application/json" || strings.HasSuffix(base, "+json"):
+		return 0, bodyJSON
+	case base == "application/x-www-form-urlencoded":
+		return 1, bodyForm
+	case base == "multipart/form-data":
+		return 2, bodyMultipart
+	case base == "text/plain":
+		return 3, bodyText
+	case strings.HasPrefix(base, "text/"):
+		return 4, bodyText
+	case base == "application/octet-stream":
+		return 5, bodyStream
+	default:
+		return 6, bodyBinary
+	}
+}
+
+func pickResponseContent(
+	content map[string]*openapi.MediaType,
+) (string, *openapi.MediaType, responseKind, bool) {
+	keys := make([]string, 0, len(content))
+	for key := range content {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	bestRank := 1 << 30
+	var bestKey string
+	var bestMediaType *openapi.MediaType
+	var bestKind responseKind
+	found := false
+	for _, key := range keys {
+		mediaType := content[key]
+		if mediaType == nil {
+			continue
+		}
+		rank, kind := responseMediaRank(mediaBase(key))
+		if rank < bestRank {
+			bestRank = rank
+			bestKey = key
+			bestMediaType = mediaType
+			bestKind = kind
+			found = true
+		}
+	}
+	return bestKey, bestMediaType, bestKind, found
+}
+
+func responseMediaRank(base string) (int, responseKind) {
+	switch {
+	case base == "application/json" || strings.HasSuffix(base, "+json"):
+		return 0, responseJSON
+	case strings.HasPrefix(base, "text/"):
+		return 1, responseText
+	default:
+		return 2, responseStream
+	}
+}
+
+func mediaBase(mediaType string) string {
+	if i := strings.IndexByte(mediaType, ';'); i >= 0 {
+		mediaType = mediaType[:i]
+	}
+	return strings.ToLower(strings.TrimSpace(mediaType))
 }
 
 // pickJSONContent prefers application/json and otherwise accepts any media

@@ -60,8 +60,8 @@ func (c *Client) CreateUser(ctx context.Context, body *UserCreateRequest) (*User
 	req := zhclient.Request{
 		Method: http.MethodPost,
 		Path:   path,
-		JSON:   body,
 	}
+	req.JSON = body
 	var out UserResponse
 	if err := c.Client.Do(ctx, req, &out); err != nil {
 		return nil, err

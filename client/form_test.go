@@ -1,0 +1,145 @@
+package client
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/url"
+	"testing"
+)
+
+type formPayload struct {
+	Name string           `json:"name"`
+	Age  *int             `json:"age,omitempty"`
+	Tags []string         `json:"tags,omitempty"`
+	Note Optional[string] `json:"note"`
+	Data []byte           `json:"data,omitempty"`
+	Skip string           `json:"-"`
+}
+
+func TestFormBody(t *testing.T) {
+	age := 36
+	body, err := FormBody(formPayload{
+		Name: "Ada",
+		Age:  &age,
+		Tags: []string{"a", "b"},
+		Note: Some("hi"),
+		Data: []byte{1, 2},
+		Skip: "hidden",
+	})
+	if err != nil {
+		t.Fatalf("FormBody() error = %v", err)
+	}
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		t.Fatalf("ParseQuery() error = %v", err)
+	}
+	if got := values.Get("name"); got != "Ada" {
+		t.Errorf("name = %q", got)
+	}
+	if got := values.Get("age"); got != "36" {
+		t.Errorf("age = %q", got)
+	}
+	if got := values["tags"]; len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Errorf("tags = %v", got)
+	}
+	if got := values.Get("note"); got != "hi" {
+		t.Errorf("note = %q", got)
+	}
+	if got := values.Get("data"); got != "AQI=" {
+		t.Errorf("data = %q", got)
+	}
+	if _, ok := values["Skip"]; ok {
+		t.Error("json:\"-\" field was encoded")
+	}
+}
+
+func TestFormBodyOmitsUnsetOptional(t *testing.T) {
+	body, err := FormBody(formPayload{Name: "Ada", Note: Null[string]()})
+	if err != nil {
+		t.Fatalf("FormBody() error = %v", err)
+	}
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := values["note"]; ok {
+		t.Fatalf("null optional was encoded: %v", values)
+	}
+	if _, ok := values["age"]; ok {
+		t.Fatalf("nil pointer was encoded: %v", values)
+	}
+}
+
+func TestFormBodyMap(t *testing.T) {
+	body, err := FormBody(map[string]any{"b": []string{"2"}, "a": "1"})
+	if err != nil {
+		t.Fatalf("FormBody() error = %v", err)
+	}
+	if got, want := string(body), "a=1&b=2"; got != want {
+		t.Fatalf("FormBody() = %q, want %q", got, want)
+	}
+}
+
+func TestFormBodyErrors(t *testing.T) {
+	if _, err := FormBody("scalar"); err == nil {
+		t.Fatal("FormBody() accepted a scalar")
+	}
+	type nested struct {
+		Value formPayload `json:"value"`
+	}
+	if _, err := FormBody(nested{}); err == nil {
+		t.Fatal("FormBody() accepted a nested object")
+	}
+	if _, err := FormBody(map[int]string{1: "a"}); err == nil {
+		t.Fatal("FormBody() accepted non-string map keys")
+	}
+}
+
+func TestMultipartBody(t *testing.T) {
+	body, contentType, err := MultipartBody(formPayload{
+		Name: "Ada",
+		Tags: []string{"a", "b"},
+		Data: []byte("file"),
+	})
+	if err != nil {
+		t.Fatalf("MultipartBody() error = %v", err)
+	}
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
+		t.Fatalf("content type = %q, %v", contentType, err)
+	}
+
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	fields := make(map[string][]string)
+	files := make(map[string]string)
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if part.FileName() != "" {
+			files[part.FormName()] = string(data)
+		} else {
+			fields[part.FormName()] = append(fields[part.FormName()], string(data))
+		}
+	}
+	if got := fields["name"]; len(got) != 1 || got[0] != "Ada" {
+		t.Errorf("name = %v", got)
+	}
+	if got := fields["tags"]; len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Errorf("tags = %v", got)
+	}
+	if got := files["data"]; got != "file" {
+		t.Errorf("file = %q", got)
+	}
+}
