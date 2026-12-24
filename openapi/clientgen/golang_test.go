@@ -240,10 +240,10 @@ func TestGenerateParameterValidation(t *testing.T) {
 		want  string
 	}{
 		{
-			name:  "object query",
+			name:  "object cookie",
 			path:  "/items",
-			param: &openapi.Parameter{Name: "filter", In: "query", Schema: objectSchema()},
-			want:  "object parameters are not supported",
+			param: &openapi.Parameter{Name: "filter", In: "cookie", Schema: objectSchema()},
+			want:  "object cookie parameters are not supported",
 		},
 		{
 			name:  "array path",
@@ -258,16 +258,19 @@ func TestGenerateParameterValidation(t *testing.T) {
 			want:  "style",
 		},
 		{
-			name:  "array explode",
-			path:  "/items",
-			param: &openapi.Parameter{Name: "q", In: "query", Explode: new(false), Schema: arraySchema(stringSchema())},
-			want:  "explode",
+			name: "array explode",
+			path: "/items",
+			param: &openapi.Parameter{
+				Name: "q", In: "query", Style: "spaceDelimited", Explode: new(true),
+				Schema: arraySchema(stringSchema()),
+			},
+			want: "explode=false",
 		},
 		{
 			name:  "allowReserved",
 			path:  "/items",
-			param: &openapi.Parameter{Name: "q", In: "query", AllowReserved: true, Schema: stringSchema()},
-			want:  "allowReserved",
+			param: &openapi.Parameter{Name: "q", In: "header", AllowReserved: true, Schema: stringSchema()},
+			want:  "only supported for query parameters",
 		},
 		{
 			name:  "unconstrained",
@@ -358,6 +361,27 @@ func TestGenerateNoDefaultServer(t *testing.T) {
 
 func TestGenerateServerVariables(t *testing.T) {
 	doc := testDoc("getItem", jsonResponse(stringSchema()))
+	doc.Servers = []openapi.Server{{
+		URL: "https://{region}.example.com",
+		Variables: map[string]*openapi.ServerVariable{
+			"region": {Default: "eu"},
+		},
+	}}
+	dir := t.TempDir()
+	if err := Generate(doc, Options{Out: dir, Package: "api", Module: "example.com/sdk/api"}); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "client.gen.go")) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `DefaultBaseURL = "https://eu.example.com"`) {
+		t.Errorf("generated client is missing the expanded default URL:\n%s", data)
+	}
+}
+
+func TestGenerateUnresolvedServerVariable(t *testing.T) {
+	doc := testDoc("getItem", jsonResponse(stringSchema()))
 	doc.Servers = []openapi.Server{{URL: "https://{region}.example.com"}}
 	dir := t.TempDir()
 	if err := Generate(doc, Options{Out: dir, Package: "api", Module: "example.com/sdk/api"}); err != nil {
@@ -368,7 +392,25 @@ func TestGenerateServerVariables(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(data), "DefaultBaseURL") {
-		t.Error("generated client has a default base URL with server variables")
+		t.Error("generated client has a default base URL with an unresolved server variable")
+	}
+}
+
+func TestGenerateOperationServerOverride(t *testing.T) {
+	doc := testDoc("getItem", jsonResponse(stringSchema()))
+	doc.Servers = []openapi.Server{{URL: "https://api.example.com"}}
+	doc.Paths["/items"].Get.Servers = []openapi.Server{{URL: "/v2"}}
+
+	dir := t.TempDir()
+	if err := Generate(doc, Options{Out: dir, Package: "api", Module: "example.com/sdk/api"}); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "client.gen.go")) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `BaseURL: "https://api.example.com/v2"`) {
+		t.Errorf("generated client is missing the operation base URL:\n%s", data)
 	}
 }
 

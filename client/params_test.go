@@ -1,0 +1,123 @@
+package client
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+type objectPayload struct {
+	Role   string           `json:"role"`
+	Active *bool            `json:"active,omitempty"`
+	Note   Optional[string] `json:"note"`
+	Skip   string           `json:"-"`
+}
+
+func TestObjectFields(t *testing.T) {
+	active := true
+	fields, err := ObjectFields(objectPayload{
+		Role:   "admin",
+		Active: &active,
+		Note:   Some("hello"),
+		Skip:   "hidden",
+	})
+	if err != nil {
+		t.Fatalf("ObjectFields() error = %v", err)
+	}
+	if len(fields) != 3 {
+		t.Fatalf("fields = %+v", fields)
+	}
+	if fields[0].Name != "role" || fields[0].Value != "admin" {
+		t.Fatalf("role = %+v", fields[0])
+	}
+	if fields[1].Name != "active" || fields[1].Value != true {
+		t.Fatalf("active = %+v", fields[1])
+	}
+	if fields[2].Name != "note" || fields[2].Value != "hello" {
+		t.Fatalf("note = %+v", fields[2])
+	}
+
+	fields, err = ObjectFields(objectPayload{Role: "admin", Note: Null[string]()})
+	if err != nil {
+		t.Fatalf("ObjectFields() error = %v", err)
+	}
+	if len(fields) != 1 {
+		t.Fatalf("fields = %+v, want the role only", fields)
+	}
+}
+
+func TestObjectFieldsErrors(t *testing.T) {
+	type nested struct {
+		Value []string `json:"value"`
+	}
+	if _, err := ObjectFields(nested{}); err == nil {
+		t.Fatal("ObjectFields() accepted a slice member")
+	}
+	if _, err := ObjectFields("scalar"); err == nil {
+		t.Fatal("ObjectFields() accepted a scalar")
+	}
+	if _, err := ObjectFields(map[int]string{1: "a"}); err == nil {
+		t.Fatal("ObjectFields() accepted non-string map keys")
+	}
+}
+
+func TestObjectSerialization(t *testing.T) {
+	payload := objectPayload{Role: "admin", Note: Some("hello")}
+	got, err := JoinObject(payload, true, ",")
+	if err != nil || got != "role=admin,note=hello" {
+		t.Fatalf("JoinObject(explode) = %q, %v", got, err)
+	}
+	got, err = JoinObject(payload, false, "|")
+	if err != nil || got != "role|admin|note|hello" {
+		t.Fatalf("JoinObject() = %q, %v", got, err)
+	}
+
+	values, err := DeepObject("filter", payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values.Get("filter[role]") != "admin" || values.Get("filter[note]") != "hello" {
+		t.Fatalf("DeepObject() = %v", values)
+	}
+}
+
+func TestJoinValuesSep(t *testing.T) {
+	if got := JoinValuesSep([]int{1, 2, 3}, "|"); got != "1|2|3" {
+		t.Fatalf("JoinValuesSep() = %q", got)
+	}
+	if got := JoinValuesSep([]string(nil), ","); got != "" {
+		t.Fatalf("JoinValuesSep(nil) = %q", got)
+	}
+}
+
+func TestQueryValueReserved(t *testing.T) {
+	if got := QueryValueReserved("a/b:c?d=e"); got != "a/b:c?d=e" {
+		t.Fatalf("QueryValueReserved() = %q", got)
+	}
+	if got := QueryValueReserved("a&b#c"); strings.ContainsAny(got, "&#") {
+		t.Fatalf("QueryValueReserved() = %q, want ampersand and hash escaped", got)
+	}
+}
+
+func TestRequestRawQuery(t *testing.T) {
+	srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("extra"); got != "a/b:c" {
+			t.Errorf("extra = %q", got)
+		}
+		if !strings.Contains(r.URL.RawQuery, "extra=a/b:c") {
+			t.Errorf("RawQuery = %q", r.URL.RawQuery)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	c := newTestClient(t, srv.URL)
+	err := c.Do(context.Background(), Request{
+		Method:   http.MethodGet,
+		Path:     "/items",
+		RawQuery: "&extra=a/b:c",
+	}, nil)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+}

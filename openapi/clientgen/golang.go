@@ -3,7 +3,6 @@ package clientgen
 import (
 	"fmt"
 	"go/format"
-	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -32,14 +31,22 @@ type goMethod struct {
 	BodyKind      bodyKind
 	ContentType   string
 	Accept        string
+	RawQuery      bool
+	BaseURL       string
+	Security      [][]goSecurityScheme
+	SecuritySet   bool
 	ResponseKind  responseKind
 }
 
 type goParam struct {
-	Name    string
-	Field   string
-	Pointer bool
-	Slice   bool
+	Name          string
+	Field         string
+	Pointer       bool
+	Slice         bool
+	Kind          parameterKind
+	Style         string
+	Explode       bool
+	AllowReserved bool
 }
 
 type goParams struct {
@@ -49,9 +56,10 @@ type goParams struct {
 }
 
 type goBuilder struct {
-	tb      *typeBuilder
-	methods []goMethod
-	params  []goParams
+	tb       *typeBuilder
+	methods  []goMethod
+	params   []goParams
+	security []securityConstant
 }
 
 func renderGo(api *apiIR, opts Options, header string) ([]generatedFile, error) {
@@ -99,6 +107,7 @@ func formatGo(path, source string) ([]byte, error) {
 
 func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 	g := &goBuilder{tb: newTypeBuilder(api.Components, opts.AllowAny)}
+	defaultURL := defaultServerURL(api)
 
 	methodNames := make(map[string]string)
 	for _, op := range api.Operations {
@@ -140,6 +149,14 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 
 	for _, op := range api.Operations {
 		methodName := GoExported(op.ID)
+		operationBaseURL := ""
+		if len(op.ServerOverride) > 0 {
+			var err error
+			operationBaseURL, err = resolveServerURL(op.ServerOverride[0], defaultURL)
+			if err != nil {
+				return nil, fmt.Errorf("clientgen: operation %q: %w", op.ID, err)
+			}
+		}
 
 		usedArgs := map[string]bool{
 			"c": true, "ctx": true, "params": true, "body": true,
@@ -213,10 +230,14 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 				})
 
 				goParam := goParam{
-					Name:    param.Name,
-					Field:   "params." + fieldName,
-					Pointer: strings.HasPrefix(fieldType, "*"),
-					Slice:   param.IsArray,
+					Name:          param.Name,
+					Field:         "params." + fieldName,
+					Pointer:       strings.HasPrefix(fieldType, "*"),
+					Slice:         param.Kind == parameterArray,
+					Kind:          param.Kind,
+					Style:         param.Style,
+					Explode:       param.Explode,
+					AllowReserved: param.AllowReserved,
 				}
 				switch param.In {
 				case "query":
@@ -303,6 +324,26 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			}
 		}
 
+		rawQuery := slices.ContainsFunc(queryParams, func(param goParam) bool {
+			return param.AllowReserved
+		})
+		var methodSecurity [][]goSecurityScheme
+		securitySet := op.Security != nil
+		for _, requirement := range op.Security {
+			names := make([]string, 0, len(requirement))
+			for name := range requirement {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			schemes := make([]goSecurityScheme, 0, len(names))
+			for _, name := range names {
+				schemes = append(schemes, goSecurityScheme{
+					Name:   name,
+					Scopes: append([]string(nil), requirement[name]...),
+				})
+			}
+			methodSecurity = append(methodSecurity, schemes)
+		}
 		g.methods = append(g.methods, goMethod{
 			Name:          methodName,
 			Doc:           methodDoc(op, methodName),
@@ -319,9 +360,14 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			BodyKind:      bodyKind,
 			ContentType:   contentType,
 			Accept:        accept,
+			RawQuery:      rawQuery,
+			BaseURL:       operationBaseURL,
+			Security:      methodSecurity,
+			SecuritySet:   securitySet,
 			ResponseKind:  responseKind,
 		})
 	}
+	g.security = buildSecurityConstants(api, g.tb.names)
 
 	return g, nil
 }
@@ -446,6 +492,10 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		b.WriteString("// DefaultBaseURL is the first server URL from the OpenAPI document.\n")
 		fmt.Fprintf(&b, "const DefaultBaseURL = %q\n\n", defaultBaseURL)
 	}
+	for _, constant := range g.security {
+		writeComment(&b, constant.Doc)
+		fmt.Fprintf(&b, "const %s = %q\n\n", constant.Name, constant.Value)
+	}
 
 	fmt.Fprintf(&b, "// Client is an HTTP client for %s. It embeds the client runtime.\n", title)
 	b.WriteString("type Client struct {\n")
@@ -491,6 +541,9 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		if len(method.Query) > 0 {
 			b.WriteString("\tvar query url.Values\n")
 		}
+		if method.RawQuery {
+			b.WriteString("\tvar rawQuery string\n")
+		}
 		if len(method.Header) > 0 {
 			b.WriteString("\tvar header http.Header\n")
 		}
@@ -498,6 +551,10 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 			b.WriteString("\tvar cookies []*http.Cookie\n")
 		}
 		if len(method.Query)+len(method.Header)+len(method.Cookies) > 0 {
+			returnOnError := "return err"
+			if method.Response != "" {
+				returnOnError = "return nil, err"
+			}
 			b.WriteString("\tif params != nil {\n")
 			if len(method.Query) > 0 {
 				b.WriteString("\t\tquery = make(url.Values)\n")
@@ -506,10 +563,10 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 				b.WriteString("\t\theader = make(http.Header)\n")
 			}
 			for _, param := range method.Query {
-				writeQueryParam(&b, param)
+				writeQueryParam(&b, param, returnOnError)
 			}
 			for _, param := range method.Header {
-				writeHeaderParam(&b, param)
+				writeHeaderParam(&b, param, returnOnError)
 			}
 			for _, param := range method.Cookies {
 				writeCookieParam(&b, param)
@@ -522,6 +579,12 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		b.WriteString("\t\tPath:   path,\n")
 		if len(method.Query) > 0 {
 			b.WriteString("\t\tQuery:  query,\n")
+		}
+		if method.RawQuery {
+			b.WriteString("\t\tRawQuery: rawQuery,\n")
+		}
+		if method.BaseURL != "" {
+			fmt.Fprintf(&b, "\t\tBaseURL: %q,\n", method.BaseURL)
 		}
 		if len(method.Header) > 0 {
 			b.WriteString("\t\tHeader: header,\n")
@@ -537,6 +600,7 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		}
 		b.WriteString("\t}\n")
 		writeRequestBody(&b, method)
+		writeSecurity(&b, method)
 
 		switch method.ResponseKind {
 		case responseStream:
@@ -603,23 +667,120 @@ func writeRequestBody(b *strings.Builder, method goMethod) {
 	}
 }
 
-func writeQueryParam(b *strings.Builder, param goParam) {
-	if param.Slice {
-		writeSliceLoop(b, param, func(indent, value string) {
-			fmt.Fprintf(b, "%squery.Add(%q, zhclient.Value(%s))\n", indent, param.Name, value)
-		})
+func writeSecurity(b *strings.Builder, method goMethod) {
+	if !method.SecuritySet {
 		return
+	}
+	b.WriteString("\treq.Security = [][]zhclient.SecurityScheme{\n")
+	for _, requirement := range method.Security {
+		b.WriteString("\t\t{\n")
+		for _, scheme := range requirement {
+			if len(scheme.Scopes) == 0 {
+				fmt.Fprintf(b, "\t\t\t{Name: %q},\n", scheme.Name)
+				continue
+			}
+			fmt.Fprintf(b, "\t\t\t{Name: %q, Scopes: []string{", scheme.Name)
+			for i, scope := range scheme.Scopes {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(strconv.Quote(scope))
+			}
+			b.WriteString("}},\n")
+		}
+		b.WriteString("\t\t},\n")
+	}
+	b.WriteString("\t}\n")
+}
+
+func writeQueryParam(b *strings.Builder, param goParam, returnOnError string) {
+	switch param.Kind {
+	case parameterArray:
+		writeQueryArray(b, param)
+	case parameterObject:
+		writeQueryObject(b, param, returnOnError)
+	default:
+		writeQueryScalar(b, param)
+	}
+}
+
+func writeQueryScalar(b *strings.Builder, param goParam) {
+	write := func(indent, value string) {
+		if param.AllowReserved {
+			fmt.Fprintf(
+				b,
+				"%srawQuery += %q + zhclient.QueryValueReserved(%s)\n",
+				indent, "&"+param.Name+"=", value,
+			)
+			return
+		}
+		fmt.Fprintf(b, "%squery.Set(%q, zhclient.Value(%s))\n", indent, param.Name, value)
 	}
 	if param.Pointer {
 		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
-		fmt.Fprintf(b, "\t\t\tquery.Set(%q, zhclient.Value(*%s))\n", param.Name, param.Field)
+		write("\t\t\t", "*"+param.Field)
 		b.WriteString("\t\t}\n")
 		return
 	}
-	fmt.Fprintf(b, "\t\tquery.Set(%q, zhclient.Value(%s))\n", param.Name, param.Field)
+	write("\t\t", param.Field)
 }
 
-func writeHeaderParam(b *strings.Builder, param goParam) {
+func writeQueryArray(b *strings.Builder, param goParam) {
+	value := param.Field
+	guard := "\t\tif %s != nil {\n"
+	if param.Pointer {
+		value = "*" + param.Field
+	}
+	if param.Style == "form" && param.Explode {
+		writeSliceLoop(b, param, func(indent, item string) {
+			fmt.Fprintf(b, "%squery.Add(%q, zhclient.Value(%s))\n", indent, param.Name, item)
+		})
+		return
+	}
+
+	fmt.Fprintf(b, guard, param.Field)
+	var expression string
+	switch param.Style {
+	case "spaceDelimited":
+		expression = fmt.Sprintf("zhclient.JoinValuesSep(%s, \" \")", value)
+	case "pipeDelimited":
+		expression = fmt.Sprintf("zhclient.JoinValuesSep(%s, \"|\")", value)
+	default:
+		expression = fmt.Sprintf("zhclient.JoinValues(%s)", value)
+	}
+	fmt.Fprintf(b, "\t\t\tquery.Set(%q, %s)\n", param.Name, expression)
+	b.WriteString("\t\t}\n")
+}
+
+func writeQueryObject(b *strings.Builder, param goParam, returnOnError string) {
+	value := param.Field
+	if param.Pointer {
+		value = "*" + param.Field
+	}
+
+	if param.Style == "form" && !param.Explode {
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		fmt.Fprintf(b, "\t\t\tvalue, err := zhclient.JoinObject(%s, false, \",\")\n", value)
+		fmt.Fprintf(b, "\t\t\tif err != nil {\n\t\t\t\t%s\n\t\t\t}\n", returnOnError)
+		fmt.Fprintf(b, "\t\t\tquery.Set(%q, value)\n", param.Name)
+		b.WriteString("\t\t}\n")
+		return
+	}
+
+	fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+	if param.Style == "deepObject" {
+		fmt.Fprintf(b, "\t\t\tvalues, err := zhclient.DeepObject(%q, %s)\n", param.Name, value)
+	} else {
+		fmt.Fprintf(b, "\t\t\tvalues, err := zhclient.ObjectValues(%s)\n", value)
+	}
+	fmt.Fprintf(b, "\t\t\tif err != nil {\n\t\t\t\t%s\n\t\t\t}\n", returnOnError)
+	b.WriteString("\t\t\tfor name, items := range values {\n")
+	b.WriteString("\t\t\t\tfor _, item := range items {\n")
+	b.WriteString("\t\t\t\t\tquery.Add(name, item)\n")
+	b.WriteString("\t\t\t\t}\n\t\t\t}\n\t\t}\n")
+}
+
+func writeHeaderParam(b *strings.Builder, param goParam, returnOnError string) {
 	if param.Slice {
 		if param.Pointer {
 			fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
@@ -630,6 +791,24 @@ func writeHeaderParam(b *strings.Builder, param goParam) {
 		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
 		fmt.Fprintf(b, "\t\t\theader.Set(%q, zhclient.JoinValues(%s))\n", param.Name, param.Field)
 		b.WriteString("\t\t}\n")
+		return
+	}
+	if param.Kind == parameterObject {
+		value := param.Field
+		if param.Pointer {
+			value = "*" + param.Field
+			fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		}
+		fmt.Fprintf(
+			b,
+			"\t\t\tvalue, err := zhclient.JoinObject(%s, %v, \",\")\n",
+			value, param.Explode,
+		)
+		fmt.Fprintf(b, "\t\t\tif err != nil {\n\t\t\t\t%s\n\t\t\t}\n", returnOnError)
+		fmt.Fprintf(b, "\t\t\theader.Set(%q, value)\n", param.Name)
+		if param.Pointer {
+			b.WriteString("\t\t}\n")
+		}
 		return
 	}
 	if param.Pointer {
@@ -924,19 +1103,12 @@ func renderParamsFile(opts Options, g *goBuilder, header string) string {
 }
 
 func defaultServerURL(api *apiIR) string {
-	if len(api.Servers) == 0 {
-		return ""
+	for _, server := range api.Servers {
+		if resolved, err := resolveServerURL(server, ""); err == nil {
+			return resolved
+		}
 	}
-	raw := strings.TrimSpace(api.Servers[0].URL)
-	if raw == "" || strings.ContainsAny(raw, "{}") || strings.ContainsFunc(raw, unicode.IsControl) {
-		return ""
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return ""
-	}
-
-	return raw
+	return ""
 }
 
 func httpMethodConstant(method string) string {

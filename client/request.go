@@ -17,13 +17,21 @@ import (
 //
 // Path is the request path relative to the client base URL. It is treated as
 // a raw URL path, so path parameters must be escaped with [PathParam].
-// Query, Header, and Cookies carry operation parameters supplied by the
-// caller. JSON, when non-nil, is marshaled as the request body; Body is used
-// as-is when JSON is nil, and BodyReader streams the body when both are nil.
+// BaseURL overrides the client base URL for this request when non-empty.
+// Security lists alternative requirements for this operation; nil uses the
+// client's global authentication and an empty list means no authentication.
+// Query, RawQuery, Header, and Cookies carry operation parameters supplied by
+// the caller. RawQuery is appended without re-encoding, for parameters that
+// allow reserved characters. JSON, when non-nil, is marshaled as the request
+// body; Body is used as-is when JSON is nil, and BodyReader streams the body
+// when both are nil.
 type Request struct {
 	Method      string
 	Path        string
+	BaseURL     string
 	Query       url.Values
+	RawQuery    string
+	Security    [][]SecurityScheme
 	Header      http.Header
 	Cookies     []*http.Cookie
 	JSON        any

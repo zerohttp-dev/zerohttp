@@ -23,7 +23,7 @@ func TestParameterSchemaKind(t *testing.T) {
 	tests := []struct {
 		name    string
 		schema  *openapi.Schema
-		want    bool
+		want    parameterKind
 		wantErr string
 	}{
 		{name: "nil", schema: nil, wantErr: "schema is missing"},
@@ -31,11 +31,11 @@ func TestParameterSchemaKind(t *testing.T) {
 		{name: "integer", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeInteger}}},
 		{name: "number", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeNumber}}},
 		{name: "boolean", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeBoolean}}},
-		{name: "array", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: stringSchema}, want: true},
+		{name: "array", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: stringSchema}, want: parameterArray},
 		{name: "nullable scalar", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeNull}}},
-		{name: "nullable array", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray, openapi.TypeNull}, Items: stringSchema}, want: true},
-		{name: "object", schema: objectWith(map[string]*openapi.Schema{"name": stringSchema}), wantErr: "object parameters"},
-		{name: "object additional properties", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeObject}, AdditionalProperties: stringSchema}, wantErr: "object parameters"},
+		{name: "nullable array", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray, openapi.TypeNull}, Items: stringSchema}, want: parameterArray},
+		{name: "object", schema: objectWith(map[string]*openapi.Schema{"name": stringSchema}), want: parameterObject},
+		{name: "object additional properties", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeObject}, AdditionalProperties: stringSchema}, wantErr: "additionalProperties"},
 		{name: "unconstrained", schema: &openapi.Schema{}, wantErr: "unconstrained"},
 		{name: "null only", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeNull}}, wantErr: "null-only"},
 		{name: "union", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeInteger}}, wantErr: "union type"},
@@ -43,7 +43,7 @@ func TestParameterSchemaKind(t *testing.T) {
 		{name: "allOf", schema: &openapi.Schema{AllOf: []*openapi.Schema{stringSchema}}},
 		{name: "allOf object", schema: &openapi.Schema{AllOf: []*openapi.Schema{
 			objectWith(map[string]*openapi.Schema{"name": stringSchema}),
-		}}, wantErr: "object parameters"},
+		}}, want: parameterObject},
 		{name: "allOf conflict", schema: &openapi.Schema{AllOf: []*openapi.Schema{
 			stringSchema,
 			{Type: openapi.Type{openapi.TypeInteger}},
@@ -62,21 +62,21 @@ func TestParameterSchemaKind(t *testing.T) {
 			stringSchema,
 			{Type: openapi.Type{openapi.TypeInteger}},
 		}}, wantErr: "anyOf"},
-		{name: "implicit array", schema: &openapi.Schema{Items: stringSchema}, want: true},
+		{name: "implicit array", schema: &openapi.Schema{Items: stringSchema}, want: parameterArray},
 		{name: "implicit object", schema: &openapi.Schema{Properties: map[string]*openapi.Schema{}}, wantErr: "object parameters"},
 		{name: "array without items", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}}, wantErr: "no items"},
 		{name: "array of objects", schema: &openapi.Schema{
 			Type:  openapi.Type{openapi.TypeArray},
 			Items: objectWith(map[string]*openapi.Schema{"name": stringSchema}),
-		}, wantErr: "object parameters"},
+		}, wantErr: "array items must be scalar"},
 		{name: "nested array", schema: &openapi.Schema{
 			Type:  openapi.Type{openapi.TypeArray},
 			Items: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: stringSchema},
 		}, wantErr: "nested array"},
 		{name: "unsupported", schema: &openapi.Schema{Type: openapi.Type{"weird"}}, wantErr: "unsupported parameter type"},
 		{name: "ref scalar", schema: &openapi.Schema{Ref: "#/components/schemas/Scalar"}},
-		{name: "ref array", schema: &openapi.Schema{Ref: "#/components/schemas/Array"}, want: true},
-		{name: "ref object", schema: &openapi.Schema{Ref: "#/components/schemas/Object"}, wantErr: "object parameters"},
+		{name: "ref array", schema: &openapi.Schema{Ref: "#/components/schemas/Array"}, want: parameterArray},
+		{name: "ref object", schema: &openapi.Schema{Ref: "#/components/schemas/Object"}, want: parameterObject},
 		{name: "ref missing", schema: &openapi.Schema{Ref: "#/components/schemas/Missing"}, wantErr: "missing component"},
 		{name: "external ref", schema: &openapi.Schema{Ref: "https://example.com/schema.json"}, wantErr: "external or unsupported $ref"},
 		{name: "ref cycle", schema: &openapi.Schema{Ref: "#/components/schemas/CycleA"}, wantErr: "too deep or cyclic"},
@@ -591,12 +591,17 @@ func TestBuildOperation(t *testing.T) {
 			op: &openapi.Operation{
 				OperationID: "getItem",
 				Parameters: []*openapi.Parameter{
-					{Name: "filter", In: "query", Schema: objectWith(map[string]*openapi.Schema{"name": stringSchema})},
+					{
+						Name:   "filter",
+						In:     "query",
+						Style:  "deepObject",
+						Schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: stringSchema},
+					},
 				},
 				Responses: openapi.Responses{"200": jsonResponse(stringSchema)},
 			},
 			path:    "/items",
-			wantErr: "object parameters",
+			wantErr: "requires an object parameter",
 		},
 		{
 			name: "invalid body",

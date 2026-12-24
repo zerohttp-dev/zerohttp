@@ -3,7 +3,6 @@ package client
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,6 +100,7 @@ type config struct {
 	userAgent       string
 	maxErrorBytes   int64
 	retry           *RetryConfig
+	security        map[string]namedAuth
 }
 
 type basicAuth struct {
@@ -316,6 +316,7 @@ type Client struct {
 	userAgent       string
 	maxErrorBytes   int64
 	retry           *retryPolicy
+	security        map[string]namedAuth
 }
 
 // New creates a client. WithBaseURL is required unless a generated client
@@ -378,6 +379,7 @@ func New(opts ...Option) (*Client, error) {
 		unauthorized:    cfg.unauthorized,
 		userAgent:       cfg.userAgent,
 		maxErrorBytes:   cfg.maxErrorBytes,
+		security:        cfg.security,
 	}
 	if cfg.csrf != nil {
 		csrf, err := newCSRFManager(c, *cfg.csrf)
@@ -649,7 +651,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 		}
 	}
 
-	u, err := c.resolveURL(req.Path)
+	u, err := c.resolveURL(req.Path, req.BaseURL)
 	if err != nil {
 		return nil, nonRetryable(err)
 	}
@@ -664,7 +666,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	}
 	cookies := append([]*http.Cookie(nil), req.Cookies...)
 
-	if err := c.applyAuth(ctx, header, query, &cookies); err != nil {
+	if err := c.applyAuth(ctx, req, header, query, &cookies); err != nil {
 		return nil, nonRetryable(err)
 	}
 
@@ -695,6 +697,14 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 			merged[name] = append(merged[name], values...)
 		}
 		u.RawQuery = merged.Encode()
+	}
+	if req.RawQuery != "" {
+		raw := strings.TrimPrefix(req.RawQuery, "&")
+		if u.RawQuery == "" {
+			u.RawQuery = raw
+		} else {
+			u.RawQuery += "&" + raw
+		}
 	}
 
 	var reader io.Reader
@@ -787,12 +797,27 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	}, nil
 }
 
-func (c *Client) resolveURL(reqPath string) (*url.URL, error) {
+func (c *Client) resolveURL(reqPath, baseOverride string) (*url.URL, error) {
 	if strings.HasPrefix(reqPath, "http://") || strings.HasPrefix(reqPath, "https://") {
 		return nil, errors.New("client: request path must be relative to the base URL")
 	}
 
-	base := *c.baseURL
+	baseURL := c.baseURL
+	if baseOverride != "" {
+		parsed, err := url.Parse(baseOverride)
+		if err != nil {
+			return nil, fmt.Errorf("client: parse base URL override: %w", err)
+		}
+		if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return nil, errors.New("client: base URL override must be an absolute http or https URL")
+		}
+		if parsed.User != nil {
+			return nil, errors.New("client: base URL override must not contain user information")
+		}
+		baseURL = parsed
+	}
+
+	base := *baseURL
 	base.RawQuery = ""
 	base.Fragment = ""
 	baseString := strings.TrimSuffix(base.String(), "/")
@@ -804,9 +829,9 @@ func (c *Client) resolveURL(reqPath string) (*url.URL, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.baseURL.RawQuery != "" {
+	if baseURL.RawQuery != "" {
 		// A base URL may carry required parameters, such as an API version.
-		baseQuery, err := url.ParseQuery(c.baseURL.RawQuery)
+		baseQuery, err := url.ParseQuery(baseURL.RawQuery)
 		if err != nil {
 			return nil, fmt.Errorf("client: parse base URL query: %w", err)
 		}
@@ -816,52 +841,6 @@ func (c *Client) resolveURL(reqPath string) (*url.URL, error) {
 		u.RawQuery = baseQuery.Encode()
 	}
 	return u, nil
-}
-
-func (c *Client) applyAuth(ctx context.Context, header http.Header, query url.Values, cookies *[]*http.Cookie) error {
-	if header.Get("Authorization") == "" {
-		switch {
-		case c.tokenSource != nil:
-			token, err := c.tokenSource.Token(ctx)
-			if err != nil {
-				return fmt.Errorf("client: get bearer token: %w", err)
-			}
-			if token != "" {
-				header.Set("Authorization", "Bearer "+token)
-			}
-		case c.basic != nil:
-			credentials := c.basic.username + ":" + c.basic.password
-			header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(credentials)))
-		}
-	}
-
-	if c.apiKey != nil {
-		switch c.apiKey.in {
-		case "header":
-			if header.Get(c.apiKey.name) == "" {
-				header.Set(c.apiKey.name, c.apiKey.value)
-			}
-		case "query":
-			if query.Get(c.apiKey.name) == "" {
-				query.Set(c.apiKey.name, c.apiKey.value)
-			}
-		case "cookie":
-			found := false
-			for _, cookie := range *cookies {
-				if cookie != nil && cookie.Name == c.apiKey.name {
-					found = true
-					break
-				}
-			}
-			if !found {
-				// Request cookies are written to the Cookie header; browser storage
-				// attributes such as Secure and HttpOnly do not apply.
-				*cookies = append(*cookies, &http.Cookie{Name: c.apiKey.name, Value: c.apiKey.value}) //nolint:gosec // request cookie, not browser storage
-			}
-		}
-	}
-
-	return nil
 }
 
 func (c *Client) newError(resp *response) *Error {

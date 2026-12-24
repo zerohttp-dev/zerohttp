@@ -14,10 +14,11 @@ import (
 )
 
 type apiIR struct {
-	Info       openapi.Info
-	Servers    []openapi.Server
-	Components map[string]*openapi.Schema
-	Operations []*operationIR
+	Info            openapi.Info
+	Servers         []openapi.Server
+	Components      map[string]*openapi.Schema
+	SecuritySchemes map[string]*openapi.SecurityScheme
+	Operations      []*operationIR
 }
 
 type operationIR struct {
@@ -35,17 +36,29 @@ type operationIR struct {
 	Success           *responseIR
 	Security          []openapi.SecurityRequirement
 	Servers           []openapi.Server
+	ServerOverride    []openapi.Server
 }
 
 type parameterIR struct {
-	Name        string
-	In          string
-	Required    bool
-	Description string
-	Example     any
-	Schema      *openapi.Schema
-	IsArray     bool
+	Name          string
+	In            string
+	Required      bool
+	Description   string
+	Example       any
+	Schema        *openapi.Schema
+	Kind          parameterKind
+	Style         string
+	Explode       bool
+	AllowReserved bool
 }
+
+type parameterKind int
+
+const (
+	parameterScalar parameterKind = iota
+	parameterArray
+	parameterObject
+)
 
 type requestBodyIR struct {
 	Required  bool
@@ -106,9 +119,10 @@ func buildIR(doc *openapi.Document, allowAny bool) (*apiIR, error) {
 	}
 
 	api := &apiIR{
-		Info:       doc.Info,
-		Servers:    doc.Servers,
-		Components: doc.Components.Schemas,
+		Info:            doc.Info,
+		Servers:         doc.Servers,
+		Components:      doc.Components.Schemas,
+		SecuritySchemes: doc.Components.SecuritySchemes,
 	}
 	if api.Components == nil {
 		api.Components = map[string]*openapi.Schema{}
@@ -246,6 +260,7 @@ func buildOperation(
 		security = doc.Security
 	}
 
+	serverOverride := append([]openapi.Server(nil), op.Servers...)
 	servers := op.Servers
 	if len(servers) == 0 {
 		servers = doc.Servers
@@ -266,6 +281,7 @@ func buildOperation(
 		Success:           success,
 		Security:          cloneSecurity(security),
 		Servers:           append([]openapi.Server(nil), servers...),
+		ServerOverride:    serverOverride,
 	}, nil
 }
 
@@ -285,15 +301,16 @@ func buildParameter(param *openapi.Parameter, components map[string]*openapi.Sch
 		return nil, fmt.Errorf("parameter %q has no schema", param.Name)
 	}
 
-	isArray, err := parameterSchemaKind(param.Schema, components, 0)
+	kind, err := parameterSchemaKind(param.Schema, components, 0)
 	if err != nil {
 		return nil, fmt.Errorf("parameter %q: %w", param.Name, err)
 	}
-	if err := validateParameterSerialization(param, isArray); err != nil {
+	style, explode, err := parameterSerialization(param, kind)
+	if err != nil {
 		return nil, fmt.Errorf("parameter %q: %w", param.Name, err)
 	}
-	if param.In == "path" && isArray {
-		return nil, fmt.Errorf("parameter %q: array path parameters are not supported", param.Name)
+	if param.In == "path" && kind != parameterScalar {
+		return nil, fmt.Errorf("parameter %q: %s path parameters are not supported", param.Name, parameterKindName(kind))
 	}
 
 	required := param.Required
@@ -301,17 +318,20 @@ func buildParameter(param *openapi.Parameter, components map[string]*openapi.Sch
 		required = true
 	}
 	return &parameterIR{
-		Name:        param.Name,
-		In:          param.In,
-		Required:    required,
-		Description: param.Description,
-		Example:     param.Example,
-		Schema:      param.Schema,
-		IsArray:     isArray,
+		Name:          param.Name,
+		In:            param.In,
+		Required:      required,
+		Description:   param.Description,
+		Example:       param.Example,
+		Schema:        param.Schema,
+		Kind:          kind,
+		Style:         style,
+		Explode:       explode,
+		AllowReserved: param.AllowReserved,
 	}, nil
 }
 
-func validateParameterSerialization(param *openapi.Parameter, isArray bool) error {
+func parameterSerialization(param *openapi.Parameter, kind parameterKind) (string, bool, error) {
 	defaults := map[string]struct {
 		style   string
 		explode bool
@@ -322,52 +342,108 @@ func validateParameterSerialization(param *openapi.Parameter, isArray bool) erro
 		"cookie": {style: "form", explode: true},
 	}
 	want := defaults[param.In]
-	if param.Style != "" && param.Style != want.style {
-		return fmt.Errorf("style %q is not supported; only %q is supported", param.Style, want.style)
+	style := param.Style
+	if style == "" {
+		style = want.style
 	}
-	if isArray && param.Explode != nil && *param.Explode != want.explode {
-		return fmt.Errorf("explode=%v is not supported for arrays; only %v is supported", *param.Explode, want.explode)
-	}
-	if param.AllowReserved {
-		return errors.New("allowReserved is not supported")
+	explode := want.explode
+	if param.Explode != nil {
+		explode = *param.Explode
 	}
 
-	return nil
+	switch param.In {
+	case "path":
+		if style != "simple" {
+			return "", false, fmt.Errorf("style %q is not supported for path parameters", style)
+		}
+	case "query":
+		switch style {
+		case "form":
+		case "spaceDelimited", "pipeDelimited":
+			if kind != parameterArray {
+				return "", false, fmt.Errorf("style %q requires an array parameter", style)
+			}
+			if explode {
+				return "", false, fmt.Errorf("style %q requires explode=false", style)
+			}
+		case "deepObject":
+			if kind != parameterObject {
+				return "", false, errors.New("style deepObject requires an object parameter")
+			}
+			if !explode {
+				return "", false, errors.New("style deepObject requires explode=true")
+			}
+		default:
+			return "", false, fmt.Errorf("style %q is not supported for query parameters", style)
+		}
+	case "header":
+		if style != "simple" {
+			return "", false, fmt.Errorf("style %q is not supported for header parameters", style)
+		}
+	case "cookie":
+		if style != "form" {
+			return "", false, fmt.Errorf("style %q is not supported for cookie parameters", style)
+		}
+		if kind == parameterObject {
+			return "", false, errors.New("object cookie parameters are not supported")
+		}
+	}
+
+	if param.AllowReserved {
+		if param.In != "query" {
+			return "", false, errors.New("allowReserved is only supported for query parameters")
+		}
+		if kind != parameterScalar {
+			return "", false, errors.New("allowReserved is only supported for scalar query parameters")
+		}
+	}
+	return style, explode, nil
 }
 
-// parameterSchemaKind reports whether a parameter schema is an array and
-// rejects schemas this generator cannot serialize as a parameter.
-func parameterSchemaKind(schema *openapi.Schema, components map[string]*openapi.Schema, depth int) (bool, error) {
+func parameterKindName(kind parameterKind) string {
+	switch kind {
+	case parameterArray:
+		return "array"
+	case parameterObject:
+		return "object"
+	default:
+		return "scalar"
+	}
+}
+
+// parameterSchemaKind classifies a parameter schema as a scalar, array, or
+// object and rejects shapes this generator cannot serialize.
+func parameterSchemaKind(schema *openapi.Schema, components map[string]*openapi.Schema, depth int) (parameterKind, error) {
 	if schema == nil {
-		return false, errors.New("schema is missing")
+		return parameterScalar, errors.New("schema is missing")
 	}
 	if depth > maxSchemaDepth {
-		return false, errors.New("schema reference is too deep or cyclic")
+		return parameterScalar, errors.New("schema reference is too deep or cyclic")
 	}
 	if len(schema.AllOf) > 0 {
 		merged, err := mergeAllOf(schema, components, "parameter schema")
 		if err != nil {
-			return false, err
+			return parameterScalar, err
 		}
 		schema = merged
 	}
 	if schema.Ref != "" {
 		name, err := componentNameFromRef(schema.Ref)
 		if err != nil {
-			return false, err
+			return parameterScalar, err
 		}
 		target, ok := components[name]
 		if !ok || target == nil {
-			return false, fmt.Errorf("reference to missing component %q", name)
+			return parameterScalar, fmt.Errorf("reference to missing component %q", name)
 		}
 		return parameterSchemaKind(target, components, depth+1)
 	}
-	if len(schema.OneOf) > 0 || len(schema.AllOf) > 0 || schema.Not != nil {
-		return false, errors.New("oneOf, allOf, and not are not supported")
+	if len(schema.OneOf) > 0 || schema.Not != nil {
+		return parameterScalar, errors.New("oneOf and not are not supported in parameters")
 	}
 	if len(schema.AnyOf) > 0 {
 		if len(schema.AnyOf) != 2 {
-			return false, errors.New("anyOf is only supported for nullable schemas")
+			return parameterScalar, errors.New("anyOf is only supported for nullable schemas")
 		}
 		switch {
 		case isNullSchema(schema.AnyOf[0]):
@@ -375,7 +451,7 @@ func parameterSchemaKind(schema *openapi.Schema, components map[string]*openapi.
 		case isNullSchema(schema.AnyOf[1]):
 			return parameterSchemaKind(schema.AnyOf[0], components, depth+1)
 		default:
-			return false, errors.New("anyOf is only supported for nullable schemas")
+			return parameterScalar, errors.New("anyOf is only supported for nullable schemas")
 		}
 	}
 
@@ -387,7 +463,7 @@ func parameterSchemaKind(schema *openapi.Schema, components map[string]*openapi.
 		case schema.Properties != nil || schema.AdditionalProperties != nil:
 			types = openapi.Type{openapi.TypeObject}
 		default:
-			return false, errors.New("schema is unconstrained")
+			return parameterScalar, errors.New("schema is unconstrained")
 		}
 	}
 
@@ -398,31 +474,58 @@ func parameterSchemaKind(schema *openapi.Schema, components map[string]*openapi.
 		}
 	}
 	if len(remaining) == 0 {
-		return false, errors.New("null-only schemas are not supported")
+		return parameterScalar, errors.New("null-only schemas are not supported")
 	}
 	if len(remaining) != 1 {
-		return false, fmt.Errorf("union type %v is not supported", []string(remaining))
+		return parameterScalar, fmt.Errorf("union type %v is not supported", []string(remaining))
 	}
 
 	switch remaining[0] {
 	case openapi.TypeArray:
 		if schema.Items == nil {
-			return false, errors.New("array schema has no items")
+			return parameterScalar, errors.New("array schema has no items")
 		}
-		itemIsArray, err := parameterSchemaKind(schema.Items, components, depth+1)
+		itemKind, err := parameterSchemaKind(schema.Items, components, depth+1)
 		if err != nil {
-			return false, fmt.Errorf("array items: %w", err)
+			return parameterScalar, fmt.Errorf("array items: %w", err)
 		}
-		if itemIsArray {
-			return false, errors.New("nested array parameters are not supported")
+		switch itemKind {
+		case parameterArray:
+			return parameterScalar, errors.New("nested array parameters are not supported")
+		case parameterObject:
+			return parameterScalar, errors.New("array items must be scalar parameters")
 		}
-		return true, nil
+		return parameterArray, nil
 	case openapi.TypeObject:
-		return false, errors.New("object parameters are not supported")
+		if schema.AdditionalProperties != nil {
+			return parameterScalar, errors.New("object parameters with additionalProperties are not supported")
+		}
+		if len(schema.Properties) == 0 {
+			return parameterScalar, errors.New("object parameters require properties")
+		}
+		names := make([]string, 0, len(schema.Properties))
+		for name := range schema.Properties {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			property := schema.Properties[name]
+			if property == nil {
+				return parameterScalar, fmt.Errorf("object parameter property %q has no schema", name)
+			}
+			propertyKind, err := parameterSchemaKind(property, components, depth+1)
+			if err != nil {
+				return parameterScalar, fmt.Errorf("object parameter property %q: %w", name, err)
+			}
+			if propertyKind != parameterScalar {
+				return parameterScalar, fmt.Errorf("object parameter property %q must be scalar", name)
+			}
+		}
+		return parameterObject, nil
 	case openapi.TypeString, openapi.TypeInteger, openapi.TypeNumber, openapi.TypeBoolean:
-		return false, nil
+		return parameterScalar, nil
 	default:
-		return false, fmt.Errorf("unsupported parameter type %q", remaining[0])
+		return parameterScalar, fmt.Errorf("unsupported parameter type %q", remaining[0])
 	}
 }
 
