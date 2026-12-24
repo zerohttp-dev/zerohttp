@@ -64,6 +64,7 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 	b := &builder{set: NewSchemaSet()}
 	security := newSecurityIndex(cfg.Security)
 	declared := make(map[string]bool, len(cfg.Security))
+	operationIDs := make(map[string]string)
 	var documented []string
 
 	if len(cfg.Security) > 0 {
@@ -103,6 +104,19 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 		}
 
 		path := pathTemplate(route.Pattern)
+		operationID := info.Endpoint.OperationID
+		if operationID == "" {
+			operationID = deriveOperationID(route.Method, path)
+		}
+		routeName := route.Method + " " + path
+		if previous, exists := operationIDs[operationID]; exists {
+			return nil, fmt.Errorf(
+				"openapi: duplicate operation ID %q for %s and %s",
+				operationID, previous, routeName,
+			)
+		}
+		operationIDs[operationID] = routeName
+
 		documented = append(documented, path)
 		item := doc.Paths[path]
 		if item == nil {
@@ -110,7 +124,7 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 			doc.Paths[path] = item
 		}
 
-		op, err := b.operation(info, route.Method, route.Pattern)
+		op, err := b.operation(info, route.Method, route.Pattern, operationID)
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", route.Method, route.Pattern, err)
 		}
@@ -237,9 +251,9 @@ type builder struct {
 	problem bool
 }
 
-func (b *builder) operation(info operationInfo, method, pattern string) (*Operation, error) {
+func (b *builder) operation(info operationInfo, method, pattern, operationID string) (*Operation, error) {
 	op := &Operation{
-		OperationID: info.Endpoint.OperationID,
+		OperationID: operationID,
 		Summary:     info.Endpoint.Summary,
 		Description: info.Endpoint.Description,
 		Tags:        info.Endpoint.Tags,
@@ -353,11 +367,14 @@ func statusText(code int) string {
 }
 
 type requestField struct {
-	name     string
-	typ      reflect.Type
-	validate string
-	pathTag  string
-	queryTag string
+	name       string
+	typ        reflect.Type
+	validate   string
+	pathTag    string
+	queryTag   string
+	doc        string
+	example    string
+	hasExample bool
 }
 
 func (b *builder) parameters(reqType reflect.Type, pattern string) ([]*Parameter, error) {
@@ -392,6 +409,9 @@ func (b *builder) parameters(reqType reflect.Type, pattern string) ([]*Parameter
 				return nil, err
 			}
 			param.Schema = schema
+			if err := b.applyParameterMetadata(param, field); err != nil {
+				return nil, fmt.Errorf("path parameter %s: %w", name, err)
+			}
 		} else {
 			param.Schema = &Schema{Type: Type{TypeString}}
 		}
@@ -414,6 +434,9 @@ func (b *builder) parameters(reqType reflect.Type, pattern string) ([]*Parameter
 			return nil, err
 		}
 		param.Schema = schema
+		if err := b.applyParameterMetadata(param, field); err != nil {
+			return nil, fmt.Errorf("query parameter %s: %w", field.queryTag, err)
+		}
 
 		params = append(params, param)
 		seen[field.queryTag] = true
@@ -429,6 +452,22 @@ func (b *builder) fieldSchema(field requestField) (*Schema, error) {
 	}
 	applyValidation(schema, field.typ, field.validate)
 	return schema, nil
+}
+
+// applyParameterMetadata copies doc and example tags onto a parameter.
+func (b *builder) applyParameterMetadata(param *Parameter, field requestField) error {
+	if field.doc != "" {
+		param.Description = field.doc
+	}
+	if !field.hasExample {
+		return nil
+	}
+	example, err := b.set.exampleValue(field.typ, field.example)
+	if err != nil {
+		return fmt.Errorf("example: %w", err)
+	}
+	param.Example = example
+	return nil
 }
 
 // requestFields flattens the fields of a request struct, including embedded
@@ -459,12 +498,16 @@ func requestFields(t reflect.Type) []requestField {
 				continue
 			}
 
+			example, hasExample := field.Tag.Lookup("example")
 			fields = append(fields, requestField{
-				name:     field.Name,
-				typ:      field.Type,
-				validate: field.Tag.Get("validate"),
-				pathTag:  tagName(field.Tag.Get("path")),
-				queryTag: tagName(field.Tag.Get("query")),
+				name:       field.Name,
+				typ:        field.Type,
+				validate:   field.Tag.Get("validate"),
+				pathTag:    tagName(field.Tag.Get("path")),
+				queryTag:   tagName(field.Tag.Get("query")),
+				doc:        field.Tag.Get("doc"),
+				example:    example,
+				hasExample: hasExample,
 			})
 		}
 	}

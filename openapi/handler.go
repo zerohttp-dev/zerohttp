@@ -59,9 +59,9 @@ type HandlerFunc[Req, Resp any] func(w http.ResponseWriter, r *http.Request, req
 //
 // Example:
 //
-//	app.POST("/users", openapi.Handler[CreateUserRequest, User](
+//	app.POST("/users", openapi.Handler[UserCreateRequest, UserResponse](
 //	    openapi.Endpoint{Summary: "Create a user", Status: http.StatusCreated},
-//	    func(w http.ResponseWriter, r *http.Request, req *CreateUserRequest) (*User, error) {
+//	    func(w http.ResponseWriter, r *http.Request, req *UserCreateRequest) (*UserResponse, error) {
 //	        return createUser(req)
 //	    },
 //	))
@@ -80,7 +80,7 @@ func Handler[Req, Resp any](ep Endpoint, fn HandlerFunc[Req, Resp]) http.Handler
 // route's chain:
 //
 //	app.GET("/users", openapi.Wrap(
-//	    openapi.Handler[NoBody, []User](...),
+//	    openapi.Handler[NoBody, []UserResponse](...),
 //	    auth,
 //	))
 //

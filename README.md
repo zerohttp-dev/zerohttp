@@ -197,13 +197,13 @@ app.GET("/users/{id}", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Reques
 Typed handlers declare their request and response types, and the spec is generated from them:
 
 ```go
-type CreateUserRequest struct {
+type UserCreateRequest struct {
     Name string `json:"name" validate:"required,min=2"`
 }
 
-app.POST("/users", openapi.Handler[CreateUserRequest, User](
+app.POST("/users", openapi.Handler[UserCreateRequest, UserResponse](
     openapi.Endpoint{Summary: "Create a user", Status: http.StatusCreated},
-    func(w http.ResponseWriter, r *http.Request, req *CreateUserRequest) (*User, error) {
+    func(w http.ResponseWriter, r *http.Request, req *UserCreateRequest) (*UserResponse, error) {
         return createUser(req)
     },
 ))

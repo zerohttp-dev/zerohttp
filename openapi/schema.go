@@ -105,14 +105,15 @@ type Schema struct {
 }
 
 var (
-	timeType          = reflect.TypeFor[time.Time]()
-	durationType      = reflect.TypeFor[time.Duration]()
-	rawMessageType    = reflect.TypeFor[json.RawMessage]()
-	ipType            = reflect.TypeFor[net.IP]()
-	urlType           = reflect.TypeFor[url.URL]()
-	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
-	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
-	stringType        = reflect.TypeFor[string]()
+	timeType           = reflect.TypeFor[time.Time]()
+	durationType       = reflect.TypeFor[time.Duration]()
+	rawMessageType     = reflect.TypeFor[json.RawMessage]()
+	ipType             = reflect.TypeFor[net.IP]()
+	urlType            = reflect.TypeFor[url.URL]()
+	textMarshalerType  = reflect.TypeFor[encoding.TextMarshaler]()
+	jsonMarshalerType  = reflect.TypeFor[json.Marshaler]()
+	schemaProviderType = reflect.TypeFor[SchemaProvider]()
+	stringType         = reflect.TypeFor[string]()
 )
 
 // SchemaSet builds JSON Schemas and collects named component schemas.
@@ -128,16 +129,67 @@ type SchemaSet struct {
 	// permanently; those names are never assigned again.
 	refs      map[string][]*Schema
 	contested map[string]bool
+
+	// registered holds schemas supplied with [SchemaSet.Register] and schemas
+	// returned by [SchemaProvider] implementations. They are checked before
+	// reflection-based generation so custom wire types can describe their JSON
+	// shape.
+	registered map[reflect.Type]*Schema
 }
 
 // NewSchemaSet returns an empty SchemaSet.
 func NewSchemaSet() *SchemaSet {
 	return &SchemaSet{
-		byType:    make(map[reflect.Type]string),
-		byName:    make(map[string]reflect.Type),
-		schemas:   make(map[string]*Schema),
-		refs:      make(map[string][]*Schema),
-		contested: make(map[string]bool),
+		byType:     make(map[reflect.Type]string),
+		byName:     make(map[string]reflect.Type),
+		schemas:    make(map[string]*Schema),
+		refs:       make(map[string][]*Schema),
+		contested:  make(map[string]bool),
+		registered: make(map[reflect.Type]*Schema),
+	}
+}
+
+// SchemaProvider is implemented by types that control their JSON encoding and
+// can describe that encoding as a JSON Schema. SchemaSet checks for this
+// interface before its reflection-based rules, so it takes precedence over the
+// unconstrained schema normally used for json.Marshaler types.
+//
+// OpenAPISchema must be safe to call on a zero value of the type, must not
+// return nil, and must not depend on the SchemaSet. Use [SchemaSet.Register]
+// for schemas that need references to other components.
+type SchemaProvider interface {
+	OpenAPISchema() *Schema
+}
+
+// Register associates schema with the Go type t. It takes precedence over
+// [SchemaProvider] and over reflection-based generation.
+//
+// A pointer type is registered through its element type, so pointer fields
+// still gain nullability from the normal pointer rules. Registering the same
+// type again replaces the earlier schema and updates its component.
+//
+// For named types the schema becomes a component and references are returned
+// as $ref. Anonymous types use the schema inline. The schema is stored as
+// given; callers must not mutate it after registration. References inside a
+// registered schema are emitted as written and are not rewritten if a
+// component is later renamed by collision handling. Register panics when t or
+// schema is nil.
+func (s *SchemaSet) Register(t reflect.Type, schema *Schema) {
+	if t == nil {
+		panic("openapi: Register called with a nil type")
+	}
+	if schema == nil {
+		panic("openapi: Register called with a nil schema")
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if s.registered == nil {
+		s.registered = make(map[reflect.Type]*Schema)
+	}
+	s.registered[t] = schema
+	if name, ok := s.byType[t]; ok {
+		s.schemas[name] = schema
 	}
 }
 
@@ -174,6 +226,28 @@ func (s *SchemaSet) SchemaOf(v any) (*Schema, error) {
 }
 
 func (s *SchemaSet) schema(t reflect.Type) (*Schema, error) {
+	// Pointers are handled before the registration checks so that pointers to
+	// registered or special types gain nullability. The element schema decides
+	// how a non-nil value encodes.
+	if t.Kind() == reflect.Pointer {
+		return s.pointerSchema(t)
+	}
+
+	if schema, ok := s.registered[t]; ok {
+		return s.registeredSchema(t, schema)
+	}
+	if provider, ok := schemaProviderFor(t); ok {
+		schema := provider.OpenAPISchema()
+		if schema == nil {
+			return nil, fmt.Errorf("openapi: %s OpenAPISchema returned nil", t)
+		}
+		if s.registered == nil {
+			s.registered = make(map[reflect.Type]*Schema)
+		}
+		s.registered[t] = schema
+		return s.registeredSchema(t, schema)
+	}
+
 	switch t {
 	case timeType:
 		return &Schema{Type: Type{TypeString}, Format: "date-time"}, nil
@@ -185,13 +259,6 @@ func (s *SchemaSet) schema(t reflect.Type) (*Schema, error) {
 		return &Schema{Type: Type{TypeString}, Format: "ip"}, nil
 	case urlType:
 		return &Schema{Type: Type{TypeString}, Format: "uri"}, nil
-	}
-
-	// Pointers are handled before the Marshaler checks so that pointers to
-	// special types such as time.Time keep their specific schema and gain
-	// nullability. The element schema decides how a non-nil value encodes.
-	if t.Kind() == reflect.Pointer {
-		return s.pointerSchema(t)
 	}
 
 	// Types that control their own JSON encoding can produce any JSON value,
@@ -240,6 +307,44 @@ func (s *SchemaSet) schema(t reflect.Type) (*Schema, error) {
 	default:
 		return nil, fmt.Errorf("openapi: unsupported type %s", t)
 	}
+}
+
+// registeredSchema returns the schema for an explicitly registered type.
+// Named types become components and are referenced; anonymous types use the
+// schema inline.
+func (s *SchemaSet) registeredSchema(t reflect.Type, schema *Schema) (*Schema, error) {
+	if t.Name() == "" {
+		return schema, nil
+	}
+	if name, ok := s.byType[t]; ok {
+		s.schemas[name] = schema
+		return s.componentRef(name), nil
+	}
+
+	name, err := s.componentName(t)
+	if err != nil {
+		return nil, err
+	}
+	s.byType[t] = name
+	s.schemas[name] = schema
+	return s.componentRef(name), nil
+}
+
+// schemaProviderFor returns the schema provider implemented by t, if any. A
+// pointer receiver is usable through a newly allocated zero value. Interface
+// types are skipped because their zero value is nil and calling a method on it
+// would panic.
+func schemaProviderFor(t reflect.Type) (SchemaProvider, bool) {
+	if t.Kind() == reflect.Interface {
+		return nil, false
+	}
+	if t.Implements(schemaProviderType) {
+		return reflect.TypeAssert[SchemaProvider](reflect.Zero(t))
+	}
+	if reflect.PointerTo(t).Implements(schemaProviderType) {
+		return reflect.TypeAssert[SchemaProvider](reflect.New(t))
+	}
+	return nil, false
 }
 
 func integerSchema(t reflect.Type, unsigned bool) *Schema {
@@ -571,6 +676,21 @@ func (s *SchemaSet) addFields(schema *Schema, t reflect.Type, visited map[reflec
 			applyValidation(fieldSchema, stringType, validateTag)
 		} else {
 			applyValidation(fieldSchema, field.Type, validateTag)
+		}
+
+		if doc := field.Tag.Get("doc"); doc != "" {
+			fieldSchema.Description = doc
+		}
+		if exampleTag, ok := field.Tag.Lookup("example"); ok {
+			exampleType := field.Type
+			if opts["string"] {
+				exampleType = stringType
+			}
+			example, err := s.exampleValue(exampleType, exampleTag)
+			if err != nil {
+				return nil, fmt.Errorf("field %s: example: %w", field.Name, err)
+			}
+			fieldSchema.Examples = []any{example}
 		}
 
 		schema.Properties[name] = fieldSchema
