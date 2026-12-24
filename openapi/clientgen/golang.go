@@ -37,11 +37,13 @@ type goMethod struct {
 	SecuritySet   bool
 	ResponseKind  responseKind
 	ErrorDecoder  string
+	Pagination    *goPagination
 }
 
 type goParam struct {
 	Name          string
 	Field         string
+	Type          string
 	Pointer       bool
 	Slice         bool
 	Kind          parameterKind
@@ -237,6 +239,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 				goParam := goParam{
 					Name:          param.Name,
 					Field:         "params." + fieldName,
+					Type:          fieldType,
 					Pointer:       strings.HasPrefix(fieldType, "*"),
 					Slice:         param.Kind == parameterArray,
 					Kind:          param.Kind,
@@ -300,6 +303,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 		responseValue := ""
 		accept := ""
 		responseKind := responseJSON
+		var pageIter *goPagination
 		if op.NeedsResult {
 			pointer := jsonPointer("paths", op.Path, strings.ToLower(op.Method), "responses")
 			resultName, err := g.buildResult(methodName, pointer, op.Successes)
@@ -309,6 +313,21 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			responseType = "*" + resultName
 			responseValue = resultName
 			accept = responseAccept(op.Successes)
+
+			pageIter, err = g.buildPagination(op, resultName, queryParams)
+			if err != nil {
+				return nil, err
+			}
+			if pageIter != nil {
+				pagesName := methodName + "Pages"
+				if previous, exists := methodNames[pagesName]; exists {
+					return nil, fmt.Errorf(
+						"clientgen: operationId %q generates page iterator %s, which conflicts with operation %q",
+						op.ID, pagesName, previous,
+					)
+				}
+				methodNames[pagesName] = op.ID
+			}
 		} else if op.Success != nil && op.Success.HasContent {
 			responseKind = op.Success.Kind
 			switch responseKind {
@@ -389,6 +408,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			SecuritySet:   securitySet,
 			ResponseKind:  responseKind,
 			ErrorDecoder:  errorDecoder,
+			Pagination:    pageIter,
 		})
 	}
 	g.security = buildSecurityConstants(api, g.tb.names)
@@ -523,6 +543,9 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		}
 		if method.BodyKind == bodyStream || method.ResponseKind == responseText {
 			imports = append(imports, `"io"`)
+		}
+		if method.Pagination != nil {
+			imports = append(imports, `"iter"`)
 		}
 		for _, arg := range method.Args {
 			imports = append(imports, typeImportPathsForString(arg.Type)...)
@@ -675,6 +698,8 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		}
 		b.WriteString("}\n")
 	}
+
+	writePaginationMethods(&b, g.methods)
 
 	return b.String()
 }

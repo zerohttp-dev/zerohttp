@@ -33,6 +33,13 @@ type Endpoint struct {
 	// A nil slice leaves security unset; a non-nil slice marks the operation
 	// as using those schemes.
 	Security []string
+
+	// Paginated documents the response headers written by the pagination
+	// package. It adds X-Total, X-Total-Pages, X-Page, X-Per-Page,
+	// X-Prev-Page, X-Next-Page, and Link to the success response. Client
+	// generators can use those headers to expose pagination metadata and
+	// page iterators.
+	Paginated bool
 }
 
 // NoBody is a request type for typed handlers that take no request body.

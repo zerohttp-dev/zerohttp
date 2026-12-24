@@ -63,4 +63,13 @@
 // [ErrorDecoder] so documented error bodies become typed errors that wrap
 // [*Error]. A malformed successful or documented error response returns
 // [*DecodeError]. Use errors.AsType to inspect any of them.
+//
+// # Pagination
+//
+// The pagination subpackage parses the response headers written by zerohttp's
+// pagination package. Generated clients for paginated operations expose a
+// Pagination method and, when the operation takes a page query parameter, a
+// Pages iterator. Use pagination.Collect to read every page:
+//
+//	users, err := pagination.Collect(c.ListUsersPages(ctx, params))
 package client

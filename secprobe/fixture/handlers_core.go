@@ -20,6 +20,7 @@ func (s *State) framingEcho(w http.ResponseWriter, r *http.Request) {
 		"x_ignored_present": r.Header.Get("X-Ignored") != "",
 	})
 }
+
 func (s *State) preferEcho(w http.ResponseWriter, r *http.Request) {
 	preferences, ok := prefer.FromContext(r.Context())
 	prefer.Apply(w, preferences, prefer.RespondAsync, prefer.Wait, prefer.Handling, prefer.Return)
@@ -83,6 +84,7 @@ func (s *State) proxyEcho(w http.ResponseWriter, r *http.Request) {
 		"a":                   query.Get("a"),
 	})
 }
+
 func (s *State) corsEcho(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"handler": "app",
@@ -111,6 +113,7 @@ func (s *State) nonceEcho(w http.ResponseWriter, r *http.Request) {
 		"repeated":  repeated,
 	})
 }
+
 func (s *State) hostEcho(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]any{"host": r.Host})
 }

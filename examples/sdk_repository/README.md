@@ -102,7 +102,7 @@ go get example.com/sdk/users/usersapi@v1.2.0
 
 Generated code requires a minimum `go.zerohttp.dev/client/v2` version, recorded
 in `go.mod` and `zhclient.lock`. Bump the runtime deliberately with
-`go get go.zerohttp.dev/client/v2@v2.1.0` and run the SDK tests.
+`go get go.zerohttp.dev/client/v2@v2.2.0` and run the SDK tests.
 
 ## Consumers
 

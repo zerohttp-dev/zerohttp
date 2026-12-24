@@ -108,6 +108,27 @@ return `*zhclient.Stream`, whose `Body` the caller closes. A streaming request
 body is an `io.Reader`; because it cannot be replayed, it disables CSRF retry,
 session refresh, and request retries for that call.
 
+## Pagination
+
+Mark a typed route with `openapi.Endpoint.Paginated` to document the response
+headers written by the server's `pagination` package. When the response also
+takes a `page` query parameter, the generated client returns an
+`<Operation>Result` with typed header fields, a `Pagination` method, and an
+`<Operation>Pages` iterator:
+
+```go
+users, err := zhpagination.Collect(c.ListUsersPages(ctx, params))
+if err != nil {
+    return err
+}
+```
+
+`Pagination` reads `X-Total`, `X-Total-Pages`, `X-Page`, and `X-Per-Page`, and
+derives previous and next navigation when the optional headers are absent. The
+iterator follows the reported next page, never mutates the caller's params, and
+stops when no valid next page remains. `zhpagination.FromHeader` parses the
+same metadata from an `http.Header` directly.
+
 ## Parameters and servers
 
 Path, query, header, and cookie parameters support the OpenAPI serialization
@@ -206,7 +227,7 @@ Recommended workflow:
 4. Run `go test ./...` and `go vet ./...` in the SDK repository.
 5. Tag the module with semantic versions, for example `usersapi/v1.2.0` when
    the package is in a subdirectory.
-6. Pin the runtime with `go get go.zerohttp.dev/client/v2@v2.1.0`. The generated
+6. Pin the runtime with `go get go.zerohttp.dev/client/v2@v2.2.0`. The generated
    `go.mod` records the minimum runtime version.
 
 See [`examples/sdk_repository`](../../examples/sdk_repository) for a complete
