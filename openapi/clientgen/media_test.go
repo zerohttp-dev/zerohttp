@@ -196,7 +196,7 @@ func TestMediaOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	age := int64(36)
-	form := &FormRequest{Name: "Ada", Age: &age, Tags: []string{"a", "b"}}
+	form := &FormRequest{Name: "Ada", Age: &age, Tags: zhclient.Some([]string{"a", "b"})}
 	if err := c.SendForm(context.Background(), form); err != nil {
 		t.Fatalf("SendForm() error = %v", err)
 	}

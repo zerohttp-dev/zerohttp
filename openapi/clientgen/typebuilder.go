@@ -661,6 +661,48 @@ func uniqueFieldName(base string, fields []fieldIR) string {
 	return name
 }
 
+// sequenceSchema reports whether a schema is an array or map, including
+// through references and allOf. Those types need presence-aware optional
+// fields because omitempty would also omit an empty but present value.
+func (b *typeBuilder) sequenceSchema(schema *openapi.Schema, ptr string, depth int) (bool, error) {
+	if schema == nil || depth > maxSchemaDepth {
+		return false, nil
+	}
+	if len(schema.AllOf) > 0 {
+		merged, err := mergeAllOf(schema, b.components, ptr)
+		if err != nil {
+			return false, err
+		}
+		schema = merged
+	}
+	if schema.Ref != "" {
+		name, err := componentNameFromRef(schema.Ref)
+		if err != nil {
+			return false, fmt.Errorf("clientgen: %s: %w", ptr, err)
+		}
+		target := b.components[name]
+		if target == nil {
+			return false, fmt.Errorf(
+				"clientgen: %s: reference to missing component %q",
+				ptr, name,
+			)
+		}
+		return b.sequenceSchema(target, ptr, depth+1)
+	}
+	types := b.effectiveTypes(schema)
+	if len(types) != 1 {
+		return false, nil
+	}
+	switch types[0] {
+	case openapi.TypeArray:
+		return true, nil
+	case openapi.TypeObject:
+		return len(schema.Properties) == 0, nil
+	default:
+		return false, nil
+	}
+}
+
 // directionalFlags resolves a property through references and allOf and
 // reports whether the property itself is readOnly or writeOnly.
 func (b *typeBuilder) directionalFlags(schema *openapi.Schema, ptr string, depth int) (bool, bool, error) {
@@ -765,9 +807,21 @@ func (b *typeBuilder) buildStructFieldsDir(
 				fieldType = "zhclient.Optional[" + inner + "]"
 				optional = true
 			} else {
-				// Optional properties must be distinguishable from zero values
-				// so a request does not clear fields the caller left unset.
-				fieldType = optionalType(fieldType)
+				sequence, err := b.sequenceSchema(prop, propPtr, 0)
+				if err != nil {
+					return nil, err
+				}
+				if sequence {
+					// omitempty cannot distinguish an empty slice or map from
+					// an absent one, so the Optional wrapper carries presence.
+					fieldType = "zhclient.Optional[" + fieldType + "]"
+					optional = true
+				} else {
+					// Optional properties must be distinguishable from zero
+					// values so a request does not clear fields the caller left
+					// unset.
+					fieldType = optionalType(fieldType)
+				}
 			}
 		}
 		tag, err := jsonFieldTag(propName, !isRequired)

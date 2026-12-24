@@ -166,7 +166,8 @@ func TestTypeBuilderRequiredFields(t *testing.T) {
 	if got := fields["Age"]; got.Type != "*int64" || got.Tag != "`json:\"age,omitempty\"`" {
 		t.Fatalf("optional scalar = %+v", got)
 	}
-	if got := fields["Tags"]; got.Type != "[]string" || got.Tag != "`json:\"tags,omitempty\"`" {
+	if got := fields["Tags"]; got.Type != "zhclient.Optional[[]string]" || !got.Optional ||
+		got.Tag != "`json:\"tags,omitempty\"`" {
 		t.Fatalf("optional slice = %+v", got)
 	}
 }

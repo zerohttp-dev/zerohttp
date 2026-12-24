@@ -223,12 +223,12 @@ func (e *ListUsersError) DecodeError(base *zhclient.Error) error {
 
 // ProblemDetail is generated from the OpenAPI document.
 type ProblemDetail struct {
-	Detail   *string                   `json:"detail,omitempty"`
-	Errors   []ProblemDetailErrorsItem `json:"errors,omitempty"`
-	Instance *string                   `json:"instance,omitempty"`
-	Status   *int32                    `json:"status,omitempty"`
-	Title    *string                   `json:"title,omitempty"`
-	Type     *string                   `json:"type,omitempty"`
+	Detail   *string                                      `json:"detail,omitempty"`
+	Errors   zhclient.Optional[[]ProblemDetailErrorsItem] `json:"errors,omitempty"`
+	Instance *string                                      `json:"instance,omitempty"`
+	Status   *int32                                       `json:"status,omitempty"`
+	Title    *string                                      `json:"title,omitempty"`
+	Type     *string                                      `json:"type,omitempty"`
 	// AdditionalProperties holds members that are not described by the schema.
 	AdditionalProperties map[string]json.RawMessage `json:"-"`
 }
@@ -242,6 +242,9 @@ func (m ProblemDetail) MarshalJSON() ([]byte, error) {
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(data, &members); err != nil {
 		return nil, err
+	}
+	if !m.Errors.IsSet() {
+		delete(members, "errors")
 	}
 	for name, value := range m.AdditionalProperties {
 		if _, exists := members[name]; exists {

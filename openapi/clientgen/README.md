@@ -93,7 +93,9 @@ req := usersapi.UserPatchRequest{Name: zhclient.Some("Ada")}
 ```
 
 Unset optionals are omitted. `zhclient.Null[T]()` writes an explicit JSON
-null, and `zhclient.Some(value)` writes the value.
+null, and `zhclient.Some(value)` writes the value. Optional arrays and maps also
+use `zhclient.Optional`, so an explicitly empty slice or map is sent instead of
+being dropped by `omitempty`.
 
 ## Bodies and streaming
 
