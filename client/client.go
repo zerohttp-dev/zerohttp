@@ -3,7 +3,6 @@ package client
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,6 +100,7 @@ type config struct {
 	userAgent       string
 	maxErrorBytes   int64
 	retry           *RetryConfig
+	security        map[string]namedAuth
 }
 
 type basicAuth struct {
@@ -316,6 +316,7 @@ type Client struct {
 	userAgent       string
 	maxErrorBytes   int64
 	retry           *retryPolicy
+	security        map[string]namedAuth
 }
 
 // New creates a client. WithBaseURL is required unless a generated client
@@ -378,6 +379,7 @@ func New(opts ...Option) (*Client, error) {
 		unauthorized:    cfg.unauthorized,
 		userAgent:       cfg.userAgent,
 		maxErrorBytes:   cfg.maxErrorBytes,
+		security:        cfg.security,
 	}
 	if cfg.csrf != nil {
 		csrf, err := newCSRFManager(c, *cfg.csrf)
@@ -448,32 +450,18 @@ func (c *Client) Refresh(ctx context.Context) error {
 // Do sends req and decodes a successful JSON response into out. Pass a nil out
 // when the operation has no response body.
 func (c *Client) Do(ctx context.Context, req Request, out any) error {
-	if strings.TrimSpace(req.Method) == "" {
-		return errors.New("client: request method is required")
+	if err := validateRequest(req); err != nil {
+		return err
 	}
-	if req.Path == "" {
-		return errors.New("client: request path is required")
-	}
-	if req.JSON != nil && req.Body != nil {
-		return errors.New("client: request JSON and body are mutually exclusive")
-	}
-
-	body := req.Body
-	contentType := req.ContentType
-	if req.JSON != nil {
-		encoded, err := json.Marshal(req.JSON)
-		if err != nil {
-			return fmt.Errorf("client: encode request body: %w", err)
-		}
-		body = encoded
-		if contentType == "" {
-			contentType = "application/json"
-		}
+	body, contentType, replayable, err := prepareRequest(req)
+	if err != nil {
+		return err
 	}
 
 	resp, err := c.do(ctx, req, body, contentType, doOptions{
-		allowCSRF:    true,
-		allowRefresh: true,
+		allowCSRF:    replayable,
+		allowRefresh: replayable,
+		skipRetry:    !replayable,
 	})
 	if err != nil {
 		return err
@@ -482,10 +470,100 @@ func (c *Client) Do(ctx context.Context, req Request, out any) error {
 	return decodeResponse(resp, out)
 }
 
+// Stream is a successful response whose body is read by the caller. Close the
+// Body when finished.
+type Stream struct {
+	StatusCode  int
+	Header      http.Header
+	ContentType string
+	Body        io.ReadCloser
+	Request     *http.Request
+}
+
+// Close closes the stream body.
+func (s *Stream) Close() error {
+	if s == nil || s.Body == nil {
+		return nil
+	}
+	return s.Body.Close()
+}
+
+// DoStream sends req and returns a successful response without reading its
+// body. Response editors do not run for a streamed success body. A streaming
+// request body (Request.BodyReader) disables transparent CSRF retry, session
+// refresh, and request retries because it cannot be replayed.
+func (c *Client) DoStream(ctx context.Context, req Request) (*Stream, error) {
+	if err := validateRequest(req); err != nil {
+		return nil, err
+	}
+	body, contentType, replayable, err := prepareRequest(req)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := c.do(ctx, req, body, contentType, doOptions{
+		allowCSRF:    replayable,
+		allowRefresh: replayable,
+		skipRetry:    !replayable,
+		stream:       true,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	stream := &Stream{
+		StatusCode:  resp.status,
+		Header:      resp.header.Clone(),
+		ContentType: resp.contentType,
+		Request:     resp.request,
+	}
+	if resp.bodyReader != nil {
+		stream.Body = resp.bodyReader
+	} else {
+		stream.Body = io.NopCloser(bytes.NewReader(resp.body))
+	}
+	return stream, nil
+}
+
+func validateRequest(req Request) error {
+	if strings.TrimSpace(req.Method) == "" {
+		return errors.New("client: request method is required")
+	}
+	if req.Path == "" {
+		return errors.New("client: request path is required")
+	}
+	if req.JSON != nil && (req.Body != nil || req.BodyReader != nil) {
+		return errors.New("client: request JSON and body are mutually exclusive")
+	}
+	if req.Body != nil && req.BodyReader != nil {
+		return errors.New("client: request body and body reader are mutually exclusive")
+	}
+	return nil
+}
+
+// prepareRequest encodes a JSON body and reports whether the body can be
+// replayed for a retry or an authentication challenge.
+func prepareRequest(req Request) ([]byte, string, bool, error) {
+	body := req.Body
+	contentType := req.ContentType
+	if req.JSON != nil {
+		encoded, err := json.Marshal(req.JSON)
+		if err != nil {
+			return nil, "", false, fmt.Errorf("client: encode request body: %w", err)
+		}
+		body = encoded
+		if contentType == "" {
+			contentType = "application/json"
+		}
+	}
+	return body, contentType, req.BodyReader == nil, nil
+}
+
 type doOptions struct {
 	allowCSRF    bool
 	allowRefresh bool
 	skipRetry    bool
+	stream       bool
 }
 
 type attemptState struct {
@@ -531,7 +609,7 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 			!c.refresh.isAuthPath(req.Path) {
 			if state.refreshed {
 				c.notifyUnauthorized()
-				return nil, apiErr
+				return nil, decodeError(req, apiErr)
 			}
 			if err := c.refresh.refresh(ctx, revision, false); err != nil {
 				if isUnauthorizedProblem(err) {
@@ -540,7 +618,7 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return nil, err
 				}
-				return nil, apiErr
+				return nil, decodeError(req, apiErr)
 			}
 			state.refreshed = true
 			continue
@@ -553,8 +631,26 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 			continue
 		}
 
-		return nil, apiErr
+		return nil, decodeError(req, apiErr)
 	}
+}
+
+// decodeError returns the typed error requested by req, or the base error when
+// the request does not carry an error decoder.
+func decodeError(req Request, apiErr *Error) error {
+	decoder := req.ErrorDecoder
+	if decoder == nil {
+		return apiErr
+	}
+	if err := decoder.DecodeError(apiErr); err != nil {
+		return &DecodeError{
+			StatusCode:  apiErr.StatusCode,
+			ContentType: apiErr.Header.Get("Content-Type"),
+			Body:        apiErr.Body,
+			Err:         err,
+		}
+	}
+	return decoder
 }
 
 type response struct {
@@ -563,16 +659,17 @@ type response struct {
 	body        []byte
 	contentType string
 	request     *http.Request
+	bodyReader  io.ReadCloser
 }
 
 func (c *Client) send(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
-	if opts.allowCSRF && c.csrf != nil && !c.csrf.isSafe(req.Method) {
+	if c.csrf != nil && !c.csrf.isSafe(req.Method) {
 		if err := c.csrf.ensure(ctx); err != nil {
 			return nil, err
 		}
 	}
 
-	u, err := c.resolveURL(req.Path)
+	u, err := c.resolveURL(req.Path, req.BaseURL)
 	if err != nil {
 		return nil, nonRetryable(err)
 	}
@@ -587,7 +684,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	}
 	cookies := append([]*http.Cookie(nil), req.Cookies...)
 
-	if err := c.applyAuth(ctx, header, query, &cookies); err != nil {
+	if err := c.applyAuth(ctx, req, header, query, &cookies); err != nil {
 		return nil, nonRetryable(err)
 	}
 
@@ -619,9 +716,20 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 		}
 		u.RawQuery = merged.Encode()
 	}
+	if req.RawQuery != "" {
+		raw := strings.TrimPrefix(req.RawQuery, "&")
+		if u.RawQuery == "" {
+			u.RawQuery = raw
+		} else {
+			u.RawQuery += "&" + raw
+		}
+	}
 
 	var reader io.Reader
-	if body != nil {
+	switch {
+	case req.BodyReader != nil:
+		reader = req.BodyReader
+	case body != nil:
 		reader = bytes.NewReader(body)
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, req.Method, u.String(), reader)
@@ -649,13 +757,24 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		_ = httpResp.Body.Close()
-	}()
 
 	if c.csrf != nil {
 		c.csrf.observe(httpResp.Header)
 	}
+
+	if opts.stream && httpResp.StatusCode >= 200 && httpResp.StatusCode < 300 {
+		return &response{
+			status:      httpResp.StatusCode,
+			header:      httpResp.Header.Clone(),
+			contentType: httpResp.Header.Get("Content-Type"),
+			request:     httpReq,
+			bodyReader:  httpResp.Body,
+		}, nil
+	}
+
+	defer func() {
+		_ = httpResp.Body.Close()
+	}()
 
 	var data []byte
 	if httpResp.StatusCode >= 300 {
@@ -696,12 +815,27 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	}, nil
 }
 
-func (c *Client) resolveURL(reqPath string) (*url.URL, error) {
+func (c *Client) resolveURL(reqPath, baseOverride string) (*url.URL, error) {
 	if strings.HasPrefix(reqPath, "http://") || strings.HasPrefix(reqPath, "https://") {
 		return nil, errors.New("client: request path must be relative to the base URL")
 	}
 
-	base := *c.baseURL
+	baseURL := c.baseURL
+	if baseOverride != "" {
+		parsed, err := url.Parse(baseOverride)
+		if err != nil {
+			return nil, fmt.Errorf("client: parse base URL override: %w", err)
+		}
+		if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return nil, errors.New("client: base URL override must be an absolute http or https URL")
+		}
+		if parsed.User != nil {
+			return nil, errors.New("client: base URL override must not contain user information")
+		}
+		baseURL = parsed
+	}
+
+	base := *baseURL
 	base.RawQuery = ""
 	base.Fragment = ""
 	baseString := strings.TrimSuffix(base.String(), "/")
@@ -713,9 +847,9 @@ func (c *Client) resolveURL(reqPath string) (*url.URL, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.baseURL.RawQuery != "" {
+	if baseURL.RawQuery != "" {
 		// A base URL may carry required parameters, such as an API version.
-		baseQuery, err := url.ParseQuery(c.baseURL.RawQuery)
+		baseQuery, err := url.ParseQuery(baseURL.RawQuery)
 		if err != nil {
 			return nil, fmt.Errorf("client: parse base URL query: %w", err)
 		}
@@ -725,52 +859,6 @@ func (c *Client) resolveURL(reqPath string) (*url.URL, error) {
 		u.RawQuery = baseQuery.Encode()
 	}
 	return u, nil
-}
-
-func (c *Client) applyAuth(ctx context.Context, header http.Header, query url.Values, cookies *[]*http.Cookie) error {
-	if header.Get("Authorization") == "" {
-		switch {
-		case c.tokenSource != nil:
-			token, err := c.tokenSource.Token(ctx)
-			if err != nil {
-				return fmt.Errorf("client: get bearer token: %w", err)
-			}
-			if token != "" {
-				header.Set("Authorization", "Bearer "+token)
-			}
-		case c.basic != nil:
-			credentials := c.basic.username + ":" + c.basic.password
-			header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(credentials)))
-		}
-	}
-
-	if c.apiKey != nil {
-		switch c.apiKey.in {
-		case "header":
-			if header.Get(c.apiKey.name) == "" {
-				header.Set(c.apiKey.name, c.apiKey.value)
-			}
-		case "query":
-			if query.Get(c.apiKey.name) == "" {
-				query.Set(c.apiKey.name, c.apiKey.value)
-			}
-		case "cookie":
-			found := false
-			for _, cookie := range *cookies {
-				if cookie != nil && cookie.Name == c.apiKey.name {
-					found = true
-					break
-				}
-			}
-			if !found {
-				// Request cookies are written to the Cookie header; browser storage
-				// attributes such as Secure and HttpOnly do not apply.
-				*cookies = append(*cookies, &http.Cookie{Name: c.apiKey.name, Value: c.apiKey.value}) //nolint:gosec // request cookie, not browser storage
-			}
-		}
-	}
-
-	return nil
 }
 
 func (c *Client) newError(resp *response) *Error {
@@ -789,8 +877,26 @@ func (c *Client) notifyUnauthorized() {
 	}
 }
 
+// ResponseDecoder decodes a successful response using its status, headers, and
+// raw body. Generated result types implement it for operations with multiple
+// success statuses or response headers.
+type ResponseDecoder interface {
+	DecodeResponse(status int, header http.Header, body []byte) error
+}
+
 func decodeResponse(resp *response, out any) error {
 	if out == nil {
+		return nil
+	}
+	if decoder, ok := out.(ResponseDecoder); ok {
+		if err := decoder.DecodeResponse(resp.status, resp.header.Clone(), resp.body); err != nil {
+			return &DecodeError{
+				StatusCode:  resp.status,
+				ContentType: resp.contentType,
+				Body:        resp.body,
+				Err:         err,
+			}
+		}
 		return nil
 	}
 	if len(resp.body) == 0 {

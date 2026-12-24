@@ -404,13 +404,30 @@ type Components struct {
 
 // SecurityScheme describes a security scheme that can be used by operations.
 type SecurityScheme struct {
-	Type             string `json:"type"`
-	Description      string `json:"description,omitempty"`
-	Name             string `json:"name,omitempty"`
-	In               string `json:"in,omitempty"`
-	Scheme           string `json:"scheme,omitempty"`
-	BearerFormat     string `json:"bearerFormat,omitempty"`
-	OpenIDConnectURL string `json:"openIdConnectUrl,omitempty"`
+	Type             string      `json:"type"`
+	Description      string      `json:"description,omitempty"`
+	Name             string      `json:"name,omitempty"`
+	In               string      `json:"in,omitempty"`
+	Scheme           string      `json:"scheme,omitempty"`
+	BearerFormat     string      `json:"bearerFormat,omitempty"`
+	OpenIDConnectURL string      `json:"openIdConnectUrl,omitempty"`
+	Flows            *OAuthFlows `json:"flows,omitempty"`
+}
+
+// OAuthFlows contains the OAuth2 flows supported by a security scheme.
+type OAuthFlows struct {
+	Implicit          *OAuthFlow `json:"implicit,omitempty"`
+	Password          *OAuthFlow `json:"password,omitempty"`
+	ClientCredentials *OAuthFlow `json:"clientCredentials,omitempty"`
+	AuthorizationCode *OAuthFlow `json:"authorizationCode,omitempty"`
+}
+
+// OAuthFlow describes one OAuth2 flow and its scopes.
+type OAuthFlow struct {
+	AuthorizationURL string            `json:"authorizationUrl,omitempty"`
+	TokenURL         string            `json:"tokenUrl,omitempty"`
+	RefreshURL       string            `json:"refreshUrl,omitempty"`
+	Scopes           map[string]string `json:"scopes,omitempty"`
 }
 
 // SecurityRequirement lists the required scopes for named security schemes.

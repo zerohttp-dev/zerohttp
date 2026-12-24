@@ -23,7 +23,7 @@ func TestParameterSchemaKind(t *testing.T) {
 	tests := []struct {
 		name    string
 		schema  *openapi.Schema
-		want    bool
+		want    parameterKind
 		wantErr string
 	}{
 		{name: "nil", schema: nil, wantErr: "schema is missing"},
@@ -31,16 +31,23 @@ func TestParameterSchemaKind(t *testing.T) {
 		{name: "integer", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeInteger}}},
 		{name: "number", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeNumber}}},
 		{name: "boolean", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeBoolean}}},
-		{name: "array", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: stringSchema}, want: true},
+		{name: "array", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: stringSchema}, want: parameterArray},
 		{name: "nullable scalar", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeNull}}},
-		{name: "nullable array", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray, openapi.TypeNull}, Items: stringSchema}, want: true},
-		{name: "object", schema: objectWith(map[string]*openapi.Schema{"name": stringSchema}), wantErr: "object parameters"},
-		{name: "object additional properties", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeObject}, AdditionalProperties: stringSchema}, wantErr: "object parameters"},
+		{name: "nullable array", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray, openapi.TypeNull}, Items: stringSchema}, want: parameterArray},
+		{name: "object", schema: objectWith(map[string]*openapi.Schema{"name": stringSchema}), want: parameterObject},
+		{name: "object additional properties", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeObject}, AdditionalProperties: stringSchema}, wantErr: "additionalProperties"},
 		{name: "unconstrained", schema: &openapi.Schema{}, wantErr: "unconstrained"},
 		{name: "null only", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeNull}}, wantErr: "null-only"},
 		{name: "union", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeInteger}}, wantErr: "union type"},
 		{name: "oneOf", schema: &openapi.Schema{OneOf: []*openapi.Schema{stringSchema}}, wantErr: "oneOf"},
-		{name: "allOf", schema: &openapi.Schema{AllOf: []*openapi.Schema{stringSchema}}, wantErr: "allOf"},
+		{name: "allOf", schema: &openapi.Schema{AllOf: []*openapi.Schema{stringSchema}}},
+		{name: "allOf object", schema: &openapi.Schema{AllOf: []*openapi.Schema{
+			objectWith(map[string]*openapi.Schema{"name": stringSchema}),
+		}}, want: parameterObject},
+		{name: "allOf conflict", schema: &openapi.Schema{AllOf: []*openapi.Schema{
+			stringSchema,
+			{Type: openapi.Type{openapi.TypeInteger}},
+		}}, wantErr: "disagree"},
 		{name: "not", schema: &openapi.Schema{Not: &openapi.Schema{}}, wantErr: "not"},
 		{name: "short anyOf", schema: &openapi.Schema{AnyOf: []*openapi.Schema{stringSchema}}, wantErr: "anyOf"},
 		{name: "nullable anyOf left", schema: &openapi.Schema{AnyOf: []*openapi.Schema{
@@ -55,21 +62,21 @@ func TestParameterSchemaKind(t *testing.T) {
 			stringSchema,
 			{Type: openapi.Type{openapi.TypeInteger}},
 		}}, wantErr: "anyOf"},
-		{name: "implicit array", schema: &openapi.Schema{Items: stringSchema}, want: true},
+		{name: "implicit array", schema: &openapi.Schema{Items: stringSchema}, want: parameterArray},
 		{name: "implicit object", schema: &openapi.Schema{Properties: map[string]*openapi.Schema{}}, wantErr: "object parameters"},
 		{name: "array without items", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}}, wantErr: "no items"},
 		{name: "array of objects", schema: &openapi.Schema{
 			Type:  openapi.Type{openapi.TypeArray},
 			Items: objectWith(map[string]*openapi.Schema{"name": stringSchema}),
-		}, wantErr: "object parameters"},
+		}, wantErr: "array items must be scalar"},
 		{name: "nested array", schema: &openapi.Schema{
 			Type:  openapi.Type{openapi.TypeArray},
 			Items: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: stringSchema},
 		}, wantErr: "nested array"},
 		{name: "unsupported", schema: &openapi.Schema{Type: openapi.Type{"weird"}}, wantErr: "unsupported parameter type"},
 		{name: "ref scalar", schema: &openapi.Schema{Ref: "#/components/schemas/Scalar"}},
-		{name: "ref array", schema: &openapi.Schema{Ref: "#/components/schemas/Array"}, want: true},
-		{name: "ref object", schema: &openapi.Schema{Ref: "#/components/schemas/Object"}, wantErr: "object parameters"},
+		{name: "ref array", schema: &openapi.Schema{Ref: "#/components/schemas/Array"}, want: parameterArray},
+		{name: "ref object", schema: &openapi.Schema{Ref: "#/components/schemas/Object"}, want: parameterObject},
 		{name: "ref missing", schema: &openapi.Schema{Ref: "#/components/schemas/Missing"}, wantErr: "missing component"},
 		{name: "external ref", schema: &openapi.Schema{Ref: "https://example.com/schema.json"}, wantErr: "external or unsupported $ref"},
 		{name: "ref cycle", schema: &openapi.Schema{Ref: "#/components/schemas/CycleA"}, wantErr: "too deep or cyclic"},
@@ -180,11 +187,16 @@ func TestBuildRequestBody(t *testing.T) {
 	}{
 		{name: "nil", body: nil},
 		{
-			name: "no json",
+			name: "text",
 			body: &openapi.RequestBody{Content: map[string]*openapi.MediaType{
 				"text/plain": {Schema: stringSchema},
 			}},
-			wantErr: "no JSON content",
+			check: func(t *testing.T, got *requestBodyIR) {
+				t.Helper()
+				if got == nil || got.Kind != bodyText || got.MediaType != "text/plain" {
+					t.Fatalf("body = %+v", got)
+				}
+			},
 		},
 		{
 			name: "missing schema",
@@ -233,7 +245,7 @@ func TestBuildRequestBody(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := buildRequestBody("POST", "/items", tt.body, tt.allowAny)
+			got, err := buildRequestBody("POST", "/items", tt.body, nil, tt.allowAny)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("buildRequestBody() = %+v, %v, want error %q", got, err, tt.wantErr)
@@ -315,7 +327,12 @@ func TestBuildSuccess(t *testing.T) {
 				"200": jsonResponse(stringSchema),
 				"201": jsonResponse(otherSchema),
 			},
-			wantErr: "different schemas",
+			check: func(t *testing.T, got *responseIR) {
+				t.Helper()
+				if got.Status != "200" || got.Schema != stringSchema {
+					t.Fatalf("response = %+v", got)
+				}
+			},
 		},
 		{
 			name: "all no content",
@@ -336,14 +353,24 @@ func TestBuildSuccess(t *testing.T) {
 				"200": jsonResponse(stringSchema),
 				"204": noContent,
 			},
-			wantErr: "mix content",
+			check: func(t *testing.T, got *responseIR) {
+				t.Helper()
+				if got.Status != "200" || !got.HasContent {
+					t.Fatalf("response = %+v", got)
+				}
+			},
 		},
 		{
-			name: "non json",
+			name: "text",
 			responses: openapi.Responses{
 				"200": textResponse,
 			},
-			wantErr: "no JSON content",
+			check: func(t *testing.T, got *responseIR) {
+				t.Helper()
+				if got == nil || !got.HasContent || got.Kind != responseText || got.MediaType != "text/plain" {
+					t.Fatalf("response = %+v", got)
+				}
+			},
 		},
 		{
 			name: "missing schema",
@@ -574,24 +601,27 @@ func TestBuildOperation(t *testing.T) {
 			op: &openapi.Operation{
 				OperationID: "getItem",
 				Parameters: []*openapi.Parameter{
-					{Name: "filter", In: "query", Schema: objectWith(map[string]*openapi.Schema{"name": stringSchema})},
+					{
+						Name:   "filter",
+						In:     "query",
+						Style:  "deepObject",
+						Schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: stringSchema},
+					},
 				},
 				Responses: openapi.Responses{"200": jsonResponse(stringSchema)},
 			},
 			path:    "/items",
-			wantErr: "object parameters",
+			wantErr: "requires an object parameter",
 		},
 		{
 			name: "invalid body",
 			op: &openapi.Operation{
 				OperationID: "postItem",
-				RequestBody: &openapi.RequestBody{Content: map[string]*openapi.MediaType{
-					"text/plain": {Schema: stringSchema},
-				}},
-				Responses: openapi.Responses{"200": jsonResponse(stringSchema)},
+				RequestBody: &openapi.RequestBody{Content: map[string]*openapi.MediaType{}},
+				Responses:   openapi.Responses{"200": jsonResponse(stringSchema)},
 			},
 			path:    "/items",
-			wantErr: "no JSON content",
+			wantErr: "no supported content",
 		},
 		{
 			name: "invalid success",
@@ -666,7 +696,7 @@ func TestBuildIR_NilMediaType(t *testing.T) {
 	doc := testDoc("getItem", jsonResponse(stringSchema()))
 	doc.Paths["/items"].Get.Responses["200"].Content["application/json"] = nil
 	_, err := buildIR(doc, false)
-	if err == nil || !strings.Contains(err.Error(), "no JSON content") {
+	if err == nil || !strings.Contains(err.Error(), "no supported content") {
 		t.Fatalf("buildIR() = %v, want a JSON content error", err)
 	}
 
@@ -675,7 +705,7 @@ func TestBuildIR_NilMediaType(t *testing.T) {
 		Content: map[string]*openapi.MediaType{"application/json": nil},
 	}
 	_, err = buildIR(doc, false)
-	if err == nil || !strings.Contains(err.Error(), "no JSON content") {
+	if err == nil || !strings.Contains(err.Error(), "no supported content") {
 		t.Fatalf("buildIR() = %v, want a JSON content error", err)
 	}
 }

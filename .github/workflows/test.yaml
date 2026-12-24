@@ -124,6 +124,8 @@ jobs:
             target: FuzzDocumentJSON
           - pkg: ./openapi
             target: FuzzTypeJSON
+          - pkg: ./openapi/clientgen
+            target: FuzzGenerate
           - pkg: ./internal/negotiate
             target: FuzzParseAccept
           - pkg: ./zhtest

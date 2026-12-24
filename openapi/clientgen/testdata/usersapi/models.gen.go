@@ -2,6 +2,310 @@
 
 package usersapi
 
+import (
+	"encoding/json"
+	"fmt"
+	zhclient "go.zerohttp.dev/client/v2"
+	"strings"
+)
+
+// CreateUserError is returned by CreateUser for documented non-2xx responses.
+type CreateUserError struct {
+	Base *zhclient.Error
+	// Bad Request
+	Status400 *ProblemDetail
+	// Unprocessable Entity
+	Status422 *ProblemDetail
+	// Internal Server Error
+	Status500 *ProblemDetail
+}
+
+// Error implements error.
+func (e *CreateUserError) Error() string {
+	return e.Base.Error()
+}
+
+// Unwrap returns the underlying client error.
+func (e *CreateUserError) Unwrap() error {
+	return e.Base
+}
+
+// DecodeError implements zhclient.ErrorDecoder.
+func (e *CreateUserError) DecodeError(base *zhclient.Error) error {
+	e.Base = base
+	switch base.StatusCode {
+	case 400:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status400 = &value
+		}
+	case 422:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status422 = &value
+		}
+	case 500:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status500 = &value
+		}
+	}
+	return nil
+}
+
+// DeleteUserError is returned by DeleteUser for documented non-2xx responses.
+type DeleteUserError struct {
+	Base *zhclient.Error
+	// Bad Request
+	Status400 *ProblemDetail
+	// Unprocessable Entity
+	Status422 *ProblemDetail
+	// Internal Server Error
+	Status500 *ProblemDetail
+}
+
+// Error implements error.
+func (e *DeleteUserError) Error() string {
+	return e.Base.Error()
+}
+
+// Unwrap returns the underlying client error.
+func (e *DeleteUserError) Unwrap() error {
+	return e.Base
+}
+
+// DecodeError implements zhclient.ErrorDecoder.
+func (e *DeleteUserError) DecodeError(base *zhclient.Error) error {
+	e.Base = base
+	switch base.StatusCode {
+	case 400:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status400 = &value
+		}
+	case 422:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status422 = &value
+		}
+	case 500:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status500 = &value
+		}
+	}
+	return nil
+}
+
+// GetUserError is returned by GetUser for documented non-2xx responses.
+type GetUserError struct {
+	Base *zhclient.Error
+	// Bad Request
+	Status400 *ProblemDetail
+	// Unprocessable Entity
+	Status422 *ProblemDetail
+	// Internal Server Error
+	Status500 *ProblemDetail
+}
+
+// Error implements error.
+func (e *GetUserError) Error() string {
+	return e.Base.Error()
+}
+
+// Unwrap returns the underlying client error.
+func (e *GetUserError) Unwrap() error {
+	return e.Base
+}
+
+// DecodeError implements zhclient.ErrorDecoder.
+func (e *GetUserError) DecodeError(base *zhclient.Error) error {
+	e.Base = base
+	switch base.StatusCode {
+	case 400:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status400 = &value
+		}
+	case 422:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status422 = &value
+		}
+	case 500:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status500 = &value
+		}
+	}
+	return nil
+}
+
+// ListUsersError is returned by ListUsers for documented non-2xx responses.
+type ListUsersError struct {
+	Base *zhclient.Error
+	// Bad Request
+	Status400 *ProblemDetail
+	// Unprocessable Entity
+	Status422 *ProblemDetail
+	// Internal Server Error
+	Status500 *ProblemDetail
+}
+
+// Error implements error.
+func (e *ListUsersError) Error() string {
+	return e.Base.Error()
+}
+
+// Unwrap returns the underlying client error.
+func (e *ListUsersError) Unwrap() error {
+	return e.Base
+}
+
+// DecodeError implements zhclient.ErrorDecoder.
+func (e *ListUsersError) DecodeError(base *zhclient.Error) error {
+	e.Base = base
+	switch base.StatusCode {
+	case 400:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status400 = &value
+		}
+	case 422:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status422 = &value
+		}
+	case 500:
+		if len(base.Body) > 0 {
+			var value ProblemDetail
+			if err := json.Unmarshal(base.Body, &value); err != nil {
+				return err
+			}
+			e.Status500 = &value
+		}
+	}
+	return nil
+}
+
+// ProblemDetail is generated from the OpenAPI document.
+type ProblemDetail struct {
+	Detail   *string                                      `json:"detail,omitempty"`
+	Errors   zhclient.Optional[[]ProblemDetailErrorsItem] `json:"errors,omitempty"`
+	Instance *string                                      `json:"instance,omitempty"`
+	Status   *int32                                       `json:"status,omitempty"`
+	Title    *string                                      `json:"title,omitempty"`
+	Type     *string                                      `json:"type,omitempty"`
+	// AdditionalProperties holds members that are not described by the schema.
+	AdditionalProperties map[string]json.RawMessage `json:"-"`
+}
+
+func (m ProblemDetail) MarshalJSON() ([]byte, error) {
+	type plain ProblemDetail
+	data, err := json.Marshal(plain(m))
+	if err != nil {
+		return nil, err
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return nil, err
+	}
+	if !m.Errors.IsSet() {
+		delete(members, "errors")
+	}
+	for name, value := range m.AdditionalProperties {
+		if _, exists := members[name]; exists {
+			return nil, fmt.Errorf("additional property %q conflicts with a known field", name)
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		members[name] = raw
+	}
+	return json.Marshal(members)
+}
+
+func (m *ProblemDetail) UnmarshalJSON(data []byte) error {
+	type plain ProblemDetail
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err
+	}
+	for name := range members {
+		switch {
+		case strings.EqualFold(name, "detail"):
+			delete(members, name)
+		case strings.EqualFold(name, "errors"):
+			delete(members, name)
+		case strings.EqualFold(name, "instance"):
+			delete(members, name)
+		case strings.EqualFold(name, "status"):
+			delete(members, name)
+		case strings.EqualFold(name, "title"):
+			delete(members, name)
+		case strings.EqualFold(name, "type"):
+			delete(members, name)
+		}
+	}
+	if len(members) > 0 {
+		decoded.AdditionalProperties = make(map[string]json.RawMessage, len(members))
+		for name, raw := range members {
+			var value json.RawMessage
+			if err := json.Unmarshal(raw, &value); err != nil {
+				return fmt.Errorf("additional property %q: %w", name, err)
+			}
+			decoded.AdditionalProperties[name] = value
+		}
+	}
+	*m = ProblemDetail(decoded)
+	return nil
+}
+
+// ProblemDetailErrorsItem is generated from the OpenAPI document.
+type ProblemDetailErrorsItem struct {
+	Detail  *string `json:"detail,omitempty"`
+	Field   *string `json:"field,omitempty"`
+	Pointer *string `json:"pointer,omitempty"`
+}
+
 // UserCreateRequest is generated from the OpenAPI document.
 type UserCreateRequest struct {
 	// Age in years
@@ -23,5 +327,21 @@ type UserResponse struct {
 // UsersListResponse is generated from the OpenAPI document.
 type UsersListResponse struct {
 	// Users matching the request
-	Users []UserResponse `json:"users,omitempty"`
+	Users zhclient.Optional[[]UserResponse] `json:"users,omitempty"`
+}
+
+func (m UsersListResponse) MarshalJSON() ([]byte, error) {
+	type plain UsersListResponse
+	data, err := json.Marshal(plain(m))
+	if err != nil {
+		return nil, err
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return nil, err
+	}
+	if !m.Users.IsSet() {
+		delete(members, "users")
+	}
+	return json.Marshal(members)
 }

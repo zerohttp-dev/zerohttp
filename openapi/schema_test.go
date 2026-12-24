@@ -1115,3 +1115,30 @@ func TestSchemaUnmarshalJSONRejectsInvalid(t *testing.T) {
 		t.Fatal("UnmarshalJSON() accepted invalid JSON")
 	}
 }
+
+func TestSchemaDiscriminatorJSON(t *testing.T) {
+	var schema Schema
+	data := []byte(`{
+		"oneOf": [{"$ref": "#/components/schemas/Dog"}],
+		"discriminator": {
+			"propertyName": "kind",
+			"mapping": {"dog": "#/components/schemas/Dog"}
+		}
+	}`)
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatalf("Unmarshal() error = %v", err)
+	}
+	if schema.Discriminator == nil ||
+		schema.Discriminator.PropertyName != "kind" ||
+		schema.Discriminator.Mapping["dog"] != "#/components/schemas/Dog" {
+		t.Fatalf("Discriminator = %+v", schema.Discriminator)
+	}
+
+	encoded, err := json.Marshal(schema)
+	if err != nil {
+		t.Fatalf("Marshal() error = %v", err)
+	}
+	if !strings.Contains(string(encoded), `"propertyName":"kind"`) {
+		t.Fatalf("Marshal() = %s", encoded)
+	}
+}

@@ -29,7 +29,7 @@ const (
 	// RuntimeModule is the module path imported by generated Go clients.
 	RuntimeModule = "go.zerohttp.dev/client/v2"
 	// RuntimeVersion is the runtime version required by a new generated go.mod.
-	RuntimeVersion = "v2.0.1"
+	RuntimeVersion = "v2.1.0"
 )
 
 // Options configures Generate.
@@ -213,7 +213,7 @@ func writeGeneratedFiles(out string, files []generatedFile, check bool) error {
 		}
 		if len(problems) > 0 {
 			return fmt.Errorf(
-				"clientgen: generated output is out of date:\n  %s\nrun zhclient generate to update it",
+				"clientgen: generated output is out of date:\n  %s\nrun generation to update it",
 				strings.Join(problems, "\n  "),
 			)
 		}

@@ -45,11 +45,12 @@ func (c *Client) ListUsers(ctx context.Context, params *ListUsersParams) (*Users
 		Path:   path,
 		Query:  query,
 	}
-	var out UsersListResponse
+	req.ErrorDecoder = &ListUsersError{}
+	var out *UsersListResponse
 	if err := c.Client.Do(ctx, req, &out); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	return out, nil
 }
 
 // Create a user
@@ -60,13 +61,14 @@ func (c *Client) CreateUser(ctx context.Context, body *UserCreateRequest) (*User
 	req := zhclient.Request{
 		Method: http.MethodPost,
 		Path:   path,
-		JSON:   body,
 	}
-	var out UserResponse
+	req.ErrorDecoder = &CreateUserError{}
+	req.JSON = body
+	var out *UserResponse
 	if err := c.Client.Do(ctx, req, &out); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	return out, nil
 }
 
 // Get a user
@@ -78,11 +80,12 @@ func (c *Client) GetUser(ctx context.Context, id int64) (*UserResponse, error) {
 		Method: http.MethodGet,
 		Path:   path,
 	}
-	var out UserResponse
+	req.ErrorDecoder = &GetUserError{}
+	var out *UserResponse
 	if err := c.Client.Do(ctx, req, &out); err != nil {
 		return nil, err
 	}
-	return &out, nil
+	return out, nil
 }
 
 // Delete a user
@@ -94,5 +97,6 @@ func (c *Client) DeleteUser(ctx context.Context, id int64) error {
 		Method: http.MethodDelete,
 		Path:   path,
 	}
+	req.ErrorDecoder = &DeleteUserError{}
 	return c.Client.Do(ctx, req, nil)
 }

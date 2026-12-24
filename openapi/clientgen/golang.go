@@ -3,7 +3,6 @@ package clientgen
 import (
 	"fmt"
 	"go/format"
-	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -29,15 +28,26 @@ type goMethod struct {
 	Cookies       []goParam
 	BodyArg       string
 	BodyRequired  bool
+	BodyKind      bodyKind
 	ContentType   string
 	Accept        string
+	RawQuery      bool
+	BaseURL       string
+	Security      [][]goSecurityScheme
+	SecuritySet   bool
+	ResponseKind  responseKind
+	ErrorDecoder  string
 }
 
 type goParam struct {
-	Name    string
-	Field   string
-	Pointer bool
-	Slice   bool
+	Name          string
+	Field         string
+	Pointer       bool
+	Slice         bool
+	Kind          parameterKind
+	Style         string
+	Explode       bool
+	AllowReserved bool
 }
 
 type goParams struct {
@@ -47,9 +57,10 @@ type goParams struct {
 }
 
 type goBuilder struct {
-	tb      *typeBuilder
-	methods []goMethod
-	params  []goParams
+	tb       *typeBuilder
+	methods  []goMethod
+	params   []goParams
+	security []securityConstant
 }
 
 func renderGo(api *apiIR, opts Options, header string) ([]generatedFile, error) {
@@ -97,6 +108,14 @@ func formatGo(path, source string) ([]byte, error) {
 
 func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 	g := &goBuilder{tb: newTypeBuilder(api.Components, opts.AllowAny)}
+	defaultURL := defaultServerURL(api)
+	usage, variants, err := analyzeDirections(api)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.tb.configureDirections(usage, variants); err != nil {
+		return nil, err
+	}
 
 	methodNames := make(map[string]string)
 	for _, op := range api.Operations {
@@ -116,12 +135,8 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 		methodNames[methodName] = op.ID
 	}
 
-	// Claim every generated package-level name before any schema is built so
-	// that inline types and enum constants cannot steal them in an order-
-	// dependent way.
-	if err := g.tb.reserveComponents(); err != nil {
-		return nil, err
-	}
+	// Claim generated parameter type names before any schema is built so that
+	// inline types and enum constants cannot steal them.
 	for _, op := range api.Operations {
 		if len(op.NonPathParameters) == 0 {
 			continue
@@ -138,13 +153,22 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 
 	for _, op := range api.Operations {
 		methodName := GoExported(op.ID)
+		operationBaseURL := ""
+		if len(op.ServerOverride) > 0 {
+			var err error
+			operationBaseURL, err = resolveServerURL(op.ServerOverride[0], defaultURL)
+			if err != nil {
+				return nil, fmt.Errorf("clientgen: operation %q: %w", op.ID, err)
+			}
+		}
 
 		usedArgs := map[string]bool{
 			"c": true, "ctx": true, "params": true, "body": true,
 			"path": true, "query": true, "header": true, "cookies": true,
 			"req": true, "out": true,
 			"context": true, "http": true, "url": true, "zhclient": true,
-			"json": true, "time": true,
+			"json": true, "time": true, "io": true, "rawQuery": true,
+			"data": true, "stream": true, "err": true,
 		}
 		args := []goArg{{Name: "ctx", Type: "context.Context"}}
 
@@ -152,7 +176,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 		for _, param := range op.PathParameters {
 			argName := uniqueArgName(GoLocal(param.Name), usedArgs)
 			ptr := operationParameterPointer(op, param.Name)
-			argType, err := g.tb.goType(param.Schema, methodName+GoExported(param.Name)+"Path", ptr)
+			argType, err := g.tb.goTypeDir(param.Schema, methodName+GoExported(param.Name)+"Path", ptr, dirInput)
 			if err != nil {
 				return nil, err
 			}
@@ -191,7 +215,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 				usedFields[fieldName] = param.Name
 
 				ptr := operationParameterPointer(op, param.Name)
-				fieldType, err := g.tb.goType(param.Schema, paramsName+fieldName, ptr)
+				fieldType, err := g.tb.goTypeDir(param.Schema, paramsName+fieldName, ptr, dirInput)
 				if err != nil {
 					return nil, err
 				}
@@ -211,10 +235,14 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 				})
 
 				goParam := goParam{
-					Name:    param.Name,
-					Field:   "params." + fieldName,
-					Pointer: strings.HasPrefix(fieldType, "*"),
-					Slice:   param.IsArray,
+					Name:          param.Name,
+					Field:         "params." + fieldName,
+					Pointer:       strings.HasPrefix(fieldType, "*"),
+					Slice:         param.Kind == parameterArray,
+					Kind:          param.Kind,
+					Style:         param.Style,
+					Explode:       param.Explode,
+					AllowReserved: param.AllowReserved,
 				}
 				switch param.In {
 				case "query":
@@ -231,23 +259,39 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 
 		bodyArg := ""
 		bodyRequired := false
+		bodyKind := bodyJSON
 		contentType := ""
 		if op.RequestBody != nil {
-			ptr := jsonPointer(
-				"paths", op.Path, strings.ToLower(op.Method), "requestBody",
-				"content", op.RequestBody.MediaType, "schema",
-			)
-			bodyType, err := g.tb.goType(op.RequestBody.Schema, methodName+"Request", ptr)
-			if err != nil {
-				return nil, err
-			}
-			if !isNilable(bodyType) {
-				bodyType = "*" + bodyType
+			bodyKind = op.RequestBody.Kind
+			var bodyType string
+			switch bodyKind {
+			case bodyStream:
+				bodyType = "io.Reader"
+			case bodyBinary:
+				bodyType = "[]byte"
+			default:
+				if op.RequestBody.Schema != nil {
+					ptr := jsonPointer(
+						"paths", op.Path, strings.ToLower(op.Method), "requestBody",
+						"content", op.RequestBody.MediaType, "schema",
+					)
+					var err error
+					bodyType, err = g.tb.goTypeDir(op.RequestBody.Schema, methodName+"Request", ptr, dirInput)
+					if err != nil {
+						return nil, err
+					}
+				} else {
+					bodyType = "string"
+				}
+				if !isNilable(bodyType) {
+					bodyType = "*" + bodyType
+				}
 			}
 			args = append(args, goArg{Name: "body", Type: bodyType})
 			bodyArg = "body"
 			bodyRequired = op.RequestBody.Required
-			if op.RequestBody.MediaType != "application/json" {
+			if bodyKind != bodyMultipart &&
+				(bodyKind != bodyJSON || op.RequestBody.MediaType != "application/json") {
 				contentType = op.RequestBody.MediaType
 			}
 		}
@@ -255,25 +299,74 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 		responseType := ""
 		responseValue := ""
 		accept := ""
-		if op.Success != nil && op.Success.HasContent {
-			ptr := jsonPointer(
-				"paths", op.Path, strings.ToLower(op.Method), "responses",
-				op.Success.Status, "content", op.Success.MediaType, "schema",
-			)
-			t, err := g.tb.goType(op.Success.Schema, methodName+"Response", ptr)
+		responseKind := responseJSON
+		if op.NeedsResult {
+			pointer := jsonPointer("paths", op.Path, strings.ToLower(op.Method), "responses")
+			resultName, err := g.buildResult(methodName, pointer, op.Successes)
 			if err != nil {
 				return nil, err
 			}
-			if !isNilable(t) {
-				t = "*" + t
+			responseType = "*" + resultName
+			responseValue = resultName
+			accept = responseAccept(op.Successes)
+		} else if op.Success != nil && op.Success.HasContent {
+			responseKind = op.Success.Kind
+			switch responseKind {
+			case responseJSON:
+				ptr := jsonPointer(
+					"paths", op.Path, strings.ToLower(op.Method), "responses",
+					op.Success.Status, "content", op.Success.MediaType, "schema",
+				)
+				t, err := g.tb.goTypeDir(op.Success.Schema, methodName+"Response", ptr, dirOutput)
+				if err != nil {
+					return nil, err
+				}
+				if !isNilable(t) {
+					t = "*" + t
+				}
+				responseType = t
+				responseValue = t
+			case responseText:
+				responseType = "string"
+				responseValue = "string"
+			case responseStream:
+				responseType = "*zhclient.Stream"
+				responseValue = "zhclient.Stream"
 			}
-			responseType = t
-			responseValue = strings.TrimPrefix(t, "*")
 			if op.Success.MediaType != "application/json" {
 				accept = op.Success.MediaType
 			}
 		}
 
+		var errorDecoder string
+		if len(op.Failures) > 0 {
+			pointer := jsonPointer("paths", op.Path, strings.ToLower(op.Method), "responses")
+			errorDecoder, err = g.buildFailure(methodName, pointer, op.Failures)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		rawQuery := slices.ContainsFunc(queryParams, func(param goParam) bool {
+			return param.AllowReserved
+		})
+		var methodSecurity [][]goSecurityScheme
+		securitySet := op.Security != nil
+		for _, requirement := range op.Security {
+			names := make([]string, 0, len(requirement))
+			for name := range requirement {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			schemes := make([]goSecurityScheme, 0, len(names))
+			for _, name := range names {
+				schemes = append(schemes, goSecurityScheme{
+					Name:   name,
+					Scopes: append([]string(nil), requirement[name]...),
+				})
+			}
+			methodSecurity = append(methodSecurity, schemes)
+		}
 		g.methods = append(g.methods, goMethod{
 			Name:          methodName,
 			Doc:           methodDoc(op, methodName),
@@ -287,12 +380,39 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			Cookies:       cookieParams,
 			BodyArg:       bodyArg,
 			BodyRequired:  bodyRequired,
+			BodyKind:      bodyKind,
 			ContentType:   contentType,
 			Accept:        accept,
+			RawQuery:      rawQuery,
+			BaseURL:       operationBaseURL,
+			Security:      methodSecurity,
+			SecuritySet:   securitySet,
+			ResponseKind:  responseKind,
+			ErrorDecoder:  errorDecoder,
 		})
 	}
+	g.security = buildSecurityConstants(api, g.tb.names)
 
 	return g, nil
+}
+
+func responseAccept(responses []*responseIR) string {
+	seen := make(map[string]bool)
+	var mediaTypes []string
+	for _, response := range responses {
+		if !response.HasContent || response.MediaType == "" || seen[response.MediaType] {
+			continue
+		}
+		seen[response.MediaType] = true
+		mediaTypes = append(mediaTypes, response.MediaType)
+	}
+	if len(mediaTypes) == 0 {
+		return ""
+	}
+	if len(mediaTypes) == 1 && mediaTypes[0] == "application/json" {
+		return ""
+	}
+	return strings.Join(mediaTypes, ", ")
 }
 
 func goPathExpression(path string, pathArgs map[string]string) (string, error) {
@@ -401,6 +521,9 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		if len(method.Query) > 0 {
 			imports = append(imports, `"net/url"`)
 		}
+		if method.BodyKind == bodyStream || method.ResponseKind == responseText {
+			imports = append(imports, `"io"`)
+		}
 		for _, arg := range method.Args {
 			imports = append(imports, typeImportPathsForString(arg.Type)...)
 		}
@@ -411,6 +534,10 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 	if defaultBaseURL != "" {
 		b.WriteString("// DefaultBaseURL is the first server URL from the OpenAPI document.\n")
 		fmt.Fprintf(&b, "const DefaultBaseURL = %q\n\n", defaultBaseURL)
+	}
+	for _, constant := range g.security {
+		writeComment(&b, constant.Doc)
+		fmt.Fprintf(&b, "const %s = %q\n\n", constant.Name, constant.Value)
 	}
 
 	fmt.Fprintf(&b, "// Client is an HTTP client for %s. It embeds the client runtime.\n", title)
@@ -457,6 +584,9 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		if len(method.Query) > 0 {
 			b.WriteString("\tvar query url.Values\n")
 		}
+		if method.RawQuery {
+			b.WriteString("\tvar rawQuery string\n")
+		}
 		if len(method.Header) > 0 {
 			b.WriteString("\tvar header http.Header\n")
 		}
@@ -464,6 +594,7 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 			b.WriteString("\tvar cookies []*http.Cookie\n")
 		}
 		if len(method.Query)+len(method.Header)+len(method.Cookies) > 0 {
+			returnOnError := methodErrorReturn(method)
 			b.WriteString("\tif params != nil {\n")
 			if len(method.Query) > 0 {
 				b.WriteString("\t\tquery = make(url.Values)\n")
@@ -472,10 +603,10 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 				b.WriteString("\t\theader = make(http.Header)\n")
 			}
 			for _, param := range method.Query {
-				writeQueryParam(&b, param)
+				writeQueryParam(&b, param, returnOnError)
 			}
 			for _, param := range method.Header {
-				writeHeaderParam(&b, param)
+				writeHeaderParam(&b, param, returnOnError)
 			}
 			for _, param := range method.Cookies {
 				writeCookieParam(&b, param)
@@ -489,14 +620,17 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		if len(method.Query) > 0 {
 			b.WriteString("\t\tQuery:  query,\n")
 		}
+		if method.RawQuery {
+			b.WriteString("\t\tRawQuery: rawQuery,\n")
+		}
+		if method.BaseURL != "" {
+			fmt.Fprintf(&b, "\t\tBaseURL: %q,\n", method.BaseURL)
+		}
 		if len(method.Header) > 0 {
 			b.WriteString("\t\tHeader: header,\n")
 		}
 		if len(method.Cookies) > 0 {
 			b.WriteString("\t\tCookies: cookies,\n")
-		}
-		if method.BodyArg != "" && method.BodyRequired {
-			b.WriteString("\t\tJSON:   body,\n")
 		}
 		if method.ContentType != "" {
 			fmt.Fprintf(&b, "\t\tContentType: %q,\n", method.ContentType)
@@ -505,24 +639,39 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 			fmt.Fprintf(&b, "\t\tAccept: %q,\n", method.Accept)
 		}
 		b.WriteString("\t}\n")
-		if method.BodyArg != "" && !method.BodyRequired {
-			b.WriteString("\tif body != nil {\n")
-			b.WriteString("\t\treq.JSON = body\n")
-			b.WriteString("\t}\n")
+		if method.ErrorDecoder != "" {
+			fmt.Fprintf(&b, "\treq.ErrorDecoder = &%s{}\n", method.ErrorDecoder)
 		}
+		writeRequestBody(&b, method)
+		writeSecurity(&b, method)
 
-		if method.Response != "" {
-			fmt.Fprintf(&b, "\tvar out %s\n", method.ResponseValue)
-			b.WriteString("\tif err := c.Client.Do(ctx, req, &out); err != nil {\n")
-			b.WriteString("\t\treturn nil, err\n")
-			b.WriteString("\t}\n")
-			if strings.HasPrefix(method.Response, "*") {
-				b.WriteString("\treturn &out, nil\n")
+		switch method.ResponseKind {
+		case responseStream:
+			b.WriteString("\treturn c.Client.DoStream(ctx, req)\n")
+		case responseText:
+			b.WriteString("\tstream, err := c.Client.DoStream(ctx, req)\n")
+			b.WriteString("\tif err != nil {\n\t\treturn \"\", err\n\t}\n")
+			b.WriteString("\tdefer stream.Close()\n")
+			b.WriteString("\tdata, err := io.ReadAll(stream.Body)\n")
+			b.WriteString("\tif err != nil {\n\t\treturn \"\", err\n\t}\n")
+			b.WriteString("\treturn string(data), nil\n")
+		default:
+			if method.Response != "" {
+				fmt.Fprintf(&b, "\tvar out %s\n", method.ResponseValue)
+				b.WriteString("\tif err := c.Client.Do(ctx, req, &out); err != nil {\n")
+				b.WriteString("\t\treturn nil, err\n")
+				b.WriteString("\t}\n")
+				switch {
+				case strings.HasPrefix(method.ResponseValue, "*"):
+					b.WriteString("\treturn out, nil\n")
+				case strings.HasPrefix(method.Response, "*"):
+					b.WriteString("\treturn &out, nil\n")
+				default:
+					b.WriteString("\treturn out, nil\n")
+				}
 			} else {
-				b.WriteString("\treturn out, nil\n")
+				b.WriteString("\treturn c.Client.Do(ctx, req, nil)\n")
 			}
-		} else {
-			b.WriteString("\treturn c.Client.Do(ctx, req, nil)\n")
 		}
 		b.WriteString("}\n")
 	}
@@ -530,23 +679,170 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 	return b.String()
 }
 
-func writeQueryParam(b *strings.Builder, param goParam) {
-	if param.Slice {
-		writeSliceLoop(b, param, func(indent, value string) {
-			fmt.Fprintf(b, "%squery.Add(%q, zhclient.Value(%s))\n", indent, param.Name, value)
-		})
+func methodErrorReturn(method goMethod) string {
+	if method.Response == "" {
+		return "return err"
+	}
+	if method.ResponseKind == responseText {
+		return `return "", err`
+	}
+	return "return nil, err"
+}
+
+func writeRequestBody(b *strings.Builder, method goMethod) {
+	if method.BodyArg == "" {
 		return
+	}
+	errReturn := methodErrorReturn(method)
+	switch method.BodyKind {
+	case bodyStream:
+		b.WriteString("\tif body != nil {\n\t\treq.BodyReader = body\n\t}\n")
+	case bodyBinary:
+		b.WriteString("\treq.Body = body\n")
+	case bodyText:
+		b.WriteString("\treq.Body = []byte(zhclient.Value(body))\n")
+	case bodyForm:
+		b.WriteString("\tif body != nil {\n")
+		b.WriteString("\t\tdata, err := zhclient.FormBody(body)\n")
+		b.WriteString("\t\tif err != nil {\n\t\t\t" + errReturn + "\n\t\t}\n")
+		b.WriteString("\t\treq.Body = data\n\t}\n")
+	case bodyMultipart:
+		b.WriteString("\tif body != nil {\n")
+		b.WriteString("\t\tdata, contentType, err := zhclient.MultipartBody(body)\n")
+		b.WriteString("\t\tif err != nil {\n\t\t\t" + errReturn + "\n\t\t}\n")
+		b.WriteString("\t\treq.Body = data\n\t\treq.ContentType = contentType\n\t}\n")
+	default:
+		if method.BodyRequired {
+			b.WriteString("\treq.JSON = body\n")
+		} else {
+			b.WriteString("\tif body != nil {\n\t\treq.JSON = body\n\t}\n")
+		}
+	}
+}
+
+func writeSecurity(b *strings.Builder, method goMethod) {
+	if !method.SecuritySet {
+		return
+	}
+	b.WriteString("\treq.Security = [][]zhclient.SecurityScheme{\n")
+	for _, requirement := range method.Security {
+		b.WriteString("\t\t{\n")
+		for _, scheme := range requirement {
+			if len(scheme.Scopes) == 0 {
+				fmt.Fprintf(b, "\t\t\t{Name: %q},\n", scheme.Name)
+				continue
+			}
+			fmt.Fprintf(b, "\t\t\t{Name: %q, Scopes: []string{", scheme.Name)
+			for i, scope := range scheme.Scopes {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(strconv.Quote(scope))
+			}
+			b.WriteString("}},\n")
+		}
+		b.WriteString("\t\t},\n")
+	}
+	b.WriteString("\t}\n")
+}
+
+func writeQueryParam(b *strings.Builder, param goParam, returnOnError string) {
+	switch param.Kind {
+	case parameterArray:
+		writeQueryArray(b, param)
+	case parameterObject:
+		writeQueryObject(b, param, returnOnError)
+	default:
+		writeQueryScalar(b, param)
+	}
+}
+
+func writeQueryScalar(b *strings.Builder, param goParam) {
+	write := func(indent, value string) {
+		if param.AllowReserved {
+			fmt.Fprintf(
+				b,
+				"%srawQuery += %q + zhclient.QueryValueReserved(%s)\n",
+				indent, "&"+param.Name+"=", value,
+			)
+			return
+		}
+		fmt.Fprintf(b, "%squery.Set(%q, zhclient.Value(%s))\n", indent, param.Name, value)
 	}
 	if param.Pointer {
 		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
-		fmt.Fprintf(b, "\t\t\tquery.Set(%q, zhclient.Value(*%s))\n", param.Name, param.Field)
+		write("\t\t\t", "*"+param.Field)
 		b.WriteString("\t\t}\n")
 		return
 	}
-	fmt.Fprintf(b, "\t\tquery.Set(%q, zhclient.Value(%s))\n", param.Name, param.Field)
+	write("\t\t", param.Field)
 }
 
-func writeHeaderParam(b *strings.Builder, param goParam) {
+func writeQueryArray(b *strings.Builder, param goParam) {
+	value := param.Field
+	guard := "\t\tif %s != nil {\n"
+	if param.Pointer {
+		value = "*" + param.Field
+	}
+	if param.Style == "form" && param.Explode {
+		writeSliceLoop(b, param, func(indent, item string) {
+			fmt.Fprintf(b, "%squery.Add(%q, zhclient.Value(%s))\n", indent, param.Name, item)
+		})
+		return
+	}
+
+	fmt.Fprintf(b, guard, param.Field)
+	var expression string
+	switch param.Style {
+	case "spaceDelimited":
+		expression = fmt.Sprintf("zhclient.JoinValuesSep(%s, \" \")", value)
+	case "pipeDelimited":
+		expression = fmt.Sprintf("zhclient.JoinValuesSep(%s, \"|\")", value)
+	default:
+		expression = fmt.Sprintf("zhclient.JoinValues(%s)", value)
+	}
+	fmt.Fprintf(b, "\t\t\tquery.Set(%q, %s)\n", param.Name, expression)
+	b.WriteString("\t\t}\n")
+}
+
+func writeQueryObject(b *strings.Builder, param goParam, returnOnError string) {
+	value := param.Field
+	indent := "\t\t"
+	if param.Pointer {
+		value = "*" + param.Field
+		indent = "\t\t\t"
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+	}
+	closeGuard := func() {
+		if param.Pointer {
+			b.WriteString("\t\t}\n")
+		}
+	}
+
+	if param.Style == "form" && !param.Explode {
+		local := "value" + strings.TrimPrefix(param.Field, "params.")
+		fmt.Fprintf(b, "%s%s, err := zhclient.JoinObject(%s, false, \",\")\n", indent, local, value)
+		fmt.Fprintf(b, "%sif err != nil {\n%s\t%s\n%s}\n", indent, indent, returnOnError, indent)
+		fmt.Fprintf(b, "%squery.Set(%q, %s)\n", indent, param.Name, local)
+		closeGuard()
+		return
+	}
+
+	local := "values" + strings.TrimPrefix(param.Field, "params.")
+	if param.Style == "deepObject" {
+		fmt.Fprintf(b, "%s%s, err := zhclient.DeepObject(%q, %s)\n", indent, local, param.Name, value)
+	} else {
+		fmt.Fprintf(b, "%s%s, err := zhclient.ObjectValues(%s)\n", indent, local, value)
+	}
+	fmt.Fprintf(b, "%sif err != nil {\n%s\t%s\n%s}\n", indent, indent, returnOnError, indent)
+	fmt.Fprintf(b, "%sfor name, items := range %s {\n", indent, local)
+	fmt.Fprintf(b, "%s\tfor _, item := range items {\n", indent)
+	fmt.Fprintf(b, "%s\t\tquery.Add(name, item)\n", indent)
+	fmt.Fprintf(b, "%s\t}\n%s}\n", indent, indent)
+	closeGuard()
+}
+
+func writeHeaderParam(b *strings.Builder, param goParam, returnOnError string) {
 	if param.Slice {
 		if param.Pointer {
 			fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
@@ -557,6 +853,29 @@ func writeHeaderParam(b *strings.Builder, param goParam) {
 		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
 		fmt.Fprintf(b, "\t\t\theader.Set(%q, zhclient.JoinValues(%s))\n", param.Name, param.Field)
 		b.WriteString("\t\t}\n")
+		return
+	}
+	if param.Kind == parameterObject {
+		value := param.Field
+		if param.Pointer {
+			value = "*" + param.Field
+			fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		}
+		indent := "\t\t"
+		if param.Pointer {
+			indent = "\t\t\t"
+		}
+		local := "value" + strings.TrimPrefix(param.Field, "params.")
+		fmt.Fprintf(
+			b,
+			"%s%s, err := zhclient.JoinObject(%s, %v, \",\")\n",
+			indent, local, value, param.Explode,
+		)
+		fmt.Fprintf(b, "%sif err != nil {\n%s\t%s\n%s}\n", indent, indent, returnOnError, indent)
+		fmt.Fprintf(b, "%sheader.Set(%q, %s)\n", indent, param.Name, local)
+		if param.Pointer {
+			b.WriteString("\t\t}\n")
+		}
 		return
 	}
 	if param.Pointer {
@@ -570,6 +889,26 @@ func writeHeaderParam(b *strings.Builder, param goParam) {
 
 func writeCookieParam(b *strings.Builder, param goParam) {
 	if param.Slice {
+		if !param.Explode {
+			value := param.Field
+			if param.Pointer {
+				fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+				value = "*" + param.Field
+			}
+			indent := "\t\t"
+			if param.Pointer {
+				indent = "\t\t\t"
+			}
+			fmt.Fprintf(
+				b,
+				"%scookies = append(cookies, &http.Cookie{Name: %q, Value: zhclient.JoinValues(%s)})\n",
+				indent, param.Name, value,
+			)
+			if param.Pointer {
+				b.WriteString("\t\t}\n")
+			}
+			return
+		}
 		writeSliceLoop(b, param, func(indent, value string) {
 			fmt.Fprintf(
 				b,
@@ -621,6 +960,18 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 	for _, name := range names {
 		def := g.tb.types[name]
 		imports = append(imports, typeImportPaths(def)...)
+		if needsCustomJSON(def) {
+			imports = append(imports, `"encoding/json"`)
+		}
+		if def.AdditionalField != "" {
+			imports = append(imports, `"fmt"`, `"strings"`)
+		}
+		if def.Kind == typeResult {
+			imports = append(imports, resultImportPaths(def)...)
+		}
+		if def.Kind == typeFailure {
+			imports = append(imports, failureImportPaths(def)...)
+		}
 	}
 	imports = uniqueStrings(imports)
 
@@ -654,6 +1005,12 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 				fmt.Fprintf(&b, "\t%s %s %s\n", field.Name, field.Type, field.Tag)
 			}
 			b.WriteString("}\n")
+		case typeUnion:
+			writeUnion(&b, def)
+		case typeResult:
+			writeResult(&b, def)
+		case typeFailure:
+			writeFailure(&b, def)
 		}
 
 		if len(def.Enum) > 0 {
@@ -663,9 +1020,151 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 			}
 			b.WriteString(")\n")
 		}
+
+		if needsCustomJSON(def) {
+			writeCustomJSON(&b, def)
+		}
 	}
 
 	return b.String()
+}
+
+func hasOptionalFields(def *typeIR) bool {
+	for _, field := range def.Fields {
+		if field.Optional {
+			return true
+		}
+	}
+	return false
+}
+
+func needsCustomJSON(def *typeIR) bool {
+	return hasOptionalFields(def) || def.AdditionalField != ""
+}
+
+// writeUnion emits a typed discriminated union or a raw union wrapper.
+func writeUnion(b *strings.Builder, def *typeIR) {
+	union := def.Union
+	if union == nil {
+		return
+	}
+	if union.Raw {
+		fmt.Fprintf(b, "type %s struct {\n\tValue json.RawMessage\n}\n", def.Name)
+		b.WriteString("\n")
+		fmt.Fprintf(b, "func (u %s) MarshalJSON() ([]byte, error) {\n", def.Name)
+		b.WriteString("\tif len(u.Value) == 0 {\n\t\treturn []byte(\"null\"), nil\n\t}\n")
+		b.WriteString("\treturn u.Value, nil\n}\n")
+		b.WriteString("\n")
+		fmt.Fprintf(b, "func (u *%s) UnmarshalJSON(data []byte) error {\n", def.Name)
+		b.WriteString("\tu.Value = append(u.Value[:0], data...)\n\treturn nil\n}\n")
+		return
+	}
+
+	fmt.Fprintf(b, "type %s struct {\n\tValue %s\n}\n", def.Name, union.Interface)
+	fmt.Fprintf(b, "\ntype %s interface {\n\t%s()\n}\n", union.Interface, union.Marker)
+	for _, variant := range union.Variants {
+		fmt.Fprintf(b, "\nfunc (%s) %s() {}\n", variant.Type, union.Marker)
+	}
+
+	b.WriteString("\n")
+	fmt.Fprintf(b, "func (u %s) MarshalJSON() ([]byte, error) {\n", def.Name)
+	b.WriteString("\tif u.Value == nil {\n\t\treturn []byte(\"null\"), nil\n\t}\n")
+	b.WriteString("\treturn json.Marshal(u.Value)\n}\n")
+	b.WriteString("\n")
+	fmt.Fprintf(b, "func (u *%s) UnmarshalJSON(data []byte) error {\n", def.Name)
+	b.WriteString("\tif bytes.Equal(bytes.TrimSpace(data), []byte(\"null\")) {\n")
+	b.WriteString("\t\tu.Value = nil\n\t\treturn nil\n\t}\n")
+	b.WriteString("\tvar envelope struct {\n")
+	fmt.Fprintf(b, "\t\tDiscriminator string %s\n", union.DiscriminatorTag)
+	b.WriteString("\t}\n")
+	b.WriteString("\tif err := json.Unmarshal(data, &envelope); err != nil {\n\t\treturn err\n\t}\n")
+	b.WriteString("\tswitch envelope.Discriminator {\n")
+	for _, variant := range union.Variants {
+		fmt.Fprintf(b, "\tcase %q:\n", variant.Value)
+		fmt.Fprintf(b, "\t\tvar value %s\n", variant.Type)
+		b.WriteString("\t\tif err := json.Unmarshal(data, &value); err != nil {\n\t\t\treturn err\n\t\t}\n")
+		b.WriteString("\t\tu.Value = value\n")
+	}
+	b.WriteString("\tdefault:\n")
+	fmt.Fprintf(
+		b,
+		"\t\treturn fmt.Errorf(%s, envelope.Discriminator)\n",
+		strconv.Quote("unknown "+union.Discriminator+" %q"),
+	)
+	b.WriteString("\t}\n\treturn nil\n}\n")
+}
+
+// writeCustomJSON emits the marshal and unmarshal methods needed to omit
+// absent optionals and to preserve members captured by additionalProperties.
+func writeCustomJSON(b *strings.Builder, def *typeIR) {
+	b.WriteString("\n")
+	fmt.Fprintf(b, "func (m %s) MarshalJSON() ([]byte, error) {\n", def.Name)
+	fmt.Fprintf(b, "\ttype plain %s\n", def.Name)
+	b.WriteString("\tdata, err := json.Marshal(plain(m))\n")
+	b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+	b.WriteString("\tvar members map[string]json.RawMessage\n")
+	b.WriteString("\tif err := json.Unmarshal(data, &members); err != nil {\n\t\treturn nil, err\n\t}\n")
+	for _, field := range def.Fields {
+		if !field.Optional {
+			continue
+		}
+		fmt.Fprintf(b, "\tif !m.%s.IsSet() {\n\t\tdelete(members, %q)\n\t}\n", field.Name, field.JSONName)
+	}
+	if def.AdditionalField != "" {
+		fmt.Fprintf(b, "\tfor name, value := range m.%s {\n", def.AdditionalField)
+		b.WriteString("\t\tif _, exists := members[name]; exists {\n")
+		b.WriteString("\t\t\treturn nil, fmt.Errorf(\"additional property %q conflicts with a known field\", name)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\traw, err := json.Marshal(value)\n")
+		b.WriteString("\t\tif err != nil {\n\t\t\treturn nil, err\n\t\t}\n")
+		b.WriteString("\t\tmembers[name] = raw\n")
+		b.WriteString("\t}\n")
+	}
+	b.WriteString("\treturn json.Marshal(members)\n}\n")
+
+	if def.AdditionalField == "" {
+		return
+	}
+
+	b.WriteString("\n")
+	fmt.Fprintf(b, "func (m *%s) UnmarshalJSON(data []byte) error {\n", def.Name)
+	fmt.Fprintf(b, "\ttype plain %s\n", def.Name)
+	b.WriteString("\tvar decoded plain\n")
+	b.WriteString("\tif err := json.Unmarshal(data, &decoded); err != nil {\n\t\treturn err\n\t}\n")
+	b.WriteString("\tvar members map[string]json.RawMessage\n")
+	b.WriteString("\tif err := json.Unmarshal(data, &members); err != nil {\n\t\treturn err\n\t}\n")
+
+	var known []string
+	for _, field := range def.Fields {
+		if field.JSONName != "" {
+			known = append(known, field.JSONName)
+		}
+	}
+	if len(known) > 0 {
+		b.WriteString("\tfor name := range members {\n")
+		b.WriteString("\t\tswitch {\n")
+		for _, name := range known {
+			fmt.Fprintf(b, "\t\tcase strings.EqualFold(name, %q):\n\t\t\tdelete(members, name)\n", name)
+		}
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t}\n")
+	}
+
+	fmt.Fprintf(
+		b,
+		"\tif len(members) > 0 {\n\t\tdecoded.%s = make(map[string]%s, len(members))\n",
+		def.AdditionalField,
+		def.AdditionalType,
+	)
+	b.WriteString("\t\tfor name, raw := range members {\n")
+	fmt.Fprintf(b, "\t\t\tvar value %s\n", def.AdditionalType)
+	b.WriteString("\t\t\tif err := json.Unmarshal(raw, &value); err != nil {\n")
+	b.WriteString("\t\t\t\treturn fmt.Errorf(\"additional property %q: %w\", name, err)\n")
+	b.WriteString("\t\t\t}\n")
+	fmt.Fprintf(b, "\t\t\tdecoded.%s[name] = value\n", def.AdditionalField)
+	b.WriteString("\t\t}\n\t}\n")
+	fmt.Fprintf(b, "\t*m = %s(decoded)\n", def.Name)
+	b.WriteString("\treturn nil\n}\n")
 }
 
 func renderParamsFile(opts Options, g *goBuilder, header string) string {
@@ -701,19 +1200,12 @@ func renderParamsFile(opts Options, g *goBuilder, header string) string {
 }
 
 func defaultServerURL(api *apiIR) string {
-	if len(api.Servers) == 0 {
-		return ""
+	for _, server := range api.Servers {
+		if resolved, err := resolveServerURL(server, ""); err == nil {
+			return resolved
+		}
 	}
-	raw := strings.TrimSpace(api.Servers[0].URL)
-	if raw == "" || strings.ContainsAny(raw, "{}") || strings.ContainsFunc(raw, unicode.IsControl) {
-		return ""
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return ""
-	}
-
-	return raw
+	return ""
 }
 
 func httpMethodConstant(method string) string {
@@ -746,6 +1238,12 @@ func typeImportPaths(def *typeIR) []string {
 	for _, field := range def.Fields {
 		paths = append(paths, typeImportPathsForString(field.Type)...)
 	}
+	if def.Union != nil {
+		paths = append(paths, `"encoding/json"`)
+		if !def.Union.Raw {
+			paths = append(paths, `"bytes"`, `"fmt"`)
+		}
+	}
 	return paths
 }
 
@@ -756,6 +1254,9 @@ func typeImportPathsForString(goType string) []string {
 	}
 	if strings.Contains(goType, "time.") {
 		paths = append(paths, `"time"`)
+	}
+	if strings.Contains(goType, "zhclient.Optional") {
+		paths = append(paths, `zhclient "go.zerohttp.dev/client/v2"`)
 	}
 	return paths
 }

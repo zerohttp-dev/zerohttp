@@ -107,6 +107,7 @@ Complete examples demonstrating integration with popular Go libraries.
 - [**`metrics/`**](metrics/) - Prometheus metrics endpoint
 - [**`pagination/`**](pagination/) - Pagination with response headers
 - [**`pprof/`**](pprof/) - Performance profiling endpoints
+- [**`sdk_repository/`**](sdk_repository/) - Generated client SDK repository layout and CI
 - [**`sse/`**](sse/) - Server-Sent Events
 - [**`versioning/`**](versioning/) - API version negotiation (path, header, media type)
 

@@ -184,7 +184,7 @@ func TestTypeBuilderRejectsAliasCycle(t *testing.T) {
 	}
 }
 
-func TestTypeBuilderRejectsMixedObject(t *testing.T) {
+func TestTypeBuilderMixedObject(t *testing.T) {
 	mixed := &openapi.Schema{
 		Type: openapi.Type{openapi.TypeObject},
 		Properties: map[string]*openapi.Schema{
@@ -193,20 +193,41 @@ func TestTypeBuilderRejectsMixedObject(t *testing.T) {
 		AdditionalProperties: &openapi.Schema{},
 	}
 
+	check := func(t *testing.T, b *typeBuilder, name string) {
+		t.Helper()
+		def := b.types[name]
+		if def == nil || def.AdditionalField == "" {
+			t.Fatalf("type %q = %+v, want an additional-properties field", name, def)
+		}
+		if def.AdditionalType != "json.RawMessage" {
+			t.Fatalf("additional type = %q, want json.RawMessage", def.AdditionalType)
+		}
+		var found bool
+		for _, field := range def.Fields {
+			if field.Name == def.AdditionalField {
+				found = field.Type == "map[string]json.RawMessage" && field.JSONName == ""
+			}
+		}
+		if !found {
+			t.Fatalf("fields = %+v, want the additional map", def.Fields)
+		}
+	}
+
 	t.Run("component", func(t *testing.T) {
 		b := newTypeBuilder(map[string]*openapi.Schema{"Mixed": mixed}, false)
-		_, err := b.goType(&openapi.Schema{Ref: "#/components/schemas/Mixed"}, "Mixed", "#/test")
-		if err == nil || !strings.Contains(err.Error(), "mixing properties") {
-			t.Fatalf("goType() = %v, want a mixed object error", err)
+		if _, err := b.goType(&openapi.Schema{Ref: "#/components/schemas/Mixed"}, "Mixed", "#/test"); err != nil {
+			t.Fatalf("goType() error = %v", err)
 		}
+		check(t, b, "Mixed")
 	})
 
 	t.Run("inline", func(t *testing.T) {
 		b := newTypeBuilder(nil, false)
-		_, err := b.goType(mixed, "Mixed", "#/test")
-		if err == nil || !strings.Contains(err.Error(), "mixing properties") {
-			t.Fatalf("goType() = %v, want a mixed object error", err)
+		name, err := b.goType(mixed, "Mixed", "#/test")
+		if err != nil {
+			t.Fatalf("goType() error = %v", err)
 		}
+		check(t, b, name)
 	})
 }
 

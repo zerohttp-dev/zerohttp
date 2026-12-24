@@ -240,12 +240,9 @@ func TestGenerateRejectsUnsupportedSchemas(t *testing.T) {
 		want   string
 	}{
 		{
-			name: "oneOf",
-			schema: &openapi.Schema{OneOf: []*openapi.Schema{
-				{Type: openapi.Type{openapi.TypeString}},
-				{Type: openapi.Type{openapi.TypeInteger}},
-			}},
-			want: "oneOf",
+			name:   "not",
+			schema: &openapi.Schema{Not: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}},
+			want:   "not",
 		},
 		{
 			name:   "external ref",
@@ -418,7 +415,7 @@ func TestGeneratedRoundTrip(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(UsersListResponse{
-				Users: []UserResponse{{ID: ptr(int64(1)), Name: ptr("Ada"), Age: ptr(int64(36))}},
+				Users: zhclient.Some([]UserResponse{{ID: ptr(int64(1)), Name: ptr("Ada"), Age: ptr(int64(36))}}),
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/users":
 			var body UserCreateRequest
@@ -451,7 +448,8 @@ func TestGeneratedRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListUsers: %v", err)
 	}
-	if len(list.Users) != 1 || list.Users[0].Name == nil || *list.Users[0].Name != "Ada" {
+	users, ok := list.Users.Get()
+	if !ok || len(users) != 1 || users[0].Name == nil || *users[0].Name != "Ada" {
 		t.Fatalf("list = %+v", list)
 	}
 	created, err := c.CreateUser(context.Background(), &UserCreateRequest{Name: "Grace", Age: ptr(int64(37))})
