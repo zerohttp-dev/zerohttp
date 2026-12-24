@@ -257,6 +257,13 @@ func buildOperation(
 	if err != nil {
 		return nil, err
 	}
+	if slices.ContainsFunc(successes, func(response *responseIR) bool {
+		return response.Status == "304"
+	}) {
+		failures = slices.DeleteFunc(failures, func(response *responseIR) bool {
+			return response.Status == "304"
+		})
+	}
 	if method == http.MethodHead {
 		// HTTP HEAD responses never carry a body, even when the operation
 		// documents the representation a GET would return.
@@ -658,8 +665,8 @@ func buildSuccess(method, path string, responses openapi.Responses, allowAny boo
 	return successes[0], nil
 }
 
-// buildResponses returns every documented 2xx response, with a wildcard 2XX
-// last. Statuses may carry different bodies and headers.
+// buildResponses returns every documented 2xx response and 304 Not Modified,
+// with a wildcard 2XX last. Statuses may carry different bodies and headers.
 func buildResponses(method, path string, responses openapi.Responses, allowAny bool) ([]*responseIR, error) {
 	type entry struct {
 		status string
@@ -674,6 +681,10 @@ func buildResponses(method, path string, responses openapi.Responses, allowAny b
 		}
 		if status == "2XX" {
 			entries = append(entries, entry{status: status, resp: resp, code: 300})
+			continue
+		}
+		if status == "304" {
+			entries = append(entries, entry{status: status, resp: resp, code: 304})
 			continue
 		}
 		code, err := strconv.Atoi(status)

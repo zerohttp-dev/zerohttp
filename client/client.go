@@ -85,22 +85,25 @@ func (f TokenSourceFunc) Token(ctx context.Context) (string, error) {
 type Option func(*config) error
 
 type config struct {
-	baseURL         string
-	httpClient      *http.Client
-	jar             http.CookieJar
-	cookieAuth      bool
-	tokenSource     TokenSource
-	basic           *basicAuth
-	apiKey          *apiKey
-	requestEditors  []RequestEditor
-	responseEditors []ResponseEditor
-	csrf            *CSRFConfig
-	refresh         *RefreshConfig
-	unauthorized    func()
-	userAgent       string
-	maxErrorBytes   int64
-	retry           *RetryConfig
-	security        map[string]namedAuth
+	baseURL          string
+	httpClient       *http.Client
+	jar              http.CookieJar
+	cookieAuth       bool
+	tokenSource      TokenSource
+	basic            *basicAuth
+	apiKey           *apiKey
+	requestEditors   []RequestEditor
+	responseEditors  []ResponseEditor
+	csrf             *CSRFConfig
+	refresh          *RefreshConfig
+	unauthorized     func()
+	userAgent        string
+	maxErrorBytes    int64
+	retry            *RetryConfig
+	security         map[string]namedAuth
+	apiVersionHeader string
+	apiVersion       string
+	defaultAccept    string
 }
 
 type basicAuth struct {
@@ -303,20 +306,23 @@ func WithRetry(retry RetryConfig) Option {
 // Client is the runtime shared by generated zerohttp clients. It is safe for
 // concurrent use.
 type Client struct {
-	baseURL         *url.URL
-	httpClient      *http.Client
-	requestEditors  []RequestEditor
-	responseEditors []ResponseEditor
-	tokenSource     TokenSource
-	basic           *basicAuth
-	apiKey          *apiKey
-	csrf            *csrfManager
-	refresh         *refreshManager
-	unauthorized    func()
-	userAgent       string
-	maxErrorBytes   int64
-	retry           *retryPolicy
-	security        map[string]namedAuth
+	baseURL          *url.URL
+	httpClient       *http.Client
+	requestEditors   []RequestEditor
+	responseEditors  []ResponseEditor
+	tokenSource      TokenSource
+	basic            *basicAuth
+	apiKey           *apiKey
+	csrf             *csrfManager
+	refresh          *refreshManager
+	unauthorized     func()
+	userAgent        string
+	maxErrorBytes    int64
+	retry            *retryPolicy
+	security         map[string]namedAuth
+	apiVersionHeader string
+	apiVersion       string
+	defaultAccept    string
 }
 
 // New creates a client. WithBaseURL is required unless a generated client
@@ -369,17 +375,20 @@ func New(opts ...Option) (*Client, error) {
 	}
 
 	c := &Client{
-		baseURL:         baseURL,
-		httpClient:      &httpClient,
-		requestEditors:  cfg.requestEditors,
-		responseEditors: cfg.responseEditors,
-		tokenSource:     cfg.tokenSource,
-		basic:           cfg.basic,
-		apiKey:          cfg.apiKey,
-		unauthorized:    cfg.unauthorized,
-		userAgent:       cfg.userAgent,
-		maxErrorBytes:   cfg.maxErrorBytes,
-		security:        cfg.security,
+		baseURL:          baseURL,
+		httpClient:       &httpClient,
+		requestEditors:   cfg.requestEditors,
+		responseEditors:  cfg.responseEditors,
+		tokenSource:      cfg.tokenSource,
+		basic:            cfg.basic,
+		apiKey:           cfg.apiKey,
+		unauthorized:     cfg.unauthorized,
+		userAgent:        cfg.userAgent,
+		maxErrorBytes:    cfg.maxErrorBytes,
+		security:         cfg.security,
+		apiVersionHeader: cfg.apiVersionHeader,
+		apiVersion:       cfg.apiVersion,
+		defaultAccept:    cfg.defaultAccept,
 	}
 	if cfg.csrf != nil {
 		csrf, err := newCSRFManager(c, *cfg.csrf)
@@ -590,7 +599,8 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 			return nil, err
 		}
 
-		if resp.status >= 200 && resp.status < 300 {
+		if (resp.status >= 200 && resp.status < 300) ||
+			(req.AllowNotModified && resp.status == http.StatusNotModified) {
 			return resp, nil
 		}
 
@@ -688,8 +698,14 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 		return nil, nonRetryable(err)
 	}
 
+	if c.apiVersionHeader != "" && header.Get(c.apiVersionHeader) == "" {
+		header.Set(c.apiVersionHeader, c.apiVersion)
+	}
 	if header.Get("Accept") == "" {
 		accept := req.Accept
+		if accept == "" {
+			accept = c.defaultAccept
+		}
 		if accept == "" {
 			accept = "application/json"
 		}

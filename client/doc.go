@@ -72,4 +72,13 @@
 // Pages iterator. Use pagination.Collect to read every page:
 //
 //	users, err := pagination.Collect(c.ListUsersPages(ctx, params))
+//
+// # Builtin contracts
+//
+// Generated clients can also expose typed Server-Sent Events through the sse
+// subpackage, idempotency replay metadata, conditional request results with
+// ETag and 304 handling, RFC 7240 preferences through the prefer subpackage,
+// and rate limit metadata through the ratelimit subpackage. Use
+// [WithAPIVersion] or [WithAPIVersionHeader] for header version negotiation
+// and [WithAccept] for vendor media type negotiation.
 package client

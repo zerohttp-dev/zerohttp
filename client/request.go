@@ -39,6 +39,10 @@ type Request struct {
 	BodyReader  io.Reader
 	ContentType string
 	Accept      string
+	// AllowNotModified treats a 304 Not Modified response as a successful
+	// response for conditional requests. Generated clients set it when the
+	// operation documents a 304 response.
+	AllowNotModified bool
 	// ErrorDecoder, when set, decodes a non-2xx response into a typed error.
 	// Generated clients set it; applications rarely need to.
 	ErrorDecoder ErrorDecoder

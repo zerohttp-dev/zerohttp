@@ -42,9 +42,11 @@ type unionVariantIR struct {
 }
 
 type resultIR struct {
-	Headers   []resultHeaderIR
-	Statuses  []resultStatusIR
-	Paginated bool
+	Headers     []resultHeaderIR
+	Statuses    []resultStatusIR
+	Paginated   bool
+	NotModified bool
+	RateLimited bool
 }
 
 type resultHeaderIR struct {

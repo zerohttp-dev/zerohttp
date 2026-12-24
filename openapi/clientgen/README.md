@@ -129,6 +129,70 @@ iterator follows the reported next page, never mutates the caller's params, and
 stops when no valid next page remains. `zhpagination.FromHeader` parses the
 same metadata from an `http.Header` directly.
 
+## Server-sent events
+
+A `text/event-stream` response with a schema becomes a typed
+`*zhsse.Stream[T]`. The stream decodes the SSE wire format, ignores comments
+and heartbeats, tracks `Last-Event-ID`, and reconnects using the server's retry
+delay:
+
+```go
+stream, err := c.ListEvents(ctx, params)
+if err != nil {
+    return err
+}
+defer stream.Close()
+
+for event, err := range stream.Events() {
+    if err != nil {
+        return err
+    }
+    handle(event.Name, event.Data)
+}
+```
+
+Event data uses `zhsse.String`, `zhsse.Bytes`, or `zhsse.JSON[T]` according to
+the declared schema. The generated reconnect function repeats the original
+request with `Last-Event-ID`, so missed events can be replayed by the server.
+Without a schema, the method keeps returning the raw `*zhclient.Stream`.
+
+## Idempotency and conditional requests
+
+`openapi.Endpoint.Idempotent` documents the `Idempotency-Key` request header
+and the `X-Idempotency-Replay` response header. Generated methods create a key
+with `zhclient.NewIdempotencyKey` when the caller does not supply one, and the
+runtime retries reuse that key. `X-Idempotency-Replay` is exposed as a typed
+result field.
+
+`openapi.Endpoint.Conditional` documents `If-None-Match`, `If-Match`, `ETag`, a
+304 response for GET and HEAD, and a 412 response for failed preconditions. The
+generated result exposes `ETag` and `NotModified`; a 304 is returned as a
+successful result instead of an error. Pass the previous result's `ETag` as
+`IfNoneMatch` to revalidate.
+
+## Preferences and rate limits
+
+`openapi.Endpoint.Prefer` documents the `Prefer` request header and
+`Preference-Applied` response header. Build values with the `prefer` runtime
+package:
+
+```go
+value, err := prefer.Preferences{RespondAsync: true}.Header()
+params.Prefer = &value
+```
+
+`openapi.Endpoint.RateLimited` documents both standard and legacy rate limit
+response headers. Generated results with those headers expose `RateLimitInfo`,
+which parses the policy, limit, remaining quota, window, reset time, and
+`Retry-After` into `ratelimit.Info`.
+
+## Versioning
+
+Use `zhclient.WithAPIVersion("v2")` to send the `API-Version` header, or
+`zhclient.WithAPIVersionHeader(name, version)` for a custom header. Use
+`zhclient.WithAccept(mediaType)` for vendor media type negotiation. A caller
+header or generated per-operation Accept always takes precedence.
+
 ## Parameters and servers
 
 Path, query, header, and cookie parameters support the OpenAPI serialization
@@ -227,7 +291,7 @@ Recommended workflow:
 4. Run `go test ./...` and `go vet ./...` in the SDK repository.
 5. Tag the module with semantic versions, for example `usersapi/v1.2.0` when
    the package is in a subdirectory.
-6. Pin the runtime with `go get go.zerohttp.dev/client/v2@v2.2.0`. The generated
+6. Pin the runtime with `go get go.zerohttp.dev/client/v2@v2.3.0`. The generated
    `go.mod` records the minimum runtime version.
 
 See [`examples/sdk_repository`](../../examples/sdk_repository) for a complete
