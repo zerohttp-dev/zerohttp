@@ -103,6 +103,16 @@ type Schema struct {
 	AnyOf []*Schema `json:"anyOf,omitempty"`
 	OneOf []*Schema `json:"oneOf,omitempty"`
 	Not   *Schema   `json:"not,omitempty"`
+
+	Discriminator *Discriminator `json:"discriminator,omitempty"`
+}
+
+// Discriminator selects a oneOf variant by the value of a property. Mapping
+// maps discriminator values to schema references; when it is empty, the
+// component name is used as the value.
+type Discriminator struct {
+	PropertyName string            `json:"propertyName"`
+	Mapping      map[string]string `json:"mapping,omitempty"`
 }
 
 // UnmarshalJSON decodes a schema and keeps numbers exact. Using json.Number for

@@ -22,7 +22,22 @@ const (
 	typeStruct typeKind = iota
 	typeDefined
 	typeAlias
+	typeUnion
 )
+
+type unionIR struct {
+	Interface        string
+	Marker           string
+	Discriminator    string
+	DiscriminatorTag string
+	Variants         []unionVariantIR
+	Raw              bool
+}
+
+type unionVariantIR struct {
+	Type  string
+	Value string
+}
 
 type typeIR struct {
 	Name            string
@@ -33,6 +48,7 @@ type typeIR struct {
 	Enum            []enumValue
 	AdditionalField string
 	AdditionalType  string
+	Union           *unionIR
 }
 
 type enumValue struct {
@@ -164,6 +180,9 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string)
 		def.Underlying = target
 		return nil
 	}
+	if len(schema.OneOf) > 0 {
+		return b.buildUnion(def, schema, ptr)
+	}
 
 	base, nullable, err := b.unwrapNullable(schema, ptr)
 	if err != nil {
@@ -280,6 +299,9 @@ func (b *typeBuilder) goType(schema *openapi.Schema, hint, ptr string) (string, 
 		}
 		return b.refType(schema.Ref, ptr)
 	}
+	if len(schema.OneOf) > 0 {
+		return b.unionType(schema, hint, ptr)
+	}
 
 	base, nullable, err := b.unwrapNullable(schema, ptr)
 	if err != nil {
@@ -309,6 +331,9 @@ func (b *typeBuilder) goTypeBase(schema *openapi.Schema, hint, ptr string) (stri
 			return "", fmt.Errorf("clientgen: %s: enums next to $ref are not supported", ptr)
 		}
 		return b.refType(schema.Ref, ptr)
+	}
+	if len(schema.OneOf) > 0 {
+		return b.unionType(schema, hint, ptr)
 	}
 
 	types := b.effectiveTypes(schema)

@@ -240,12 +240,9 @@ func TestGenerateRejectsUnsupportedSchemas(t *testing.T) {
 		want   string
 	}{
 		{
-			name: "oneOf",
-			schema: &openapi.Schema{OneOf: []*openapi.Schema{
-				{Type: openapi.Type{openapi.TypeString}},
-				{Type: openapi.Type{openapi.TypeInteger}},
-			}},
-			want: "oneOf",
+			name:   "not",
+			schema: &openapi.Schema{Not: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}},
+			want:   "not",
 		},
 		{
 			name:   "external ref",

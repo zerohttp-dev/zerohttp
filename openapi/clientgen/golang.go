@@ -660,6 +660,8 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 				fmt.Fprintf(&b, "\t%s %s %s\n", field.Name, field.Type, field.Tag)
 			}
 			b.WriteString("}\n")
+		case typeUnion:
+			writeUnion(&b, def)
 		}
 
 		if len(def.Enum) > 0 {
@@ -689,6 +691,58 @@ func hasOptionalFields(def *typeIR) bool {
 
 func needsCustomJSON(def *typeIR) bool {
 	return hasOptionalFields(def) || def.AdditionalField != ""
+}
+
+// writeUnion emits a typed discriminated union or a raw union wrapper.
+func writeUnion(b *strings.Builder, def *typeIR) {
+	union := def.Union
+	if union == nil {
+		return
+	}
+	if union.Raw {
+		fmt.Fprintf(b, "type %s struct {\n\tValue json.RawMessage\n}\n", def.Name)
+		b.WriteString("\n")
+		fmt.Fprintf(b, "func (u %s) MarshalJSON() ([]byte, error) {\n", def.Name)
+		b.WriteString("\tif len(u.Value) == 0 {\n\t\treturn []byte(\"null\"), nil\n\t}\n")
+		b.WriteString("\treturn u.Value, nil\n}\n")
+		b.WriteString("\n")
+		fmt.Fprintf(b, "func (u *%s) UnmarshalJSON(data []byte) error {\n", def.Name)
+		b.WriteString("\tu.Value = append(u.Value[:0], data...)\n\treturn nil\n}\n")
+		return
+	}
+
+	fmt.Fprintf(b, "type %s struct {\n\tValue %s\n}\n", def.Name, union.Interface)
+	fmt.Fprintf(b, "\ntype %s interface {\n\t%s()\n}\n", union.Interface, union.Marker)
+	for _, variant := range union.Variants {
+		fmt.Fprintf(b, "\nfunc (%s) %s() {}\n", variant.Type, union.Marker)
+	}
+
+	b.WriteString("\n")
+	fmt.Fprintf(b, "func (u %s) MarshalJSON() ([]byte, error) {\n", def.Name)
+	b.WriteString("\tif u.Value == nil {\n\t\treturn []byte(\"null\"), nil\n\t}\n")
+	b.WriteString("\treturn json.Marshal(u.Value)\n}\n")
+	b.WriteString("\n")
+	fmt.Fprintf(b, "func (u *%s) UnmarshalJSON(data []byte) error {\n", def.Name)
+	b.WriteString("\tif bytes.Equal(bytes.TrimSpace(data), []byte(\"null\")) {\n")
+	b.WriteString("\t\tu.Value = nil\n\t\treturn nil\n\t}\n")
+	b.WriteString("\tvar envelope struct {\n")
+	fmt.Fprintf(b, "\t\tDiscriminator string %s\n", union.DiscriminatorTag)
+	b.WriteString("\t}\n")
+	b.WriteString("\tif err := json.Unmarshal(data, &envelope); err != nil {\n\t\treturn err\n\t}\n")
+	b.WriteString("\tswitch envelope.Discriminator {\n")
+	for _, variant := range union.Variants {
+		fmt.Fprintf(b, "\tcase %q:\n", variant.Value)
+		fmt.Fprintf(b, "\t\tvar value %s\n", variant.Type)
+		b.WriteString("\t\tif err := json.Unmarshal(data, &value); err != nil {\n\t\t\treturn err\n\t\t}\n")
+		b.WriteString("\t\tu.Value = value\n")
+	}
+	b.WriteString("\tdefault:\n")
+	fmt.Fprintf(
+		b,
+		"\t\treturn fmt.Errorf(%s, envelope.Discriminator)\n",
+		strconv.Quote("unknown "+union.Discriminator+" %q"),
+	)
+	b.WriteString("\t}\n\treturn nil\n}\n")
 }
 
 // writeCustomJSON emits the marshal and unmarshal methods needed to omit
@@ -841,6 +895,12 @@ func typeImportPaths(def *typeIR) []string {
 	paths := typeImportPathsForString(def.Underlying)
 	for _, field := range def.Fields {
 		paths = append(paths, typeImportPathsForString(field.Type)...)
+	}
+	if def.Union != nil {
+		paths = append(paths, `"encoding/json"`)
+		if !def.Union.Raw {
+			paths = append(paths, `"bytes"`, `"fmt"`)
+		}
 	}
 	return paths
 }
