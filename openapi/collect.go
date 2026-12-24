@@ -313,6 +313,9 @@ func (b *builder) operation(info operationInfo, method, pattern, operationID str
 
 	responses := Responses{}
 	success := &Response{Description: statusText(statusCode)}
+	if info.Endpoint.Paginated {
+		success.Headers = paginationResponseHeaders()
+	}
 	// HEAD responses never carry a body, so their representation schema is
 	// not documented even when the handler's response type has one.
 	if status.BodyAllowed(statusCode) && method != http.MethodHead {
@@ -344,6 +347,31 @@ func (b *builder) operation(info operationInfo, method, pattern, operationID str
 	op.Responses = responses
 
 	return op, nil
+}
+
+// paginationResponseHeaders returns the headers written by the pagination
+// package. Each call builds fresh schemas so callers may modify the document
+// without sharing state.
+func paginationResponseHeaders() map[string]*Header {
+	integer := func(description string, required bool) *Header {
+		return &Header{
+			Description: description,
+			Required:    required,
+			Schema:      &Schema{Type: Type{TypeInteger}, Format: "int64"},
+		}
+	}
+	return map[string]*Header{
+		httpx.HeaderXTotal:      integer("Total number of items available.", true),
+		httpx.HeaderXTotalPages: integer("Total number of pages.", true),
+		httpx.HeaderXPage:       integer("Current page number.", true),
+		httpx.HeaderXPerPage:    integer("Number of items per page.", true),
+		httpx.HeaderXPrevPage:   integer("Previous page number, when one exists.", false),
+		httpx.HeaderXNextPage:   integer("Next page number, when one exists.", false),
+		httpx.HeaderLink: {
+			Description: "RFC 8288 links for the first, previous, next, and last pages.",
+			Schema:      &Schema{Type: Type{TypeString}},
+		},
+	}
 }
 
 // problemRef registers the shared Problem Details schema and returns a

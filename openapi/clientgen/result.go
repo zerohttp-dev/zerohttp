@@ -42,6 +42,13 @@ func (g *goBuilder) buildResult(methodName, ptr string, successes []*responseIR)
 	}
 	sort.Strings(headerNames)
 
+	def.Result.Paginated = hasPaginationHeaderNames(headerNames)
+	if def.Result.Paginated {
+		// Pagination is a generated method, so a header named Pagination must
+		// not claim the same Go field name.
+		used["Pagination"] = true
+	}
+
 	for _, headerName := range headerNames {
 		headerPtr := ptr + "/headers/" + escapePointerToken(headerName)
 		var (
@@ -202,6 +209,9 @@ func resultImportPaths(def *typeIR) []string {
 	if def.Result == nil {
 		return paths
 	}
+	if def.Result.Paginated {
+		paths = append(paths, `zhpagination "go.zerohttp.dev/client/v2/pagination"`)
+	}
 	needsJSON := false
 	needsFmt := false
 	needsStrconv := false
@@ -297,6 +307,11 @@ func writeResult(b *strings.Builder, def *typeIR) {
 		b.WriteString("\t\treturn fmt.Errorf(\"unexpected status %d\", status)\n")
 	}
 	b.WriteString("\t}\n\treturn nil\n}\n")
+	if result.Paginated {
+		b.WriteString("\n// Pagination returns the pagination metadata from the response headers.\n")
+		fmt.Fprintf(b, "func (r *%s) Pagination() (zhpagination.Info, error) {\n", def.Name)
+		b.WriteString("\treturn zhpagination.FromHeader(r.Header)\n}\n")
+	}
 }
 
 func resultFieldType(typ string) string {

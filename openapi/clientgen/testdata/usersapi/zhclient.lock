@@ -7,5 +7,5 @@
   "openapi": "3.1.0",
   "specSha256": "622e312d0a3b0d851f06869fe98b735ae7d37c468f6394680b92e327a32e82a5",
   "runtime": "go.zerohttp.dev/client/v2",
-  "runtimeVersion": "v2.1.0"
+  "runtimeVersion": "v2.2.0"
 }
