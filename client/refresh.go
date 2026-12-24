@@ -1,0 +1,146 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"path"
+	"strings"
+	"sync"
+)
+
+// RefreshConfig configures transparent session refresh.
+//
+// When a request on a non-auth path receives 401, the runtime calls Path once
+// and retries the original request. Concurrent 401 responses share one refresh
+// request. A 401 from the refresh endpoint invokes the client unauthorized
+// handler, if one is configured.
+type RefreshConfig struct {
+	// Path is the endpoint that rotates the session.
+	Path string
+	// AuthPaths are path prefixes that never trigger a refresh. They normally
+	// cover login, registration, and the refresh endpoint itself. When empty,
+	// the directory containing Path is used.
+	AuthPaths []string
+}
+
+type refreshManager struct {
+	client    *Client
+	path      string
+	authPaths []string
+
+	mu         sync.Mutex
+	generation uint64
+	refreshing *refreshCall
+}
+
+type refreshCall struct {
+	done chan struct{}
+	err  error
+}
+
+func newRefreshManager(c *Client, cfg RefreshConfig) (*refreshManager, error) {
+	if cfg.Path == "" {
+		return nil, errors.New("client: refresh path is required")
+	}
+	if !strings.HasPrefix(cfg.Path, "/") {
+		return nil, fmt.Errorf("client: refresh path %q must start with /", cfg.Path)
+	}
+
+	authPaths := append([]string(nil), cfg.AuthPaths...)
+	if len(authPaths) == 0 {
+		if dir := path.Dir(cfg.Path); dir != "/" && dir != "." {
+			authPaths = []string{dir + "/"}
+		}
+	}
+	for i, prefix := range authPaths {
+		if !strings.HasPrefix(prefix, "/") {
+			return nil, fmt.Errorf("client: auth path %q must start with /", prefix)
+		}
+		if !strings.HasSuffix(prefix, "/") {
+			authPaths[i] = prefix + "/"
+		}
+	}
+
+	return &refreshManager{
+		client:    c,
+		path:      cfg.Path,
+		authPaths: authPaths,
+	}, nil
+}
+
+func (m *refreshManager) isAuthPath(reqPath string) bool {
+	for _, prefix := range m.authPaths {
+		if strings.HasPrefix(reqPath, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// revision returns the current successful-refresh generation.
+func (m *refreshManager) revision() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.generation
+}
+
+// refresh refreshes the session unless a successful refresh has already
+// happened since the caller's request was sent, which is indicated by since.
+// Concurrent callers share one in-flight request. force ignores since.
+func (m *refreshManager) refresh(ctx context.Context, since uint64, force bool) error {
+	for {
+		m.mu.Lock()
+		if !force && m.generation > since {
+			m.mu.Unlock()
+			return nil
+		}
+		if m.refreshing != nil {
+			call := m.refreshing
+			m.mu.Unlock()
+			select {
+			case <-call.done:
+				if call.err != nil {
+					if errors.Is(call.err, context.Canceled) || errors.Is(call.err, context.DeadlineExceeded) {
+						// The initiating request's context ended. Try again with
+						// our own context rather than failing every waiter.
+						continue
+					}
+					return call.err
+				}
+				// A refresh completed. The loop re-checks the generation and
+				// returns without another request when it covered our caller.
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+
+		call := &refreshCall{done: make(chan struct{})}
+		m.refreshing = call
+		m.mu.Unlock()
+
+		_, err := m.client.do(ctx, Request{
+			Method: http.MethodPost,
+			Path:   m.path,
+		}, nil, "", doOptions{
+			allowCSRF:    true,
+			allowRefresh: false,
+			skipRetry:    true,
+		})
+
+		m.mu.Lock()
+		if err == nil {
+			m.generation++
+		}
+		m.refreshing = nil
+		m.mu.Unlock()
+		call.err = err
+		close(call.done)
+
+		return err
+	}
+}

@@ -1,0 +1,533 @@
+package clientgen
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"go.zerohttp.dev/zerohttp/v2/openapi"
+)
+
+const componentRefPrefix = "#/components/schemas/"
+
+type typeKind int
+
+const (
+	typeStruct typeKind = iota
+	typeDefined
+	typeAlias
+)
+
+type typeIR struct {
+	Name       string
+	Doc        string
+	Kind       typeKind
+	Fields     []fieldIR
+	Underlying string
+}
+
+type fieldIR struct {
+	Name string
+	Type string
+	Tag  string
+	Doc  string
+}
+
+type typeBuilder struct {
+	components map[string]*openapi.Schema
+	allowAny   bool
+
+	goNames map[string]string
+	names   map[string]string
+	types   map[string]*typeIR
+	filling map[string]bool
+}
+
+func newTypeBuilder(components map[string]*openapi.Schema, allowAny bool) *typeBuilder {
+	b := &typeBuilder{
+		components: components,
+		allowAny:   allowAny,
+		goNames:    make(map[string]string),
+		names:      make(map[string]string),
+		types:      make(map[string]*typeIR),
+		filling:    make(map[string]bool),
+	}
+
+	for _, name := range []string{"Client", "NewClient", "DefaultBaseURL"} {
+		b.names[name] = "the generated client API"
+	}
+
+	return b
+}
+
+// ensureNamed returns the Go type name for a component and generates the type
+// definition. The component name is reserved before its fields are built, so
+// recursive references resolve to the same type.
+func (b *typeBuilder) ensureNamed(component, ptr string) (string, error) {
+	if name, ok := b.goNames[component]; ok {
+		return name, nil
+	}
+
+	schema, ok := b.components[component]
+	if !ok || schema == nil {
+		return "", fmt.Errorf("clientgen: %s: reference to missing component %q", ptr, component)
+	}
+
+	goName := GoExported(component)
+	if source, exists := b.names[goName]; exists {
+		return "", fmt.Errorf(
+			"clientgen: %s: component %q maps to Go type %q, which is already used by %s",
+			ptr, component, goName, source,
+		)
+	}
+	b.names[goName] = "component " + component
+	b.goNames[component] = goName
+
+	def := &typeIR{Name: goName}
+	b.types[goName] = def
+	b.filling[component] = true
+	err := b.fillNamed(def, schema, ptr)
+	delete(b.filling, component)
+	if err != nil {
+		return "", err
+	}
+	return goName, nil
+}
+
+func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string) error {
+	def.Doc = schema.Description
+
+	if schema.Ref != "" {
+		targetComponent, err := componentNameFromRef(schema.Ref)
+		if err != nil {
+			return err
+		}
+		if b.filling[targetComponent] {
+			return fmt.Errorf(
+				"clientgen: %s: alias cycle through component %q is not supported",
+				ptr, targetComponent,
+			)
+		}
+		target, err := b.ensureRef(schema.Ref, ptr)
+		if err != nil {
+			return err
+		}
+		def.Kind = typeAlias
+		def.Underlying = target
+		return nil
+	}
+
+	base, nullable, err := b.unwrapNullable(schema, ptr)
+	if err != nil {
+		return err
+	}
+	if nullable {
+		return fmt.Errorf("clientgen: %s: nullable component schemas are not supported", ptr)
+	}
+	schema = base
+
+	types := b.effectiveTypes(schema)
+	if len(types) == 0 {
+		underlying, err := b.unconstrained(ptr)
+		if err != nil {
+			return err
+		}
+		def.Kind = typeAlias
+		def.Underlying = underlying
+		return nil
+	}
+	if len(types) != 1 {
+		return fmt.Errorf("clientgen: %s: union type %v is not supported", ptr, []string(types))
+	}
+
+	switch types[0] {
+	case openapi.TypeObject:
+		if len(schema.Properties) > 0 {
+			if schema.AdditionalProperties != nil {
+				return fmt.Errorf(
+					"clientgen: %s: objects mixing properties and additionalProperties are not supported",
+					ptr,
+				)
+			}
+			fields, err := b.buildStructFields(schema, def.Name, ptr)
+			if err != nil {
+				return err
+			}
+			def.Kind = typeStruct
+			def.Fields = fields
+			return nil
+		}
+		if schema.AdditionalProperties != nil {
+			valueType, err := b.goType(schema.AdditionalProperties, def.Name+"Value", ptr+"/additionalProperties")
+			if err != nil {
+				return err
+			}
+			def.Kind = typeDefined
+			def.Underlying = "map[string]" + valueType
+			return nil
+		}
+		def.Kind = typeDefined
+		def.Underlying = "map[string]any"
+		return nil
+
+	case openapi.TypeArray:
+		itemType := "any"
+		if schema.Items != nil {
+			itemType, err = b.goType(schema.Items, def.Name+"Item", ptr+"/items")
+			if err != nil {
+				return err
+			}
+		}
+		def.Kind = typeDefined
+		def.Underlying = "[]" + itemType
+		return nil
+
+	case openapi.TypeString, openapi.TypeInteger, openapi.TypeNumber, openapi.TypeBoolean:
+		underlying, err := b.primitiveType(schema, ptr)
+		if err != nil {
+			return err
+		}
+		def.Kind = typeDefined
+		def.Underlying = underlying
+		return nil
+
+	default:
+		return fmt.Errorf("clientgen: %s: unsupported type %q", ptr, types[0])
+	}
+}
+
+// goType returns the Go type for a schema. Inline objects are registered as
+// package types and referenced by name.
+func (b *typeBuilder) goType(schema *openapi.Schema, hint, ptr string) (string, error) {
+	if schema == nil {
+		return b.unconstrained(ptr)
+	}
+	if schema.Ref != "" {
+		return b.refType(schema.Ref, ptr)
+	}
+
+	base, nullable, err := b.unwrapNullable(schema, ptr)
+	if err != nil {
+		return "", err
+	}
+
+	t, err := b.goTypeBase(base, hint, ptr)
+	if err != nil {
+		return "", err
+	}
+	if nullable {
+		return applyNullable(t), nil
+	}
+	return t, nil
+}
+
+func (b *typeBuilder) goTypeBase(schema *openapi.Schema, hint, ptr string) (string, error) {
+	if schema.Ref != "" {
+		return b.refType(schema.Ref, ptr)
+	}
+
+	types := b.effectiveTypes(schema)
+	if len(types) == 0 {
+		return b.unconstrained(ptr)
+	}
+	if len(types) != 1 {
+		return "", fmt.Errorf("clientgen: %s: union type %v is not supported", ptr, []string(types))
+	}
+
+	switch types[0] {
+	case openapi.TypeObject:
+		if len(schema.Properties) > 0 {
+			if schema.AdditionalProperties != nil {
+				return "", fmt.Errorf(
+					"clientgen: %s: objects mixing properties and additionalProperties are not supported",
+					ptr,
+				)
+			}
+			return b.inlineStructType(schema, hint, ptr)
+		}
+		if schema.AdditionalProperties != nil {
+			valueType, err := b.goType(schema.AdditionalProperties, hint+"Value", ptr+"/additionalProperties")
+			if err != nil {
+				return "", err
+			}
+			return "map[string]" + valueType, nil
+		}
+		return "map[string]any", nil
+
+	case openapi.TypeArray:
+		if schema.Items == nil {
+			return "[]any", nil
+		}
+		itemType, err := b.goType(schema.Items, hint+"Item", ptr+"/items")
+		if err != nil {
+			return "", err
+		}
+		return "[]" + itemType, nil
+
+	case openapi.TypeString, openapi.TypeInteger, openapi.TypeNumber, openapi.TypeBoolean:
+		return b.primitiveType(schema, ptr)
+
+	default:
+		return "", fmt.Errorf("clientgen: %s: unsupported type %q", ptr, types[0])
+	}
+}
+
+func (b *typeBuilder) inlineStructType(schema *openapi.Schema, hint, ptr string) (string, error) {
+	name := b.uniqueInlineName(hint, ptr)
+	def := &typeIR{Name: name, Doc: schema.Description}
+	b.types[name] = def
+
+	fields, err := b.buildStructFields(schema, name, ptr)
+	if err != nil {
+		return "", err
+	}
+	def.Kind = typeStruct
+	def.Fields = fields
+	return name, nil
+}
+
+func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr string) ([]fieldIR, error) {
+	names := make([]string, 0, len(schema.Properties))
+	for name := range schema.Properties {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	fields := make([]fieldIR, 0, len(names))
+	used := make(map[string]string, len(names))
+	for _, propName := range names {
+		prop := schema.Properties[propName]
+		propPtr := ptr + "/properties/" + escapePointerToken(propName)
+		if propName == "" {
+			return nil, fmt.Errorf("clientgen: %s: empty property names are not supported", ptr)
+		}
+		if prop == nil {
+			return nil, fmt.Errorf("clientgen: %s: property has no schema", propPtr)
+		}
+
+		fieldName := GoExported(propName)
+		if previous, exists := used[fieldName]; exists {
+			return nil, fmt.Errorf(
+				"clientgen: %s: property names %q and %q both map to field %s",
+				ptr, previous, propName, fieldName,
+			)
+		}
+		used[fieldName] = propName
+
+		fieldType, err := b.goType(prop, typeName+fieldName, propPtr)
+		if err != nil {
+			return nil, err
+		}
+		tag, err := structTag("json", propName)
+		if err != nil {
+			return nil, fmt.Errorf("clientgen: %s: %w", propPtr, err)
+		}
+
+		fields = append(fields, fieldIR{
+			Name: fieldName,
+			Type: fieldType,
+			Tag:  tag,
+			Doc:  prop.Description,
+		})
+	}
+	return fields, nil
+}
+
+func (b *typeBuilder) uniqueInlineName(hint, ptr string) string {
+	base := GoExported(hint)
+	if base == "" {
+		base = "Value"
+	}
+	name := base
+	for i := 2; ; i++ {
+		if _, exists := b.names[name]; !exists {
+			break
+		}
+		name = fmt.Sprintf("%s%d", base, i)
+	}
+	b.names[name] = "inline schema at " + ptr
+	return name
+}
+
+func (b *typeBuilder) ensureRef(ref, ptr string) (string, error) {
+	name, err := componentNameFromRef(ref)
+	if err != nil {
+		return "", fmt.Errorf("clientgen: %s: %w", ptr, err)
+	}
+	return b.ensureNamed(name, ptr)
+}
+
+// refType returns the Go type for a component reference. A reference to a
+// component that is currently being built is a direct recursion, so it becomes
+// a pointer to break the otherwise invalid recursive value type.
+func (b *typeBuilder) refType(ref, ptr string) (string, error) {
+	component, err := componentNameFromRef(ref)
+	if err != nil {
+		return "", fmt.Errorf("clientgen: %s: %w", ptr, err)
+	}
+	name, err := b.ensureNamed(component, ptr)
+	if err != nil {
+		return "", err
+	}
+	if b.filling[component] {
+		return "*" + name, nil
+	}
+
+	return name, nil
+}
+
+func (b *typeBuilder) unwrapNullable(schema *openapi.Schema, ptr string) (*openapi.Schema, bool, error) {
+	if len(schema.OneOf) > 0 || len(schema.AllOf) > 0 || schema.Not != nil {
+		return nil, false, fmt.Errorf("clientgen: %s: oneOf, allOf, and not are not supported", ptr)
+	}
+	if len(schema.AnyOf) > 0 {
+		if len(schema.AnyOf) == 2 {
+			if isNullSchema(schema.AnyOf[0]) {
+				return schema.AnyOf[1], true, nil
+			}
+			if isNullSchema(schema.AnyOf[1]) {
+				return schema.AnyOf[0], true, nil
+			}
+		}
+		return nil, false, fmt.Errorf("clientgen: %s: anyOf is only supported for nullable schemas", ptr)
+	}
+
+	if !containsType(schema.Type, openapi.TypeNull) {
+		return schema, false, nil
+	}
+
+	remaining := make(openapi.Type, 0, len(schema.Type))
+	for _, t := range schema.Type {
+		if t != openapi.TypeNull {
+			remaining = append(remaining, t)
+		}
+	}
+	if len(remaining) == 0 {
+		return nil, false, fmt.Errorf("clientgen: %s: null-only schema is not supported", ptr)
+	}
+
+	clone := *schema
+	clone.Type = remaining
+	return &clone, true, nil
+}
+
+func (b *typeBuilder) effectiveTypes(schema *openapi.Schema) openapi.Type {
+	if len(schema.Type) > 0 {
+		return schema.Type
+	}
+	switch {
+	case schema.Properties != nil || schema.AdditionalProperties != nil:
+		return openapi.Type{openapi.TypeObject}
+	case schema.Items != nil:
+		return openapi.Type{openapi.TypeArray}
+	default:
+		return nil
+	}
+}
+
+func (b *typeBuilder) primitiveType(schema *openapi.Schema, ptr string) (string, error) {
+	switch schema.Type[0] {
+	case openapi.TypeString:
+		switch schema.Format {
+		case "byte", "binary":
+			return "[]byte", nil
+		case "date-time":
+			return "time.Time", nil
+		default:
+			return "string", nil
+		}
+	case openapi.TypeInteger:
+		if schema.Format == "int32" {
+			return "int32", nil
+		}
+		return "int64", nil
+	case openapi.TypeNumber:
+		if schema.Format == "float" {
+			return "float32", nil
+		}
+		return "float64", nil
+	case openapi.TypeBoolean:
+		return "bool", nil
+	default:
+		return "", fmt.Errorf("clientgen: %s: unsupported primitive type %q", ptr, schema.Type[0])
+	}
+}
+
+func (b *typeBuilder) unconstrained(ptr string) (string, error) {
+	if !b.allowAny {
+		return "", fmt.Errorf(
+			"clientgen: %s: schema is unconstrained (use -allow-any to emit json.RawMessage)",
+			ptr,
+		)
+	}
+	return "json.RawMessage", nil
+}
+
+func componentNameFromRef(ref string) (string, error) {
+	if !strings.HasPrefix(ref, componentRefPrefix) {
+		return "", fmt.Errorf("external or unsupported $ref %q", ref)
+	}
+	name := strings.TrimPrefix(ref, componentRefPrefix)
+	if name == "" {
+		return "", fmt.Errorf("empty component reference %q", ref)
+	}
+	name = strings.ReplaceAll(name, "~1", "/")
+	name = strings.ReplaceAll(name, "~0", "~")
+	return name, nil
+}
+
+func isNullSchema(schema *openapi.Schema) bool {
+	return schema != nil &&
+		schema.Ref == "" &&
+		len(schema.Type) == 1 &&
+		schema.Type[0] == openapi.TypeNull
+}
+
+func containsType(types openapi.Type, want string) bool {
+	return slices.Contains(types, want)
+}
+
+func applyNullable(goType string) string {
+	if isNilable(goType) {
+		return goType
+	}
+	return "*" + goType
+}
+
+func isNilable(goType string) bool {
+	return strings.HasPrefix(goType, "*") ||
+		strings.HasPrefix(goType, "[]") ||
+		strings.HasPrefix(goType, "map[") ||
+		goType == "any" ||
+		goType == "json.RawMessage" ||
+		goType == "interface{}"
+}
+
+func optionalType(goType string) string {
+	return applyNullable(goType)
+}
+
+func structTag(key, value string) (string, error) {
+	if strings.ContainsRune(value, '`') {
+		return "", fmt.Errorf("value %q contains a backtick and cannot be used in a struct tag", value)
+	}
+	if strings.ContainsRune(value, ',') {
+		return "", fmt.Errorf("value %q contains a comma and cannot be used in a struct tag", value)
+	}
+	if strings.ContainsFunc(value, unicode.IsControl) {
+		return "", fmt.Errorf("value %q contains a control character and cannot be used in a struct tag", value)
+	}
+	if key == "json" && value == "-" {
+		// encoding/json omits json:"-" and uses json:"-," for a literal name.
+		return fmt.Sprintf("`%s:%s`", key, strconv.Quote("-,")), nil
+	}
+	return fmt.Sprintf("`%s:%s`", key, strconv.Quote(value)), nil
+}
+
+func escapePointerToken(token string) string {
+	token = strings.ReplaceAll(token, "~", "~0")
+	return strings.ReplaceAll(token, "/", "~1")
+}

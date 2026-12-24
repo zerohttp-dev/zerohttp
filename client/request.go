@@ -1,0 +1,101 @@
+package client
+
+import (
+	"context"
+	"encoding"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"time"
+)
+
+// Request describes an HTTP request for [Client.Do].
+//
+// Path is the request path relative to the client base URL. It is treated as
+// a raw URL path, so path parameters must be escaped with [PathParam].
+// Query, Header, and Cookies carry operation parameters supplied by the
+// caller. JSON, when non-nil, is marshaled as the request body; Body is used
+// as-is when JSON is nil.
+type Request struct {
+	Method      string
+	Path        string
+	Query       url.Values
+	Header      http.Header
+	Cookies     []*http.Cookie
+	JSON        any
+	Body        []byte
+	ContentType string
+	Accept      string
+}
+
+// RequestEditor may modify an outgoing HTTP request after the client has
+// applied its own headers, authentication, and cookies. Editors run in the
+// order they were configured and may return an error to abort the request.
+type RequestEditor func(context.Context, *http.Request) error
+
+// ResponseEditor may inspect a response after it has been read. The response
+// body is a fresh reader over the received bytes; consuming it does not affect
+// decoding. Editors run in the order they were configured and may return an
+// error to abort the operation.
+type ResponseEditor func(context.Context, *http.Response) error
+
+// PathParam renders v as one escaped URL path segment.
+func PathParam(v any) string {
+	return url.PathEscape(Value(v))
+}
+
+// Value renders v for use in a path, query, header, or cookie parameter.
+//
+// Strings are returned unchanged, [time.Time] uses RFC 3339 with nanoseconds,
+// byte slices use standard base64, and types implementing
+// [encoding.TextMarshaler] use their text form. Other types implementing
+// [fmt.Stringer] use String. A non-nil pointer to any other type is
+// dereferenced; a nil value renders as an empty string.
+func Value(v any) string {
+	if v == nil {
+		return ""
+	}
+
+	value := reflect.ValueOf(v)
+	if value.Kind() == reflect.Pointer && value.IsNil() {
+		return ""
+	}
+
+	switch typed := v.(type) {
+	case string:
+		return typed
+	case []byte:
+		return base64.StdEncoding.EncodeToString(typed)
+	case time.Time:
+		return typed.Format(time.RFC3339Nano)
+	case encoding.TextMarshaler:
+		if text, err := typed.MarshalText(); err == nil {
+			return string(text)
+		}
+	case fmt.Stringer:
+		return typed.String()
+	}
+
+	if value.Kind() == reflect.Pointer {
+		return Value(value.Elem().Interface())
+	}
+
+	return fmt.Sprint(v)
+}
+
+// JoinValues renders each value with [Value] and joins the results with
+// commas. It is used for array parameters serialized in the simple style.
+func JoinValues[S ~[]E, E any](values S) string {
+	if len(values) == 0 {
+		return ""
+	}
+	parts := make([]string, len(values))
+	for i, value := range values {
+		parts[i] = Value(value)
+	}
+
+	return strings.Join(parts, ",")
+}

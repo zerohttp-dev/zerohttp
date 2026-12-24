@@ -1,0 +1,834 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type sessionState struct {
+	mu sync.Mutex
+
+	accessCounter int
+	accessToken   string
+	refreshToken  string
+	accessValid   bool
+
+	refreshStatus int
+	refreshCount  int
+
+	csrfToken        string
+	csrfCounter      int
+	csrfFetches      int
+	alwaysRejectCSRF bool
+
+	noteCalls   int
+	publicCalls int
+}
+
+func (s *sessionState) expireAccess() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.accessValid = false
+}
+
+func (s *sessionState) setRefreshStatus(status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshStatus = status
+}
+
+func (s *sessionState) invalidateCSRF() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.csrfToken = "stale"
+}
+
+func (s *sessionState) rejectCSRF(always bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.alwaysRejectCSRF = always
+}
+
+func (s *sessionState) refreshCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refreshCount
+}
+
+func (s *sessionState) csrfFetchCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.csrfFetches
+}
+
+func (s *sessionState) noteAttempts() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.noteCalls
+}
+
+func (s *sessionState) publicAttempts() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.publicCalls
+}
+
+func (s *sessionState) issueCSRF(w http.ResponseWriter, countFetch bool) {
+	s.mu.Lock()
+	if countFetch {
+		s.csrfFetches++
+	}
+	s.csrfCounter++
+	token := fmt.Sprintf("csrf-%d", s.csrfCounter)
+	s.csrfToken = token
+	s.mu.Unlock()
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     "csrf_token",
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	w.Header().Set("X-CSRF-Token", token)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"token": token})
+}
+
+func (s *sessionState) rotateCSRF(w http.ResponseWriter) {
+	s.mu.Lock()
+	s.csrfCounter++
+	token := fmt.Sprintf("csrf-%d", s.csrfCounter)
+	s.csrfToken = token
+	s.mu.Unlock()
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     "csrf_token",
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	w.Header().Set("X-CSRF-Token", token)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *sessionState) checkCSRF(w http.ResponseWriter, r *http.Request) bool {
+	s.mu.Lock()
+	expected := s.csrfToken
+	reject := s.alwaysRejectCSRF
+	s.mu.Unlock()
+
+	if reject {
+		writeProblem(w, http.StatusForbidden, "Forbidden", "CSRF token is missing or invalid")
+		return false
+	}
+
+	token := r.Header.Get("X-CSRF-Token")
+	cookie, err := r.Cookie("csrf_token")
+	if token == "" || err != nil || cookie.Value != token || token != expected {
+		writeProblem(w, http.StatusForbidden, "Forbidden", "CSRF token is missing or invalid")
+		return false
+	}
+
+	return true
+}
+
+func (s *sessionState) authorized(r *http.Request) bool {
+	s.mu.Lock()
+	valid := s.accessValid
+	expected := s.accessToken
+	s.mu.Unlock()
+
+	if !valid || expected == "" {
+		return false
+	}
+	cookie, err := r.Cookie("access_token")
+
+	return err == nil && cookie.Value == expected
+}
+
+func (s *sessionState) login(w http.ResponseWriter) {
+	s.mu.Lock()
+	s.accessCounter++
+	s.accessToken = fmt.Sprintf("access-%d", s.accessCounter)
+	s.refreshToken = fmt.Sprintf("refresh-%d", s.accessCounter)
+	s.accessValid = true
+	access := s.accessToken
+	refresh := s.refreshToken
+	s.mu.Unlock()
+
+	setAuthCookies(w, access, refresh)
+	writeJSON(w, http.StatusOK, map[string]any{"id": 1, "name": "Ada"})
+}
+
+func (s *sessionState) refresh(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.refreshCount++
+	status := s.refreshStatus
+	expected := s.refreshToken
+	s.mu.Unlock()
+
+	if status != 0 {
+		detail := "session refresh unavailable"
+		if status == http.StatusUnauthorized {
+			detail = "Invalid or expired refresh token."
+		}
+		writeProblem(w, status, http.StatusText(status), detail)
+		return
+	}
+
+	cookie, err := r.Cookie("refresh_token")
+	if err != nil || cookie.Value != expected {
+		writeProblem(w, http.StatusUnauthorized, "Unauthorized", "Invalid or expired refresh token.")
+		return
+	}
+
+	s.mu.Lock()
+	s.accessCounter++
+	s.accessToken = fmt.Sprintf("access-%d", s.accessCounter)
+	s.refreshToken = fmt.Sprintf("refresh-%d", s.accessCounter)
+	s.accessValid = true
+	access := s.accessToken
+	refresh := s.refreshToken
+	s.mu.Unlock()
+
+	setAuthCookies(w, access, refresh)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func setAuthCookies(w http.ResponseWriter, access, refresh string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     "access_token",
+		Value:    access,
+		Path:     "/api",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     "refresh_token",
+		Value:    refresh,
+		Path:     "/api/auth",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func writeProblem(w http.ResponseWriter, status int, title, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"type":   "about:blank",
+		"title":  title,
+		"status": status,
+		"detail": detail,
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func newSessionServer(t *testing.T) (*httptest.Server, *sessionState) {
+	t.Helper()
+	state := &sessionState{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/csrf":
+			state.issueCSRF(w, true)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/csrf/rotate":
+			state.rotateCSRF(w)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/ping":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/public":
+			state.mu.Lock()
+			state.publicCalls++
+			state.mu.Unlock()
+			if !state.checkCSRF(w, r) {
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/auth/login":
+			if !state.checkCSRF(w, r) {
+				return
+			}
+			var body struct {
+				Fail bool `json:"fail"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body.Fail {
+				writeProblem(w, http.StatusUnauthorized, "Unauthorized", "invalid credentials")
+				return
+			}
+			state.login(w)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/auth/refresh":
+			if !state.checkCSRF(w, r) {
+				return
+			}
+			state.refresh(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/me":
+			if !state.authorized(r) {
+				writeProblem(w, http.StatusUnauthorized, "Unauthorized", "access token expired")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"id": 1, "name": "Ada"})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/notes":
+			state.mu.Lock()
+			state.noteCalls++
+			state.mu.Unlock()
+			if !state.authorized(r) {
+				writeProblem(w, http.StatusUnauthorized, "Unauthorized", "access token expired")
+				return
+			}
+			if !state.checkCSRF(w, r) {
+				return
+			}
+			writeJSON(w, http.StatusCreated, map[string]any{"id": 1, "title": "note"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv, state
+}
+
+func newSessionClient(t *testing.T, baseURL string, extra ...Option) (*Client, *atomic.Int32) {
+	t.Helper()
+	var unauthorized atomic.Int32
+	opts := []Option{
+		WithBaseURL(baseURL),
+		WithCookieAuth(),
+		WithCSRF(CSRFConfig{TokenPath: "/api/csrf"}),
+		WithSessionRefresh(RefreshConfig{Path: "/api/auth/refresh"}),
+		WithUnauthorizedHandler(func() {
+			unauthorized.Add(1)
+		}),
+	}
+	opts = append(opts, extra...)
+	c, err := New(opts...)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	return c, &unauthorized
+}
+
+func login(t *testing.T, c *Client) {
+	t.Helper()
+	var user struct {
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+	}
+	err := c.Do(context.Background(), Request{
+		Method: http.MethodPost,
+		Path:   "/api/auth/login",
+		JSON:   map[string]string{"email": "ada@example.com", "password": "secret"},
+	}, &user)
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if user.ID != 1 || user.Name != "Ada" {
+		t.Fatalf("user = %+v", user)
+	}
+}
+
+func TestSessionFlow(t *testing.T) {
+	srv, state := newSessionServer(t)
+	c, unauthorized := newSessionClient(t, srv.URL)
+	ctx := context.Background()
+
+	login(t, c)
+	if got := state.csrfFetchCalls(); got != 1 {
+		t.Fatalf("csrf fetches = %d, want 1", got)
+	}
+	if c.CSRFToken() == "" {
+		t.Fatal("CSRF token is empty")
+	}
+
+	var me struct {
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/api/me"}, &me); err != nil {
+		t.Fatalf("me: %v", err)
+	}
+
+	state.expireAccess()
+	if err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/api/me"}, &me); err != nil {
+		t.Fatalf("me after expiry: %v", err)
+	}
+	if got := state.refreshCalls(); got != 1 {
+		t.Errorf("refresh calls = %d, want 1", got)
+	}
+	if got := unauthorized.Load(); got != 0 {
+		t.Errorf("unauthorized calls = %d, want 0", got)
+	}
+
+	var note struct {
+		ID    int    `json:"id"`
+		Title string `json:"title"`
+	}
+	if err := c.Do(ctx, Request{
+		Method: http.MethodPost,
+		Path:   "/api/notes",
+		JSON:   map[string]string{"title": "note"},
+	}, &note); err != nil {
+		t.Fatalf("create note: %v", err)
+	}
+	if note.ID != 1 || note.Title != "note" {
+		t.Fatalf("note = %+v", note)
+	}
+}
+
+func TestSessionRefreshFailure(t *testing.T) {
+	srv, state := newSessionServer(t)
+	c, unauthorized := newSessionClient(t, srv.URL)
+	ctx := context.Background()
+	login(t, c)
+
+	state.expireAccess()
+	state.setRefreshStatus(http.StatusUnauthorized)
+	err := c.Do(ctx, Request{Method: http.MethodGet, Path: "/api/me"}, nil)
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("error = %v, want 401", err)
+	}
+	if got := unauthorized.Load(); got != 1 {
+		t.Errorf("unauthorized calls = %d, want 1", got)
+	}
+
+	state.setRefreshStatus(http.StatusServiceUnavailable)
+	state.expireAccess()
+	err = c.Do(ctx, Request{Method: http.MethodGet, Path: "/api/me"}, nil)
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("error = %v, want 401", err)
+	}
+	if got := unauthorized.Load(); got != 1 {
+		t.Errorf("unauthorized calls = %d, want 1", got)
+	}
+	if got := state.refreshCalls(); got != 2 {
+		t.Errorf("refresh calls = %d, want 2", got)
+	}
+}
+
+func TestAuthPathDoesNotRefresh(t *testing.T) {
+	srv, state := newSessionServer(t)
+	c, unauthorized := newSessionClient(t, srv.URL)
+
+	err := c.Do(context.Background(), Request{
+		Method: http.MethodPost,
+		Path:   "/api/auth/login",
+		JSON:   map[string]any{"fail": true},
+	}, nil)
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("error = %v, want 401", err)
+	}
+	if got := state.refreshCalls(); got != 0 {
+		t.Errorf("refresh calls = %d, want 0", got)
+	}
+	if got := unauthorized.Load(); got != 0 {
+		t.Errorf("unauthorized calls = %d, want 0", got)
+	}
+	if got := state.csrfFetchCalls(); got != 1 {
+		t.Errorf("csrf fetches = %d, want 1", got)
+	}
+}
+
+func TestRefreshSingleFlight(t *testing.T) {
+	srv, state := newSessionServer(t)
+	c, unauthorized := newSessionClient(t, srv.URL)
+	login(t, c)
+	state.expireAccess()
+
+	const workers = 8
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			<-start
+			var me struct {
+				ID int `json:"id"`
+			}
+			errs <- c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/api/me"}, &me)
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Errorf("concurrent me: %v", err)
+		}
+	}
+	if got := state.refreshCalls(); got != 1 {
+		t.Errorf("refresh calls = %d, want 1", got)
+	}
+	if got := unauthorized.Load(); got != 0 {
+		t.Errorf("unauthorized calls = %d, want 0", got)
+	}
+}
+
+func TestCSRFRetryOn403(t *testing.T) {
+	srv, state := newSessionServer(t)
+	c, _ := newSessionClient(t, srv.URL)
+	login(t, c)
+	if got := state.csrfFetchCalls(); got != 1 {
+		t.Fatalf("csrf fetches = %d before retry, want 1", got)
+	}
+
+	state.invalidateCSRF()
+	var note struct {
+		ID int `json:"id"`
+	}
+	err := c.Do(context.Background(), Request{
+		Method: http.MethodPost,
+		Path:   "/api/notes",
+		JSON:   map[string]string{"title": "note"},
+	}, &note)
+	if err != nil {
+		t.Fatalf("create note: %v", err)
+	}
+	if note.ID != 1 {
+		t.Fatalf("note = %+v", note)
+	}
+	if got := state.noteAttempts(); got != 2 {
+		t.Errorf("note attempts = %d, want 2", got)
+	}
+	if got := state.csrfFetchCalls(); got != 2 {
+		t.Errorf("csrf fetches = %d, want 2", got)
+	}
+}
+
+func TestCSRFRotatedHeader(t *testing.T) {
+	srv, state := newSessionServer(t)
+	c, _ := newSessionClient(t, srv.URL)
+	login(t, c)
+
+	if err := c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/api/csrf/rotate"}, nil); err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+	if got := c.CSRFToken(); got != "csrf-2" {
+		t.Fatalf("CSRF token = %q, want csrf-2", got)
+	}
+
+	var note struct {
+		ID int `json:"id"`
+	}
+	if err := c.Do(context.Background(), Request{
+		Method: http.MethodPost,
+		Path:   "/api/notes",
+		JSON:   map[string]string{"title": "note"},
+	}, &note); err != nil {
+		t.Fatalf("create note: %v", err)
+	}
+	if got := state.noteAttempts(); got != 1 {
+		t.Errorf("note attempts = %d, want 1", got)
+	}
+	if got := state.csrfFetchCalls(); got != 1 {
+		t.Errorf("csrf fetches = %d, want 1", got)
+	}
+}
+
+func TestCSRFConcurrentLazyFetch(t *testing.T) {
+	srv, state := newSessionServer(t)
+	c, _ := newSessionClient(t, srv.URL)
+
+	const workers = 8
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			<-start
+			errs <- c.Do(context.Background(), Request{Method: http.MethodPost, Path: "/api/public"}, nil)
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Errorf("concurrent public request: %v", err)
+		}
+	}
+	if got := state.csrfFetchCalls(); got != 1 {
+		t.Errorf("csrf fetches = %d, want 1", got)
+	}
+	if got := state.publicAttempts(); got != workers {
+		t.Errorf("public attempts = %d, want %d", got, workers)
+	}
+}
+
+func TestCSRFMaxRetries(t *testing.T) {
+	srv, state := newSessionServer(t)
+	c, _ := newSessionClient(t, srv.URL, WithCSRF(CSRFConfig{
+		TokenPath:  "/api/csrf",
+		MaxRetries: 2,
+	}))
+	state.rejectCSRF(true)
+
+	err := c.Do(context.Background(), Request{Method: http.MethodPost, Path: "/api/public"}, nil)
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusForbidden {
+		t.Fatalf("error = %v, want 403", err)
+	}
+	if got := state.publicAttempts(); got != 3 {
+		t.Errorf("public attempts = %d, want 3", got)
+	}
+	if got := state.csrfFetchCalls(); got != 3 {
+		t.Errorf("csrf fetches = %d, want 3", got)
+	}
+}
+
+func TestCSRFSafeMethod(t *testing.T) {
+	srv, state := newSessionServer(t)
+	c, _ := New(
+		WithBaseURL(srv.URL),
+		WithCookieAuth(),
+		WithCSRF(CSRFConfig{TokenPath: "/api/csrf"}),
+	)
+	if err := c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/api/ping"}, nil); err != nil {
+		t.Fatalf("ping: %v", err)
+	}
+	if got := state.csrfFetchCalls(); got != 0 {
+		t.Fatalf("csrf fetches = %d, want 0", got)
+	}
+	if err := c.Do(context.Background(), Request{Method: http.MethodPost, Path: "/api/public"}, nil); err != nil {
+		t.Fatalf("public: %v", err)
+	}
+	if got := state.csrfFetchCalls(); got != 1 {
+		t.Errorf("csrf fetches = %d, want 1", got)
+	}
+}
+
+func TestManualFetchAndRefresh(t *testing.T) {
+	srv, state := newSessionServer(t)
+	c, _ := newSessionClient(t, srv.URL)
+	if err := c.FetchCSRFToken(context.Background()); err != nil {
+		t.Fatalf("FetchCSRFToken: %v", err)
+	}
+	if c.CSRFToken() == "" {
+		t.Fatal("CSRF token is empty")
+	}
+	login(t, c)
+	state.expireAccess()
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if got := state.refreshCalls(); got != 1 {
+		t.Errorf("refresh calls = %d, want 1", got)
+	}
+	var me struct {
+		ID int `json:"id"`
+	}
+	if err := c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/api/me"}, &me); err != nil {
+		t.Fatalf("me: %v", err)
+	}
+	if got := state.refreshCalls(); got != 1 {
+		t.Errorf("refresh calls = %d after me, want 1", got)
+	}
+}
+
+func TestSessionWithoutExplicitCookieAuth(t *testing.T) {
+	srv, state := newSessionServer(t)
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithCSRF(CSRFConfig{TokenPath: "/api/csrf"}),
+		WithSessionRefresh(RefreshConfig{Path: "/api/auth/refresh"}),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if c.HTTPClient().Jar == nil {
+		t.Fatal("CSRF and refresh did not create a cookie jar")
+	}
+	login(t, c)
+	state.expireAccess()
+	var me struct {
+		ID int `json:"id"`
+	}
+	if err := c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/api/me"}, &me); err != nil {
+		t.Fatalf("me: %v", err)
+	}
+	if got := state.refreshCalls(); got != 1 {
+		t.Errorf("refresh calls = %d, want 1", got)
+	}
+}
+
+func TestRefreshContextCanceled(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/me":
+			writeProblem(w, http.StatusUnauthorized, "Unauthorized", "access token expired")
+		case r.Method == http.MethodPost && r.URL.Path == "/api/auth/refresh":
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithSessionRefresh(RefreshConfig{Path: "/api/auth/refresh"}),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err = c.Do(ctx, Request{Method: http.MethodGet, Path: "/api/me"}, nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Do() error = %v, want context deadline exceeded", err)
+	}
+}
+
+func TestRefreshInitiatorCancellationDoesNotFailWaiter(t *testing.T) {
+	var refreshCalls atomic.Int32
+	var valid atomic.Bool
+	firstRefresh := make(chan struct{})
+	secondMe := make(chan struct{})
+	var meCalls atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/me":
+			if meCalls.Add(1) == 2 {
+				close(secondMe)
+			}
+			if valid.Load() {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			writeProblem(w, http.StatusUnauthorized, "Unauthorized", "access token expired")
+		case r.Method == http.MethodPost && r.URL.Path == "/api/auth/refresh":
+			if refreshCalls.Add(1) == 1 {
+				close(firstRefresh)
+				<-r.Context().Done()
+				return
+			}
+			valid.Store(true)
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "fresh", Path: "/"})
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithSessionRefresh(RefreshConfig{Path: "/api/auth/refresh"}),
+		WithUnauthorizedHandler(func() {
+			t.Error("unauthorized handler called")
+		}),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	errA := make(chan error, 1)
+	go func() {
+		errA <- c.Do(ctxA, Request{Method: http.MethodGet, Path: "/api/me"}, nil)
+	}()
+	<-firstRefresh
+
+	ctxB, cancelB := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelB()
+	errB := make(chan error, 1)
+	go func() {
+		errB <- c.Do(ctxB, Request{Method: http.MethodGet, Path: "/api/me"}, nil)
+	}()
+	<-secondMe
+	cancelA()
+
+	if err := <-errA; !errors.Is(err, context.Canceled) {
+		t.Fatalf("first request error = %v, want context canceled", err)
+	}
+	if err := <-errB; err != nil {
+		t.Fatalf("waiting request error = %v", err)
+	}
+	if got := refreshCalls.Load(); got != 2 {
+		t.Errorf("refresh calls = %d, want 2", got)
+	}
+}
+
+func TestCSRFInitiatorCancellationDoesNotFailWaiter(t *testing.T) {
+	const token = "csrf-token"
+	var csrfCalls atomic.Int32
+	firstCSRF := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/csrf":
+			if csrfCalls.Add(1) == 1 {
+				close(firstCSRF)
+				<-r.Context().Done()
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "csrf", Value: token, Path: "/"})
+			w.Header().Set("X-CSRF-Token", token)
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/public":
+			cookie, err := r.Cookie("csrf")
+			if r.Header.Get("X-CSRF-Token") != token || err != nil || cookie.Value != token {
+				writeProblem(w, http.StatusForbidden, "Forbidden", "CSRF token is missing or invalid")
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithCSRF(CSRFConfig{TokenPath: "/api/csrf"}),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	errA := make(chan error, 1)
+	go func() {
+		errA <- c.Do(ctxA, Request{Method: http.MethodPost, Path: "/api/public"}, nil)
+	}()
+	<-firstCSRF
+
+	ctxB, cancelB := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelB()
+	errB := make(chan error, 1)
+	go func() {
+		errB <- c.Do(ctxB, Request{Method: http.MethodPost, Path: "/api/public"}, nil)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancelA()
+
+	if err := <-errA; !errors.Is(err, context.Canceled) {
+		t.Fatalf("first request error = %v, want context canceled", err)
+	}
+	if err := <-errB; err != nil {
+		t.Fatalf("waiting request error = %v", err)
+	}
+	if got := csrfCalls.Load(); got != 2 {
+		t.Errorf("CSRF fetches = %d, want 2", got)
+	}
+}

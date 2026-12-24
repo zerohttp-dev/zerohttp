@@ -216,6 +216,15 @@ _, _ = openapi.Collect(app, openapi.Config{
 
 JSON only: no UI, no YAML. Schemas are derived from the same structs and `validate` tags used for binding. See [`examples/core/openapi`](examples/core/openapi).
 
+The same document generates a standalone, typed Go client:
+
+```sh
+go install go.zerohttp.dev/zerohttp/v2/cmd/zhclient@latest
+zhclient generate -spec openapi.json -out ./sdk/users -package usersapi -module example.com/sdk/users
+```
+
+Generated clients embed the `go.zerohttp.dev/client/v2` runtime and support cookie sessions, CSRF bootstrap and retry, refresh on 401, bearer, basic, and API-key authentication, typed Problem Details errors, and opt-in retries. Regeneration is deterministic, and `zhclient generate -check` detects drift in CI.
+
 ### Response Helpers
 
 ```go

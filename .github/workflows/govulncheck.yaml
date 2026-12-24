@@ -29,6 +29,10 @@ jobs:
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
+      - name: Run govulncheck (client)
+        working-directory: client
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
       - name: Run govulncheck (examples)
         working-directory: examples
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
