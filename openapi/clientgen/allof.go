@@ -153,6 +153,12 @@ func mergeSchemaInto(
 	if src.UniqueItems {
 		dst.UniqueItems = true
 	}
+	if src.ReadOnly {
+		dst.ReadOnly = true
+	}
+	if src.WriteOnly {
+		dst.WriteOnly = true
+	}
 
 	if len(src.Enum) > 0 {
 		if len(dst.Enum) == 0 {

@@ -14,11 +14,15 @@ func directionDocument() *openapi.Document {
 		Type:     openapi.Type{openapi.TypeObject},
 		Required: []string{"id", "password", "name"},
 		Properties: map[string]*openapi.Schema{
-			"id":       {Type: openapi.Type{openapi.TypeString}, ReadOnly: true},
-			"password": {Type: openapi.Type{openapi.TypeString}, WriteOnly: true},
-			"name":     {Type: openapi.Type{openapi.TypeString}},
+			"id":         {Type: openapi.Type{openapi.TypeString}, ReadOnly: true},
+			"password":   {Type: openapi.Type{openapi.TypeString}, WriteOnly: true},
+			"name":       {Type: openapi.Type{openapi.TypeString}},
+			"identifier": {Ref: "#/components/schemas/Identifier"},
+			"credential": {AllOf: []*openapi.Schema{{Ref: "#/components/schemas/Credential"}}},
 		},
 	}
+	identifier := &openapi.Schema{Type: openapi.Type{openapi.TypeString}, ReadOnly: true}
+	credential := &openapi.Schema{Type: openapi.Type{openapi.TypeString}, WriteOnly: true}
 	team := &openapi.Schema{
 		Type:     openapi.Type{openapi.TypeObject},
 		Required: []string{"members"},
@@ -46,10 +50,12 @@ func directionDocument() *openapi.Document {
 		OpenAPI: "3.1.0",
 		Info:    openapi.Info{Title: "Direction API", Version: "1.0.0"},
 		Components: openapi.Components{Schemas: map[string]*openapi.Schema{
-			"Account": account,
-			"Team":    team,
-			"Note":    note,
-			"Secret":  secret,
+			"Account":    account,
+			"Identifier": identifier,
+			"Credential": credential,
+			"Team":       team,
+			"Note":       note,
+			"Secret":     secret,
 		}},
 		Paths: openapi.Paths{
 			"/accounts": &openapi.PathItem{Post: &openapi.Operation{
@@ -165,9 +171,15 @@ func TestGenerateDirectionalModels(t *testing.T) {
 	if strings.Contains(accountInput, "ID") || !strings.Contains(accountInput, "Password") {
 		t.Errorf("AccountInput fields are wrong:\n%s", accountInput)
 	}
+	if strings.Contains(accountInput, "Identifier") || !strings.Contains(accountInput, "Credential") {
+		t.Errorf("AccountInput reference directions are wrong:\n%s", accountInput)
+	}
 	accountOutput := generatedStruct(t, models, "AccountOutput")
 	if !strings.Contains(accountOutput, "ID") || strings.Contains(accountOutput, "Password") {
 		t.Errorf("AccountOutput fields are wrong:\n%s", accountOutput)
+	}
+	if !strings.Contains(accountOutput, "Identifier") || strings.Contains(accountOutput, "Credential") {
+		t.Errorf("AccountOutput reference directions are wrong:\n%s", accountOutput)
 	}
 	secret := generatedStruct(t, models, "Secret")
 	if strings.Contains(secret, "Token") {

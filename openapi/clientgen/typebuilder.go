@@ -428,32 +428,7 @@ func (b *typeBuilder) goTypeDir(
 	hint, ptr string,
 	dir direction,
 ) (string, error) {
-	if schema == nil {
-		return b.unconstrained(ptr)
-	}
-	if len(schema.AllOf) > 0 {
-		merged, err := mergeAllOf(schema, b.components, ptr)
-		if err != nil {
-			return "", err
-		}
-		schema = merged
-	}
-	if schema.Ref != "" {
-		if len(schema.Enum) > 0 {
-			return "", fmt.Errorf("clientgen: %s: enums next to $ref are not supported", ptr)
-		}
-		return b.refTypeDir(schema.Ref, ptr, dir)
-	}
-	if len(schema.OneOf) > 0 {
-		return b.unionType(schema, hint, ptr, dir)
-	}
-
-	base, nullable, err := b.unwrapNullable(schema, ptr)
-	if err != nil {
-		return "", err
-	}
-
-	t, err := b.goTypeBaseDir(base, hint, ptr, dir)
+	t, nullable, err := b.goTypeDirNullable(schema, hint, ptr, dir)
 	if err != nil {
 		return "", err
 	}
@@ -461,6 +436,46 @@ func (b *typeBuilder) goTypeDir(
 		return applyNullable(t), nil
 	}
 	return t, nil
+}
+
+// goTypeDirNullable returns the base Go type and whether the schema accepts
+// null. Callers that wrap the type in zhclient.Optional use the base type so
+// the wrapper owns nullability, while pointers introduced to break recursive
+// references remain intact.
+func (b *typeBuilder) goTypeDirNullable(
+	schema *openapi.Schema,
+	hint, ptr string,
+	dir direction,
+) (string, bool, error) {
+	if schema == nil {
+		t, err := b.unconstrained(ptr)
+		return t, false, err
+	}
+	if len(schema.AllOf) > 0 {
+		merged, err := mergeAllOf(schema, b.components, ptr)
+		if err != nil {
+			return "", false, err
+		}
+		schema = merged
+	}
+	if schema.Ref != "" {
+		if len(schema.Enum) > 0 {
+			return "", false, fmt.Errorf("clientgen: %s: enums next to $ref are not supported", ptr)
+		}
+		name, err := b.refTypeDir(schema.Ref, ptr, dir)
+		return name, false, err
+	}
+	if len(schema.OneOf) > 0 {
+		name, err := b.unionType(schema, hint, ptr, dir)
+		return name, false, err
+	}
+
+	base, nullable, err := b.unwrapNullable(schema, ptr)
+	if err != nil {
+		return "", false, err
+	}
+	t, err := b.goTypeBaseDir(base, hint, ptr, dir)
+	return t, nullable, err
 }
 
 func (b *typeBuilder) goTypeBase(schema *openapi.Schema, hint, ptr string) (string, error) {
@@ -646,6 +661,36 @@ func uniqueFieldName(base string, fields []fieldIR) string {
 	return name
 }
 
+// directionalFlags resolves a property through references and allOf and
+// reports whether the property itself is readOnly or writeOnly.
+func (b *typeBuilder) directionalFlags(schema *openapi.Schema, ptr string, depth int) (bool, bool, error) {
+	if schema == nil || depth > maxSchemaDepth {
+		return false, false, nil
+	}
+	if len(schema.AllOf) > 0 {
+		merged, err := mergeAllOf(schema, b.components, ptr)
+		if err != nil {
+			return false, false, err
+		}
+		schema = merged
+	}
+	if schema.Ref != "" {
+		name, err := componentNameFromRef(schema.Ref)
+		if err != nil {
+			return false, false, fmt.Errorf("clientgen: %s: %w", ptr, err)
+		}
+		target := b.components[name]
+		if target == nil {
+			return false, false, fmt.Errorf(
+				"clientgen: %s: reference to missing component %q",
+				ptr, name,
+			)
+		}
+		return b.directionalFlags(target, ptr, depth+1)
+	}
+	return schema.ReadOnly, schema.WriteOnly, nil
+}
+
 func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr string) ([]fieldIR, error) {
 	return b.buildStructFieldsDir(schema, typeName, ptr, dirNone)
 }
@@ -693,6 +738,14 @@ func (b *typeBuilder) buildStructFieldsDir(
 		}
 		used[fieldName] = propName
 
+		readOnly, writeOnly, err := b.directionalFlags(prop, propPtr, 0)
+		if err != nil {
+			return nil, err
+		}
+		if (dir == dirInput && readOnly) || (dir == dirOutput && writeOnly) {
+			continue
+		}
+
 		fieldType, err := b.goTypeDir(prop, typeName+fieldName, propPtr, dir)
 		if err != nil {
 			return nil, err
@@ -702,8 +755,14 @@ func (b *typeBuilder) buildStructFieldsDir(
 		if !isRequired {
 			if schemaIsNullable(prop) {
 				// Absent, null, and value are three distinct states for an
-				// optional nullable member.
-				fieldType = "zhclient.Optional[" + strings.TrimPrefix(fieldType, "*") + "]"
+				// optional nullable member. The Optional wrapper owns the null
+				// state, but a pointer from a recursive reference stays so the
+				// generated type remains valid.
+				inner, _, err := b.goTypeDirNullable(prop, typeName+fieldName, propPtr, dir)
+				if err != nil {
+					return nil, err
+				}
+				fieldType = "zhclient.Optional[" + inner + "]"
 				optional = true
 			} else {
 				// Optional properties must be distinguishable from zero values
