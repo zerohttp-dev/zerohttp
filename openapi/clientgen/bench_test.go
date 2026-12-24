@@ -34,7 +34,7 @@ func largeDocument(count int) *openapi.Document {
 			properties[fmt.Sprintf("field%d", j)] = &openapi.Schema{Type: openapi.Type{openapi.TypeString}}
 		}
 		if i > 0 {
-			properties["previous"] = &openapi.Schema{Ref: "#/components/schemas/Model" + fmt.Sprint(i-1)}
+			properties["base"] = &openapi.Schema{Ref: "#/components/schemas/Model0"}
 		}
 		components[name] = &openapi.Schema{
 			Type:       openapi.Type{openapi.TypeObject},
