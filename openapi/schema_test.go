@@ -1079,3 +1079,39 @@ func TestApplyValidation_HexColorAcceptsAlpha(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaUnmarshalJSONPreservesNumbers(t *testing.T) {
+	var schema Schema
+	if err := json.Unmarshal([]byte(
+		`{"type":"integer","enum":[9223372036854775807,9007199254740993,1.5],"default":9223372036854775807}`,
+	), &schema); err != nil {
+		t.Fatalf("Unmarshal() error = %v", err)
+	}
+
+	wantEnum := []any{
+		json.Number("9223372036854775807"),
+		json.Number("9007199254740993"),
+		json.Number("1.5"),
+	}
+	if !reflect.DeepEqual(schema.Enum, wantEnum) {
+		t.Fatalf("Enum = %#v, want %#v", schema.Enum, wantEnum)
+	}
+	if got, ok := schema.Default.(json.Number); !ok || got.String() != "9223372036854775807" {
+		t.Fatalf("Default = %#v, want the original json.Number", schema.Default)
+	}
+
+	data, err := json.Marshal(schema)
+	if err != nil {
+		t.Fatalf("Marshal() error = %v", err)
+	}
+	if !strings.Contains(string(data), "9007199254740993") {
+		t.Fatalf("Marshal() = %s, want exact enum values", data)
+	}
+}
+
+func TestSchemaUnmarshalJSONRejectsInvalid(t *testing.T) {
+	var schema Schema
+	if err := schema.UnmarshalJSON([]byte(`{"type":`)); err == nil {
+		t.Fatal("UnmarshalJSON() accepted invalid JSON")
+	}
+}

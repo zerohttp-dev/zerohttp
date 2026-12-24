@@ -1,6 +1,7 @@
 package clientgen
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
@@ -71,6 +72,28 @@ func newTypeBuilder(components map[string]*openapi.Schema, allowAny bool) *typeB
 	return b
 }
 
+// reserveComponents claims every component's Go name before inline schemas are
+// built. Without this, an inline type or enum constant could take a component's
+// name first and make generation depend on traversal order.
+func (b *typeBuilder) reserveComponents() error {
+	names := make([]string, 0, len(b.components))
+	for name := range b.components {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, component := range names {
+		goName := GoExported(component)
+		if source, exists := b.names[goName]; exists {
+			return fmt.Errorf(
+				"clientgen: component %q maps to Go type %q, which is already used by %s",
+				component, goName, source,
+			)
+		}
+		b.names[goName] = "component " + component
+	}
+	return nil
+}
+
 // ensureNamed returns the Go type name for a component and generates the type
 // definition. The component name is reserved before its fields are built, so
 // recursive references resolve to the same type.
@@ -85,7 +108,7 @@ func (b *typeBuilder) ensureNamed(component, ptr string) (string, error) {
 	}
 
 	goName := GoExported(component)
-	if source, exists := b.names[goName]; exists {
+	if source, exists := b.names[goName]; exists && source != "component "+component {
 		return "", fmt.Errorf(
 			"clientgen: %s: component %q maps to Go type %q, which is already used by %s",
 			ptr, component, goName, source,
@@ -109,6 +132,9 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string)
 	def.Doc = schema.Description
 
 	if schema.Ref != "" {
+		if len(schema.Enum) > 0 {
+			return fmt.Errorf("clientgen: %s: enums next to $ref are not supported", ptr)
+		}
 		targetComponent, err := componentNameFromRef(schema.Ref)
 		if err != nil {
 			return err
@@ -139,7 +165,7 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string)
 
 	types := b.effectiveTypes(schema)
 	if len(types) == 0 {
-		if len(schema.Enum) > 0 {
+		if len(schema.Enum) > 0 && !b.allowAny {
 			return fmt.Errorf("clientgen: %s: enum schema has no type", ptr)
 		}
 		underlying, err := b.unconstrained(ptr)
@@ -239,6 +265,9 @@ func (b *typeBuilder) goType(schema *openapi.Schema, hint, ptr string) (string, 
 		return b.unconstrained(ptr)
 	}
 	if schema.Ref != "" {
+		if len(schema.Enum) > 0 {
+			return "", fmt.Errorf("clientgen: %s: enums next to $ref are not supported", ptr)
+		}
 		return b.refType(schema.Ref, ptr)
 	}
 
@@ -259,12 +288,15 @@ func (b *typeBuilder) goType(schema *openapi.Schema, hint, ptr string) (string, 
 
 func (b *typeBuilder) goTypeBase(schema *openapi.Schema, hint, ptr string) (string, error) {
 	if schema.Ref != "" {
+		if len(schema.Enum) > 0 {
+			return "", fmt.Errorf("clientgen: %s: enums next to $ref are not supported", ptr)
+		}
 		return b.refType(schema.Ref, ptr)
 	}
 
 	types := b.effectiveTypes(schema)
 	if len(types) == 0 {
-		if len(schema.Enum) > 0 {
+		if len(schema.Enum) > 0 && !b.allowAny {
 			return "", fmt.Errorf("clientgen: %s: enum schema has no type", ptr)
 		}
 		return b.unconstrained(ptr)
@@ -459,10 +491,12 @@ func (b *typeBuilder) unwrapNullable(schema *openapi.Schema, ptr string) (*opena
 	if len(schema.AnyOf) > 0 {
 		if len(schema.AnyOf) == 2 {
 			if isNullSchema(schema.AnyOf[0]) {
-				return schema.AnyOf[1], true, nil
+				base, err := carryEnum(schema, schema.AnyOf[1], ptr)
+				return base, true, err
 			}
 			if isNullSchema(schema.AnyOf[1]) {
-				return schema.AnyOf[0], true, nil
+				base, err := carryEnum(schema, schema.AnyOf[0], ptr)
+				return base, true, err
 			}
 		}
 		return nil, false, fmt.Errorf("clientgen: %s: anyOf is only supported for nullable schemas", ptr)
@@ -485,6 +519,23 @@ func (b *typeBuilder) unwrapNullable(schema *openapi.Schema, ptr string) (*opena
 	clone := *schema
 	clone.Type = remaining
 	return &clone, true, nil
+}
+
+// carryEnum applies an enum declared beside a nullable anyOf to its non-null
+// branch. The branch is cloned so the document is not mutated.
+func carryEnum(wrapper, base *openapi.Schema, ptr string) (*openapi.Schema, error) {
+	if len(wrapper.Enum) == 0 {
+		return base, nil
+	}
+	if len(base.Enum) > 0 {
+		return nil, fmt.Errorf(
+			"clientgen: %s: enums on both a nullable wrapper and its branch are not supported",
+			ptr,
+		)
+	}
+	clone := *base
+	clone.Enum = wrapper.Enum
+	return &clone, nil
 }
 
 func (b *typeBuilder) effectiveTypes(schema *openapi.Schema) openapi.Type {
@@ -577,6 +628,10 @@ func (b *typeBuilder) buildEnum(typeName, underlying string, values []any, ptr s
 	used := make(map[string]bool, len(values))
 	seen := make(map[string]bool, len(values))
 	for _, value := range values {
+		if value == nil {
+			// nullability is carried by the pointer type, not by a constant.
+			continue
+		}
 		suffix, literal, err := enumLiteral(underlying, value)
 		if err != nil {
 			return nil, fmt.Errorf("clientgen: %s: %w", ptr, err)
@@ -596,10 +651,14 @@ func (b *typeBuilder) buildEnum(typeName, underlying string, values []any, ptr s
 func enumLiteral(underlying string, value any) (string, string, error) {
 	switch underlying {
 	case "string":
-		s, ok := value.(string)
-		if !ok {
+		if _, ok := value.(json.Number); ok {
 			return "", "", fmt.Errorf("string enum value %v has type %T", value, value)
 		}
+		rv := reflect.ValueOf(value)
+		if rv.Kind() != reflect.String {
+			return "", "", fmt.Errorf("string enum value %v has type %T", value, value)
+		}
+		s := rv.String()
 		suffix := GoExported(s)
 		if s == "" {
 			suffix = "Empty"
@@ -620,18 +679,25 @@ func enumLiteral(underlying string, value any) (string, string, error) {
 		if err != nil {
 			return "", "", err
 		}
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return "", "", fmt.Errorf("enum value %v is not a finite number", f)
+		}
 		bits := 64
 		if underlying == "float32" {
+			if math.Abs(f) > math.MaxFloat32 {
+				return "", "", fmt.Errorf("enum value %v does not fit in float32", f)
+			}
+			f = float64(float32(f))
 			bits = 32
 		}
 		literal := strconv.FormatFloat(f, 'g', -1, bits)
 		return "N" + floatEnumSuffix(literal), literal, nil
 	case "bool":
-		value, ok := value.(bool)
-		if !ok {
+		rv := reflect.ValueOf(value)
+		if rv.Kind() != reflect.Bool {
 			return "", "", fmt.Errorf("boolean enum value %v has type %T", value, value)
 		}
-		if value {
+		if rv.Bool() {
 			return "True", "true", nil
 		}
 		return "False", "false", nil
@@ -642,11 +708,26 @@ func enumLiteral(underlying string, value any) (string, string, error) {
 
 func enumInt(value any) (int64, error) {
 	switch n := value.(type) {
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return i, nil
+		}
+		f, err := n.Float64()
+		if err != nil {
+			return 0, fmt.Errorf("integer enum value %v has type %T", value, value)
+		}
+		return enumInt(f)
 	case float32:
 		return enumInt(float64(n))
 	case float64:
-		if math.Trunc(n) != n || n < math.MinInt64 || n > math.MaxInt64 {
+		if math.Trunc(n) != n {
 			return 0, fmt.Errorf("integer enum value %v is not an integer", n)
+		}
+		// float64(1 << 63) is the first value past the int64 range; int64(n)
+		// would be implementation-defined there.
+		const maxInt64Exclusive = float64(1 << 63)
+		if n < -maxInt64Exclusive || n >= maxInt64Exclusive {
+			return 0, fmt.Errorf("integer enum value %v is out of int64 range", n)
 		}
 		return int64(n), nil
 	}
@@ -667,6 +748,14 @@ func enumInt(value any) (int64, error) {
 }
 
 func enumFloat(value any) (float64, error) {
+	if n, ok := value.(json.Number); ok {
+		f, err := n.Float64()
+		if err != nil {
+			return 0, fmt.Errorf("number enum value %v has type %T", value, value)
+		}
+		return f, nil
+	}
+
 	rv := reflect.ValueOf(value)
 	switch rv.Kind() {
 	case reflect.Float32, reflect.Float64:

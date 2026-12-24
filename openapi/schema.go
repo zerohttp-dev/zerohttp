@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding"
 	"encoding/json"
@@ -102,6 +103,21 @@ type Schema struct {
 	AnyOf []*Schema `json:"anyOf,omitempty"`
 	OneOf []*Schema `json:"oneOf,omitempty"`
 	Not   *Schema   `json:"not,omitempty"`
+}
+
+// UnmarshalJSON decodes a schema and keeps numbers exact. Using json.Number for
+// untyped fields such as Enum preserves integers that do not fit in a float64,
+// so generated constants do not silently change value.
+func (s *Schema) UnmarshalJSON(data []byte) error {
+	type schemaAlias Schema
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var decoded schemaAlias
+	if err := dec.Decode(&decoded); err != nil {
+		return err
+	}
+	*s = Schema(decoded)
+	return nil
 }
 
 var (

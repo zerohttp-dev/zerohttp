@@ -97,8 +97,8 @@ func formatGo(path, source string) ([]byte, error) {
 
 func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 	g := &goBuilder{tb: newTypeBuilder(api.Components, opts.AllowAny)}
-	methodNames := make(map[string]string)
 
+	methodNames := make(map[string]string)
 	for _, op := range api.Operations {
 		methodName := GoExported(op.ID)
 		if methodName == "Client" {
@@ -114,6 +114,30 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			)
 		}
 		methodNames[methodName] = op.ID
+	}
+
+	// Claim every generated package-level name before any schema is built so
+	// that inline types and enum constants cannot steal them in an order-
+	// dependent way.
+	if err := g.tb.reserveComponents(); err != nil {
+		return nil, err
+	}
+	for _, op := range api.Operations {
+		if len(op.NonPathParameters) == 0 {
+			continue
+		}
+		paramsName := GoExported(op.ID) + "Params"
+		if source, exists := g.tb.names[paramsName]; exists {
+			return nil, fmt.Errorf(
+				"clientgen: parameter type %s for operation %q collides with %s",
+				paramsName, op.ID, source,
+			)
+		}
+		g.tb.names[paramsName] = "parameters for operation " + op.ID
+	}
+
+	for _, op := range api.Operations {
+		methodName := GoExported(op.ID)
 
 		usedArgs := map[string]bool{
 			"c": true, "ctx": true, "params": true, "body": true,
@@ -150,13 +174,6 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 		var queryParams, headerParams, cookieParams []goParam
 		if len(op.NonPathParameters) > 0 {
 			paramsName := methodName + "Params"
-			if source, exists := g.tb.names[paramsName]; exists {
-				return nil, fmt.Errorf(
-					"clientgen: parameter type %s for operation %q collides with %s",
-					paramsName, op.ID, source,
-				)
-			}
-			g.tb.names[paramsName] = "parameters for operation " + op.ID
 
 			params := goParams{
 				Name: paramsName,
