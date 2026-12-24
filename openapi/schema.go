@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -107,6 +108,11 @@ type Schema struct {
 	Not   *Schema   `json:"not,omitempty"`
 
 	Discriminator *Discriminator `json:"discriminator,omitempty"`
+
+	// unrecognized holds JSON member names that Schema does not model. They are
+	// recorded during decoding so client generation can reject unsupported
+	// schema keywords instead of silently dropping them.
+	unrecognized []string
 }
 
 // Discriminator selects a oneOf variant by the value of a property. Mapping
@@ -128,8 +134,49 @@ func (s *Schema) UnmarshalJSON(data []byte) error {
 	if err := dec.Decode(&decoded); err != nil {
 		return err
 	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(data, &members); err != nil {
+		return err
+	}
+	for name := range members {
+		if schemaJSONFields[name] || ignoredSchemaKeyword(name) {
+			continue
+		}
+		decoded.unrecognized = append(decoded.unrecognized, name)
+	}
+	sort.Strings(decoded.unrecognized)
 	*s = Schema(decoded)
 	return nil
+}
+
+var schemaJSONFields = func() map[string]bool {
+	fields := make(map[string]bool)
+	typ := reflect.TypeFor[Schema]()
+	for field := range typ.Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			fields[name] = true
+		}
+	}
+	return fields
+}()
+
+func ignoredSchemaKeyword(name string) bool {
+	switch name {
+	case "$schema", "$comment", "xml", "externalDocs", "example":
+		return true
+	}
+	return len(name) >= 2 && (name[0] == 'x' || name[0] == 'X') && name[1] == '-'
+}
+
+// UnrecognizedKeywords returns JSON member names that this Schema does not
+// model. Extension members (x-*) and unmodeled annotations such as $comment,
+// $schema, xml, externalDocs, and example are not reported.
+func (s *Schema) UnrecognizedKeywords() []string {
+	if s == nil || len(s.unrecognized) == 0 {
+		return nil
+	}
+	return slices.Clone(s.unrecognized)
 }
 
 var (

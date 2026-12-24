@@ -716,6 +716,7 @@ func (b *typeBuilder) directionalFlags(schema *openapi.Schema, ptr string, depth
 		}
 		schema = merged
 	}
+	readOnly, writeOnly := schema.ReadOnly, schema.WriteOnly
 	if schema.Ref != "" {
 		name, err := componentNameFromRef(schema.Ref)
 		if err != nil {
@@ -728,9 +729,10 @@ func (b *typeBuilder) directionalFlags(schema *openapi.Schema, ptr string, depth
 				ptr, name,
 			)
 		}
-		return b.directionalFlags(target, ptr, depth+1)
+		targetReadOnly, targetWriteOnly, err := b.directionalFlags(target, ptr, depth+1)
+		return readOnly || targetReadOnly, writeOnly || targetWriteOnly, err
 	}
-	return schema.ReadOnly, schema.WriteOnly, nil
+	return readOnly, writeOnly, nil
 }
 
 func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr string) ([]fieldIR, error) {

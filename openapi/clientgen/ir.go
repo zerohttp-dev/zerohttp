@@ -120,6 +120,9 @@ func buildIR(doc *openapi.Document, allowAny bool) (*apiIR, error) {
 	if !strings.HasPrefix(doc.OpenAPI, "3.1") {
 		return nil, fmt.Errorf("clientgen: unsupported OpenAPI version %q", doc.OpenAPI)
 	}
+	if err := validateDocumentSchemas(doc); err != nil {
+		return nil, err
+	}
 
 	api := &apiIR{
 		Info:            doc.Info,
