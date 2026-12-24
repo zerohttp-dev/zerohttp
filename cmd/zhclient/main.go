@@ -14,29 +14,34 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
-	}
-
-	switch os.Args[1] {
-	case "generate":
-		if err := generate(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-	case "version":
-		fmt.Println(clientgen.Version)
-	case "help", "-h", "--help":
-		usage()
-	default:
-		fmt.Fprintf(os.Stderr, "zhclient: unknown command %q\n\n", os.Args[1])
-		usage()
-		os.Exit(2)
-	}
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, os.Stdin))
 }
 
-func generate(args []string) error {
+func run(args []string, stdout, stderr io.Writer, stdin io.Reader) int {
+	if len(args) < 1 {
+		usage(stderr)
+		return 2
+	}
+
+	switch args[0] {
+	case "generate":
+		if err := generate(args[1:], stderr, stdin); err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+	case "version":
+		_, _ = fmt.Fprintln(stdout, clientgen.Version)
+	case "help", "-h", "--help":
+		usage(stderr)
+	default:
+		_, _ = fmt.Fprintf(stderr, "zhclient: unknown command %q\n\n", args[0])
+		usage(stderr)
+		return 2
+	}
+	return 0
+}
+
+func generate(args []string, stderr io.Writer, stdin io.Reader) error {
 	flags := flag.NewFlagSet("generate", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 
@@ -50,7 +55,7 @@ func generate(args []string) error {
 
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			usage()
+			usage(stderr)
 			return nil
 		}
 		return fmt.Errorf("zhclient: %w", err)
@@ -68,7 +73,7 @@ func generate(args []string) error {
 		return fmt.Errorf("zhclient: -package is required")
 	}
 
-	data, err := readSpec(*spec)
+	data, err := readSpec(*spec, stdin)
 	if err != nil {
 		return err
 	}
@@ -88,9 +93,9 @@ func generate(args []string) error {
 	})
 }
 
-func readSpec(path string) ([]byte, error) {
+func readSpec(path string, stdin io.Reader) ([]byte, error) {
 	if path == "-" {
-		data, err := io.ReadAll(os.Stdin)
+		data, err := io.ReadAll(stdin)
 		if err != nil {
 			return nil, fmt.Errorf("zhclient: read stdin: %w", err)
 		}
@@ -103,8 +108,8 @@ func readSpec(path string) ([]byte, error) {
 	return data, nil
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, `zhclient generates standalone clients from OpenAPI 3.1 documents.
+func usage(w io.Writer) {
+	_, _ = fmt.Fprint(w, `zhclient generates standalone clients from OpenAPI 3.1 documents.
 
 Usage:
   zhclient generate -spec openapi.json -out ./client -package client [options]
