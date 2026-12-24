@@ -313,9 +313,9 @@ func generatedStruct(t *testing.T, source, name string) string {
 		t.Fatalf("type %s is missing", name)
 	}
 	rest := source[start:]
-	end := strings.Index(rest, "\n}")
-	if end < 0 {
+	before, _, ok := strings.Cut(rest, "\n}")
+	if !ok {
 		t.Fatalf("type %s has no closing brace", name)
 	}
-	return rest[:end]
+	return before
 }

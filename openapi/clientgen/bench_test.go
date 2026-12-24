@@ -27,10 +27,10 @@ func BenchmarkGenerateLarge(b *testing.B) {
 func largeDocument(count int) *openapi.Document {
 	components := make(map[string]*openapi.Schema, count)
 	paths := make(openapi.Paths, count)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		name := fmt.Sprintf("Model%d", i)
 		properties := make(map[string]*openapi.Schema, 10)
-		for j := 0; j < 10; j++ {
+		for j := range 10 {
 			properties[fmt.Sprintf("field%d", j)] = &openapi.Schema{Type: openapi.Type{openapi.TypeString}}
 		}
 		if i > 0 {
