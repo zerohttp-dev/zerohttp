@@ -859,8 +859,26 @@ func (c *Client) notifyUnauthorized() {
 	}
 }
 
+// ResponseDecoder decodes a successful response using its status, headers, and
+// raw body. Generated result types implement it for operations with multiple
+// success statuses or response headers.
+type ResponseDecoder interface {
+	DecodeResponse(status int, header http.Header, body []byte) error
+}
+
 func decodeResponse(resp *response, out any) error {
 	if out == nil {
+		return nil
+	}
+	if decoder, ok := out.(ResponseDecoder); ok {
+		if err := decoder.DecodeResponse(resp.status, resp.header.Clone(), resp.body); err != nil {
+			return &DecodeError{
+				StatusCode:  resp.status,
+				ContentType: resp.contentType,
+				Body:        resp.body,
+				Err:         err,
+			}
+		}
 		return nil
 	}
 	if len(resp.body) == 0 {

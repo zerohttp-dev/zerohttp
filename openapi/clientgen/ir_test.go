@@ -327,7 +327,12 @@ func TestBuildSuccess(t *testing.T) {
 				"200": jsonResponse(stringSchema),
 				"201": jsonResponse(otherSchema),
 			},
-			wantErr: "different schemas",
+			check: func(t *testing.T, got *responseIR) {
+				t.Helper()
+				if got.Status != "200" || got.Schema != stringSchema {
+					t.Fatalf("response = %+v", got)
+				}
+			},
 		},
 		{
 			name: "all no content",
@@ -348,7 +353,12 @@ func TestBuildSuccess(t *testing.T) {
 				"200": jsonResponse(stringSchema),
 				"204": noContent,
 			},
-			wantErr: "mix content",
+			check: func(t *testing.T, got *responseIR) {
+				t.Helper()
+				if got.Status != "200" || !got.HasContent {
+					t.Fatalf("response = %+v", got)
+				}
+			},
 		},
 		{
 			name: "text",

@@ -295,7 +295,16 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 		responseValue := ""
 		accept := ""
 		responseKind := responseJSON
-		if op.Success != nil && op.Success.HasContent {
+		if op.NeedsResult {
+			pointer := jsonPointer("paths", op.Path, strings.ToLower(op.Method), "responses")
+			resultName, err := g.buildResult(methodName, pointer, op.Successes)
+			if err != nil {
+				return nil, err
+			}
+			responseType = "*" + resultName
+			responseValue = resultName
+			accept = responseAccept(op.Successes)
+		} else if op.Success != nil && op.Success.HasContent {
 			responseKind = op.Success.Kind
 			switch responseKind {
 			case responseJSON:
@@ -370,6 +379,25 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 	g.security = buildSecurityConstants(api, g.tb.names)
 
 	return g, nil
+}
+
+func responseAccept(responses []*responseIR) string {
+	seen := make(map[string]bool)
+	var mediaTypes []string
+	for _, response := range responses {
+		if !response.HasContent || response.MediaType == "" || seen[response.MediaType] {
+			continue
+		}
+		seen[response.MediaType] = true
+		mediaTypes = append(mediaTypes, response.MediaType)
+	}
+	if len(mediaTypes) == 0 {
+		return ""
+	}
+	if len(mediaTypes) == 1 && mediaTypes[0] == "application/json" {
+		return ""
+	}
+	return strings.Join(mediaTypes, ", ")
 }
 
 func goPathExpression(path string, pathArgs map[string]string) (string, error) {
@@ -879,6 +907,9 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 		if def.AdditionalField != "" {
 			imports = append(imports, `"fmt"`, `"strings"`)
 		}
+		if def.Kind == typeResult {
+			imports = append(imports, resultImportPaths(def)...)
+		}
 	}
 	imports = uniqueStrings(imports)
 
@@ -914,6 +945,8 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 			b.WriteString("}\n")
 		case typeUnion:
 			writeUnion(&b, def)
+		case typeResult:
+			writeResult(&b, def)
 		}
 
 		if len(def.Enum) > 0 {

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -34,6 +33,8 @@ type operationIR struct {
 	NonPathParameters []*parameterIR
 	RequestBody       *requestBodyIR
 	Success           *responseIR
+	Successes         []*responseIR
+	NeedsResult       bool
 	Security          []openapi.SecurityRequirement
 	Servers           []openapi.Server
 	ServerOverride    []openapi.Server
@@ -83,6 +84,7 @@ type responseIR struct {
 	Description string
 	MediaType   string
 	Schema      *openapi.Schema
+	Headers     map[string]*openapi.Header
 	HasContent  bool
 	Kind        responseKind
 }
@@ -243,16 +245,36 @@ func buildOperation(
 	if err != nil {
 		return nil, fmt.Errorf("clientgen: %s %s: %w", method, path, err)
 	}
-	success, err := buildSuccess(method, path, responses, allowAny)
+	successes, err := buildResponses(method, path, responses, allowAny)
 	if err != nil {
 		return nil, err
 	}
 	if method == http.MethodHead {
 		// HTTP HEAD responses never carry a body, even when the operation
 		// documents the representation a GET would return.
-		success.HasContent = false
-		success.MediaType = ""
-		success.Schema = nil
+		for _, success := range successes {
+			success.HasContent = false
+			success.MediaType = ""
+			success.Schema = nil
+			success.Kind = responseNone
+		}
+	}
+	success := successes[0]
+	needResult := len(successes) > 1
+	for _, candidate := range successes {
+		if len(candidate.Headers) > 0 {
+			needResult = true
+		}
+	}
+	if needResult {
+		for _, candidate := range successes {
+			if candidate.Kind == responseStream {
+				return nil, fmt.Errorf(
+					"clientgen: %s %s: streaming responses cannot be combined with multiple success statuses or response headers",
+					method, path,
+				)
+			}
+		}
 	}
 
 	security := op.Security
@@ -279,6 +301,8 @@ func buildOperation(
 		NonPathParameters: nonPath,
 		RequestBody:       body,
 		Success:           success,
+		Successes:         successes,
+		NeedsResult:       needResult,
 		Security:          cloneSecurity(security),
 		Servers:           append([]openapi.Server(nil), servers...),
 		ServerOverride:    serverOverride,
@@ -610,50 +634,54 @@ func resolveResponse(components map[string]*openapi.Response, response *openapi.
 }
 
 func buildSuccess(method, path string, responses openapi.Responses, allowAny bool) (*responseIR, error) {
+	successes, err := buildResponses(method, path, responses, allowAny)
+	if err != nil {
+		return nil, err
+	}
+	return successes[0], nil
+}
+
+// buildResponses returns every documented 2xx response, with a wildcard 2XX
+// last. Statuses may carry different bodies and headers.
+func buildResponses(method, path string, responses openapi.Responses, allowAny bool) ([]*responseIR, error) {
 	type entry struct {
 		status string
 		resp   *openapi.Response
+		code   int
 	}
 
 	var entries []entry
-	var wildcard *entry
 	for status, resp := range responses {
-		if resp == nil {
+		if resp == nil || status == "default" {
 			continue
 		}
 		if status == "2XX" {
-			wildcard = &entry{status: status, resp: resp}
+			entries = append(entries, entry{status: status, resp: resp, code: 300})
 			continue
 		}
 		code, err := strconv.Atoi(status)
 		if err != nil || code < 200 || code > 299 {
 			continue
 		}
-		entries = append(entries, entry{status: status, resp: resp})
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].status < entries[j].status
-	})
-	if len(entries) == 0 && wildcard != nil {
-		entries = append(entries, *wildcard)
+		entries = append(entries, entry{status: status, resp: resp, code: code})
 	}
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("clientgen: %s %s: no 2xx response is documented", method, path)
 	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].code < entries[j].code
+	})
 
-	type candidate struct {
-		entry     entry
-		mediaType string
-		schema    *openapi.Schema
-		kind      responseKind
-	}
-	candidates := make([]candidate, 0, len(entries))
-	noContent := 0
-
+	successes := make([]*responseIR, 0, len(entries))
 	for _, e := range entries {
+		response := &responseIR{
+			Status:      e.status,
+			Description: e.resp.Description,
+			Headers:     e.resp.Headers,
+		}
 		if len(e.resp.Content) == 0 {
-			noContent++
-			candidates = append(candidates, candidate{entry: e, kind: responseNone})
+			response.Kind = responseNone
+			successes = append(successes, response)
 			continue
 		}
 
@@ -674,54 +702,13 @@ func buildSuccess(method, path string, responses openapi.Responses, allowAny boo
 			}
 			schema = &openapi.Schema{}
 		}
-		candidates = append(candidates, candidate{
-			entry:     e,
-			mediaType: mediaType,
-			schema:    schema,
-			kind:      kind,
-		})
+		response.MediaType = mediaType
+		response.Schema = schema
+		response.HasContent = true
+		response.Kind = kind
+		successes = append(successes, response)
 	}
-
-	switch {
-	case noContent == len(candidates):
-		first := candidates[0].entry
-		return &responseIR{
-			Status:      first.status,
-			Description: first.resp.Description,
-			HasContent:  false,
-			Kind:        responseNone,
-		}, nil
-	case noContent > 0:
-		return nil, fmt.Errorf(
-			"clientgen: %s %s: success responses mix content and no content",
-			method, path,
-		)
-	}
-
-	first := candidates[0]
-	for _, candidate := range candidates[1:] {
-		if first.kind != candidate.kind {
-			return nil, fmt.Errorf(
-				"clientgen: %s %s: success responses %s and %s use different media types",
-				method, path, first.entry.status, candidate.entry.status,
-			)
-		}
-		if first.kind == responseJSON && !reflect.DeepEqual(first.schema, candidate.schema) {
-			return nil, fmt.Errorf(
-				"clientgen: %s %s: success responses %s and %s have different schemas",
-				method, path, first.entry.status, candidate.entry.status,
-			)
-		}
-	}
-
-	return &responseIR{
-		Status:      first.entry.status,
-		Description: first.entry.resp.Description,
-		MediaType:   first.mediaType,
-		Schema:      first.schema,
-		HasContent:  true,
-		Kind:        first.kind,
-	}, nil
+	return successes, nil
 }
 
 func pickRequestBodyContent(

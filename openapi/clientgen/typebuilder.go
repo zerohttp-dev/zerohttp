@@ -23,6 +23,7 @@ const (
 	typeDefined
 	typeAlias
 	typeUnion
+	typeResult
 )
 
 type unionIR struct {
@@ -39,6 +40,27 @@ type unionVariantIR struct {
 	Value string
 }
 
+type resultIR struct {
+	Headers  []resultHeaderIR
+	Statuses []resultStatusIR
+}
+
+type resultHeaderIR struct {
+	Name  string
+	Field string
+	Type  string
+	Parse string
+	Doc   string
+}
+
+type resultStatusIR struct {
+	Code  string
+	Field string
+	Type  string
+	Kind  responseKind
+	Doc   string
+}
+
 type typeIR struct {
 	Name            string
 	Doc             string
@@ -49,6 +71,7 @@ type typeIR struct {
 	AdditionalField string
 	AdditionalType  string
 	Union           *unionIR
+	Result          *resultIR
 }
 
 type enumValue struct {
