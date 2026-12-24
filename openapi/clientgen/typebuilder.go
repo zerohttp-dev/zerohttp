@@ -25,12 +25,14 @@ const (
 )
 
 type typeIR struct {
-	Name       string
-	Doc        string
-	Kind       typeKind
-	Fields     []fieldIR
-	Underlying string
-	Enum       []enumValue
+	Name            string
+	Doc             string
+	Kind            typeKind
+	Fields          []fieldIR
+	Underlying      string
+	Enum            []enumValue
+	AdditionalField string
+	AdditionalType  string
 }
 
 type enumValue struct {
@@ -195,22 +197,14 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string)
 	switch types[0] {
 	case openapi.TypeObject:
 		if len(schema.Properties) > 0 {
-			if schema.AdditionalProperties != nil {
-				return fmt.Errorf(
-					"clientgen: %s: objects mixing properties and additionalProperties are not supported",
-					ptr,
-				)
-			}
-			fields, err := b.buildStructFields(schema, def.Name, ptr)
-			if err != nil {
-				return err
-			}
-			def.Kind = typeStruct
-			def.Fields = fields
-			return nil
+			return b.buildStruct(def, schema, ptr)
 		}
 		if schema.AdditionalProperties != nil {
-			valueType, err := b.goType(schema.AdditionalProperties, def.Name+"Value", ptr+"/additionalProperties")
+			valueType, err := b.additionalValueType(
+				schema.AdditionalProperties,
+				def.Name+"Value",
+				ptr+"/additionalProperties",
+			)
 			if err != nil {
 				return err
 			}
@@ -334,16 +328,14 @@ func (b *typeBuilder) goTypeBase(schema *openapi.Schema, hint, ptr string) (stri
 	switch types[0] {
 	case openapi.TypeObject:
 		if len(schema.Properties) > 0 {
-			if schema.AdditionalProperties != nil {
-				return "", fmt.Errorf(
-					"clientgen: %s: objects mixing properties and additionalProperties are not supported",
-					ptr,
-				)
-			}
 			return b.inlineStructType(schema, hint, ptr)
 		}
 		if schema.AdditionalProperties != nil {
-			valueType, err := b.goType(schema.AdditionalProperties, hint+"Value", ptr+"/additionalProperties")
+			valueType, err := b.additionalValueType(
+				schema.AdditionalProperties,
+				hint+"Value",
+				ptr+"/additionalProperties",
+			)
 			if err != nil {
 				return "", err
 			}
@@ -397,13 +389,68 @@ func (b *typeBuilder) inlineStructType(schema *openapi.Schema, hint, ptr string)
 	def := &typeIR{Name: name, Doc: schema.Description}
 	b.types[name] = def
 
-	fields, err := b.buildStructFields(schema, name, ptr)
-	if err != nil {
+	if err := b.buildStruct(def, schema, ptr); err != nil {
 		return "", err
+	}
+	return name, nil
+}
+
+// buildStruct fills a named object type and adds the additional-properties
+// catch-all when the schema declares one.
+func (b *typeBuilder) buildStruct(def *typeIR, schema *openapi.Schema, ptr string) error {
+	fields, err := b.buildStructFields(schema, def.Name, ptr)
+	if err != nil {
+		return err
 	}
 	def.Kind = typeStruct
 	def.Fields = fields
-	return name, nil
+	if schema.AdditionalProperties == nil {
+		return nil
+	}
+
+	valueType, err := b.additionalValueType(
+		schema.AdditionalProperties,
+		def.Name+"AdditionalProperty",
+		ptr+"/additionalProperties",
+	)
+	if err != nil {
+		return err
+	}
+	fieldName := uniqueFieldName("AdditionalProperties", fields)
+	def.AdditionalField = fieldName
+	def.AdditionalType = valueType
+	def.Fields = append(def.Fields, fieldIR{
+		Name: fieldName,
+		Type: "map[string]" + valueType,
+		Tag:  "`json:\"-\"`",
+		Doc:  "AdditionalProperties holds members that are not described by the schema.",
+	})
+	return nil
+}
+
+// additionalValueType returns the Go type for an additionalProperties value.
+// An empty schema means the members are arbitrary JSON.
+func (b *typeBuilder) additionalValueType(schema *openapi.Schema, hint, ptr string) (string, error) {
+	if isEmptySchema(schema) {
+		return "json.RawMessage", nil
+	}
+	return b.goType(schema, hint, ptr)
+}
+
+func isEmptySchema(schema *openapi.Schema) bool {
+	return schema == nil || reflect.DeepEqual(*schema, openapi.Schema{})
+}
+
+func uniqueFieldName(base string, fields []fieldIR) string {
+	used := make(map[string]bool, len(fields))
+	for _, field := range fields {
+		used[field.Name] = true
+	}
+	name := base
+	for i := 2; used[name]; i++ {
+		name = base + strconv.Itoa(i)
+	}
+	return name
 }
 
 func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr string) ([]fieldIR, error) {

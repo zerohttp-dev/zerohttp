@@ -621,8 +621,11 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 	for _, name := range names {
 		def := g.tb.types[name]
 		imports = append(imports, typeImportPaths(def)...)
-		if hasOptionalFields(def) {
+		if needsCustomJSON(def) {
 			imports = append(imports, `"encoding/json"`)
+		}
+		if def.AdditionalField != "" {
+			imports = append(imports, `"fmt"`, `"strings"`)
 		}
 	}
 	imports = uniqueStrings(imports)
@@ -667,21 +670,8 @@ func renderModelsFile(opts Options, g *goBuilder, header string) string {
 			b.WriteString(")\n")
 		}
 
-		if hasOptionalFields(def) {
-			b.WriteString("\n")
-			fmt.Fprintf(&b, "func (m %s) MarshalJSON() ([]byte, error) {\n", def.Name)
-			fmt.Fprintf(&b, "\ttype plain %s\n", def.Name)
-			b.WriteString("\tdata, err := json.Marshal(plain(m))\n")
-			b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
-			b.WriteString("\tvar members map[string]json.RawMessage\n")
-			b.WriteString("\tif err := json.Unmarshal(data, &members); err != nil {\n\t\treturn nil, err\n\t}\n")
-			for _, field := range def.Fields {
-				if !field.Optional {
-					continue
-				}
-				fmt.Fprintf(&b, "\tif !m.%s.IsSet() {\n\t\tdelete(members, %q)\n\t}\n", field.Name, field.JSONName)
-			}
-			b.WriteString("\treturn json.Marshal(members)\n}\n")
+		if needsCustomJSON(def) {
+			writeCustomJSON(&b, def)
 		}
 	}
 
@@ -695,6 +685,83 @@ func hasOptionalFields(def *typeIR) bool {
 		}
 	}
 	return false
+}
+
+func needsCustomJSON(def *typeIR) bool {
+	return hasOptionalFields(def) || def.AdditionalField != ""
+}
+
+// writeCustomJSON emits the marshal and unmarshal methods needed to omit
+// absent optionals and to preserve members captured by additionalProperties.
+func writeCustomJSON(b *strings.Builder, def *typeIR) {
+	b.WriteString("\n")
+	fmt.Fprintf(b, "func (m %s) MarshalJSON() ([]byte, error) {\n", def.Name)
+	fmt.Fprintf(b, "\ttype plain %s\n", def.Name)
+	b.WriteString("\tdata, err := json.Marshal(plain(m))\n")
+	b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+	b.WriteString("\tvar members map[string]json.RawMessage\n")
+	b.WriteString("\tif err := json.Unmarshal(data, &members); err != nil {\n\t\treturn nil, err\n\t}\n")
+	for _, field := range def.Fields {
+		if !field.Optional {
+			continue
+		}
+		fmt.Fprintf(b, "\tif !m.%s.IsSet() {\n\t\tdelete(members, %q)\n\t}\n", field.Name, field.JSONName)
+	}
+	if def.AdditionalField != "" {
+		fmt.Fprintf(b, "\tfor name, value := range m.%s {\n", def.AdditionalField)
+		b.WriteString("\t\tif _, exists := members[name]; exists {\n")
+		b.WriteString("\t\t\treturn nil, fmt.Errorf(\"additional property %q conflicts with a known field\", name)\n")
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t\traw, err := json.Marshal(value)\n")
+		b.WriteString("\t\tif err != nil {\n\t\t\treturn nil, err\n\t\t}\n")
+		b.WriteString("\t\tmembers[name] = raw\n")
+		b.WriteString("\t}\n")
+	}
+	b.WriteString("\treturn json.Marshal(members)\n}\n")
+
+	if def.AdditionalField == "" {
+		return
+	}
+
+	b.WriteString("\n")
+	fmt.Fprintf(b, "func (m *%s) UnmarshalJSON(data []byte) error {\n", def.Name)
+	fmt.Fprintf(b, "\ttype plain %s\n", def.Name)
+	b.WriteString("\tvar decoded plain\n")
+	b.WriteString("\tif err := json.Unmarshal(data, &decoded); err != nil {\n\t\treturn err\n\t}\n")
+	b.WriteString("\tvar members map[string]json.RawMessage\n")
+	b.WriteString("\tif err := json.Unmarshal(data, &members); err != nil {\n\t\treturn err\n\t}\n")
+
+	var known []string
+	for _, field := range def.Fields {
+		if field.JSONName != "" {
+			known = append(known, field.JSONName)
+		}
+	}
+	if len(known) > 0 {
+		b.WriteString("\tfor name := range members {\n")
+		b.WriteString("\t\tswitch {\n")
+		for _, name := range known {
+			fmt.Fprintf(b, "\t\tcase strings.EqualFold(name, %q):\n\t\t\tdelete(members, name)\n", name)
+		}
+		b.WriteString("\t\t}\n")
+		b.WriteString("\t}\n")
+	}
+
+	fmt.Fprintf(
+		b,
+		"\tif len(members) > 0 {\n\t\tdecoded.%s = make(map[string]%s, len(members))\n",
+		def.AdditionalField,
+		def.AdditionalType,
+	)
+	b.WriteString("\t\tfor name, raw := range members {\n")
+	fmt.Fprintf(b, "\t\t\tvar value %s\n", def.AdditionalType)
+	b.WriteString("\t\t\tif err := json.Unmarshal(raw, &value); err != nil {\n")
+	b.WriteString("\t\t\t\treturn fmt.Errorf(\"additional property %q: %w\", name, err)\n")
+	b.WriteString("\t\t\t}\n")
+	fmt.Fprintf(b, "\t\t\tdecoded.%s[name] = value\n", def.AdditionalField)
+	b.WriteString("\t\t}\n\t}\n")
+	fmt.Fprintf(b, "\t*m = %s(decoded)\n", def.Name)
+	b.WriteString("\treturn nil\n}\n")
 }
 
 func renderParamsFile(opts Options, g *goBuilder, header string) string {
