@@ -40,7 +40,14 @@ func TestParameterSchemaKind(t *testing.T) {
 		{name: "null only", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeNull}}, wantErr: "null-only"},
 		{name: "union", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeInteger}}, wantErr: "union type"},
 		{name: "oneOf", schema: &openapi.Schema{OneOf: []*openapi.Schema{stringSchema}}, wantErr: "oneOf"},
-		{name: "allOf", schema: &openapi.Schema{AllOf: []*openapi.Schema{stringSchema}}, wantErr: "allOf"},
+		{name: "allOf", schema: &openapi.Schema{AllOf: []*openapi.Schema{stringSchema}}},
+		{name: "allOf object", schema: &openapi.Schema{AllOf: []*openapi.Schema{
+			objectWith(map[string]*openapi.Schema{"name": stringSchema}),
+		}}, wantErr: "object parameters"},
+		{name: "allOf conflict", schema: &openapi.Schema{AllOf: []*openapi.Schema{
+			stringSchema,
+			{Type: openapi.Type{openapi.TypeInteger}},
+		}}, wantErr: "disagree"},
 		{name: "not", schema: &openapi.Schema{Not: &openapi.Schema{}}, wantErr: "not"},
 		{name: "short anyOf", schema: &openapi.Schema{AnyOf: []*openapi.Schema{stringSchema}}, wantErr: "anyOf"},
 		{name: "nullable anyOf left", schema: &openapi.Schema{AnyOf: []*openapi.Schema{

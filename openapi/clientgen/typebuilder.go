@@ -131,6 +131,13 @@ func (b *typeBuilder) ensureNamed(component, ptr string) (string, error) {
 }
 
 func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string) error {
+	if len(schema.AllOf) > 0 {
+		merged, err := mergeAllOf(schema, b.components, ptr)
+		if err != nil {
+			return err
+		}
+		schema = merged
+	}
 	def.Doc = schema.Description
 
 	if schema.Ref != "" {
@@ -266,6 +273,13 @@ func (b *typeBuilder) goType(schema *openapi.Schema, hint, ptr string) (string, 
 	if schema == nil {
 		return b.unconstrained(ptr)
 	}
+	if len(schema.AllOf) > 0 {
+		merged, err := mergeAllOf(schema, b.components, ptr)
+		if err != nil {
+			return "", err
+		}
+		schema = merged
+	}
 	if schema.Ref != "" {
 		if len(schema.Enum) > 0 {
 			return "", fmt.Errorf("clientgen: %s: enums next to $ref are not supported", ptr)
@@ -289,6 +303,13 @@ func (b *typeBuilder) goType(schema *openapi.Schema, hint, ptr string) (string, 
 }
 
 func (b *typeBuilder) goTypeBase(schema *openapi.Schema, hint, ptr string) (string, error) {
+	if len(schema.AllOf) > 0 {
+		merged, err := mergeAllOf(schema, b.components, ptr)
+		if err != nil {
+			return "", err
+		}
+		schema = merged
+	}
 	if schema.Ref != "" {
 		if len(schema.Enum) > 0 {
 			return "", fmt.Errorf("clientgen: %s: enums next to $ref are not supported", ptr)

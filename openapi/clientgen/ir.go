@@ -318,8 +318,15 @@ func parameterSchemaKind(schema *openapi.Schema, components map[string]*openapi.
 	if schema == nil {
 		return false, errors.New("schema is missing")
 	}
-	if depth > 64 {
+	if depth > maxSchemaDepth {
 		return false, errors.New("schema reference is too deep or cyclic")
+	}
+	if len(schema.AllOf) > 0 {
+		merged, err := mergeAllOf(schema, components, "parameter schema")
+		if err != nil {
+			return false, err
+		}
+		schema = merged
 	}
 	if schema.Ref != "" {
 		name, err := componentNameFromRef(schema.Ref)
