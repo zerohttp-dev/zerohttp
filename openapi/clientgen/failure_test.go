@@ -32,6 +32,14 @@ func failureDocument() *openapi.Document {
 		Type:       openapi.Type{openapi.TypeObject},
 		Properties: map[string]*openapi.Schema{"title": {Type: openapi.Type{openapi.TypeString}}},
 	}
+	mixed := &openapi.Schema{
+		Type:     openapi.Type{openapi.TypeObject},
+		Required: []string{"id", "name"},
+		Properties: map[string]*openapi.Schema{
+			"id":   {Type: openapi.Type{openapi.TypeString}, ReadOnly: true},
+			"name": {Type: openapi.Type{openapi.TypeString}},
+		},
+	}
 	return &openapi.Document{
 		OpenAPI: "3.1.0",
 		Info:    openapi.Info{Title: "Failure API", Version: "1.0.0"},
@@ -40,6 +48,7 @@ func failureDocument() *openapi.Document {
 			"NotFound":   notFound,
 			"RangeError": rangeError,
 			"Problem":    problem,
+			"Mixed":      mixed,
 		}},
 		Paths: openapi.Paths{
 			"/items/{id}": &openapi.PathItem{Get: &openapi.Operation{
@@ -62,6 +71,12 @@ func failureDocument() *openapi.Document {
 						},
 					},
 					"409": {Description: "Conflict"},
+					"422": {
+						Description: "Unprocessable Entity",
+						Content: map[string]*openapi.MediaType{
+							"application/json": {Schema: &openapi.Schema{Ref: "#/components/schemas/Mixed"}},
+						},
+					},
 					"4XX": {
 						Description: "Other Client Error",
 						Content: map[string]*openapi.MediaType{
@@ -81,6 +96,16 @@ func failureDocument() *openapi.Document {
 						},
 					},
 				},
+			}},
+			"/mixed": &openapi.PathItem{Post: &openapi.Operation{
+				OperationID: "createMixed",
+				RequestBody: &openapi.RequestBody{
+					Required: true,
+					Content: map[string]*openapi.MediaType{
+						"application/json": {Schema: &openapi.Schema{Ref: "#/components/schemas/Mixed"}},
+					},
+				},
+				Responses: openapi.Responses{"204": {Description: "No Content"}},
 			}},
 		},
 	}
@@ -106,7 +131,10 @@ func TestGenerateFailureTypes(t *testing.T) {
 		"type GetItemError struct",
 		"Base *zhclient.Error",
 		"Status404 *NotFound",
+		"Status422 *MixedOutput",
 		"Status4XX *RangeError",
+		"type MixedInput struct",
+		"type MixedOutput struct",
 		"Status503 *string",
 		"Default *Problem",
 		"func (e *GetItemError) Error() string",
@@ -150,6 +178,12 @@ func TestFailureTypes(t *testing.T) {
 			_, _ = w.Write([]byte(` + "`" + `{"detail":"no"}` + "`" + `))
 		case "/items/conflict":
 			w.WriteHeader(http.StatusConflict)
+		case "/items/mixed":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(` + "`" + `{"id":"m","name":"bad"}` + "`" + `))
+		case "/mixed":
+			w.WriteHeader(http.StatusNoContent)
 		case "/items/unavailable":
 			w.Header().Set("Content-Type", "text/plain")
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -203,6 +237,14 @@ func TestFailureTypes(t *testing.T) {
 	_, err = c.GetItem(ctx, "conflict")
 	if !errors.As(err, &apiErr) || !apiErr.Base.IsStatus(http.StatusConflict) {
 		t.Fatalf("conflict error = %v", err)
+	}
+
+	_, err = c.GetItem(ctx, "mixed")
+	if !errors.As(err, &apiErr) || apiErr.Status422 == nil || apiErr.Status422.ID != "m" {
+		t.Fatalf("directional error = %+v, %v", apiErr, err)
+	}
+	if err := c.CreateMixed(ctx, &MixedInput{Name: "ok"}); err != nil {
+		t.Fatalf("CreateMixed() error = %v", err)
 	}
 
 	_, err = c.GetItem(ctx, "unavailable")

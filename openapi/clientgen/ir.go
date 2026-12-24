@@ -257,11 +257,11 @@ func buildOperation(
 	if method == http.MethodHead {
 		// HTTP HEAD responses never carry a body, even when the operation
 		// documents the representation a GET would return.
-		for _, success := range successes {
-			success.HasContent = false
-			success.MediaType = ""
-			success.Schema = nil
-			success.Kind = responseNone
+		for _, response := range slices.Concat(successes, failures) {
+			response.HasContent = false
+			response.MediaType = ""
+			response.Schema = nil
+			response.Kind = responseNone
 		}
 	}
 	success := successes[0]

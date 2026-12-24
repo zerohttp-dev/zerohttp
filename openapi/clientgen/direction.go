@@ -2,6 +2,7 @@ package clientgen
 
 import (
 	"fmt"
+	"slices"
 
 	"go.zerohttp.dev/zerohttp/v2/openapi"
 )
@@ -54,7 +55,7 @@ func analyzeDirections(api *apiIR) (map[string]componentUsage, map[string]bool, 
 				return nil, nil, err
 			}
 		}
-		for _, response := range op.Successes {
+		for _, response := range slices.Concat(op.Successes, op.Failures) {
 			if response.Kind == responseJSON {
 				if err := analysis.visit(response.Schema, dirOutput, 0); err != nil {
 					return nil, nil, err
