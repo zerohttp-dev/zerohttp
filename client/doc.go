@@ -62,5 +62,5 @@
 // request, and a decoded [Problem]. Generated clients also implement
 // [ErrorDecoder] so documented error bodies become typed errors that wrap
 // [*Error]. A malformed successful or documented error response returns
-// [*DecodeError]. Use errors.As to inspect any of them.
+// [*DecodeError]. Use errors.AsType to inspect any of them.
 package client
