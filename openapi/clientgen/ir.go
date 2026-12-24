@@ -1,0 +1,665 @@
+package clientgen
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+
+	"go.zerohttp.dev/zerohttp/v2/openapi"
+)
+
+type apiIR struct {
+	Info       openapi.Info
+	Servers    []openapi.Server
+	Components map[string]*openapi.Schema
+	Operations []*operationIR
+}
+
+type operationIR struct {
+	ID                string
+	Method            string
+	Path              string
+	Summary           string
+	Description       string
+	Deprecated        bool
+	Tags              []string
+	Parameters        []*parameterIR
+	PathParameters    []*parameterIR
+	NonPathParameters []*parameterIR
+	RequestBody       *requestBodyIR
+	Success           *responseIR
+	Security          []openapi.SecurityRequirement
+	Servers           []openapi.Server
+}
+
+type parameterIR struct {
+	Name        string
+	In          string
+	Required    bool
+	Description string
+	Example     any
+	Schema      *openapi.Schema
+	IsArray     bool
+}
+
+type requestBodyIR struct {
+	Required  bool
+	MediaType string
+	Schema    *openapi.Schema
+}
+
+type responseIR struct {
+	Status      string
+	Description string
+	MediaType   string
+	Schema      *openapi.Schema
+	HasContent  bool
+}
+
+var operationMethods = []struct {
+	name string
+	get  func(*openapi.PathItem) *openapi.Operation
+}{
+	{http.MethodGet, func(item *openapi.PathItem) *openapi.Operation { return item.Get }},
+	{http.MethodPut, func(item *openapi.PathItem) *openapi.Operation { return item.Put }},
+	{http.MethodPost, func(item *openapi.PathItem) *openapi.Operation { return item.Post }},
+	{http.MethodDelete, func(item *openapi.PathItem) *openapi.Operation { return item.Delete }},
+	{http.MethodOptions, func(item *openapi.PathItem) *openapi.Operation { return item.Options }},
+	{http.MethodHead, func(item *openapi.PathItem) *openapi.Operation { return item.Head }},
+	{http.MethodPatch, func(item *openapi.PathItem) *openapi.Operation { return item.Patch }},
+	{http.MethodTrace, func(item *openapi.PathItem) *openapi.Operation { return item.Trace }},
+}
+
+func buildIR(doc *openapi.Document, allowAny bool) (*apiIR, error) {
+	if doc == nil {
+		return nil, fmt.Errorf("clientgen: nil document")
+	}
+	if !strings.HasPrefix(doc.OpenAPI, "3.1") {
+		return nil, fmt.Errorf("clientgen: unsupported OpenAPI version %q", doc.OpenAPI)
+	}
+
+	api := &apiIR{
+		Info:       doc.Info,
+		Servers:    doc.Servers,
+		Components: doc.Components.Schemas,
+	}
+	if api.Components == nil {
+		api.Components = map[string]*openapi.Schema{}
+	}
+
+	paths := make([]string, 0, len(doc.Paths))
+	for path := range doc.Paths {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+
+	operationIDs := make(map[string]string)
+	for _, path := range paths {
+		item := doc.Paths[path]
+		if item == nil {
+			continue
+		}
+		if item.Ref != "" {
+			return nil, fmt.Errorf("clientgen: path %s: $ref path items are not supported", path)
+		}
+		for _, method := range operationMethods {
+			op := method.get(item)
+			if op == nil {
+				continue
+			}
+
+			built, err := buildOperation(doc, item, op, method.name, path, allowAny)
+			if err != nil {
+				return nil, err
+			}
+
+			route := method.name + " " + path
+			if previous, exists := operationIDs[built.ID]; exists {
+				return nil, fmt.Errorf(
+					"clientgen: duplicate operationId %q for %s and %s",
+					built.ID, previous, route,
+				)
+			}
+			operationIDs[built.ID] = route
+
+			api.Operations = append(api.Operations, built)
+		}
+	}
+
+	return api, nil
+}
+
+func buildOperation(
+	doc *openapi.Document,
+	item *openapi.PathItem,
+	op *openapi.Operation,
+	method, path string,
+	allowAny bool,
+) (*operationIR, error) {
+	if strings.TrimSpace(op.OperationID) == "" {
+		return nil, fmt.Errorf("clientgen: %s %s: operationId is required", method, path)
+	}
+
+	merged := mergeParameters(item.Parameters, op.Parameters)
+	parameters := make([]*parameterIR, 0, len(merged))
+	for _, param := range merged {
+		if param == nil {
+			continue
+		}
+		built, err := buildParameter(param, doc.Components.Schemas)
+		if err != nil {
+			return nil, fmt.Errorf("clientgen: %s %s: %w", method, path, err)
+		}
+		parameters = append(parameters, built)
+	}
+
+	pathNames := pathParameterNames(path)
+	byPath := make(map[string]*parameterIR, len(parameters))
+	pathSet := make(map[string]bool, len(pathNames))
+	for _, name := range pathNames {
+		pathSet[name] = true
+	}
+	for _, param := range parameters {
+		if param.In == "path" {
+			byPath[param.Name] = param
+		}
+	}
+	for name := range byPath {
+		if !pathSet[name] {
+			return nil, fmt.Errorf(
+				"clientgen: %s %s: path parameter %q does not appear in the path template",
+				method, path, name,
+			)
+		}
+	}
+
+	pathParameters := make([]*parameterIR, 0, len(pathNames))
+	for _, name := range pathNames {
+		param := byPath[name]
+		if param == nil {
+			return nil, fmt.Errorf(
+				"clientgen: %s %s: path parameter %q is not documented",
+				method, path, name,
+			)
+		}
+		param.Required = true
+		pathParameters = append(pathParameters, param)
+	}
+
+	nonPath := make([]*parameterIR, 0, len(parameters))
+	for _, param := range parameters {
+		if param.In != "path" {
+			nonPath = append(nonPath, param)
+		}
+	}
+
+	body, err := buildRequestBody(method, path, op.RequestBody, allowAny)
+	if err != nil {
+		return nil, err
+	}
+
+	responses, err := resolveResponses(doc.Components.Responses, op.Responses)
+	if err != nil {
+		return nil, fmt.Errorf("clientgen: %s %s: %w", method, path, err)
+	}
+	success, err := buildSuccess(method, path, responses, allowAny)
+	if err != nil {
+		return nil, err
+	}
+	if method == http.MethodHead {
+		// HTTP HEAD responses never carry a body, even when the operation
+		// documents the representation a GET would return.
+		success.HasContent = false
+		success.MediaType = ""
+		success.Schema = nil
+	}
+
+	security := op.Security
+	if security == nil {
+		security = doc.Security
+	}
+
+	servers := op.Servers
+	if len(servers) == 0 {
+		servers = doc.Servers
+	}
+
+	return &operationIR{
+		ID:                op.OperationID,
+		Method:            method,
+		Path:              path,
+		Summary:           op.Summary,
+		Description:       op.Description,
+		Deprecated:        op.Deprecated,
+		Tags:              append([]string(nil), op.Tags...),
+		Parameters:        parameters,
+		PathParameters:    pathParameters,
+		NonPathParameters: nonPath,
+		RequestBody:       body,
+		Success:           success,
+		Security:          cloneSecurity(security),
+		Servers:           append([]openapi.Server(nil), servers...),
+	}, nil
+}
+
+func buildParameter(param *openapi.Parameter, components map[string]*openapi.Schema) (*parameterIR, error) {
+	if strings.TrimSpace(param.Name) == "" {
+		return nil, fmt.Errorf("parameter name must not be empty")
+	}
+	switch param.In {
+	case "path", "query", "header", "cookie":
+	default:
+		return nil, fmt.Errorf("parameter %q has unsupported location %q", param.Name, param.In)
+	}
+	if param.Schema == nil {
+		if len(param.Content) > 0 {
+			return nil, fmt.Errorf("parameter %q uses content instead of schema", param.Name)
+		}
+		return nil, fmt.Errorf("parameter %q has no schema", param.Name)
+	}
+
+	isArray, err := parameterSchemaKind(param.Schema, components, 0)
+	if err != nil {
+		return nil, fmt.Errorf("parameter %q: %w", param.Name, err)
+	}
+	if err := validateParameterSerialization(param, isArray); err != nil {
+		return nil, fmt.Errorf("parameter %q: %w", param.Name, err)
+	}
+	if param.In == "path" && isArray {
+		return nil, fmt.Errorf("parameter %q: array path parameters are not supported", param.Name)
+	}
+
+	required := param.Required
+	if param.In == "path" {
+		required = true
+	}
+	return &parameterIR{
+		Name:        param.Name,
+		In:          param.In,
+		Required:    required,
+		Description: param.Description,
+		Example:     param.Example,
+		Schema:      param.Schema,
+		IsArray:     isArray,
+	}, nil
+}
+
+func validateParameterSerialization(param *openapi.Parameter, isArray bool) error {
+	defaults := map[string]struct {
+		style   string
+		explode bool
+	}{
+		"path":   {style: "simple", explode: false},
+		"query":  {style: "form", explode: true},
+		"header": {style: "simple", explode: false},
+		"cookie": {style: "form", explode: true},
+	}
+	want := defaults[param.In]
+	if param.Style != "" && param.Style != want.style {
+		return fmt.Errorf("style %q is not supported; only %q is supported", param.Style, want.style)
+	}
+	if isArray && param.Explode != nil && *param.Explode != want.explode {
+		return fmt.Errorf("explode=%v is not supported for arrays; only %v is supported", *param.Explode, want.explode)
+	}
+	if param.AllowReserved {
+		return errors.New("allowReserved is not supported")
+	}
+
+	return nil
+}
+
+// parameterSchemaKind reports whether a parameter schema is an array and
+// rejects schemas this generator cannot serialize as a parameter.
+func parameterSchemaKind(schema *openapi.Schema, components map[string]*openapi.Schema, depth int) (bool, error) {
+	if schema == nil {
+		return false, errors.New("schema is missing")
+	}
+	if depth > 64 {
+		return false, errors.New("schema reference is too deep or cyclic")
+	}
+	if schema.Ref != "" {
+		name, err := componentNameFromRef(schema.Ref)
+		if err != nil {
+			return false, err
+		}
+		target, ok := components[name]
+		if !ok || target == nil {
+			return false, fmt.Errorf("reference to missing component %q", name)
+		}
+		return parameterSchemaKind(target, components, depth+1)
+	}
+	if len(schema.OneOf) > 0 || len(schema.AllOf) > 0 || schema.Not != nil {
+		return false, errors.New("oneOf, allOf, and not are not supported")
+	}
+	if len(schema.AnyOf) > 0 {
+		if len(schema.AnyOf) != 2 {
+			return false, errors.New("anyOf is only supported for nullable schemas")
+		}
+		switch {
+		case isNullSchema(schema.AnyOf[0]):
+			return parameterSchemaKind(schema.AnyOf[1], components, depth+1)
+		case isNullSchema(schema.AnyOf[1]):
+			return parameterSchemaKind(schema.AnyOf[0], components, depth+1)
+		default:
+			return false, errors.New("anyOf is only supported for nullable schemas")
+		}
+	}
+
+	types := schema.Type
+	if len(types) == 0 {
+		switch {
+		case schema.Items != nil:
+			types = openapi.Type{openapi.TypeArray}
+		case schema.Properties != nil || schema.AdditionalProperties != nil:
+			types = openapi.Type{openapi.TypeObject}
+		default:
+			return false, errors.New("schema is unconstrained")
+		}
+	}
+
+	remaining := make(openapi.Type, 0, len(types))
+	for _, t := range types {
+		if t != openapi.TypeNull {
+			remaining = append(remaining, t)
+		}
+	}
+	if len(remaining) == 0 {
+		return false, errors.New("null-only schemas are not supported")
+	}
+	if len(remaining) != 1 {
+		return false, fmt.Errorf("union type %v is not supported", []string(remaining))
+	}
+
+	switch remaining[0] {
+	case openapi.TypeArray:
+		if schema.Items == nil {
+			return false, errors.New("array schema has no items")
+		}
+		itemIsArray, err := parameterSchemaKind(schema.Items, components, depth+1)
+		if err != nil {
+			return false, fmt.Errorf("array items: %w", err)
+		}
+		if itemIsArray {
+			return false, errors.New("nested array parameters are not supported")
+		}
+		return true, nil
+	case openapi.TypeObject:
+		return false, errors.New("object parameters are not supported")
+	case openapi.TypeString, openapi.TypeInteger, openapi.TypeNumber, openapi.TypeBoolean:
+		return false, nil
+	default:
+		return false, fmt.Errorf("unsupported parameter type %q", remaining[0])
+	}
+}
+
+func buildRequestBody(method, path string, body *openapi.RequestBody, allowAny bool) (*requestBodyIR, error) {
+	if body == nil {
+		return nil, nil
+	}
+
+	mediaType, content, ok := pickJSONContent(body.Content)
+	if !ok {
+		return nil, fmt.Errorf("clientgen: %s %s: request body has no JSON content", method, path)
+	}
+	schema := content.Schema
+	if schema == nil {
+		if !allowAny {
+			return nil, fmt.Errorf(
+				"clientgen: %s %s: request body %s has no schema (use -allow-any to emit json.RawMessage)",
+				method, path, mediaType,
+			)
+		}
+		schema = &openapi.Schema{}
+	}
+
+	return &requestBodyIR{
+		Required:  body.Required,
+		MediaType: mediaType,
+		Schema:    schema,
+	}, nil
+}
+
+const responseRefPrefix = "#/components/responses/"
+
+// resolveResponses replaces response references with the components they name.
+func resolveResponses(components map[string]*openapi.Response, responses openapi.Responses) (openapi.Responses, error) {
+	resolved := make(openapi.Responses, len(responses))
+	for status, response := range responses {
+		target, err := resolveResponse(components, response)
+		if err != nil {
+			return nil, fmt.Errorf("response %s: %w", status, err)
+		}
+		resolved[status] = target
+	}
+	return resolved, nil
+}
+
+func resolveResponse(components map[string]*openapi.Response, response *openapi.Response) (*openapi.Response, error) {
+	seen := make(map[string]bool)
+	for response != nil && response.Ref != "" {
+		if seen[response.Ref] {
+			return nil, fmt.Errorf("cyclic response reference %q", response.Ref)
+		}
+		seen[response.Ref] = true
+
+		name, ok := strings.CutPrefix(response.Ref, responseRefPrefix)
+		if !ok || name == "" {
+			return nil, fmt.Errorf("unsupported response reference %q", response.Ref)
+		}
+		next := components[name]
+		if next == nil {
+			return nil, fmt.Errorf("response component %q is missing", name)
+		}
+		response = next
+	}
+	return response, nil
+}
+
+func buildSuccess(method, path string, responses openapi.Responses, allowAny bool) (*responseIR, error) {
+	type entry struct {
+		status string
+		resp   *openapi.Response
+	}
+
+	var entries []entry
+	var wildcard *entry
+	for status, resp := range responses {
+		if resp == nil {
+			continue
+		}
+		if status == "2XX" {
+			wildcard = &entry{status: status, resp: resp}
+			continue
+		}
+		code, err := strconv.Atoi(status)
+		if err != nil || code < 200 || code > 299 {
+			continue
+		}
+		entries = append(entries, entry{status: status, resp: resp})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].status < entries[j].status
+	})
+	if len(entries) == 0 && wildcard != nil {
+		entries = append(entries, *wildcard)
+	}
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("clientgen: %s %s: no 2xx response is documented", method, path)
+	}
+
+	type candidate struct {
+		entry     entry
+		mediaType string
+		schema    *openapi.Schema
+	}
+	candidates := make([]candidate, 0, len(entries))
+	noContent := 0
+
+	for _, e := range entries {
+		if len(e.resp.Content) == 0 {
+			noContent++
+			candidates = append(candidates, candidate{entry: e})
+			continue
+		}
+
+		mediaType, content, ok := pickJSONContent(e.resp.Content)
+		if !ok {
+			return nil, fmt.Errorf(
+				"clientgen: %s %s: response %s has no JSON content",
+				method, path, e.status,
+			)
+		}
+		schema := content.Schema
+		if schema == nil {
+			if !allowAny {
+				return nil, fmt.Errorf(
+					"clientgen: %s %s: response %s %s has no schema (use -allow-any to emit json.RawMessage)",
+					method, path, e.status, mediaType,
+				)
+			}
+			schema = &openapi.Schema{}
+		}
+		candidates = append(candidates, candidate{
+			entry:     e,
+			mediaType: mediaType,
+			schema:    schema,
+		})
+	}
+
+	switch {
+	case noContent == len(candidates):
+		first := candidates[0].entry
+		return &responseIR{
+			Status:      first.status,
+			Description: first.resp.Description,
+			HasContent:  false,
+		}, nil
+	case noContent > 0:
+		return nil, fmt.Errorf(
+			"clientgen: %s %s: success responses mix content and no content",
+			method, path,
+		)
+	}
+
+	first := candidates[0]
+	for _, candidate := range candidates[1:] {
+		if !reflect.DeepEqual(first.schema, candidate.schema) {
+			return nil, fmt.Errorf(
+				"clientgen: %s %s: success responses %s and %s have different schemas",
+				method, path, first.entry.status, candidate.entry.status,
+			)
+		}
+	}
+
+	return &responseIR{
+		Status:      first.entry.status,
+		Description: first.entry.resp.Description,
+		MediaType:   first.mediaType,
+		Schema:      first.schema,
+		HasContent:  true,
+	}, nil
+}
+
+// pickJSONContent prefers application/json and otherwise accepts any media
+// type with a +json suffix.
+func pickJSONContent(content map[string]*openapi.MediaType) (string, *openapi.MediaType, bool) {
+	if len(content) == 0 {
+		return "", nil, false
+	}
+	if mediaType, ok := content["application/json"]; ok && mediaType != nil {
+		return "application/json", mediaType, true
+	}
+
+	keys := make([]string, 0, len(content))
+	for key := range content {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		mediaType := content[key]
+		if mediaType == nil {
+			continue
+		}
+		base := key
+		if i := strings.IndexByte(base, ';'); i >= 0 {
+			base = base[:i]
+		}
+		base = strings.ToLower(strings.TrimSpace(base))
+		if base == "application/json" || strings.HasSuffix(base, "+json") {
+			return key, mediaType, true
+		}
+	}
+	return "", nil, false
+}
+
+func mergeParameters(base, override []*openapi.Parameter) []*openapi.Parameter {
+	merged := make([]*openapi.Parameter, 0, len(base)+len(override))
+	merged = append(merged, base...)
+
+	for _, param := range override {
+		if param == nil {
+			continue
+		}
+		replaced := false
+		for i, existing := range merged {
+			if existing != nil && existing.In == param.In && existing.Name == param.Name {
+				merged[i] = param
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			merged = append(merged, param)
+		}
+	}
+	return merged
+}
+
+func pathParameterNames(path string) []string {
+	var names []string
+	for segment := range strings.SplitSeq(path, "/") {
+		if !strings.HasPrefix(segment, "{") || !strings.HasSuffix(segment, "}") {
+			continue
+		}
+		name := segment[1 : len(segment)-1]
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func cloneSecurity(in []openapi.SecurityRequirement) []openapi.SecurityRequirement {
+	if in == nil {
+		return nil
+	}
+	out := make([]openapi.SecurityRequirement, len(in))
+	for i, requirement := range in {
+		if requirement == nil {
+			continue
+		}
+		cloned := make(openapi.SecurityRequirement, len(requirement))
+		for name, scopes := range requirement {
+			cloned[name] = append([]string(nil), scopes...)
+		}
+		out[i] = cloned
+	}
+	return out
+}
+
+// jsonPointer builds a JSON Pointer diagnostic for parts.
+func jsonPointer(parts ...string) string {
+	var b strings.Builder
+	b.WriteByte('#')
+	for _, part := range parts {
+		b.WriteByte('/')
+		part = strings.ReplaceAll(part, "~", "~0")
+		part = strings.ReplaceAll(part, "/", "~1")
+		b.WriteString(part)
+	}
+	return b.String()
+}

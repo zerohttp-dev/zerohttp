@@ -1,0 +1,784 @@
+package clientgen
+
+import (
+	"fmt"
+	"go/format"
+	"net/url"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+type goArg struct {
+	Name string
+	Type string
+}
+
+type goMethod struct {
+	Name          string
+	Doc           string
+	Args          []goArg
+	Response      string
+	ResponseValue string
+	Method        string
+	PathExpr      string
+	Query         []goParam
+	Header        []goParam
+	Cookies       []goParam
+	BodyArg       string
+	BodyRequired  bool
+	ContentType   string
+	Accept        string
+}
+
+type goParam struct {
+	Name    string
+	Field   string
+	Pointer bool
+	Slice   bool
+}
+
+type goParams struct {
+	Name   string
+	Doc    string
+	Fields []fieldIR
+}
+
+type goBuilder struct {
+	tb      *typeBuilder
+	methods []goMethod
+	params  []goParams
+}
+
+func renderGo(api *apiIR, opts Options, header string) ([]generatedFile, error) {
+	g, err := buildGo(api, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	type sourceFile struct {
+		path   string
+		source string
+	}
+	sources := []sourceFile{
+		{"doc.gen.go", renderDocFile(api, opts, header)},
+		{"client.gen.go", renderClientFile(api, opts, g, header)},
+	}
+	if len(g.tb.types) > 0 {
+		sources = append(sources, sourceFile{"models.gen.go", renderModelsFile(opts, g, header)})
+	}
+	if len(g.params) > 0 {
+		sources = append(sources, sourceFile{"params.gen.go", renderParamsFile(opts, g, header)})
+	}
+
+	files := make([]generatedFile, 0, len(sources))
+	for _, src := range sources {
+		data, err := formatGo(src.path, src.source)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, generatedFile{path: src.path, data: data})
+	}
+	return files, nil
+}
+
+func formatGo(path, source string) ([]byte, error) {
+	formatted, err := format.Source([]byte(source))
+	if err != nil {
+		return nil, fmt.Errorf("clientgen: format %s: %w", path, err)
+	}
+	if len(formatted) == 0 || formatted[len(formatted)-1] != '\n' {
+		formatted = append(formatted, '\n')
+	}
+	return formatted, nil
+}
+
+func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
+	g := &goBuilder{tb: newTypeBuilder(api.Components, opts.AllowAny)}
+	methodNames := make(map[string]string)
+
+	for _, op := range api.Operations {
+		methodName := GoExported(op.ID)
+		if methodName == "Client" {
+			return nil, fmt.Errorf(
+				"clientgen: operationId %q maps to method Client, which conflicts with the generated Client type",
+				op.ID,
+			)
+		}
+		if previous, exists := methodNames[methodName]; exists {
+			return nil, fmt.Errorf(
+				"clientgen: operationIds %q and %q both map to Go method %s",
+				previous, op.ID, methodName,
+			)
+		}
+		methodNames[methodName] = op.ID
+
+		usedArgs := map[string]bool{
+			"c": true, "ctx": true, "params": true, "body": true,
+			"path": true, "query": true, "header": true, "cookies": true,
+			"req": true, "out": true,
+			"context": true, "http": true, "url": true, "zhclient": true,
+			"json": true, "time": true,
+		}
+		args := []goArg{{Name: "ctx", Type: "context.Context"}}
+
+		pathArgs := make(map[string]string, len(op.PathParameters))
+		for _, param := range op.PathParameters {
+			argName := uniqueArgName(GoLocal(param.Name), usedArgs)
+			ptr := operationParameterPointer(op, param.Name)
+			argType, err := g.tb.goType(param.Schema, methodName+GoExported(param.Name)+"Path", ptr)
+			if err != nil {
+				return nil, err
+			}
+			if strings.HasPrefix(argType, "*") {
+				return nil, fmt.Errorf(
+					"clientgen: %s %s: path parameter %q is nullable, which is not supported",
+					op.Method, op.Path, param.Name,
+				)
+			}
+			pathArgs[param.Name] = argName
+			args = append(args, goArg{Name: argName, Type: argType})
+		}
+
+		pathExpr, err := goPathExpression(op.Path, pathArgs)
+		if err != nil {
+			return nil, err
+		}
+
+		var queryParams, headerParams, cookieParams []goParam
+		if len(op.NonPathParameters) > 0 {
+			paramsName := methodName + "Params"
+			if source, exists := g.tb.names[paramsName]; exists {
+				return nil, fmt.Errorf(
+					"clientgen: parameter type %s for operation %q collides with %s",
+					paramsName, op.ID, source,
+				)
+			}
+			g.tb.names[paramsName] = "parameters for operation " + op.ID
+
+			params := goParams{
+				Name: paramsName,
+				Doc:  paramsName + " are the parameters for " + methodName + ".",
+			}
+			usedFields := make(map[string]string)
+			for _, param := range op.NonPathParameters {
+				fieldName := GoExported(param.Name)
+				if previous, exists := usedFields[fieldName]; exists {
+					return nil, fmt.Errorf(
+						"clientgen: operation %q has parameters %q and %q that both map to field %s",
+						op.ID, previous, param.Name, fieldName,
+					)
+				}
+				usedFields[fieldName] = param.Name
+
+				ptr := operationParameterPointer(op, param.Name)
+				fieldType, err := g.tb.goType(param.Schema, paramsName+fieldName, ptr)
+				if err != nil {
+					return nil, err
+				}
+				if !param.Required {
+					fieldType = optionalType(fieldType)
+				}
+
+				tag, err := structTag(param.In, param.Name)
+				if err != nil {
+					return nil, fmt.Errorf("clientgen: %s: %w", ptr, err)
+				}
+				params.Fields = append(params.Fields, fieldIR{
+					Name: fieldName,
+					Type: fieldType,
+					Tag:  tag,
+					Doc:  param.Description,
+				})
+
+				goParam := goParam{
+					Name:    param.Name,
+					Field:   "params." + fieldName,
+					Pointer: strings.HasPrefix(fieldType, "*"),
+					Slice:   param.IsArray,
+				}
+				switch param.In {
+				case "query":
+					queryParams = append(queryParams, goParam)
+				case "header":
+					headerParams = append(headerParams, goParam)
+				case "cookie":
+					cookieParams = append(cookieParams, goParam)
+				}
+			}
+			g.params = append(g.params, params)
+			args = append(args, goArg{Name: "params", Type: "*" + paramsName})
+		}
+
+		bodyArg := ""
+		bodyRequired := false
+		contentType := ""
+		if op.RequestBody != nil {
+			ptr := jsonPointer(
+				"paths", op.Path, strings.ToLower(op.Method), "requestBody",
+				"content", op.RequestBody.MediaType, "schema",
+			)
+			bodyType, err := g.tb.goType(op.RequestBody.Schema, methodName+"Request", ptr)
+			if err != nil {
+				return nil, err
+			}
+			if !isNilable(bodyType) {
+				bodyType = "*" + bodyType
+			}
+			args = append(args, goArg{Name: "body", Type: bodyType})
+			bodyArg = "body"
+			bodyRequired = op.RequestBody.Required
+			if op.RequestBody.MediaType != "application/json" {
+				contentType = op.RequestBody.MediaType
+			}
+		}
+
+		responseType := ""
+		responseValue := ""
+		accept := ""
+		if op.Success != nil && op.Success.HasContent {
+			ptr := jsonPointer(
+				"paths", op.Path, strings.ToLower(op.Method), "responses",
+				op.Success.Status, "content", op.Success.MediaType, "schema",
+			)
+			t, err := g.tb.goType(op.Success.Schema, methodName+"Response", ptr)
+			if err != nil {
+				return nil, err
+			}
+			if !isNilable(t) {
+				t = "*" + t
+			}
+			responseType = t
+			responseValue = strings.TrimPrefix(t, "*")
+			if op.Success.MediaType != "application/json" {
+				accept = op.Success.MediaType
+			}
+		}
+
+		g.methods = append(g.methods, goMethod{
+			Name:          methodName,
+			Doc:           methodDoc(op, methodName),
+			Args:          args,
+			Response:      responseType,
+			ResponseValue: responseValue,
+			Method:        op.Method,
+			PathExpr:      pathExpr,
+			Query:         queryParams,
+			Header:        headerParams,
+			Cookies:       cookieParams,
+			BodyArg:       bodyArg,
+			BodyRequired:  bodyRequired,
+			ContentType:   contentType,
+			Accept:        accept,
+		})
+	}
+
+	return g, nil
+}
+
+func goPathExpression(path string, pathArgs map[string]string) (string, error) {
+	var parts []string
+	rest := path
+	for {
+		open := strings.IndexByte(rest, '{')
+		if open < 0 {
+			break
+		}
+		closeIndex := strings.IndexByte(rest[open:], '}')
+		if closeIndex < 0 {
+			return "", fmt.Errorf("clientgen: path %q has an unterminated parameter", path)
+		}
+		closeIndex += open
+		if open > 0 {
+			parts = append(parts, strconv.Quote(rest[:open]))
+		}
+		name := rest[open+1 : closeIndex]
+		arg, ok := pathArgs[name]
+		if !ok {
+			return "", fmt.Errorf("clientgen: path %q uses undocumented parameter %q", path, name)
+		}
+		parts = append(parts, "zhclient.PathParam("+arg+")")
+		rest = rest[closeIndex+1:]
+	}
+	if rest != "" || len(parts) == 0 {
+		parts = append(parts, strconv.Quote(rest))
+	}
+
+	return strings.Join(parts, " + "), nil
+}
+
+func methodDoc(op *operationIR, methodName string) string {
+	doc := op.Summary
+	if doc == "" {
+		doc = methodName + " performs " + op.Method + " " + op.Path + "."
+	}
+	if op.Description != "" && op.Description != op.Summary {
+		doc += "\n\n" + op.Description
+	}
+	doc += "\n\n" + op.Method + " " + op.Path
+	if op.Deprecated {
+		doc += "\n\nDeprecated: this operation is deprecated."
+	}
+	return doc
+}
+
+func operationParameterPointer(op *operationIR, name string) string {
+	return jsonPointer("paths", op.Path, strings.ToLower(op.Method), "parameters", name)
+}
+
+func uniqueArgName(base string, used map[string]bool) string {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		base = "value"
+	}
+	name := base
+	for i := 2; used[name]; i++ {
+		name = fmt.Sprintf("%s%d", base, i)
+	}
+	used[name] = true
+	return name
+}
+
+func renderDocFile(api *apiIR, opts Options, header string) string {
+	title := api.Info.Title
+	if title == "" {
+		title = "the API"
+	}
+
+	var b strings.Builder
+	b.WriteString(header)
+	fmt.Fprintf(&b, "// Package %s provides a client for %s.\n", opts.Package, title)
+	if api.Info.Description != "" {
+		b.WriteString("//\n")
+		writeComment(&b, api.Info.Description)
+	}
+	if api.Info.Version != "" {
+		b.WriteString("//\n")
+		fmt.Fprintf(&b, "// API version: %s.\n", api.Info.Version)
+	}
+	b.WriteString("//\n")
+	b.WriteString("// Configure authentication, cookie sessions, CSRF, and session refresh\n")
+	b.WriteString("// with client runtime options passed to NewClient.\n")
+	fmt.Fprintf(&b, "package %s\n", opts.Package)
+	return b.String()
+}
+
+func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) string {
+	title := api.Info.Title
+	if title == "" {
+		title = "the API"
+	}
+	defaultBaseURL := defaultServerURL(api)
+
+	var b strings.Builder
+	b.WriteString(header)
+	fmt.Fprintf(&b, "package %s\n\n", opts.Package)
+
+	imports := []string{`zhclient "go.zerohttp.dev/client/v2"`}
+	if len(g.methods) > 0 {
+		imports = append(imports, `"context"`, `"net/http"`)
+	}
+	for _, method := range g.methods {
+		if len(method.Query) > 0 {
+			imports = append(imports, `"net/url"`)
+		}
+		for _, arg := range method.Args {
+			imports = append(imports, typeImportPathsForString(arg.Type)...)
+		}
+		imports = append(imports, typeImportPathsForString(method.Response)...)
+	}
+	b.WriteString(importBlock(uniqueStrings(imports)))
+
+	if defaultBaseURL != "" {
+		b.WriteString("// DefaultBaseURL is the first server URL from the OpenAPI document.\n")
+		fmt.Fprintf(&b, "const DefaultBaseURL = %q\n\n", defaultBaseURL)
+	}
+
+	fmt.Fprintf(&b, "// Client is an HTTP client for %s. It embeds the client runtime.\n", title)
+	b.WriteString("type Client struct {\n")
+	b.WriteString("\t*zhclient.Client\n")
+	b.WriteString("}\n\n")
+
+	b.WriteString("// NewClient returns a Client configured with opts.\n")
+	if defaultBaseURL != "" {
+		b.WriteString("// DefaultBaseURL is applied first, so a WithBaseURL option overrides it.\n")
+	} else {
+		b.WriteString("// A client.WithBaseURL option is required.\n")
+	}
+	b.WriteString("func NewClient(opts ...zhclient.Option) (*Client, error) {\n")
+	if defaultBaseURL != "" {
+		b.WriteString("\topts = append([]zhclient.Option{zhclient.WithBaseURL(DefaultBaseURL)}, opts...)\n")
+	}
+	b.WriteString("\truntime, err := zhclient.New(opts...)\n")
+	b.WriteString("\tif err != nil {\n")
+	b.WriteString("\t\treturn nil, err\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\treturn &Client{Client: runtime}, nil\n")
+	b.WriteString("}\n")
+
+	for _, method := range g.methods {
+		b.WriteString("\n")
+		writeComment(&b, method.Doc)
+		fmt.Fprintf(&b, "func (c *Client) %s(", method.Name)
+		for i, arg := range method.Args {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "%s %s", arg.Name, arg.Type)
+		}
+		b.WriteString(")")
+		if method.Response != "" {
+			fmt.Fprintf(&b, " (%s, error)", method.Response)
+		} else {
+			b.WriteString(" error")
+		}
+		b.WriteString(" {\n")
+
+		fmt.Fprintf(&b, "\tpath := %s\n", method.PathExpr)
+		if len(method.Query) > 0 {
+			b.WriteString("\tvar query url.Values\n")
+		}
+		if len(method.Header) > 0 {
+			b.WriteString("\tvar header http.Header\n")
+		}
+		if len(method.Cookies) > 0 {
+			b.WriteString("\tvar cookies []*http.Cookie\n")
+		}
+		if len(method.Query)+len(method.Header)+len(method.Cookies) > 0 {
+			b.WriteString("\tif params != nil {\n")
+			if len(method.Query) > 0 {
+				b.WriteString("\t\tquery = make(url.Values)\n")
+			}
+			if len(method.Header) > 0 {
+				b.WriteString("\t\theader = make(http.Header)\n")
+			}
+			for _, param := range method.Query {
+				writeQueryParam(&b, param)
+			}
+			for _, param := range method.Header {
+				writeHeaderParam(&b, param)
+			}
+			for _, param := range method.Cookies {
+				writeCookieParam(&b, param)
+			}
+			b.WriteString("\t}\n")
+		}
+
+		b.WriteString("\treq := zhclient.Request{\n")
+		fmt.Fprintf(&b, "\t\tMethod: %s,\n", httpMethodConstant(method.Method))
+		b.WriteString("\t\tPath:   path,\n")
+		if len(method.Query) > 0 {
+			b.WriteString("\t\tQuery:  query,\n")
+		}
+		if len(method.Header) > 0 {
+			b.WriteString("\t\tHeader: header,\n")
+		}
+		if len(method.Cookies) > 0 {
+			b.WriteString("\t\tCookies: cookies,\n")
+		}
+		if method.BodyArg != "" && method.BodyRequired {
+			b.WriteString("\t\tJSON:   body,\n")
+		}
+		if method.ContentType != "" {
+			fmt.Fprintf(&b, "\t\tContentType: %q,\n", method.ContentType)
+		}
+		if method.Accept != "" {
+			fmt.Fprintf(&b, "\t\tAccept: %q,\n", method.Accept)
+		}
+		b.WriteString("\t}\n")
+		if method.BodyArg != "" && !method.BodyRequired {
+			b.WriteString("\tif body != nil {\n")
+			b.WriteString("\t\treq.JSON = body\n")
+			b.WriteString("\t}\n")
+		}
+
+		if method.Response != "" {
+			fmt.Fprintf(&b, "\tvar out %s\n", method.ResponseValue)
+			b.WriteString("\tif err := c.Client.Do(ctx, req, &out); err != nil {\n")
+			b.WriteString("\t\treturn nil, err\n")
+			b.WriteString("\t}\n")
+			if strings.HasPrefix(method.Response, "*") {
+				b.WriteString("\treturn &out, nil\n")
+			} else {
+				b.WriteString("\treturn out, nil\n")
+			}
+		} else {
+			b.WriteString("\treturn c.Client.Do(ctx, req, nil)\n")
+		}
+		b.WriteString("}\n")
+	}
+
+	return b.String()
+}
+
+func writeQueryParam(b *strings.Builder, param goParam) {
+	if param.Slice {
+		writeSliceLoop(b, param, func(indent, value string) {
+			fmt.Fprintf(b, "%squery.Add(%q, zhclient.Value(%s))\n", indent, param.Name, value)
+		})
+		return
+	}
+	if param.Pointer {
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		fmt.Fprintf(b, "\t\t\tquery.Set(%q, zhclient.Value(*%s))\n", param.Name, param.Field)
+		b.WriteString("\t\t}\n")
+		return
+	}
+	fmt.Fprintf(b, "\t\tquery.Set(%q, zhclient.Value(%s))\n", param.Name, param.Field)
+}
+
+func writeHeaderParam(b *strings.Builder, param goParam) {
+	if param.Slice {
+		if param.Pointer {
+			fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+			fmt.Fprintf(b, "\t\t\theader.Set(%q, zhclient.JoinValues(*%s))\n", param.Name, param.Field)
+			b.WriteString("\t\t}\n")
+			return
+		}
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		fmt.Fprintf(b, "\t\t\theader.Set(%q, zhclient.JoinValues(%s))\n", param.Name, param.Field)
+		b.WriteString("\t\t}\n")
+		return
+	}
+	if param.Pointer {
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		fmt.Fprintf(b, "\t\t\theader.Set(%q, zhclient.Value(*%s))\n", param.Name, param.Field)
+		b.WriteString("\t\t}\n")
+		return
+	}
+	fmt.Fprintf(b, "\t\theader.Set(%q, zhclient.Value(%s))\n", param.Name, param.Field)
+}
+
+func writeCookieParam(b *strings.Builder, param goParam) {
+	if param.Slice {
+		writeSliceLoop(b, param, func(indent, value string) {
+			fmt.Fprintf(
+				b,
+				"%scookies = append(cookies, &http.Cookie{Name: %q, Value: zhclient.Value(%s)})\n",
+				indent, param.Name, value,
+			)
+		})
+		return
+	}
+	if param.Pointer {
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		fmt.Fprintf(
+			b,
+			"\t\t\tcookies = append(cookies, &http.Cookie{Name: %q, Value: zhclient.Value(*%s)})\n",
+			param.Name, param.Field,
+		)
+		b.WriteString("\t\t}\n")
+		return
+	}
+	fmt.Fprintf(
+		b,
+		"\t\tcookies = append(cookies, &http.Cookie{Name: %q, Value: zhclient.Value(%s)})\n",
+		param.Name, param.Field,
+	)
+}
+
+func writeSliceLoop(b *strings.Builder, param goParam, body func(indent, value string)) {
+	if param.Pointer {
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		fmt.Fprintf(b, "\t\t\tfor _, value := range *%s {\n", param.Field)
+		body("\t\t\t\t", "value")
+		b.WriteString("\t\t\t}\n")
+		b.WriteString("\t\t}\n")
+		return
+	}
+	fmt.Fprintf(b, "\t\tfor _, value := range %s {\n", param.Field)
+	body("\t\t\t", "value")
+	b.WriteString("\t\t}\n")
+}
+
+func renderModelsFile(opts Options, g *goBuilder, header string) string {
+	names := make([]string, 0, len(g.tb.types))
+	for name := range g.tb.types {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var imports []string
+	for _, name := range names {
+		def := g.tb.types[name]
+		imports = append(imports, typeImportPaths(def)...)
+	}
+	imports = uniqueStrings(imports)
+
+	var b strings.Builder
+	b.WriteString(header)
+	fmt.Fprintf(&b, "package %s\n\n", opts.Package)
+	b.WriteString(importBlock(imports))
+
+	for i, name := range names {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		def := g.tb.types[name]
+		if def.Doc != "" {
+			writeComment(&b, def.Doc)
+		} else {
+			fmt.Fprintf(&b, "// %s is generated from the OpenAPI document.\n", def.Name)
+		}
+
+		switch def.Kind {
+		case typeAlias:
+			fmt.Fprintf(&b, "type %s = %s\n", def.Name, def.Underlying)
+		case typeDefined:
+			fmt.Fprintf(&b, "type %s %s\n", def.Name, def.Underlying)
+		case typeStruct:
+			fmt.Fprintf(&b, "type %s struct {\n", def.Name)
+			for _, field := range def.Fields {
+				if field.Doc != "" {
+					writeComment(&b, field.Doc)
+				}
+				fmt.Fprintf(&b, "\t%s %s %s\n", field.Name, field.Type, field.Tag)
+			}
+			b.WriteString("}\n")
+		}
+	}
+
+	return b.String()
+}
+
+func renderParamsFile(opts Options, g *goBuilder, header string) string {
+	var imports []string
+	for _, params := range g.params {
+		for _, field := range params.Fields {
+			imports = append(imports, typeImportPathsForString(field.Type)...)
+		}
+	}
+	imports = uniqueStrings(imports)
+
+	var b strings.Builder
+	b.WriteString(header)
+	fmt.Fprintf(&b, "package %s\n\n", opts.Package)
+	b.WriteString(importBlock(imports))
+
+	for i, params := range g.params {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		writeComment(&b, params.Doc)
+		fmt.Fprintf(&b, "type %s struct {\n", params.Name)
+		for _, field := range params.Fields {
+			if field.Doc != "" {
+				writeComment(&b, field.Doc)
+			}
+			fmt.Fprintf(&b, "\t%s %s %s\n", field.Name, field.Type, field.Tag)
+		}
+		b.WriteString("}\n")
+	}
+
+	return b.String()
+}
+
+func defaultServerURL(api *apiIR) string {
+	if len(api.Servers) == 0 {
+		return ""
+	}
+	raw := strings.TrimSpace(api.Servers[0].URL)
+	if raw == "" || strings.ContainsAny(raw, "{}") || strings.ContainsFunc(raw, unicode.IsControl) {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return ""
+	}
+
+	return raw
+}
+
+func httpMethodConstant(method string) string {
+	switch method {
+	case "GET":
+		return "http.MethodGet"
+	case "HEAD":
+		return "http.MethodHead"
+	case "POST":
+		return "http.MethodPost"
+	case "PUT":
+		return "http.MethodPut"
+	case "PATCH":
+		return "http.MethodPatch"
+	case "DELETE":
+		return "http.MethodDelete"
+	case "CONNECT":
+		return "http.MethodConnect"
+	case "OPTIONS":
+		return "http.MethodOptions"
+	case "TRACE":
+		return "http.MethodTrace"
+	default:
+		return strconv.Quote(method)
+	}
+}
+
+func typeImportPaths(def *typeIR) []string {
+	paths := typeImportPathsForString(def.Underlying)
+	for _, field := range def.Fields {
+		paths = append(paths, typeImportPathsForString(field.Type)...)
+	}
+	return paths
+}
+
+func typeImportPathsForString(goType string) []string {
+	var paths []string
+	if strings.Contains(goType, "json.") {
+		paths = append(paths, `"encoding/json"`)
+	}
+	if strings.Contains(goType, "time.") {
+		paths = append(paths, `"time"`)
+	}
+	return paths
+}
+
+func uniqueStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	sort.Strings(in)
+	return slices.Compact(in)
+}
+
+func importBlock(imports []string) string {
+	if len(imports) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("import (\n")
+	for _, path := range imports {
+		b.WriteString("\t")
+		b.WriteString(path)
+		b.WriteString("\n")
+	}
+	b.WriteString(")\n\n")
+	return b.String()
+}
+
+func writeComment(b *strings.Builder, text string) {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
+			return ' '
+		default:
+			return r
+		}
+	}, text)
+
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimRight(line, " \t")
+		if line == "" {
+			b.WriteString("//\n")
+			continue
+		}
+		b.WriteString("// ")
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+}

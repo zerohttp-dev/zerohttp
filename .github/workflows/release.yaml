@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*.*.*'
+      - 'client/v*.*.*'
 
 permissions:
   contents: read
@@ -22,13 +23,20 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          module=$(awk '$1 == "module" { print $2; exit }' go.mod)
+          dir=.
+          version="$TAG"
+          if [[ "$TAG" == client/* ]]; then
+            dir=client
+            version="${TAG#client/}"
+          fi
+
+          module=$(awk '$1 == "module" { print $2; exit }' "$dir/go.mod")
           if [[ -z "$module" ]]; then
-            echo "::error::go.mod has no module directive"
+            echo "::error::$dir/go.mod has no module directive"
             exit 1
           fi
 
-          if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+          if [[ ! "$version" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::unsupported tag format: $TAG"
             exit 1
           fi
@@ -52,6 +60,10 @@ jobs:
           check-latest: true
 
       - name: Run Tests
+        run: go run gotest.tools/gotestsum@v1.13.0 -f testname -- ./... -race -count=1 -shuffle=on
+
+      - name: Run Client Tests
+        working-directory: client
         run: go run gotest.tools/gotestsum@v1.13.0 -f testname -- ./... -race -count=1 -shuffle=on
 
   release:

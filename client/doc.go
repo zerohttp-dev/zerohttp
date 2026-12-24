@@ -1,0 +1,58 @@
+// Package client is the runtime for generated zerohttp clients.
+//
+// It provides JSON request and response handling, RFC 9457 Problem Details
+// errors, bearer, basic, API-key, and cookie authentication, CSRF token
+// management, session refresh, request and response editors, and opt-in
+// retries. Generated packages embed [Client] and call [Client.Do] for each
+// operation.
+//
+// # Cookie sessions
+//
+// Browser-oriented APIs issue HttpOnly cookies and protect mutating requests
+// with a CSRF token. Configure both and the runtime adds the token, captures
+// rotated tokens from response headers, and refetches it after a CSRF
+// rejection:
+//
+//	c, err := client.New(
+//	    client.WithBaseURL("https://api.example.com"),
+//	    client.WithCookieAuth(),
+//	    client.WithCSRF(client.CSRFConfig{TokenPath: "/api/csrf"}),
+//	    client.WithSessionRefresh(client.RefreshConfig{
+//	        Path:      "/api/auth/refresh",
+//	        AuthPaths: []string{"/api/auth/"},
+//	    }),
+//	    client.WithUnauthorizedHandler(func() {
+//	        // The refresh token was rejected. Clear local session state.
+//	    }),
+//	)
+//
+// The CSRF token is fetched lazily before the first unsafe request. A 403
+// whose Problem Details mention CSRF triggers a refetch and retry. A 401 on a
+// non-auth path triggers one refresh and one retry. Concurrent refreshes are
+// serialized, so a burst of 401 responses causes a single refresh request.
+//
+// # Bearer tokens
+//
+// Non-browser clients usually send a bearer token instead:
+//
+//	c, err := client.New(
+//	    client.WithBaseURL("https://api.example.com"),
+//	    client.WithBearerTokenSource(tokenSource),
+//	)
+//
+// [TokenSource] is called for every request, so short-lived tokens can be
+// refreshed without rebuilding the client.
+//
+// # Requests
+//
+// Generated packages construct a [Request] with the operation method, path,
+// query, headers, and JSON body, then call [Client.Do]. [Value] renders scalar
+// path, query, header, and cookie parameters, and [PathParam] escapes one path
+// segment.
+//
+// # Errors
+//
+// Non-2xx responses return [*Error], which carries the status, headers, body,
+// request, and a decoded [Problem]. A malformed successful response returns
+// [*DecodeError]. Use errors.As to inspect either.
+package client

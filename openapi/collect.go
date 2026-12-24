@@ -1,6 +1,8 @@
 package openapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -64,6 +66,8 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 	b := &builder{set: NewSchemaSet()}
 	security := newSecurityIndex(cfg.Security)
 	declared := make(map[string]bool, len(cfg.Security))
+	operationIDs := make(map[string]string)
+	derivedIDs := make(map[string]bool)
 	var documented []string
 
 	if len(cfg.Security) > 0 {
@@ -103,6 +107,24 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 		}
 
 		path := pathTemplate(route.Pattern)
+		operationID := info.Endpoint.OperationID
+		derived := operationID == ""
+		if derived {
+			operationID = deriveOperationID(route.Method, path)
+		}
+		routeName := route.Method + " " + path
+		if previous, exists := operationIDs[operationID]; exists {
+			if !derived || !derivedIDs[operationID] {
+				return nil, fmt.Errorf(
+					"openapi: duplicate operation ID %q for %s and %s",
+					operationID, previous, routeName,
+				)
+			}
+			operationID = disambiguatedOperationID(operationID, route.Method, path, operationIDs)
+		}
+		operationIDs[operationID] = routeName
+		derivedIDs[operationID] = derived
+
 		documented = append(documented, path)
 		item := doc.Paths[path]
 		if item == nil {
@@ -110,7 +132,7 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 			doc.Paths[path] = item
 		}
 
-		op, err := b.operation(info, route.Method, route.Pattern)
+		op, err := b.operation(info, route.Method, route.Pattern, operationID)
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", route.Method, route.Pattern, err)
 		}
@@ -142,6 +164,19 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 		}
 	}
 	return doc, nil
+}
+
+// disambiguatedOperationID returns a stable operation ID for a derived ID
+// that collides with another route. The suffix hashes the route so the same
+// route always receives the same disambiguated name.
+func disambiguatedOperationID(base, method, path string, used map[string]string) string {
+	for n := 1; ; n++ {
+		sum := sha256.Sum256([]byte(method + " " + path + " " + strconv.Itoa(n)))
+		candidate := base + "_" + hex.EncodeToString(sum[:4])
+		if _, exists := used[candidate]; !exists {
+			return candidate
+		}
+	}
 }
 
 // inferredDocumentPath returns the default document path for the documented
@@ -237,9 +272,9 @@ type builder struct {
 	problem bool
 }
 
-func (b *builder) operation(info operationInfo, method, pattern string) (*Operation, error) {
+func (b *builder) operation(info operationInfo, method, pattern, operationID string) (*Operation, error) {
 	op := &Operation{
-		OperationID: info.Endpoint.OperationID,
+		OperationID: operationID,
 		Summary:     info.Endpoint.Summary,
 		Description: info.Endpoint.Description,
 		Tags:        info.Endpoint.Tags,
@@ -278,7 +313,9 @@ func (b *builder) operation(info operationInfo, method, pattern string) (*Operat
 
 	responses := Responses{}
 	success := &Response{Description: statusText(statusCode)}
-	if status.BodyAllowed(statusCode) {
+	// HEAD responses never carry a body, so their representation schema is
+	// not documented even when the handler's response type has one.
+	if status.BodyAllowed(statusCode) && method != http.MethodHead {
 		schema, err := b.set.Schema(info.Resp)
 		if err != nil {
 			return nil, err
@@ -353,11 +390,14 @@ func statusText(code int) string {
 }
 
 type requestField struct {
-	name     string
-	typ      reflect.Type
-	validate string
-	pathTag  string
-	queryTag string
+	name       string
+	typ        reflect.Type
+	validate   string
+	pathTag    string
+	queryTag   string
+	doc        string
+	example    string
+	hasExample bool
 }
 
 func (b *builder) parameters(reqType reflect.Type, pattern string) ([]*Parameter, error) {
@@ -392,6 +432,7 @@ func (b *builder) parameters(reqType reflect.Type, pattern string) ([]*Parameter
 				return nil, err
 			}
 			param.Schema = schema
+			b.applyParameterMetadata(param, field)
 		} else {
 			param.Schema = &Schema{Type: Type{TypeString}}
 		}
@@ -414,6 +455,7 @@ func (b *builder) parameters(reqType reflect.Type, pattern string) ([]*Parameter
 			return nil, err
 		}
 		param.Schema = schema
+		b.applyParameterMetadata(param, field)
 
 		params = append(params, param)
 		seen[field.queryTag] = true
@@ -429,6 +471,23 @@ func (b *builder) fieldSchema(field requestField) (*Schema, error) {
 	}
 	applyValidation(schema, field.typ, field.validate)
 	return schema, nil
+}
+
+// applyParameterMetadata copies doc and example tags onto a parameter. An
+// example that cannot be decoded for the field type is kept as its raw string
+// so documentation tags used by other tools do not break collection.
+func (b *builder) applyParameterMetadata(param *Parameter, field requestField) {
+	if field.doc != "" {
+		param.Description = field.doc
+	}
+	if !field.hasExample {
+		return
+	}
+	example, err := b.set.exampleValue(field.typ, field.example)
+	if err != nil {
+		example = field.example
+	}
+	param.Example = example
 }
 
 // requestFields flattens the fields of a request struct, including embedded
@@ -459,12 +518,16 @@ func requestFields(t reflect.Type) []requestField {
 				continue
 			}
 
+			example, hasExample := field.Tag.Lookup("example")
 			fields = append(fields, requestField{
-				name:     field.Name,
-				typ:      field.Type,
-				validate: field.Tag.Get("validate"),
-				pathTag:  tagName(field.Tag.Get("path")),
-				queryTag: tagName(field.Tag.Get("query")),
+				name:       field.Name,
+				typ:        field.Type,
+				validate:   field.Tag.Get("validate"),
+				pathTag:    tagName(field.Tag.Get("path")),
+				queryTag:   tagName(field.Tag.Get("query")),
+				doc:        field.Tag.Get("doc"),
+				example:    example,
+				hasExample: hasExample,
 			})
 		}
 	}

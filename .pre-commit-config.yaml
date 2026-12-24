@@ -17,4 +17,5 @@ repos:
       - id: pretty-format-json
         args: ["--autofix", "--indent=2", "--no-sort-keys"]
         files: \.json$
+        exclude: ^openapi/clientgen/testdata/
       - id: trailing-whitespace

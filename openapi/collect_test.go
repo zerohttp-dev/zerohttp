@@ -90,6 +90,9 @@ func TestCollect(t *testing.T) {
 	if users == nil || users.Post == nil || users.Get == nil {
 		t.Fatalf("users path = %+v", users)
 	}
+	if users.Get.OperationID != "getUsersById" {
+		t.Fatalf("derived operation ID = %q, want %q", users.Get.OperationID, "getUsersById")
+	}
 	// Implicit HEAD routes must not duplicate the GET operation.
 	if users.Head != nil {
 		t.Fatalf("implicit HEAD operation was documented: %+v", users.Head)
@@ -99,6 +102,9 @@ func TestCollect(t *testing.T) {
 	heads := doc.Paths["/heads/{id}"]
 	if heads == nil || heads.Head == nil || heads.Head.OperationID != "headUser" {
 		t.Fatalf("explicit HEAD operation missing: %+v", heads)
+	}
+	if resp := heads.Head.Responses["200"]; resp == nil || resp.Content != nil {
+		t.Fatalf("HEAD response should not document a body: %+v", resp)
 	}
 
 	post := users.Post
@@ -113,9 +119,17 @@ func TestCollect(t *testing.T) {
 		t.Fatal("request body with required fields must be marked required")
 	}
 
+	filesPath := doc.Paths["/files/{path}"]
+	if filesPath == nil || filesPath.Get == nil || filesPath.Get.OperationID != "getFilesByPath" {
+		t.Fatalf("wildcard operation ID = %+v", filesPath)
+	}
+
 	optional := doc.Paths["/optional/{id}"]
 	if optional == nil || optional.Post == nil || optional.Post.RequestBody == nil {
 		t.Fatalf("optional path = %+v", optional)
+	}
+	if optional.Post.OperationID != "postOptionalById" {
+		t.Fatalf("derived operation ID = %q, want %q", optional.Post.OperationID, "postOptionalById")
 	}
 	if optional.Post.RequestBody.Required {
 		t.Fatal("request body without required fields must be optional")

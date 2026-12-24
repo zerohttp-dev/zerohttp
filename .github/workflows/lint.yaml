@@ -30,8 +30,18 @@ jobs:
         with:
           version: v2.15.0
 
+      - name: Lint client runtime
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: client
+
       # go fix applies the toolchain's modernize analyzers. -diff exits
       # non-zero when anything is still fixable, so this fails the job instead
       # of letting the fixes pile up until someone runs go fix by hand.
       - name: Check for pending go fix changes
+        run: go fix -diff ./...
+
+      - name: Check for pending go fix changes in client
+        working-directory: client
         run: go fix -diff ./...

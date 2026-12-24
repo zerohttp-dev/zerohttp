@@ -10,9 +10,9 @@
 // [Handler] registers an endpoint whose request and response types are used
 // to build the operation:
 //
-//	app.POST("/users", openapi.Handler[CreateUserRequest, User](
+//	app.POST("/users", openapi.Handler[UserCreateRequest, UserResponse](
 //	    openapi.Endpoint{Summary: "Create a user", Status: http.StatusCreated},
-//	    func(w http.ResponseWriter, r *http.Request, req *CreateUserRequest) (*User, error) {
+//	    func(w http.ResponseWriter, r *http.Request, req *UserCreateRequest) (*UserResponse, error) {
 //	        return createUser(req)
 //	    },
 //	))
@@ -26,6 +26,14 @@
 // status code between 200 and 599. [Handler] panics on anything else. Statuses
 // that cannot carry a body (204, 205, and 304) produce a response without
 // content, both at runtime and in the generated document.
+//
+// Every operation in the collected document has an operationId.
+// Endpoint.OperationID sets it explicitly. When it is empty, [Collect] derives
+// one from the HTTP method and path template, so GET /users/{id} becomes
+// getUsersById and DELETE /files/{path} becomes deleteFilesByPath. Derived and
+// explicit IDs must be unique; Collect returns an error on a collision.
+// Renaming a path parameter changes its derived ID, so public APIs should set
+// Endpoint.OperationID explicitly to keep client method names stable.
 //
 // [Collect] walks the registered routes and builds the document:
 //
@@ -100,7 +108,7 @@
 // Build a document directly when you need full control:
 //
 //	set := openapi.NewSchemaSet()
-//	schema, err := set.Schema(reflect.TypeOf(CreateUserRequest{}))
+//	schema, err := set.Schema(reflect.TypeOf(UserCreateRequest{}))
 //	if err != nil {
 //	    return err
 //	}
@@ -138,10 +146,21 @@
 // name collision renames both participants with package-qualified names, or
 // with a stable hash suffix when two packages share a name.
 //
-// Struct fields are mapped using their json tags. Validation constraints from
-// validate tags are reflected in the schema where a direct JSON Schema
-// equivalent exists (min, max, len, gt, gte, lt, lte, oneof, eq, ne, required,
-// unique, and several format validators). Custom validators are ignored.
+// Struct fields are mapped using their json tags. doc and example tags add a
+// field description and example value. Examples are parsed from the tag using
+// the field type: strings use the tag as written, numbers and booleans are
+// parsed, durations accept time.ParseDuration syntax, and slices, maps, and
+// structs require valid JSON.
+//
+// Validation constraints from validate tags are reflected in the schema where
+// a direct JSON Schema equivalent exists (min, max, len, gt, gte, lt, lte,
+// oneof, eq, ne, required, unique, and several format validators). Custom
+// validators are ignored.
+//
+// Types whose JSON shape reflection cannot see, such as types implementing
+// json.Marshaler, produce an unconstrained schema by default. Implement
+// [SchemaProvider] or register a schema with [SchemaSet.Register] to describe
+// their wire format.
 //
 // A few common types are special-cased: time.Time is a date-time string,
 // time.Duration is an integer, []byte is a base64 string, json.RawMessage is
@@ -351,9 +370,10 @@ type Encoding struct {
 
 // Response describes a single response.
 type Response struct {
-	Description string                `json:"description"`
+	Description string                `json:"description,omitempty"`
 	Headers     map[string]*Header    `json:"headers,omitempty"`
 	Content     map[string]*MediaType `json:"content,omitempty"`
+	Ref         string                `json:"$ref,omitempty"`
 }
 
 // Header describes a response header.

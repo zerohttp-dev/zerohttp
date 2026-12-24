@@ -6,6 +6,7 @@ This example demonstrates generating an OpenAPI 3.1 document from typed handlers
 
 - Typed handlers with automatic request binding and validation
 - Schemas generated from the same structs used with `Bind`/`Validate`
+- Field descriptions and examples from `doc` and `example` struct tags
 - Path and query parameters derived from struct tags
 - Shared Problem Details error responses
 - The document served as JSON at `/openapi.json`
@@ -63,16 +64,16 @@ Each route is registered with `openapi.Handler`, which ties the request and
 response types to the endpoint:
 
 ```go
-app.GET("/users/{id}", openapi.Handler[GetUserRequest, User](
+app.GET("/users/{id}", openapi.Handler[UserPathRequest, UserResponse](
     openapi.Endpoint{Summary: "Get a user", Tags: []string{"users"}},
-    func(w http.ResponseWriter, r *http.Request, req *GetUserRequest) (*User, error) {
+    func(w http.ResponseWriter, r *http.Request, req *UserPathRequest) (*UserResponse, error) {
         return store.get(req.ID)
     },
 ))
 ```
 
-`GetUserRequest` uses a `path` tag for the parameter, so the generated document
-includes it as a typed path parameter. `CreateUserRequest` uses `json` and
+`UserPathRequest` uses a `path` tag for the parameter, so the generated document
+includes it as a typed path parameter. `UserCreateRequest` uses `json` and
 `validate` tags, which become the request body schema and its constraints.
 
 `openapi.Collect` walks the registered routes and builds the document:

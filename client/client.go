@@ -1,0 +1,778 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"strings"
+)
+
+// Version is the client runtime version. Release builds can set it with
+// -ldflags -X.
+var Version = "devel"
+
+// DefaultUserAgent is sent when no user agent is configured. It tracks
+// [Version], so release builds that set Version with -ldflags update it too.
+var DefaultUserAgent = "zhclient/" + Version
+
+// DefaultMaxErrorBytes limits how much of an error response body is retained.
+const DefaultMaxErrorBytes int64 = 1 << 20
+
+// TokenSource supplies a bearer token for a request.
+type TokenSource interface {
+	Token(context.Context) (string, error)
+}
+
+// TokenSourceFunc adapts a function to [TokenSource].
+type TokenSourceFunc func(context.Context) (string, error)
+
+// Token implements [TokenSource].
+func (f TokenSourceFunc) Token(ctx context.Context) (string, error) {
+	return f(ctx)
+}
+
+// Option configures a [Client].
+type Option func(*config) error
+
+type config struct {
+	baseURL         string
+	httpClient      *http.Client
+	jar             http.CookieJar
+	cookieAuth      bool
+	tokenSource     TokenSource
+	basic           *basicAuth
+	apiKey          *apiKey
+	requestEditors  []RequestEditor
+	responseEditors []ResponseEditor
+	csrf            *CSRFConfig
+	refresh         *RefreshConfig
+	unauthorized    func()
+	userAgent       string
+	maxErrorBytes   int64
+	retry           *RetryConfig
+}
+
+type basicAuth struct {
+	username string
+	password string
+}
+
+type apiKey struct {
+	in    string
+	name  string
+	value string
+}
+
+// WithBaseURL sets the API base URL. It is required unless the generated
+// client supplies a default from the OpenAPI servers list.
+func WithBaseURL(baseURL string) Option {
+	return func(cfg *config) error {
+		cfg.baseURL = baseURL
+
+		return nil
+	}
+}
+
+// WithHTTPClient uses hc as the transport. The client takes a copy, so the
+// original is not modified.
+func WithHTTPClient(hc *http.Client) Option {
+	return func(cfg *config) error {
+		if hc == nil {
+			return errors.New("client: HTTP client cannot be nil")
+		}
+		cfg.httpClient = hc
+
+		return nil
+	}
+}
+
+// WithCookieJar stores and sends cookies with jar.
+func WithCookieJar(jar http.CookieJar) Option {
+	return func(cfg *config) error {
+		if jar == nil {
+			return errors.New("client: cookie jar cannot be nil")
+		}
+		cfg.jar = jar
+
+		return nil
+	}
+}
+
+// WithCookieAuth enables an in-memory cookie jar, giving the client browser
+// session semantics without a browser. A jar is also created automatically
+// when CSRF or session refresh is configured and no jar is supplied.
+func WithCookieAuth() Option {
+	return func(cfg *config) error {
+		cfg.cookieAuth = true
+
+		return nil
+	}
+}
+
+// WithBearerToken sends token as the bearer token on every request.
+func WithBearerToken(token string) Option {
+	return WithBearerTokenSource(TokenSourceFunc(func(context.Context) (string, error) {
+		return token, nil
+	}))
+}
+
+// WithBearerTokenSource calls src for every request and sends the returned
+// token as a bearer token. An empty token is omitted.
+func WithBearerTokenSource(src TokenSource) Option {
+	return func(cfg *config) error {
+		if src == nil {
+			return errors.New("client: token source cannot be nil")
+		}
+		cfg.tokenSource = src
+
+		return nil
+	}
+}
+
+// WithBasicAuth sends HTTP basic authentication on every request.
+func WithBasicAuth(username, password string) Option {
+	return func(cfg *config) error {
+		cfg.basic = &basicAuth{username: username, password: password}
+
+		return nil
+	}
+}
+
+// WithAPIKey sends an API key in a request header.
+func WithAPIKey(name, value string) Option {
+	return WithAPIKeyIn("header", name, value)
+}
+
+// WithAPIKeyIn sends an API key in a header, query parameter, or cookie. The
+// location must be "header", "query", or "cookie".
+func WithAPIKeyIn(in, name, value string) Option {
+	return func(cfg *config) error {
+		switch in {
+		case "header", "query", "cookie":
+		default:
+			return fmt.Errorf("client: API key location %q must be header, query, or cookie", in)
+		}
+		if name == "" {
+			return errors.New("client: API key name is required")
+		}
+		cfg.apiKey = &apiKey{in: in, name: name, value: value}
+
+		return nil
+	}
+}
+
+// WithRequestEditor adds an outgoing request editor.
+func WithRequestEditor(editor RequestEditor) Option {
+	return func(cfg *config) error {
+		if editor == nil {
+			return errors.New("client: request editor cannot be nil")
+		}
+		cfg.requestEditors = append(cfg.requestEditors, editor)
+
+		return nil
+	}
+}
+
+// WithResponseEditor adds a response editor.
+func WithResponseEditor(editor ResponseEditor) Option {
+	return func(cfg *config) error {
+		if editor == nil {
+			return errors.New("client: response editor cannot be nil")
+		}
+		cfg.responseEditors = append(cfg.responseEditors, editor)
+
+		return nil
+	}
+}
+
+// WithCSRF enables CSRF token management. If no cookie jar is configured, an
+// in-memory jar is created so the CSRF cookie is retained.
+func WithCSRF(csrf CSRFConfig) Option {
+	return func(cfg *config) error {
+		copied := csrf
+		cfg.csrf = &copied
+
+		return nil
+	}
+}
+
+// WithSessionRefresh enables transparent session refresh on 401. If no cookie
+// jar is configured, an in-memory jar is created so refreshed session cookies
+// are retained.
+func WithSessionRefresh(refresh RefreshConfig) Option {
+	return func(cfg *config) error {
+		copied := refresh
+		cfg.refresh = &copied
+
+		return nil
+	}
+}
+
+// WithUnauthorizedHandler sets a callback invoked when the session cannot be
+// refreshed. It is called without any client locks held and may block.
+func WithUnauthorizedHandler(handler func()) Option {
+	return func(cfg *config) error {
+		cfg.unauthorized = handler
+
+		return nil
+	}
+}
+
+// WithUserAgent overrides the default user agent.
+func WithUserAgent(userAgent string) Option {
+	return func(cfg *config) error {
+		cfg.userAgent = userAgent
+
+		return nil
+	}
+}
+
+// WithMaxErrorBytes changes how much of an error response body is retained.
+func WithMaxErrorBytes(limit int64) Option {
+	return func(cfg *config) error {
+		if limit <= 0 {
+			return errors.New("client: max error bytes must be positive")
+		}
+		cfg.maxErrorBytes = limit
+
+		return nil
+	}
+}
+
+// WithRetry enables opt-in request retries.
+func WithRetry(retry RetryConfig) Option {
+	return func(cfg *config) error {
+		copied := retry
+		cfg.retry = &copied
+
+		return nil
+	}
+}
+
+// Client is the runtime shared by generated zerohttp clients. It is safe for
+// concurrent use.
+type Client struct {
+	baseURL         *url.URL
+	httpClient      *http.Client
+	requestEditors  []RequestEditor
+	responseEditors []ResponseEditor
+	tokenSource     TokenSource
+	basic           *basicAuth
+	apiKey          *apiKey
+	csrf            *csrfManager
+	refresh         *refreshManager
+	unauthorized    func()
+	userAgent       string
+	maxErrorBytes   int64
+	retry           *retryPolicy
+}
+
+// New creates a client. WithBaseURL is required unless a generated client
+// supplies a default.
+func New(opts ...Option) (*Client, error) {
+	cfg := config{
+		userAgent:     DefaultUserAgent,
+		maxErrorBytes: DefaultMaxErrorBytes,
+	}
+	for _, opt := range opts {
+		if opt == nil {
+			continue
+		}
+		if err := opt(&cfg); err != nil {
+			return nil, err
+		}
+	}
+
+	if cfg.baseURL == "" {
+		return nil, errors.New("client: base URL is required")
+	}
+	baseURL, err := url.Parse(cfg.baseURL)
+	if err != nil {
+		return nil, fmt.Errorf("client: parse base URL: %w", err)
+	}
+	if baseURL.Scheme != "http" && baseURL.Scheme != "https" {
+		return nil, fmt.Errorf("client: base URL scheme %q must be http or https", baseURL.Scheme)
+	}
+	if baseURL.Host == "" {
+		return nil, errors.New("client: base URL must include a host")
+	}
+	if cfg.tokenSource != nil && cfg.basic != nil {
+		return nil, errors.New("client: bearer and basic authentication are mutually exclusive")
+	}
+
+	hc := cfg.httpClient
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	httpClient := *hc
+	if cfg.jar != nil {
+		httpClient.Jar = cfg.jar
+	}
+	if httpClient.Jar == nil && (cfg.cookieAuth || cfg.csrf != nil || cfg.refresh != nil) {
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			return nil, fmt.Errorf("client: create cookie jar: %w", err)
+		}
+		httpClient.Jar = jar
+	}
+
+	c := &Client{
+		baseURL:         baseURL,
+		httpClient:      &httpClient,
+		requestEditors:  cfg.requestEditors,
+		responseEditors: cfg.responseEditors,
+		tokenSource:     cfg.tokenSource,
+		basic:           cfg.basic,
+		apiKey:          cfg.apiKey,
+		unauthorized:    cfg.unauthorized,
+		userAgent:       cfg.userAgent,
+		maxErrorBytes:   cfg.maxErrorBytes,
+	}
+	if cfg.csrf != nil {
+		csrf, err := newCSRFManager(c, *cfg.csrf)
+		if err != nil {
+			return nil, err
+		}
+		c.csrf = csrf
+	}
+	if cfg.refresh != nil {
+		refresh, err := newRefreshManager(c, *cfg.refresh)
+		if err != nil {
+			return nil, err
+		}
+		c.refresh = refresh
+	}
+	if cfg.retry != nil {
+		retry, err := newRetryPolicy(*cfg.retry)
+		if err != nil {
+			return nil, err
+		}
+		c.retry = retry
+	}
+
+	return c, nil
+}
+
+// BaseURL returns the configured base URL.
+func (c *Client) BaseURL() string {
+	return c.baseURL.String()
+}
+
+// HTTPClient returns the HTTP client used for requests. It may be modified,
+// for example to change the transport.
+func (c *Client) HTTPClient() *http.Client {
+	return c.httpClient
+}
+
+// CSRFToken returns the current CSRF token, or an empty string when CSRF is
+// not configured or no token has been seen.
+func (c *Client) CSRFToken() string {
+	if c.csrf == nil {
+		return ""
+	}
+
+	return c.csrf.tokenValue()
+}
+
+// FetchCSRFToken fetches a new CSRF token eagerly. It returns an error when
+// CSRF is not configured.
+func (c *Client) FetchCSRFToken(ctx context.Context) error {
+	if c.csrf == nil {
+		return errors.New("client: CSRF is not configured")
+	}
+
+	return c.csrf.fetch(ctx, true)
+}
+
+// Refresh performs a session refresh eagerly. It returns an error when session
+// refresh is not configured.
+func (c *Client) Refresh(ctx context.Context) error {
+	if c.refresh == nil {
+		return errors.New("client: session refresh is not configured")
+	}
+
+	return c.refresh.refresh(ctx, 0, true)
+}
+
+// Do sends req and decodes a successful JSON response into out. Pass a nil out
+// when the operation has no response body.
+func (c *Client) Do(ctx context.Context, req Request, out any) error {
+	if strings.TrimSpace(req.Method) == "" {
+		return errors.New("client: request method is required")
+	}
+	if req.Path == "" {
+		return errors.New("client: request path is required")
+	}
+	if req.JSON != nil && req.Body != nil {
+		return errors.New("client: request JSON and body are mutually exclusive")
+	}
+
+	body := req.Body
+	contentType := req.ContentType
+	if req.JSON != nil {
+		encoded, err := json.Marshal(req.JSON)
+		if err != nil {
+			return fmt.Errorf("client: encode request body: %w", err)
+		}
+		body = encoded
+		if contentType == "" {
+			contentType = "application/json"
+		}
+	}
+
+	resp, err := c.do(ctx, req, body, contentType, doOptions{
+		allowCSRF:    true,
+		allowRefresh: true,
+	})
+	if err != nil {
+		return err
+	}
+
+	return decodeResponse(resp, out)
+}
+
+type doOptions struct {
+	allowCSRF    bool
+	allowRefresh bool
+	skipRetry    bool
+}
+
+type attemptState struct {
+	refreshed    bool
+	csrfAttempts int
+}
+
+func (c *Client) do(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
+	state := attemptState{}
+	for attempt := 0; ; attempt++ {
+		var revision uint64
+		if opts.allowRefresh && c.refresh != nil {
+			revision = c.refresh.revision()
+		}
+
+		resp, err := c.send(ctx, req, body, contentType, opts)
+		if err != nil {
+			if !opts.skipRetry && c.retry != nil && attempt < c.retry.maxAttempts-1 && c.retry.retryableError(err, req) {
+				if err := c.retry.wait(ctx, attempt, 0); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			return nil, err
+		}
+
+		if resp.status >= 200 && resp.status < 300 {
+			return resp, nil
+		}
+
+		apiErr := c.newError(resp)
+
+		if opts.allowCSRF && c.csrf != nil && apiErr.StatusCode == http.StatusForbidden &&
+			state.csrfAttempts < c.csrf.maxRetries && isCSRFProblem(apiErr.Problem) {
+			state.csrfAttempts++
+			if err := c.csrf.fetch(ctx, true); err != nil {
+				return nil, err
+			}
+			continue
+		}
+
+		if opts.allowRefresh && c.refresh != nil && apiErr.StatusCode == http.StatusUnauthorized &&
+			!c.refresh.isAuthPath(req.Path) {
+			if state.refreshed {
+				c.notifyUnauthorized()
+				return nil, apiErr
+			}
+			if err := c.refresh.refresh(ctx, revision, false); err != nil {
+				if isUnauthorizedProblem(err) {
+					c.notifyUnauthorized()
+				}
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return nil, err
+				}
+				return nil, apiErr
+			}
+			state.refreshed = true
+			continue
+		}
+
+		if !opts.skipRetry && c.retry != nil && attempt < c.retry.maxAttempts-1 && c.retry.retryableStatus(resp.status, req) {
+			if err := c.retry.wait(ctx, attempt, retryAfter(resp.header)); err != nil {
+				return nil, err
+			}
+			continue
+		}
+
+		return nil, apiErr
+	}
+}
+
+type response struct {
+	status      int
+	header      http.Header
+	body        []byte
+	contentType string
+	request     *http.Request
+}
+
+func (c *Client) send(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
+	if opts.allowCSRF && c.csrf != nil && !c.csrf.isSafe(req.Method) {
+		if err := c.csrf.ensure(ctx); err != nil {
+			return nil, err
+		}
+	}
+
+	u, err := c.resolveURL(req.Path)
+	if err != nil {
+		return nil, nonRetryable(err)
+	}
+
+	header := make(http.Header, len(req.Header)+4)
+	for name, values := range req.Header {
+		header[name] = append([]string(nil), values...)
+	}
+	query := make(url.Values, len(req.Query))
+	for name, values := range req.Query {
+		query[name] = append([]string(nil), values...)
+	}
+	cookies := append([]*http.Cookie(nil), req.Cookies...)
+
+	if err := c.applyAuth(ctx, header, query, &cookies); err != nil {
+		return nil, nonRetryable(err)
+	}
+
+	if header.Get("Accept") == "" {
+		accept := req.Accept
+		if accept == "" {
+			accept = "application/json"
+		}
+		header.Set("Accept", accept)
+	}
+	if header.Get("User-Agent") == "" && c.userAgent != "" {
+		header.Set("User-Agent", c.userAgent)
+	}
+	if contentType != "" && header.Get("Content-Type") == "" {
+		header.Set("Content-Type", contentType)
+	}
+	if c.csrf != nil && !c.csrf.isSafe(req.Method) {
+		if token := c.csrf.tokenValue(); token != "" && header.Get(c.csrf.headerName) == "" {
+			header.Set(c.csrf.headerName, token)
+		}
+	}
+	if len(query) > 0 {
+		merged, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return nil, nonRetryable(fmt.Errorf("client: parse URL query: %w", err))
+		}
+		for name, values := range query {
+			merged[name] = append(merged[name], values...)
+		}
+		u.RawQuery = merged.Encode()
+	}
+
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, req.Method, u.String(), reader)
+	if err != nil {
+		return nil, nonRetryable(fmt.Errorf("client: create request: %w", err))
+	}
+	httpReq.Header = header
+	if host := httpReq.Header.Get("Host"); host != "" {
+		httpReq.Host = host
+		httpReq.Header.Del("Host")
+	}
+	for _, cookie := range cookies {
+		if cookie != nil {
+			httpReq.AddCookie(cookie)
+		}
+	}
+
+	for _, editor := range c.requestEditors {
+		if err := editor(ctx, httpReq); err != nil {
+			return nil, nonRetryable(err)
+		}
+	}
+
+	httpResp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = httpResp.Body.Close()
+	}()
+
+	if c.csrf != nil {
+		c.csrf.observe(httpResp.Header)
+	}
+
+	var data []byte
+	if httpResp.StatusCode >= 300 {
+		data, err = io.ReadAll(io.LimitReader(httpResp.Body, c.maxErrorBytes))
+	} else {
+		data, err = io.ReadAll(httpResp.Body)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("client: read response body: %w", err)
+	}
+
+	for _, editor := range c.responseEditors {
+		synthetic := &http.Response{
+			Status:        httpResp.Status,
+			StatusCode:    httpResp.StatusCode,
+			Proto:         httpResp.Proto,
+			ProtoMajor:    httpResp.ProtoMajor,
+			ProtoMinor:    httpResp.ProtoMinor,
+			Header:        httpResp.Header.Clone(),
+			Body:          io.NopCloser(bytes.NewReader(data)),
+			ContentLength: int64(len(data)),
+			Trailer:       httpResp.Trailer.Clone(),
+			Request:       httpReq,
+		}
+		if err := editor(ctx, synthetic); err != nil {
+			_ = synthetic.Body.Close()
+			return nil, nonRetryable(err)
+		}
+		_ = synthetic.Body.Close()
+	}
+
+	return &response{
+		status:      httpResp.StatusCode,
+		header:      httpResp.Header.Clone(),
+		body:        data,
+		contentType: httpResp.Header.Get("Content-Type"),
+		request:     httpReq,
+	}, nil
+}
+
+func (c *Client) resolveURL(reqPath string) (*url.URL, error) {
+	if strings.HasPrefix(reqPath, "http://") || strings.HasPrefix(reqPath, "https://") {
+		return nil, errors.New("client: request path must be relative to the base URL")
+	}
+
+	base := *c.baseURL
+	base.RawQuery = ""
+	base.Fragment = ""
+	baseString := strings.TrimSuffix(base.String(), "/")
+	if !strings.HasPrefix(reqPath, "/") {
+		reqPath = "/" + reqPath
+	}
+
+	u, err := url.Parse(baseString + reqPath)
+	if err != nil {
+		return nil, err
+	}
+	if c.baseURL.RawQuery != "" {
+		// A base URL may carry required parameters, such as an API version.
+		baseQuery, err := url.ParseQuery(c.baseURL.RawQuery)
+		if err != nil {
+			return nil, fmt.Errorf("client: parse base URL query: %w", err)
+		}
+		for name, values := range u.Query() {
+			baseQuery[name] = append(baseQuery[name], values...)
+		}
+		u.RawQuery = baseQuery.Encode()
+	}
+	return u, nil
+}
+
+func (c *Client) applyAuth(ctx context.Context, header http.Header, query url.Values, cookies *[]*http.Cookie) error {
+	if header.Get("Authorization") == "" {
+		switch {
+		case c.tokenSource != nil:
+			token, err := c.tokenSource.Token(ctx)
+			if err != nil {
+				return fmt.Errorf("client: get bearer token: %w", err)
+			}
+			if token != "" {
+				header.Set("Authorization", "Bearer "+token)
+			}
+		case c.basic != nil:
+			credentials := c.basic.username + ":" + c.basic.password
+			header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(credentials)))
+		}
+	}
+
+	if c.apiKey != nil {
+		switch c.apiKey.in {
+		case "header":
+			if header.Get(c.apiKey.name) == "" {
+				header.Set(c.apiKey.name, c.apiKey.value)
+			}
+		case "query":
+			if query.Get(c.apiKey.name) == "" {
+				query.Set(c.apiKey.name, c.apiKey.value)
+			}
+		case "cookie":
+			found := false
+			for _, cookie := range *cookies {
+				if cookie != nil && cookie.Name == c.apiKey.name {
+					found = true
+					break
+				}
+			}
+			if !found {
+				// Request cookies are written to the Cookie header; browser storage
+				// attributes such as Secure and HttpOnly do not apply.
+				*cookies = append(*cookies, &http.Cookie{Name: c.apiKey.name, Value: c.apiKey.value}) //nolint:gosec // request cookie, not browser storage
+			}
+		}
+	}
+
+	return nil
+}
+
+func (c *Client) newError(resp *response) *Error {
+	return &Error{
+		StatusCode: resp.status,
+		Header:     resp.header.Clone(),
+		Problem:    decodeProblem(resp.status, resp.contentType, resp.body),
+		Body:       resp.body,
+		Request:    resp.request,
+	}
+}
+
+func (c *Client) notifyUnauthorized() {
+	if c.unauthorized != nil {
+		c.unauthorized()
+	}
+}
+
+func decodeResponse(resp *response, out any) error {
+	if out == nil {
+		return nil
+	}
+	if len(resp.body) == 0 {
+		return &DecodeError{
+			StatusCode:  resp.status,
+			ContentType: resp.contentType,
+			Body:        resp.body,
+			Err:         errors.New("empty response body"),
+		}
+	}
+	if !isJSONContentType(resp.contentType) {
+		return &DecodeError{
+			StatusCode:  resp.status,
+			ContentType: resp.contentType,
+			Body:        resp.body,
+			Err:         fmt.Errorf("unexpected content type %q", resp.contentType),
+		}
+	}
+	if err := json.Unmarshal(resp.body, out); err != nil {
+		return &DecodeError{
+			StatusCode:  resp.status,
+			ContentType: resp.contentType,
+			Body:        resp.body,
+			Err:         err,
+		}
+	}
+
+	return nil
+}

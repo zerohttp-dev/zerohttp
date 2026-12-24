@@ -44,12 +44,14 @@ dev: check-pre-commit
 audit:
 	go mod verify
 	$(GOVULNCHECK) ./...
+	cd client && $(GOVULNCHECK) ./...
 	cd examples && $(GOVULNCHECK) ./...
 	cd benchmarks && $(GOVULNCHECK) ./...
 	cd secprobe && $(GOVULNCHECK) ./...
 
 cover:
 	$(GOTESTSUM) $(TESTFLAGS) $(COVERFLAGS)
+	cd client && $(GOTESTSUM) $(TESTFLAGS) $(COVERFLAGS)
 
 cover-html:
 	$(GOTESTSUM) $(TESTFLAGS) $(COVERFLAGS) -coverprofile=coverage.out
@@ -57,15 +59,18 @@ cover-html:
 
 fmt:
 	$(GOLANGCI_LINT) fmt
+	cd client && $(GOLANGCI_LINT) fmt
 
 lint:
 	$(GOLANGCI_LINT) run
+	cd client && $(GOLANGCI_LINT) run
 
 pre-commit: check-pre-commit
 	pre-commit run --all-files
 
 test:
 	$(GOTESTSUM) $(TESTFLAGS)
+	cd client && $(GOTESTSUM) $(TESTFLAGS)
 	cd examples && $(GOTESTSUM) $(TESTFLAGS)
 
 secprobe:
@@ -73,14 +78,17 @@ secprobe:
 
 bench:
 	go test -bench=. -benchmem -run=^$$ ./...
+	cd client && go test -bench=. -benchmem -run=^$$ ./...
 
 tidy:
 	go mod tidy -v
+	cd client && go mod tidy -v
 	cd examples && go mod tidy -v
 	cd benchmarks && go mod tidy -v
 	cd secprobe && go mod tidy -v
 
 update-deps: tidy
 	go get -u ./...
+	cd client && go get -u ./...
 	cd examples && go get -u ./...
 	cd benchmarks && go get -u ./...

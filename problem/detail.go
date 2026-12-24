@@ -93,6 +93,54 @@ func (p *Detail) MarshalJSON() ([]byte, error) {
 	return json.Marshal(result)
 }
 
+// Decode decodes a Problem Details response. Extension members are preserved
+// as top-level fields, and the standard RFC 9457 members are decoded into
+// their typed fields rather than duplicated in Extensions.
+//
+// Decode is a method rather than UnmarshalJSON so that structs embedding
+// Detail keep decoding their own fields normally.
+func (p *Detail) Decode(data []byte) error {
+	if p == nil {
+		return fmt.Errorf("problem: decode detail: nil receiver")
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("problem: decode detail: %w", err)
+	}
+
+	var out Detail
+	for key, value := range fields {
+		var err error
+		switch key {
+		case "type":
+			err = json.Unmarshal(value, &out.Type)
+		case "title":
+			err = json.Unmarshal(value, &out.Title)
+		case "status":
+			err = json.Unmarshal(value, &out.Status)
+		case "detail":
+			err = json.Unmarshal(value, &out.Detail)
+		case "instance":
+			err = json.Unmarshal(value, &out.Instance)
+		default:
+			var extension any
+			if err = json.Unmarshal(value, &extension); err == nil {
+				if out.Extensions == nil {
+					out.Extensions = make(map[string]any)
+				}
+				out.Extensions[key] = extension
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("problem: decode %q: %w", key, err)
+		}
+	}
+
+	*p = out
+	return nil
+}
+
 // Set adds an extension field to the problem detail. Extension fields are
 // included as top-level JSON properties. Keys that collide with the standard
 // RFC 9457 members (type, title, status, detail, instance) are ignored.

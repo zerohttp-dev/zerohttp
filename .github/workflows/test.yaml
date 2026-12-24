@@ -33,6 +33,10 @@ jobs:
       - name: Run Tests
         run: go run gotest.tools/gotestsum@v1.13.0 -f testname -- ./... -race -count=1 -coverprofile=coverage.txt -covermode=atomic -shuffle=on
 
+      - name: Run Client Runtime Tests
+        working-directory: client
+        run: go run gotest.tools/gotestsum@v1.13.0 -f testname -- ./... -race -count=1 -shuffle=on
+
       - name: Rewrite coverage paths
         if: ${{ matrix.os == 'ubuntu-latest' }}
         run: sed -i 's|^go.zerohttp.dev/zerohttp/v2/|github.com/zerohttp-dev/zerohttp/|' coverage.txt
@@ -59,7 +63,7 @@ jobs:
 
       - name: Check module tidy drift
         run: |
-          for dir in . examples benchmarks secprobe; do
+          for dir in . client examples benchmarks secprobe; do
             (cd "$dir" && go mod tidy -diff)
           done
 

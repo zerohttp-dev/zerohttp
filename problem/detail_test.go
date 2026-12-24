@@ -83,6 +83,137 @@ func TestDetail_MarshalJSON(t *testing.T) {
 	}
 }
 
+func TestDetail_Decode(t *testing.T) {
+	input := `{
+		"type": "https://example.com/error",
+		"title": "Bad Request",
+		"status": 400,
+		"detail": "invalid request",
+		"instance": "/users/42",
+		"code": "ERR001",
+		"count": 3,
+		"nested": {"field": "email"},
+		"nilValue": null
+	}`
+
+	var detail Detail
+	if err := detail.Decode([]byte(input)); err != nil {
+		t.Fatalf("Decode() error = %v", err)
+	}
+
+	zhtest.AssertEqual(t, "https://example.com/error", detail.Type)
+	zhtest.AssertEqual(t, "Bad Request", detail.Title)
+	zhtest.AssertEqual(t, http.StatusBadRequest, detail.Status)
+	zhtest.AssertEqual(t, "invalid request", detail.Detail)
+	zhtest.AssertEqual(t, "/users/42", detail.Instance)
+
+	zhtest.AssertEqual(t, "ERR001", detail.Extensions["code"])
+	zhtest.AssertEqual(t, float64(3), detail.Extensions["count"])
+	zhtest.AssertEqual(t, map[string]any{"field": "email"}, detail.Extensions["nested"])
+	value, exists := detail.Extensions["nilValue"]
+	zhtest.AssertTrue(t, exists)
+	zhtest.AssertNil(t, value)
+
+	for _, key := range []string{"type", "title", "status", "detail", "instance"} {
+		if _, exists := detail.Extensions[key]; exists {
+			t.Fatalf("reserved member %q was stored as an extension", key)
+		}
+	}
+}
+
+func TestDetail_Decode_RoundTrip(t *testing.T) {
+	original := &Detail{
+		Type:   "https://example.com/error",
+		Title:  "Conflict",
+		Status: http.StatusConflict,
+		Detail: "already exists",
+		Extensions: map[string]any{
+			"code":   "ERR409",
+			"fields": []any{"name", "email"},
+		},
+	}
+
+	data, err := json.Marshal(original)
+	if err != nil {
+		t.Fatalf("Marshal() error = %v", err)
+	}
+
+	var decoded Detail
+	if err := decoded.Decode(data); err != nil {
+		t.Fatalf("Decode() error = %v", err)
+	}
+
+	zhtest.AssertEqual(t, original.Type, decoded.Type)
+	zhtest.AssertEqual(t, original.Title, decoded.Title)
+	zhtest.AssertEqual(t, original.Status, decoded.Status)
+	zhtest.AssertEqual(t, original.Detail, decoded.Detail)
+	zhtest.AssertEqual(t, "ERR409", decoded.Extensions["code"])
+	zhtest.AssertEqual(t, []any{"name", "email"}, decoded.Extensions["fields"])
+}
+
+func TestDetail_Decode_Empty(t *testing.T) {
+	for _, input := range []string{`{}`, `null`} {
+		var detail Detail
+		if err := detail.Decode([]byte(input)); err != nil {
+			t.Fatalf("Decode(%s) error = %v", input, err)
+		}
+		zhtest.AssertEmpty(t, detail.Title)
+		zhtest.AssertEqual(t, 0, detail.Status)
+		zhtest.AssertLen(t, detail.Extensions, 0)
+	}
+}
+
+func TestDetail_Decode_Errors(t *testing.T) {
+	for _, input := range []string{`[]`, `"text"`, `{"status":"bad"}`} {
+		var detail Detail
+		if err := detail.Decode([]byte(input)); err == nil {
+			t.Fatalf("Decode(%s) expected an error", input)
+		}
+	}
+
+	var nilDetail *Detail
+	if err := nilDetail.Decode([]byte(`{}`)); err == nil {
+		t.Fatal("Decode() on a nil receiver expected an error")
+	}
+}
+
+func TestDetail_EmbeddingPreservesOuterFields(t *testing.T) {
+	type APIError struct {
+		Detail
+		TraceID string `json:"traceId"`
+	}
+	type APIErrorPtr struct {
+		*Detail
+		TraceID string `json:"traceId"`
+	}
+	input := []byte(`{"title":"Conflict","status":409,"traceId":"abc"}`)
+
+	t.Run("value", func(t *testing.T) {
+		var got APIError
+		if err := json.Unmarshal(input, &got); err != nil {
+			t.Fatalf("Unmarshal() error = %v", err)
+		}
+		zhtest.AssertEqual(t, "Conflict", got.Title)
+		zhtest.AssertEqual(t, http.StatusConflict, got.Status)
+		zhtest.AssertEqual(t, "abc", got.TraceID)
+		zhtest.AssertLen(t, got.Extensions, 0)
+	})
+
+	t.Run("pointer", func(t *testing.T) {
+		var got APIErrorPtr
+		if err := json.Unmarshal(input, &got); err != nil {
+			t.Fatalf("Unmarshal() error = %v", err)
+		}
+		if got.Detail == nil {
+			t.Fatal("embedded Detail was not allocated")
+		}
+		zhtest.AssertEqual(t, "Conflict", got.Title)
+		zhtest.AssertEqual(t, http.StatusConflict, got.Status)
+		zhtest.AssertEqual(t, "abc", got.TraceID)
+		zhtest.AssertLen(t, got.Extensions, 0)
+	})
+}
+
 func TestNewValidationDetail(t *testing.T) {
 	errs := []ValidationError{
 		{Detail: "required", Pointer: "#/name"},
