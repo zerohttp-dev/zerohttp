@@ -1,10 +1,11 @@
 // Package client is the runtime for generated zerohttp clients.
 //
-// It provides JSON request and response handling, RFC 9457 Problem Details
-// errors, bearer, basic, API-key, and cookie authentication, CSRF token
-// management, session refresh, request and response editors, and opt-in
-// retries. Generated packages embed [Client] and call [Client.Do] for each
-// operation.
+// It provides JSON, form, multipart, text, binary, and streaming request
+// bodies; JSON, text, and streaming responses; RFC 9457 Problem Details
+// errors; bearer, basic, API-key, OAuth2, and cookie authentication; CSRF token
+// management; session refresh; request and response editors; and opt-in
+// retries. Generated packages embed [Client] and call [Client.Do] or
+// [Client.DoStream] for each operation.
 //
 // # Cookie sessions
 //
@@ -46,13 +47,20 @@
 // # Requests
 //
 // Generated packages construct a [Request] with the operation method, path,
-// query, headers, and JSON body, then call [Client.Do]. [Value] renders scalar
+// query, headers, and body, then call [Client.Do]. [Value] renders scalar
 // path, query, header, and cookie parameters, and [PathParam] escapes one path
-// segment.
+// segment. [FormBody] and [MultipartBody] serialize struct bodies. A
+// [Request.BodyReader] streams a request body but cannot be replayed, so it
+// disables CSRF retry, session refresh, and retries for that call.
+//
+// Fields that may be absent, null, or set use [Optional]. Generated models
+// omit unset optional fields from JSON and preserve explicit nulls.
 //
 // # Errors
 //
 // Non-2xx responses return [*Error], which carries the status, headers, body,
-// request, and a decoded [Problem]. A malformed successful response returns
-// [*DecodeError]. Use errors.As to inspect either.
+// request, and a decoded [Problem]. Generated clients also implement
+// [ErrorDecoder] so documented error bodies become typed errors that wrap
+// [*Error]. A malformed successful or documented error response returns
+// [*DecodeError]. Use errors.As to inspect any of them.
 package client

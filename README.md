@@ -216,14 +216,59 @@ _, _ = openapi.Collect(app, openapi.Config{
 
 JSON only: no UI, no YAML. Schemas are derived from the same structs and `validate` tags used for binding. See [`examples/core/openapi`](examples/core/openapi).
 
-The same document generates a standalone, typed Go client:
+The same handlers generate a standalone, typed Go client. Generation runs in
+the server, from the in-memory document, so there is no spec file to go stale:
 
-```sh
-go install go.zerohttp.dev/zerohttp/v2/cmd/zhclient@latest
-zhclient generate -spec openapi.json -out ./sdk/users -package usersapi -module example.com/sdk/users
+```go
+doc, err := openapi.Collect(app, openapi.Config{Info: info})
+if err != nil {
+    log.Fatal(err)
+}
+if err := clientgen.Generate(doc, clientgen.Options{
+    Out:     "../users-sdk/usersapi",
+    Package: "usersapi",
+}); err != nil {
+    log.Fatal(err)
+}
 ```
 
-Generated clients embed the `go.zerohttp.dev/client/v2` runtime and support cookie sessions, CSRF bootstrap and retry, refresh on 401, bearer, basic, and API-key authentication, typed Problem Details errors, and opt-in retries. Regeneration is deterministic, and `zhclient generate -check` detects drift in CI.
+Run that generation from a small command in the server repository, at build
+time, or in CI. `Out` can point at a checkout of a separate SDK repository.
+
+Generated packages depend only on the standard library and the
+`go.zerohttp.dev/client/v2` runtime. They cover:
+
+- Typed models for objects, enums, `allOf`, mixed `additionalProperties`,
+  discriminated `oneOf` unions, and input/output variants for `readOnly` and
+  `writeOnly` fields. Optional nullable fields use `zhclient.Optional[T]`, so
+  absent, null, and zero values stay distinct.
+- JSON, form, multipart, text, binary, and streaming request bodies, plus
+  JSON, text, and streaming responses.
+- Path, query, header, and cookie parameters, including `form`,
+  `spaceDelimited`, `pipeDelimited`, `deepObject`, `simple`, `explode`, and
+  `allowReserved`.
+- Server variables and operation-level server overrides.
+- Bearer, basic, API-key, OAuth2, and OIDC security with scopes and OR/AND
+  requirements.
+- Typed results for multiple success statuses and response headers, and typed
+  errors for every documented non-2xx response.
+- Cookie sessions, CSRF bootstrap and retry, refresh on 401, and opt-in
+  retries with replay protection for streams.
+
+Regeneration is deterministic. Commit the generated package and rerun the same
+generation in CI with `Check: true`; it fails without writing when committed
+output differs:
+
+```go
+err := clientgen.Generate(doc, clientgen.Options{
+    Out:     "../users-sdk/usersapi",
+    Package: "usersapi",
+    Check:   true,
+})
+```
+
+See [`openapi/clientgen`](openapi/clientgen/) for the full guide, including
+publishing an SDK repository and its release workflow.
 
 ### Response Helpers
 
