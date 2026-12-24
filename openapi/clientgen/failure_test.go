@@ -92,7 +92,10 @@ func failureDocument() *openapi.Document {
 					"default": {
 						Description: "Unexpected Error",
 						Content: map[string]*openapi.MediaType{
-							"application/json": {Schema: &openapi.Schema{Ref: "#/components/schemas/Problem"}},
+							"application/json": {Schema: &openapi.Schema{AnyOf: []*openapi.Schema{
+								{Ref: "#/components/schemas/Problem"},
+								{Type: openapi.Type{openapi.TypeNull}},
+							}}},
 						},
 					},
 				},
@@ -192,6 +195,10 @@ func TestFailureTypes(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte("{"))
+		case "/items/null":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("null"))
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusInternalServerError)
@@ -256,6 +263,11 @@ func TestFailureTypes(t *testing.T) {
 	var decodeErr *zhclient.DecodeError
 	if !errors.As(err, &decodeErr) || decodeErr.StatusCode != http.StatusNotFound {
 		t.Fatalf("broken error = %v", err)
+	}
+
+	_, err = c.GetItem(ctx, "null")
+	if !errors.As(err, &apiErr) || apiErr.Default != nil {
+		t.Fatalf("nullable default error = %+v, %v", apiErr, err)
 	}
 
 	_, err = c.GetItem(ctx, "other")

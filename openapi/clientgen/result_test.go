@@ -60,6 +60,15 @@ func resultDocument() *openapi.Document {
 							"application/json": {Schema: &openapi.Schema{Ref: "#/components/schemas/Job"}},
 						},
 					},
+					"203": {
+						Description: "Nullable",
+						Content: map[string]*openapi.MediaType{
+							"application/json": {Schema: &openapi.Schema{AnyOf: []*openapi.Schema{
+								{Ref: "#/components/schemas/Job"},
+								{Type: openapi.Type{openapi.TypeNull}},
+							}}},
+						},
+					},
 					"204": {Description: "No Content"},
 				},
 			}},
@@ -113,6 +122,7 @@ func TestGenerateResultTypes(t *testing.T) {
 		"XEnabled bool",
 		"Status200 *User",
 		"Status202 *Job",
+		"Status203 *Job",
 		"func (r *GetUserResult) DecodeResponse(status int, header http.Header, body []byte) error",
 		"strconv.ParseInt(value, 10, 32)",
 		"time.Parse(time.RFC3339, value)",
@@ -168,6 +178,14 @@ func TestResultTypes(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(` + "`" + `{"id":"job"}` + "`" + `))
+		case "/users/nullable":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNonAuthoritativeInfo)
+			_, _ = w.Write([]byte(` + "`" + `{"id":"nullable"}` + "`" + `))
+		case "/users/nullable-null":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNonAuthoritativeInfo)
+			_, _ = w.Write([]byte(` + "`" + `null` + "`" + `))
 		case "/users/none":
 			w.WriteHeader(http.StatusNoContent)
 		case "/users/bad-header":
@@ -213,6 +231,22 @@ func TestResultTypes(t *testing.T) {
 	}
 	if result.StatusCode != 202 || result.Status202 == nil || result.Status202.ID != "job" {
 		t.Fatalf("accepted result = %+v", result)
+	}
+
+	result, err = c.GetUser(ctx, "nullable")
+	if err != nil {
+		t.Fatalf("GetUser(nullable) error = %v", err)
+	}
+	if result.Status203 == nil || result.Status203.ID != "nullable" {
+		t.Fatalf("nullable result = %+v", result)
+	}
+
+	result, err = c.GetUser(ctx, "nullable-null")
+	if err != nil {
+		t.Fatalf("GetUser(nullable-null) error = %v", err)
+	}
+	if result.Status203 != nil {
+		t.Fatalf("nullable-null result = %+v", result)
 	}
 
 	result, err = c.GetUser(ctx, "none")

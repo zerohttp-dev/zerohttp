@@ -149,9 +149,8 @@ func writeFailure(b *strings.Builder, def *typeIR) {
 func writeFailureStatus(b *strings.Builder, status failureStatusIR) {
 	switch status.Kind {
 	case responseJSON:
-		typ := strings.TrimPrefix(status.Type, "*")
 		b.WriteString("\t\tif len(base.Body) > 0 {\n")
-		fmt.Fprintf(b, "\t\t\tvar value %s\n", typ)
+		fmt.Fprintf(b, "\t\t\tvar value %s\n", status.Type)
 		b.WriteString("\t\t\tif err := json.Unmarshal(base.Body, &value); err != nil {\n")
 		b.WriteString("\t\t\t\treturn err\n\t\t\t}\n")
 		if strings.HasPrefix(status.Type, "*") {

@@ -308,8 +308,7 @@ func resultFieldType(typ string) string {
 func writeResultStatus(b *strings.Builder, status resultStatusIR) {
 	switch status.Kind {
 	case responseJSON:
-		typ := strings.TrimPrefix(status.Type, "*")
-		fmt.Fprintf(b, "\t\tvar value %s\n", typ)
+		fmt.Fprintf(b, "\t\tvar value %s\n", status.Type)
 		b.WriteString("\t\tif err := json.Unmarshal(body, &value); err != nil {\n")
 		b.WriteString("\t\t\treturn err\n\t\t}\n")
 		if strings.HasPrefix(status.Type, "*") {
