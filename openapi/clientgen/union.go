@@ -10,11 +10,15 @@ import (
 )
 
 // unionType creates an inline union type.
-func (b *typeBuilder) unionType(schema *openapi.Schema, hint, ptr string) (string, error) {
+func (b *typeBuilder) unionType(
+	schema *openapi.Schema,
+	hint, ptr string,
+	dir direction,
+) (string, error) {
 	name := b.uniqueInlineName(hint, ptr)
 	def := &typeIR{Name: name, Doc: schema.Description}
 	b.types[name] = def
-	if err := b.buildUnion(def, schema, ptr); err != nil {
+	if err := b.buildUnion(def, schema, ptr, dir); err != nil {
 		return "", err
 	}
 	return name, nil
@@ -23,7 +27,12 @@ func (b *typeBuilder) unionType(schema *openapi.Schema, hint, ptr string) (strin
 // buildUnion fills a type definition for a oneOf schema. A discriminator
 // produces a typed union with an interface over its variants; otherwise the
 // raw JSON value is preserved without guessing a variant.
-func (b *typeBuilder) buildUnion(def *typeIR, schema *openapi.Schema, ptr string) error {
+func (b *typeBuilder) buildUnion(
+	def *typeIR,
+	schema *openapi.Schema,
+	ptr string,
+	dir direction,
+) error {
 	if len(schema.OneOf) == 0 {
 		return fmt.Errorf("clientgen: %s: oneOf has no variants", ptr)
 	}
@@ -58,6 +67,7 @@ func (b *typeBuilder) buildUnion(def *typeIR, schema *openapi.Schema, ptr string
 			variant,
 			def.Name+"Variant"+strconv.Itoa(i+1),
 			variantPtr,
+			dir,
 		)
 		if err != nil {
 			return err
@@ -97,6 +107,7 @@ func (b *typeBuilder) buildUnion(def *typeIR, schema *openapi.Schema, ptr string
 func (b *typeBuilder) unionVariant(
 	schema *openapi.Schema,
 	hint, ptr string,
+	dir direction,
 ) (typeName, component string, variantSchema *openapi.Schema, err error) {
 	if schema == nil {
 		return "", "", nil, fmt.Errorf("clientgen: %s: oneOf variant is null", ptr)
@@ -113,10 +124,14 @@ func (b *typeBuilder) unionVariant(
 				ptr, component,
 			)
 		}
-		if b.filling[component] {
+		key, keyErr := b.nameKey(component, dir)
+		if keyErr != nil {
+			return "", "", nil, keyErr
+		}
+		if b.filling[key] {
 			return "", "", nil, fmt.Errorf("clientgen: %s: oneOf variant %q is recursive", ptr, component)
 		}
-		typeName, err = b.ensureNamed(component, ptr)
+		typeName, err = b.ensureNamedDir(component, ptr, dir)
 		if err != nil {
 			return "", "", nil, err
 		}
@@ -141,7 +156,7 @@ func (b *typeBuilder) unionVariant(
 	if len(types) != 1 || types[0] != openapi.TypeObject {
 		return "", "", nil, fmt.Errorf("clientgen: %s: oneOf variant must be an object", ptr)
 	}
-	typeName, err = b.inlineStructType(schema, hint, ptr)
+	typeName, err = b.inlineStructType(schema, hint, ptr, dir)
 	if err != nil {
 		return "", "", nil, err
 	}

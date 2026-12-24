@@ -88,24 +88,33 @@ type fieldIR struct {
 	Optional bool
 }
 
+type goNameKey struct {
+	component string
+	direction direction
+}
+
 type typeBuilder struct {
 	components map[string]*openapi.Schema
 	allowAny   bool
 
-	goNames map[string]string
-	names   map[string]string
-	types   map[string]*typeIR
-	filling map[string]bool
+	goNames  map[goNameKey]string
+	names    map[string]string
+	types    map[string]*typeIR
+	filling  map[goNameKey]bool
+	reserved map[goNameKey]string
+	usage    map[string]componentUsage
+	variants map[string]bool
 }
 
 func newTypeBuilder(components map[string]*openapi.Schema, allowAny bool) *typeBuilder {
 	b := &typeBuilder{
 		components: components,
 		allowAny:   allowAny,
-		goNames:    make(map[string]string),
+		goNames:    make(map[goNameKey]string),
 		names:      make(map[string]string),
 		types:      make(map[string]*typeIR),
-		filling:    make(map[string]bool),
+		filling:    make(map[goNameKey]bool),
+		reserved:   make(map[goNameKey]string),
 	}
 
 	for _, name := range []string{"Client", "NewClient", "DefaultBaseURL"} {
@@ -113,6 +122,79 @@ func newTypeBuilder(components map[string]*openapi.Schema, allowAny bool) *typeB
 	}
 
 	return b
+}
+
+// configureDirections records component usage and reserves the Go names of
+// directional variants before any type is built.
+func (b *typeBuilder) configureDirections(usage map[string]componentUsage, variants map[string]bool) error {
+	b.usage = usage
+	b.variants = variants
+
+	names := make([]string, 0, len(b.components))
+	for name := range b.components {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, component := range names {
+		base := GoExported(component)
+		if variants[component] {
+			if err := b.reserveTypeName(base+"Input", "component "+component+" input"); err != nil {
+				return err
+			}
+			if err := b.reserveTypeName(base+"Output", "component "+component+" output"); err != nil {
+				return err
+			}
+			b.reserved[goNameKey{component: component, direction: dirInput}] = base + "Input"
+			b.reserved[goNameKey{component: component, direction: dirOutput}] = base + "Output"
+			continue
+		}
+		if err := b.reserveTypeName(base, "component "+component); err != nil {
+			return err
+		}
+		b.reserved[goNameKey{component: component, direction: dirNone}] = base
+	}
+	return nil
+}
+
+func (b *typeBuilder) reserveTypeName(name, source string) error {
+	if existing, exists := b.names[name]; exists {
+		return fmt.Errorf(
+			"clientgen: %s maps to Go type %q, which is already used by %s",
+			source, name, existing,
+		)
+	}
+	b.names[name] = source
+	return nil
+}
+
+// buildDirection reports the field-filtering direction for a component that
+// does not have Input and Output variants.
+func (b *typeBuilder) buildDirection(component string) direction {
+	if b.variants[component] {
+		return dirNone
+	}
+	usage := b.usage[component]
+	switch {
+	case usage.input && !usage.output:
+		return dirInput
+	case usage.output && !usage.input:
+		return dirOutput
+	default:
+		return dirNone
+	}
+}
+
+func (b *typeBuilder) nameKey(component string, dir direction) (goNameKey, error) {
+	if !b.variants[component] {
+		return goNameKey{component: component, direction: dirNone}, nil
+	}
+	if dir != dirInput && dir != dirOutput {
+		return goNameKey{}, fmt.Errorf(
+			"clientgen: component %q is used in both directions and requires an input or output context",
+			component,
+		)
+	}
+	return goNameKey{component: component, direction: dir}, nil
 }
 
 // reserveComponents claims every component's Go name before inline schemas are
@@ -140,8 +222,18 @@ func (b *typeBuilder) reserveComponents() error {
 // ensureNamed returns the Go type name for a component and generates the type
 // definition. The component name is reserved before its fields are built, so
 // recursive references resolve to the same type.
+//
+//nolint:unparam // ptr mirrors ensureNamedDir and varies in tests.
 func (b *typeBuilder) ensureNamed(component, ptr string) (string, error) {
-	if name, ok := b.goNames[component]; ok {
+	return b.ensureNamedDir(component, ptr, dirNone)
+}
+
+func (b *typeBuilder) ensureNamedDir(component, ptr string, dir direction) (string, error) {
+	key, err := b.nameKey(component, dir)
+	if err != nil {
+		return "", err
+	}
+	if name, ok := b.goNames[key]; ok {
 		return name, nil
 	}
 
@@ -150,28 +242,43 @@ func (b *typeBuilder) ensureNamed(component, ptr string) (string, error) {
 		return "", fmt.Errorf("clientgen: %s: reference to missing component %q", ptr, component)
 	}
 
-	goName := GoExported(component)
-	if source, exists := b.names[goName]; exists && source != "component "+component {
-		return "", fmt.Errorf(
-			"clientgen: %s: component %q maps to Go type %q, which is already used by %s",
-			ptr, component, goName, source,
-		)
+	var goName string
+	if reserved, ok := b.reserved[key]; ok {
+		goName = reserved
+	} else {
+		goName = GoExported(component)
+		switch key.direction {
+		case dirInput:
+			goName += "Input"
+		case dirOutput:
+			goName += "Output"
+		}
+		if source, exists := b.names[goName]; exists {
+			return "", fmt.Errorf(
+				"clientgen: %s: component %q maps to Go type %q, which is already used by %s",
+				ptr, component, goName, source,
+			)
+		}
+		b.names[goName] = "component " + component
 	}
-	b.names[goName] = "component " + component
-	b.goNames[component] = goName
+	b.goNames[key] = goName
 
 	def := &typeIR{Name: goName}
 	b.types[goName] = def
-	b.filling[component] = true
-	err := b.fillNamed(def, schema, ptr)
-	delete(b.filling, component)
+	fillDir := key.direction
+	if !b.variants[component] {
+		fillDir = b.buildDirection(component)
+	}
+	b.filling[key] = true
+	err = b.fillNamed(def, schema, ptr, fillDir)
+	delete(b.filling, key)
 	if err != nil {
 		return "", err
 	}
 	return goName, nil
 }
 
-func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string) error {
+func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string, dir direction) error {
 	if len(schema.AllOf) > 0 {
 		merged, err := mergeAllOf(schema, b.components, ptr)
 		if err != nil {
@@ -189,13 +296,17 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string)
 		if err != nil {
 			return err
 		}
-		if b.filling[targetComponent] {
+		targetKey, err := b.nameKey(targetComponent, dir)
+		if err != nil {
+			return err
+		}
+		if b.filling[targetKey] {
 			return fmt.Errorf(
 				"clientgen: %s: alias cycle through component %q is not supported",
 				ptr, targetComponent,
 			)
 		}
-		target, err := b.ensureRef(schema.Ref, ptr)
+		target, err := b.ensureRefDir(schema.Ref, ptr, dir)
 		if err != nil {
 			return err
 		}
@@ -204,7 +315,7 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string)
 		return nil
 	}
 	if len(schema.OneOf) > 0 {
-		return b.buildUnion(def, schema, ptr)
+		return b.buildUnion(def, schema, ptr, dir)
 	}
 
 	base, nullable, err := b.unwrapNullable(schema, ptr)
@@ -239,13 +350,14 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string)
 	switch types[0] {
 	case openapi.TypeObject:
 		if len(schema.Properties) > 0 {
-			return b.buildStruct(def, schema, ptr)
+			return b.buildStruct(def, schema, ptr, dir)
 		}
 		if schema.AdditionalProperties != nil {
 			valueType, err := b.additionalValueType(
 				schema.AdditionalProperties,
 				def.Name+"Value",
 				ptr+"/additionalProperties",
+				dir,
 			)
 			if err != nil {
 				return err
@@ -261,7 +373,7 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string)
 	case openapi.TypeArray:
 		itemType := "any"
 		if schema.Items != nil {
-			itemType, err = b.goType(schema.Items, def.Name+"Item", ptr+"/items")
+			itemType, err = b.goTypeDir(schema.Items, def.Name+"Item", ptr+"/items", dir)
 			if err != nil {
 				return err
 			}
@@ -306,6 +418,14 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string)
 // goType returns the Go type for a schema. Inline objects are registered as
 // package types and referenced by name.
 func (b *typeBuilder) goType(schema *openapi.Schema, hint, ptr string) (string, error) {
+	return b.goTypeDir(schema, hint, ptr, dirNone)
+}
+
+func (b *typeBuilder) goTypeDir(
+	schema *openapi.Schema,
+	hint, ptr string,
+	dir direction,
+) (string, error) {
 	if schema == nil {
 		return b.unconstrained(ptr)
 	}
@@ -320,10 +440,10 @@ func (b *typeBuilder) goType(schema *openapi.Schema, hint, ptr string) (string, 
 		if len(schema.Enum) > 0 {
 			return "", fmt.Errorf("clientgen: %s: enums next to $ref are not supported", ptr)
 		}
-		return b.refType(schema.Ref, ptr)
+		return b.refTypeDir(schema.Ref, ptr, dir)
 	}
 	if len(schema.OneOf) > 0 {
-		return b.unionType(schema, hint, ptr)
+		return b.unionType(schema, hint, ptr, dir)
 	}
 
 	base, nullable, err := b.unwrapNullable(schema, ptr)
@@ -331,7 +451,7 @@ func (b *typeBuilder) goType(schema *openapi.Schema, hint, ptr string) (string, 
 		return "", err
 	}
 
-	t, err := b.goTypeBase(base, hint, ptr)
+	t, err := b.goTypeBaseDir(base, hint, ptr, dir)
 	if err != nil {
 		return "", err
 	}
@@ -342,6 +462,14 @@ func (b *typeBuilder) goType(schema *openapi.Schema, hint, ptr string) (string, 
 }
 
 func (b *typeBuilder) goTypeBase(schema *openapi.Schema, hint, ptr string) (string, error) {
+	return b.goTypeBaseDir(schema, hint, ptr, dirNone)
+}
+
+func (b *typeBuilder) goTypeBaseDir(
+	schema *openapi.Schema,
+	hint, ptr string,
+	dir direction,
+) (string, error) {
 	if len(schema.AllOf) > 0 {
 		merged, err := mergeAllOf(schema, b.components, ptr)
 		if err != nil {
@@ -353,10 +481,10 @@ func (b *typeBuilder) goTypeBase(schema *openapi.Schema, hint, ptr string) (stri
 		if len(schema.Enum) > 0 {
 			return "", fmt.Errorf("clientgen: %s: enums next to $ref are not supported", ptr)
 		}
-		return b.refType(schema.Ref, ptr)
+		return b.refTypeDir(schema.Ref, ptr, dir)
 	}
 	if len(schema.OneOf) > 0 {
-		return b.unionType(schema, hint, ptr)
+		return b.unionType(schema, hint, ptr, dir)
 	}
 
 	types := b.effectiveTypes(schema)
@@ -376,13 +504,14 @@ func (b *typeBuilder) goTypeBase(schema *openapi.Schema, hint, ptr string) (stri
 	switch types[0] {
 	case openapi.TypeObject:
 		if len(schema.Properties) > 0 {
-			return b.inlineStructType(schema, hint, ptr)
+			return b.inlineStructType(schema, hint, ptr, dir)
 		}
 		if schema.AdditionalProperties != nil {
 			valueType, err := b.additionalValueType(
 				schema.AdditionalProperties,
 				hint+"Value",
 				ptr+"/additionalProperties",
+				dir,
 			)
 			if err != nil {
 				return "", err
@@ -395,7 +524,7 @@ func (b *typeBuilder) goTypeBase(schema *openapi.Schema, hint, ptr string) (stri
 		if schema.Items == nil {
 			return "[]any", nil
 		}
-		itemType, err := b.goType(schema.Items, hint+"Item", ptr+"/items")
+		itemType, err := b.goTypeDir(schema.Items, hint+"Item", ptr+"/items", dir)
 		if err != nil {
 			return "", err
 		}
@@ -432,12 +561,16 @@ func (b *typeBuilder) goTypeBase(schema *openapi.Schema, hint, ptr string) (stri
 	}
 }
 
-func (b *typeBuilder) inlineStructType(schema *openapi.Schema, hint, ptr string) (string, error) {
+func (b *typeBuilder) inlineStructType(
+	schema *openapi.Schema,
+	hint, ptr string,
+	dir direction,
+) (string, error) {
 	name := b.uniqueInlineName(hint, ptr)
 	def := &typeIR{Name: name, Doc: schema.Description}
 	b.types[name] = def
 
-	if err := b.buildStruct(def, schema, ptr); err != nil {
+	if err := b.buildStruct(def, schema, ptr, dir); err != nil {
 		return "", err
 	}
 	return name, nil
@@ -445,8 +578,13 @@ func (b *typeBuilder) inlineStructType(schema *openapi.Schema, hint, ptr string)
 
 // buildStruct fills a named object type and adds the additional-properties
 // catch-all when the schema declares one.
-func (b *typeBuilder) buildStruct(def *typeIR, schema *openapi.Schema, ptr string) error {
-	fields, err := b.buildStructFields(schema, def.Name, ptr)
+func (b *typeBuilder) buildStruct(
+	def *typeIR,
+	schema *openapi.Schema,
+	ptr string,
+	dir direction,
+) error {
+	fields, err := b.buildStructFieldsDir(schema, def.Name, ptr, dir)
 	if err != nil {
 		return err
 	}
@@ -460,6 +598,7 @@ func (b *typeBuilder) buildStruct(def *typeIR, schema *openapi.Schema, ptr strin
 		schema.AdditionalProperties,
 		def.Name+"AdditionalProperty",
 		ptr+"/additionalProperties",
+		dir,
 	)
 	if err != nil {
 		return err
@@ -478,11 +617,15 @@ func (b *typeBuilder) buildStruct(def *typeIR, schema *openapi.Schema, ptr strin
 
 // additionalValueType returns the Go type for an additionalProperties value.
 // An empty schema means the members are arbitrary JSON.
-func (b *typeBuilder) additionalValueType(schema *openapi.Schema, hint, ptr string) (string, error) {
+func (b *typeBuilder) additionalValueType(
+	schema *openapi.Schema,
+	hint, ptr string,
+	dir direction,
+) (string, error) {
 	if isEmptySchema(schema) {
 		return "json.RawMessage", nil
 	}
-	return b.goType(schema, hint, ptr)
+	return b.goTypeDir(schema, hint, ptr, dir)
 }
 
 func isEmptySchema(schema *openapi.Schema) bool {
@@ -502,6 +645,14 @@ func uniqueFieldName(base string, fields []fieldIR) string {
 }
 
 func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr string) ([]fieldIR, error) {
+	return b.buildStructFieldsDir(schema, typeName, ptr, dirNone)
+}
+
+func (b *typeBuilder) buildStructFieldsDir(
+	schema *openapi.Schema,
+	typeName, ptr string,
+	dir direction,
+) ([]fieldIR, error) {
 	names := make([]string, 0, len(schema.Properties))
 	for name := range schema.Properties {
 		names = append(names, name)
@@ -524,6 +675,12 @@ func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr st
 		if prop == nil {
 			return nil, fmt.Errorf("clientgen: %s: property has no schema", propPtr)
 		}
+		if dir == dirInput && prop.ReadOnly {
+			continue
+		}
+		if dir == dirOutput && prop.WriteOnly {
+			continue
+		}
 
 		fieldName := GoExported(propName)
 		if previous, exists := used[fieldName]; exists {
@@ -534,7 +691,7 @@ func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr st
 		}
 		used[fieldName] = propName
 
-		fieldType, err := b.goType(prop, typeName+fieldName, propPtr)
+		fieldType, err := b.goTypeDir(prop, typeName+fieldName, propPtr, dir)
 		if err != nil {
 			return nil, err
 		}
@@ -586,26 +743,34 @@ func (b *typeBuilder) uniqueInlineName(hint, ptr string) string {
 }
 
 func (b *typeBuilder) ensureRef(ref, ptr string) (string, error) {
+	return b.ensureRefDir(ref, ptr, dirNone)
+}
+
+func (b *typeBuilder) ensureRefDir(ref, ptr string, dir direction) (string, error) {
 	name, err := componentNameFromRef(ref)
 	if err != nil {
 		return "", fmt.Errorf("clientgen: %s: %w", ptr, err)
 	}
-	return b.ensureNamed(name, ptr)
+	return b.ensureNamedDir(name, ptr, dir)
 }
 
 // refType returns the Go type for a component reference. A reference to a
 // component that is currently being built is a direct recursion, so it becomes
 // a pointer to break the otherwise invalid recursive value type.
-func (b *typeBuilder) refType(ref, ptr string) (string, error) {
+func (b *typeBuilder) refTypeDir(ref, ptr string, dir direction) (string, error) {
 	component, err := componentNameFromRef(ref)
 	if err != nil {
 		return "", fmt.Errorf("clientgen: %s: %w", ptr, err)
 	}
-	name, err := b.ensureNamed(component, ptr)
+	name, err := b.ensureNamedDir(component, ptr, dir)
 	if err != nil {
 		return "", err
 	}
-	if b.filling[component] {
+	key, err := b.nameKey(component, dir)
+	if err != nil {
+		return "", err
+	}
+	if b.filling[key] {
 		return "*" + name, nil
 	}
 

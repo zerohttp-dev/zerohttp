@@ -108,6 +108,13 @@ func formatGo(path, source string) ([]byte, error) {
 func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 	g := &goBuilder{tb: newTypeBuilder(api.Components, opts.AllowAny)}
 	defaultURL := defaultServerURL(api)
+	usage, variants, err := analyzeDirections(api)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.tb.configureDirections(usage, variants); err != nil {
+		return nil, err
+	}
 
 	methodNames := make(map[string]string)
 	for _, op := range api.Operations {
@@ -127,12 +134,8 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 		methodNames[methodName] = op.ID
 	}
 
-	// Claim every generated package-level name before any schema is built so
-	// that inline types and enum constants cannot steal them in an order-
-	// dependent way.
-	if err := g.tb.reserveComponents(); err != nil {
-		return nil, err
-	}
+	// Claim generated parameter type names before any schema is built so that
+	// inline types and enum constants cannot steal them.
 	for _, op := range api.Operations {
 		if len(op.NonPathParameters) == 0 {
 			continue
@@ -171,7 +174,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 		for _, param := range op.PathParameters {
 			argName := uniqueArgName(GoLocal(param.Name), usedArgs)
 			ptr := operationParameterPointer(op, param.Name)
-			argType, err := g.tb.goType(param.Schema, methodName+GoExported(param.Name)+"Path", ptr)
+			argType, err := g.tb.goTypeDir(param.Schema, methodName+GoExported(param.Name)+"Path", ptr, dirInput)
 			if err != nil {
 				return nil, err
 			}
@@ -210,7 +213,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 				usedFields[fieldName] = param.Name
 
 				ptr := operationParameterPointer(op, param.Name)
-				fieldType, err := g.tb.goType(param.Schema, paramsName+fieldName, ptr)
+				fieldType, err := g.tb.goTypeDir(param.Schema, paramsName+fieldName, ptr, dirInput)
 				if err != nil {
 					return nil, err
 				}
@@ -271,7 +274,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 						"content", op.RequestBody.MediaType, "schema",
 					)
 					var err error
-					bodyType, err = g.tb.goType(op.RequestBody.Schema, methodName+"Request", ptr)
+					bodyType, err = g.tb.goTypeDir(op.RequestBody.Schema, methodName+"Request", ptr, dirInput)
 					if err != nil {
 						return nil, err
 					}
@@ -312,7 +315,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 					"paths", op.Path, strings.ToLower(op.Method), "responses",
 					op.Success.Status, "content", op.Success.MediaType, "schema",
 				)
-				t, err := g.tb.goType(op.Success.Schema, methodName+"Response", ptr)
+				t, err := g.tb.goTypeDir(op.Success.Schema, methodName+"Response", ptr, dirOutput)
 				if err != nil {
 					return nil, err
 				}

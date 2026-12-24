@@ -85,10 +85,11 @@ func (g *goBuilder) buildResult(methodName, ptr string, successes []*responseIR)
 		}
 		switch success.Kind {
 		case responseJSON:
-			typ, err := g.tb.goType(
+			typ, err := g.tb.goTypeDir(
 				success.Schema,
 				name+field,
 				ptr+"/responses/"+success.Status+"/content/"+success.MediaType+"/schema",
+				dirOutput,
 			)
 			if err != nil {
 				return "", err
