@@ -142,6 +142,9 @@ func applyNamedAuth(
 ) error {
 	switch {
 	case auth.tokenSource != nil:
+		if header.Get("Authorization") != "" {
+			return nil
+		}
 		token, err := tokenForScopes(ctx, auth.tokenSource, scopes)
 		if err != nil {
 			return fmt.Errorf("client: get bearer token: %w", err)

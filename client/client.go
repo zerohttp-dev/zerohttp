@@ -663,7 +663,7 @@ type response struct {
 }
 
 func (c *Client) send(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
-	if opts.allowCSRF && c.csrf != nil && !c.csrf.isSafe(req.Method) {
+	if c.csrf != nil && !c.csrf.isSafe(req.Method) {
 		if err := c.csrf.ensure(ctx); err != nil {
 			return nil, err
 		}

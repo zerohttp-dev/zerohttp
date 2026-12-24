@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -53,6 +54,35 @@ func TestSecurityOptions(t *testing.T) {
 				t.Fatalf("New() = %v, want %q", err, tt.want)
 			}
 		})
+	}
+}
+
+type failingTokenSource struct{}
+
+func (failingTokenSource) Token(context.Context) (string, error) {
+	return "", errors.New("token source unavailable")
+}
+
+func TestSecurityNamedAuthKeepsCallerHeader(t *testing.T) {
+	c, err := New(
+		WithBaseURL("https://example.com"),
+		WithSecurityBearerTokenSource("bearer", failingTokenSource{}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := make(http.Header)
+	header.Set("Authorization", "Bearer caller")
+	query := make(url.Values)
+	var cookies []*http.Cookie
+	err = c.applyAuth(context.Background(), Request{
+		Security: [][]SecurityScheme{{{Name: "bearer"}}},
+	}, header, query, &cookies)
+	if err != nil {
+		t.Fatalf("applyAuth() error = %v", err)
+	}
+	if got := header.Get("Authorization"); got != "Bearer caller" {
+		t.Fatalf("Authorization = %q", got)
 	}
 }
 

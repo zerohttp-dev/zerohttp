@@ -112,6 +112,16 @@ func formFields(value any) ([]formField, error) {
 	return fields, nil
 }
 
+func nilInterfaceOrPointer(value reflect.Value) bool {
+	for value.IsValid() && (value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface) {
+		if value.IsNil() {
+			return true
+		}
+		value = value.Elem()
+	}
+	return false
+}
+
 func mapFormFields(rv reflect.Value) ([]formField, error) {
 	if rv.Type().Key().Kind() != reflect.String {
 		return nil, fmt.Errorf("client: form map keys must be strings, got %s", rv.Type().Key())
@@ -131,6 +141,9 @@ func mapFormFields(rv reflect.Value) ([]formField, error) {
 }
 
 func appendFormValue(fields []formField, name string, value reflect.Value) ([]formField, error) {
+	if nilInterfaceOrPointer(value) {
+		return fields, nil
+	}
 	if value.IsValid() && value.CanInterface() {
 		if option, ok := reflect.TypeAssert[FormValue](value); ok {
 			inner, present := option.FormValue()

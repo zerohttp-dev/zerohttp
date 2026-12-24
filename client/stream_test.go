@@ -80,6 +80,30 @@ func TestRequestBodyReader(t *testing.T) {
 	}
 }
 
+func TestRequestBodyReaderBootstrapsCSRF(t *testing.T) {
+	srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/csrf" {
+			w.Header().Set("X-CSRF-Token", "token")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if got := r.Header.Get("X-CSRF-Token"); got != "token" {
+			t.Errorf("X-CSRF-Token = %q", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	c := newTestClient(t, srv.URL, WithCSRF(CSRFConfig{TokenPath: "/csrf"}))
+	err := c.Do(context.Background(), Request{
+		Method:     http.MethodPost,
+		Path:       "/upload",
+		BodyReader: strings.NewReader("payload"),
+	}, nil)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+}
+
 func TestRequestBodyReaderDisablesRetry(t *testing.T) {
 	var attempts atomic.Int32
 	srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {

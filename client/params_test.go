@@ -47,6 +47,19 @@ func TestObjectFields(t *testing.T) {
 	}
 }
 
+func TestObjectFieldsOmitsTypedNilOptional(t *testing.T) {
+	type payload struct {
+		Note *Optional[string] `json:"note"`
+	}
+	fields, err := ObjectFields(payload{})
+	if err != nil {
+		t.Fatalf("ObjectFields() error = %v", err)
+	}
+	if len(fields) != 0 {
+		t.Fatalf("fields = %+v", fields)
+	}
+}
+
 func TestObjectFieldsErrors(t *testing.T) {
 	type nested struct {
 		Value []string `json:"value"`
@@ -97,6 +110,9 @@ func TestQueryValueReserved(t *testing.T) {
 	}
 	if got := QueryValueReserved("a&b#c"); strings.ContainsAny(got, "&#") {
 		t.Fatalf("QueryValueReserved() = %q, want ampersand and hash escaped", got)
+	}
+	if got := QueryValueReserved("a+b;c"); got != "a%2Bb%3Bc" {
+		t.Fatalf("QueryValueReserved() = %q, want plus and semicolon escaped", got)
 	}
 }
 

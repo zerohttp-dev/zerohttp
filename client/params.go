@@ -79,6 +79,9 @@ func objectMapFields(rv reflect.Value) ([]ObjectField, error) {
 }
 
 func appendObjectValue(fields []ObjectField, name string, value reflect.Value) ([]ObjectField, error) {
+	if nilInterfaceOrPointer(value) {
+		return fields, nil
+	}
 	if value.IsValid() && value.CanInterface() {
 		if option, ok := reflect.TypeAssert[FormValue](value); ok {
 			inner, present := option.FormValue()
@@ -183,7 +186,7 @@ func QueryValueReserved(v any) string {
 	replacer := strings.NewReplacer(
 		"%3A", ":", "%2F", "/", "%3F", "?", "%5B", "[", "%5D", "]", "%40", "@",
 		"%21", "!", "%24", "$", "%27", "'", "%28", "(", "%29", ")", "%2A", "*",
-		"%2B", "+", "%2C", ",", "%3B", ";", "%3D", "=",
+		"%2C", ",", "%3D", "=",
 	)
 	return replacer.Replace(escaped)
 }

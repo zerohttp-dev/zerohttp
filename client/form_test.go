@@ -73,6 +73,19 @@ func TestFormBodyOmitsUnsetOptional(t *testing.T) {
 	}
 }
 
+func TestFormBodyOmitsTypedNilOptional(t *testing.T) {
+	type payload struct {
+		Note *Optional[string] `form:"note"`
+	}
+	body, err := FormBody(payload{})
+	if err != nil {
+		t.Fatalf("FormBody() error = %v", err)
+	}
+	if len(body) != 0 {
+		t.Fatalf("FormBody() = %q", body)
+	}
+}
+
 func TestFormBodyMap(t *testing.T) {
 	body, err := FormBody(map[string]any{"b": []string{"2"}, "a": "1"})
 	if err != nil {
