@@ -241,6 +241,12 @@ func TestResultImportPaths(t *testing.T) {
 	wildcard := resultImportPaths(&typeIR{Result: &resultIR{
 		Statuses: []resultStatusIR{{Code: "2XX", Kind: responseJSON}},
 	}})
+	typed := resultImportPaths(&typeIR{Result: &resultIR{
+		Statuses: []resultStatusIR{{Code: "200", Kind: responseJSON, Type: "time.Time"}},
+	}})
+	if !slices.Contains(typed, `"time"`) {
+		t.Errorf("typed status paths are missing time: %v", typed)
+	}
 	if slices.Contains(wildcard, `"fmt"`) {
 		t.Errorf("wildcard paths contain fmt: %v", wildcard)
 	}

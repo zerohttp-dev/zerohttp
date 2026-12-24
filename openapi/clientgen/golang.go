@@ -167,7 +167,8 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			"path": true, "query": true, "header": true, "cookies": true,
 			"req": true, "out": true,
 			"context": true, "http": true, "url": true, "zhclient": true,
-			"json": true, "time": true,
+			"json": true, "time": true, "io": true, "rawQuery": true,
+			"data": true, "stream": true, "err": true,
 		}
 		args := []goArg{{Name: "ctx", Type: "context.Context"}}
 
@@ -324,7 +325,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 					t = "*" + t
 				}
 				responseType = t
-				responseValue = strings.TrimPrefix(t, "*")
+				responseValue = t
 			case responseText:
 				responseType = "string"
 				responseValue = "string"
@@ -593,10 +594,7 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 			b.WriteString("\tvar cookies []*http.Cookie\n")
 		}
 		if len(method.Query)+len(method.Header)+len(method.Cookies) > 0 {
-			returnOnError := "return err"
-			if method.Response != "" {
-				returnOnError = "return nil, err"
-			}
+			returnOnError := methodErrorReturn(method)
 			b.WriteString("\tif params != nil {\n")
 			if len(method.Query) > 0 {
 				b.WriteString("\t\tquery = make(url.Values)\n")
@@ -663,9 +661,12 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 				b.WriteString("\tif err := c.Client.Do(ctx, req, &out); err != nil {\n")
 				b.WriteString("\t\treturn nil, err\n")
 				b.WriteString("\t}\n")
-				if strings.HasPrefix(method.Response, "*") {
+				switch {
+				case strings.HasPrefix(method.ResponseValue, "*"):
+					b.WriteString("\treturn out, nil\n")
+				case strings.HasPrefix(method.Response, "*"):
 					b.WriteString("\treturn &out, nil\n")
-				} else {
+				default:
 					b.WriteString("\treturn out, nil\n")
 				}
 			} else {
@@ -678,14 +679,21 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 	return b.String()
 }
 
+func methodErrorReturn(method goMethod) string {
+	if method.Response == "" {
+		return "return err"
+	}
+	if method.ResponseKind == responseText {
+		return `return "", err`
+	}
+	return "return nil, err"
+}
+
 func writeRequestBody(b *strings.Builder, method goMethod) {
 	if method.BodyArg == "" {
 		return
 	}
-	errReturn := "return err"
-	if method.Response != "" {
-		errReturn = "return nil, err"
-	}
+	errReturn := methodErrorReturn(method)
 	switch method.BodyKind {
 	case bodyStream:
 		b.WriteString("\tif body != nil {\n\t\treq.BodyReader = body\n\t}\n")
@@ -799,30 +807,39 @@ func writeQueryArray(b *strings.Builder, param goParam) {
 
 func writeQueryObject(b *strings.Builder, param goParam, returnOnError string) {
 	value := param.Field
+	indent := "\t\t"
 	if param.Pointer {
 		value = "*" + param.Field
+		indent = "\t\t\t"
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+	}
+	closeGuard := func() {
+		if param.Pointer {
+			b.WriteString("\t\t}\n")
+		}
 	}
 
 	if param.Style == "form" && !param.Explode {
-		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
-		fmt.Fprintf(b, "\t\t\tvalue, err := zhclient.JoinObject(%s, false, \",\")\n", value)
-		fmt.Fprintf(b, "\t\t\tif err != nil {\n\t\t\t\t%s\n\t\t\t}\n", returnOnError)
-		fmt.Fprintf(b, "\t\t\tquery.Set(%q, value)\n", param.Name)
-		b.WriteString("\t\t}\n")
+		local := "value" + strings.TrimPrefix(param.Field, "params.")
+		fmt.Fprintf(b, "%s%s, err := zhclient.JoinObject(%s, false, \",\")\n", indent, local, value)
+		fmt.Fprintf(b, "%sif err != nil {\n%s\t%s\n%s}\n", indent, indent, returnOnError, indent)
+		fmt.Fprintf(b, "%squery.Set(%q, %s)\n", indent, param.Name, local)
+		closeGuard()
 		return
 	}
 
-	fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+	local := "values" + strings.TrimPrefix(param.Field, "params.")
 	if param.Style == "deepObject" {
-		fmt.Fprintf(b, "\t\t\tvalues, err := zhclient.DeepObject(%q, %s)\n", param.Name, value)
+		fmt.Fprintf(b, "%s%s, err := zhclient.DeepObject(%q, %s)\n", indent, local, param.Name, value)
 	} else {
-		fmt.Fprintf(b, "\t\t\tvalues, err := zhclient.ObjectValues(%s)\n", value)
+		fmt.Fprintf(b, "%s%s, err := zhclient.ObjectValues(%s)\n", indent, local, value)
 	}
-	fmt.Fprintf(b, "\t\t\tif err != nil {\n\t\t\t\t%s\n\t\t\t}\n", returnOnError)
-	b.WriteString("\t\t\tfor name, items := range values {\n")
-	b.WriteString("\t\t\t\tfor _, item := range items {\n")
-	b.WriteString("\t\t\t\t\tquery.Add(name, item)\n")
-	b.WriteString("\t\t\t\t}\n\t\t\t}\n\t\t}\n")
+	fmt.Fprintf(b, "%sif err != nil {\n%s\t%s\n%s}\n", indent, indent, returnOnError, indent)
+	fmt.Fprintf(b, "%sfor name, items := range %s {\n", indent, local)
+	fmt.Fprintf(b, "%s\tfor _, item := range items {\n", indent)
+	fmt.Fprintf(b, "%s\t\tquery.Add(name, item)\n", indent)
+	fmt.Fprintf(b, "%s\t}\n%s}\n", indent, indent)
+	closeGuard()
 }
 
 func writeHeaderParam(b *strings.Builder, param goParam, returnOnError string) {
@@ -844,13 +861,18 @@ func writeHeaderParam(b *strings.Builder, param goParam, returnOnError string) {
 			value = "*" + param.Field
 			fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
 		}
+		indent := "\t\t"
+		if param.Pointer {
+			indent = "\t\t\t"
+		}
+		local := "value" + strings.TrimPrefix(param.Field, "params.")
 		fmt.Fprintf(
 			b,
-			"\t\t\tvalue, err := zhclient.JoinObject(%s, %v, \",\")\n",
-			value, param.Explode,
+			"%s%s, err := zhclient.JoinObject(%s, %v, \",\")\n",
+			indent, local, value, param.Explode,
 		)
-		fmt.Fprintf(b, "\t\t\tif err != nil {\n\t\t\t\t%s\n\t\t\t}\n", returnOnError)
-		fmt.Fprintf(b, "\t\t\theader.Set(%q, value)\n", param.Name)
+		fmt.Fprintf(b, "%sif err != nil {\n%s\t%s\n%s}\n", indent, indent, returnOnError, indent)
+		fmt.Fprintf(b, "%sheader.Set(%q, %s)\n", indent, param.Name, local)
 		if param.Pointer {
 			b.WriteString("\t\t}\n")
 		}
@@ -867,6 +889,26 @@ func writeHeaderParam(b *strings.Builder, param goParam, returnOnError string) {
 
 func writeCookieParam(b *strings.Builder, param goParam) {
 	if param.Slice {
+		if !param.Explode {
+			value := param.Field
+			if param.Pointer {
+				fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+				value = "*" + param.Field
+			}
+			indent := "\t\t"
+			if param.Pointer {
+				indent = "\t\t\t"
+			}
+			fmt.Fprintf(
+				b,
+				"%scookies = append(cookies, &http.Cookie{Name: %q, Value: zhclient.JoinValues(%s)})\n",
+				indent, param.Name, value,
+			)
+			if param.Pointer {
+				b.WriteString("\t\t}\n")
+			}
+			return
+		}
 		writeSliceLoop(b, param, func(indent, value string) {
 			fmt.Fprintf(
 				b,

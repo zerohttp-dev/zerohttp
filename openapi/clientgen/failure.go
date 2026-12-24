@@ -82,8 +82,8 @@ func failureImportPaths(def *typeIR) []string {
 	for _, status := range def.Failure.Statuses {
 		if status.Kind == responseJSON {
 			paths = append(paths, `"encoding/json"`)
-			break
 		}
+		paths = append(paths, typeImportPathsForString(status.Type)...)
 	}
 	return paths
 }

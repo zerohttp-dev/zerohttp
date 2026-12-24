@@ -31,10 +31,12 @@ func TestFailureImportPaths(t *testing.T) {
 		t.Fatalf("text paths = %v", text)
 	}
 	jsonPaths := failureImportPaths(&typeIR{Failure: &failureIR{Statuses: []failureStatusIR{
-		{Kind: responseJSON},
+		{Kind: responseJSON, Type: "time.Time"},
 	}}})
-	if !slices.Contains(jsonPaths, `"encoding/json"`) {
-		t.Fatalf("json paths = %v", jsonPaths)
+	for _, want := range []string{`"encoding/json"`, `"time"`} {
+		if !slices.Contains(jsonPaths, want) {
+			t.Fatalf("json paths are missing %q: %v", want, jsonPaths)
+		}
 	}
 }
 

@@ -214,6 +214,7 @@ func resultImportPaths(def *typeIR) []string {
 		if status.Code == "2XX" {
 			wildcard = true
 		}
+		paths = append(paths, typeImportPathsForString(status.Type)...)
 	}
 	if !wildcard {
 		needsFmt = true

@@ -70,12 +70,46 @@ func resultDocument() *openapi.Document {
 						},
 					},
 					"204": {Description: "No Content"},
+					"206": {
+						Description: "Date",
+						Content: map[string]*openapi.MediaType{
+							"application/json": {Schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "date-time"}},
+						},
+					},
 				},
 			}},
 			"/simple": &openapi.PathItem{Get: &openapi.Operation{
 				OperationID: "getSimple",
 				Responses: openapi.Responses{
 					"200": jsonResponse(&openapi.Schema{Ref: "#/components/schemas/User"}),
+				},
+			}},
+			"/nullable": &openapi.PathItem{Get: &openapi.Operation{
+				OperationID: "getNullable",
+				Responses: openapi.Responses{
+					"200": {
+						Description: "Nullable",
+						Content: map[string]*openapi.MediaType{
+							"application/json": {Schema: &openapi.Schema{AnyOf: []*openapi.Schema{
+								{Ref: "#/components/schemas/User"},
+								{Type: openapi.Type{openapi.TypeNull}},
+							}}},
+						},
+					},
+				},
+			}},
+			"/nullable/value": &openapi.PathItem{Get: &openapi.Operation{
+				OperationID: "getNullableValue",
+				Responses: openapi.Responses{
+					"200": {
+						Description: "Nullable",
+						Content: map[string]*openapi.MediaType{
+							"application/json": {Schema: &openapi.Schema{AnyOf: []*openapi.Schema{
+								{Ref: "#/components/schemas/User"},
+								{Type: openapi.Type{openapi.TypeNull}},
+							}}},
+						},
+					},
 				},
 			}},
 			"/headered": &openapi.PathItem{Get: &openapi.Operation{
@@ -123,6 +157,7 @@ func TestGenerateResultTypes(t *testing.T) {
 		"Status200 *User",
 		"Status202 *Job",
 		"Status203 *Job",
+		"Status206 *time.Time",
 		"func (r *GetUserResult) DecodeResponse(status int, header http.Header, body []byte) error",
 		"strconv.ParseInt(value, 10, 32)",
 		"time.Parse(time.RFC3339, value)",
@@ -144,6 +179,7 @@ func TestGenerateResultTypes(t *testing.T) {
 		"GetUser(ctx context.Context, id string) (*GetUserResult, error)",
 		"GetSimple(ctx context.Context) (*User, error)",
 		"GetHeadered(ctx context.Context) (*GetHeaderedResult, error)",
+		"GetNullable(ctx context.Context) (*User, error)",
 	} {
 		if !strings.Contains(normalizedClient, want) {
 			t.Errorf("client is missing %q:\n%s", want, client)
@@ -197,6 +233,12 @@ func TestResultTypes(t *testing.T) {
 			_, _ = w.Write([]byte(` + "`" + `{"id":"1","name":"Ada"}` + "`" + `))
 		case "/headered":
 			w.Header().Set("ETag", "v2")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(` + "`" + `{"id":"1","name":"Ada"}` + "`" + `))
+		case "/nullable":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("null"))
+		case "/nullable/value":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(` + "`" + `{"id":"1","name":"Ada"}` + "`" + `))
 		default:
@@ -270,6 +312,14 @@ func TestResultTypes(t *testing.T) {
 	headered, err := c.GetHeadered(ctx)
 	if err != nil || headered.ETag != "v2" || headered.Status200 == nil {
 		t.Fatalf("GetHeadered() = %+v, %v", headered, err)
+	}
+	nullable, err := c.GetNullable(ctx)
+	if err != nil || nullable != nil {
+		t.Fatalf("GetNullable() = %+v, %v", nullable, err)
+	}
+	nullable, err = c.GetNullableValue(ctx)
+	if err != nil || nullable == nil || nullable.Name != "Ada" {
+		t.Fatalf("GetNullableValue() = %+v, %v", nullable, err)
 	}
 }
 `

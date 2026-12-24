@@ -71,6 +71,12 @@ func failureDocument() *openapi.Document {
 						},
 					},
 					"409": {Description: "Conflict"},
+					"410": {
+						Description: "Expired",
+						Content: map[string]*openapi.MediaType{
+							"application/json": {Schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "date-time"}},
+						},
+					},
 					"422": {
 						Description: "Unprocessable Entity",
 						Content: map[string]*openapi.MediaType{
@@ -135,6 +141,7 @@ func TestGenerateFailureTypes(t *testing.T) {
 		"Base *zhclient.Error",
 		"Status404 *NotFound",
 		"Status422 *MixedOutput",
+		"Status410 *time.Time",
 		"Status4XX *RangeError",
 		"type MixedInput struct",
 		"type MixedOutput struct",
