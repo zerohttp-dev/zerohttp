@@ -213,7 +213,7 @@ func writeGeneratedFiles(out string, files []generatedFile, check bool) error {
 		}
 		if len(problems) > 0 {
 			return fmt.Errorf(
-				"clientgen: generated output is out of date:\n  %s\nrun zhclient generate to update it",
+				"clientgen: generated output is out of date:\n  %s\nrun generation to update it",
 				strings.Join(problems, "\n  "),
 			)
 		}
