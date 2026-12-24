@@ -237,7 +237,7 @@ func buildOperation(
 		}
 	}
 
-	body, err := buildRequestBody(method, path, op.RequestBody, allowAny)
+	body, err := buildRequestBody(method, path, op.RequestBody, doc.Components.Schemas, allowAny)
 	if err != nil {
 		return nil, err
 	}
@@ -559,7 +559,12 @@ func parameterSchemaKind(schema *openapi.Schema, components map[string]*openapi.
 	}
 }
 
-func buildRequestBody(method, path string, body *openapi.RequestBody, allowAny bool) (*requestBodyIR, error) {
+func buildRequestBody(
+	method, path string,
+	body *openapi.RequestBody,
+	components map[string]*openapi.Schema,
+	allowAny bool,
+) (*requestBodyIR, error) {
 	if body == nil {
 		return nil, nil
 	}
@@ -592,6 +597,9 @@ func buildRequestBody(method, path string, body *openapi.RequestBody, allowAny b
 				"clientgen: %s %s: request body %s must be an object",
 				method, path, mediaType,
 			)
+		}
+		if err := validateFormBody(schema, components, method, path, mediaType); err != nil {
+			return nil, err
 		}
 	}
 
@@ -779,6 +787,156 @@ func buildResponse(method, path, status string, resp *openapi.Response, allowAny
 	return response, nil
 }
 
+// validateFormBody rejects schemas that FormBody and MultipartBody cannot
+// encode at runtime: a root other than an object, nested objects or maps, and
+// mixed fixed and additional properties.
+func validateFormBody(
+	schema *openapi.Schema,
+	components map[string]*openapi.Schema,
+	method, path, mediaType string,
+) error {
+	prefix := fmt.Sprintf("clientgen: %s %s: request body %s: ", method, path, mediaType)
+	resolved, err := resolveFormSchema(schema, components, prefix, 0, map[string]bool{})
+	if err != nil {
+		return err
+	}
+	if !formObjectSchema(resolved) {
+		return errors.New(prefix + "schema must be an object")
+	}
+	if len(resolved.Properties) > 0 && resolved.AdditionalProperties != nil {
+		return errors.New(prefix + "nested additionalProperties are not supported")
+	}
+	names := make([]string, 0, len(resolved.Properties))
+	for name := range resolved.Properties {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		member, err := resolveFormSchema(
+			resolved.Properties[name],
+			components,
+			prefix+"property "+strconv.Quote(name)+": ",
+			0,
+			map[string]bool{},
+		)
+		if err != nil {
+			return err
+		}
+		if err := validateFormMember(member, components, prefix+"property "+strconv.Quote(name)); err != nil {
+			return err
+		}
+	}
+	if resolved.AdditionalProperties != nil {
+		member, err := resolveFormSchema(
+			resolved.AdditionalProperties,
+			components,
+			prefix+"additionalProperties: ",
+			0,
+			map[string]bool{},
+		)
+		if err != nil {
+			return err
+		}
+		if err := validateFormMember(member, components, prefix+"additionalProperties"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateFormMember(
+	schema *openapi.Schema,
+	components map[string]*openapi.Schema,
+	prefix string,
+) error {
+	if schema == nil {
+		return errors.New(prefix + ": schema is missing")
+	}
+	resolved, err := resolveFormSchema(schema, components, prefix+": ", 0, map[string]bool{})
+	if err != nil {
+		return err
+	}
+	types := formTypes(resolved)
+	if len(types) == 0 {
+		if resolved.Items != nil {
+			types = openapi.Type{openapi.TypeArray}
+		} else if resolved.Properties != nil || resolved.AdditionalProperties != nil {
+			return errors.New(prefix + ": nested objects are not supported in form bodies")
+		} else {
+			return nil
+		}
+	}
+	if len(types) != 1 {
+		return fmt.Errorf("%s: union type %v is not supported in form bodies", prefix, []string(types))
+	}
+	switch types[0] {
+	case openapi.TypeArray:
+		if resolved.Items == nil {
+			return nil
+		}
+		return validateFormMember(resolved.Items, components, prefix+" items")
+	case openapi.TypeObject:
+		return errors.New(prefix + ": nested objects are not supported in form bodies")
+	case openapi.TypeString, openapi.TypeInteger, openapi.TypeNumber, openapi.TypeBoolean:
+		return nil
+	default:
+		return fmt.Errorf("%s: unsupported type %q in a form body", prefix, types[0])
+	}
+}
+
+func resolveFormSchema(
+	schema *openapi.Schema,
+	components map[string]*openapi.Schema,
+	prefix string,
+	depth int,
+	refs map[string]bool,
+) (*openapi.Schema, error) {
+	if schema == nil || depth > maxSchemaDepth {
+		return nil, errors.New(prefix + "schema is too deep or cyclic")
+	}
+	if len(schema.AllOf) > 0 {
+		merged, err := mergeAllOf(schema, components, strings.TrimSuffix(prefix, ": "))
+		if err != nil {
+			return nil, err
+		}
+		schema = merged
+	}
+	if schema.Ref == "" {
+		return schema, nil
+	}
+	name, err := componentNameFromRef(schema.Ref)
+	if err != nil {
+		return nil, fmt.Errorf("%s%w", prefix, err)
+	}
+	if refs[name] {
+		return nil, fmt.Errorf("%sreference cycle through component %q", prefix, name)
+	}
+	target := components[name]
+	if target == nil {
+		return nil, fmt.Errorf("%sreference to missing component %q", prefix, name)
+	}
+	refs[name] = true
+	return resolveFormSchema(target, components, prefix, depth+1, refs)
+}
+
+func formObjectSchema(schema *openapi.Schema) bool {
+	types := formTypes(schema)
+	if len(types) == 0 {
+		return schema.Properties != nil || schema.AdditionalProperties != nil
+	}
+	return len(types) == 1 && types[0] == openapi.TypeObject
+}
+
+func formTypes(schema *openapi.Schema) openapi.Type {
+	types := make(openapi.Type, 0, len(schema.Type))
+	for _, typ := range schema.Type {
+		if typ != openapi.TypeNull {
+			types = append(types, typ)
+		}
+	}
+	return types
+}
+
 func pickRequestBodyContent(
 	content map[string]*openapi.MediaType,
 ) (string, *openapi.MediaType, bodyKind, bool) {
@@ -864,6 +1022,8 @@ func responseMediaRank(base string) (int, responseKind) {
 	switch {
 	case base == "application/json" || strings.HasSuffix(base, "+json"):
 		return 0, responseJSON
+	case base == "text/event-stream":
+		return 2, responseStream
 	case strings.HasPrefix(base, "text/"):
 		return 1, responseText
 	default:

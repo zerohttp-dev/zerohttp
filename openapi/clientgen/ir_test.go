@@ -245,7 +245,7 @@ func TestBuildRequestBody(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := buildRequestBody("POST", "/items", tt.body, tt.allowAny)
+			got, err := buildRequestBody("POST", "/items", tt.body, nil, tt.allowAny)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("buildRequestBody() = %+v, %v, want error %q", got, err, tt.wantErr)

@@ -220,7 +220,7 @@ func TestBuildRequestBodyBranches(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := buildRequestBody("POST", "/x", tt.body, tt.any)
+			got, err := buildRequestBody("POST", "/x", tt.body, nil, tt.any)
 			if tt.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.err) {
 					t.Fatalf("buildRequestBody() = %+v, %v, want %q", got, err, tt.err)
@@ -238,6 +238,57 @@ func TestBuildRequestBodyBranches(t *testing.T) {
 			}
 			if got.Kind != tt.kind {
 				t.Fatalf("kind = %v, want %v", got.Kind, tt.kind)
+			}
+		})
+	}
+}
+
+func TestBuildRequestBodyFormValidation(t *testing.T) {
+	components := map[string]*openapi.Schema{
+		"Array": {Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}},
+		"Object": {Type: openapi.Type{openapi.TypeObject}, Properties: map[string]*openapi.Schema{
+			"name": {Type: openapi.Type{openapi.TypeString}},
+		}},
+		"Nested": {Type: openapi.Type{openapi.TypeObject}, Properties: map[string]*openapi.Schema{
+			"child": {Type: openapi.Type{openapi.TypeObject}, Properties: map[string]*openapi.Schema{
+				"name": {Type: openapi.Type{openapi.TypeString}},
+			}},
+		}},
+		"Mixed": {
+			Type:                 openapi.Type{openapi.TypeObject},
+			Properties:           map[string]*openapi.Schema{"name": {Type: openapi.Type{openapi.TypeString}}},
+			AdditionalProperties: &openapi.Schema{Type: openapi.Type{openapi.TypeString}},
+		},
+		"Map": {
+			Type:                 openapi.Type{openapi.TypeObject},
+			AdditionalProperties: &openapi.Schema{Type: openapi.Type{openapi.TypeString}},
+		},
+	}
+	tests := []struct {
+		name string
+		ref  string
+		err  string
+	}{
+		{name: "array", ref: "Array", err: "must be an object"},
+		{name: "nested", ref: "Nested", err: "nested objects"},
+		{name: "mixed", ref: "Mixed", err: "additionalProperties"},
+		{name: "object", ref: "Object"},
+		{name: "map", ref: "Map"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := &openapi.RequestBody{Content: map[string]*openapi.MediaType{
+				"application/x-www-form-urlencoded": {Schema: &openapi.Schema{Ref: "#/components/schemas/" + tt.ref}},
+			}}
+			_, err := buildRequestBody("POST", "/x", body, components, false)
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) {
+					t.Fatalf("buildRequestBody() = %v, want %q", err, tt.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
@@ -267,6 +318,9 @@ func TestMediaRanks(t *testing.T) {
 	}
 	if _, kind := responseMediaRank("image/png"); kind != responseStream {
 		t.Errorf("responseMediaRank(image/png) = %v", kind)
+	}
+	if _, kind := responseMediaRank("text/event-stream"); kind != responseStream {
+		t.Errorf("responseMediaRank(text/event-stream) = %v", kind)
 	}
 	if got := mediaBase(" Application/JSON; charset=utf-8 "); got != "application/json" {
 		t.Errorf("mediaBase() = %q", got)
