@@ -93,8 +93,28 @@ func (p *retryPolicy) retryableError(err error, req Request) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	if _, ok := errors.AsType[*nonRetryableError](err); ok {
+		return false
+	}
 
 	return p.idempotent(req)
+}
+
+// nonRetryableError marks a failure that resending the request cannot fix,
+// such as a request editor rejecting it or a token source failing. The
+// original error remains available through errors.Is and errors.As.
+type nonRetryableError struct {
+	err error
+}
+
+func (e *nonRetryableError) Error() string { return e.err.Error() }
+func (e *nonRetryableError) Unwrap() error { return e.err }
+
+func nonRetryable(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &nonRetryableError{err: err}
 }
 
 func (p *retryPolicy) idempotent(req Request) bool {

@@ -139,6 +139,73 @@ func TestTypeBuilderPrimitiveTypeError(t *testing.T) {
 	}
 }
 
+func TestTypeBuilderRequiredFields(t *testing.T) {
+	b := newTypeBuilder(map[string]*openapi.Schema{
+		"Thing": {
+			Type:     openapi.Type{openapi.TypeObject},
+			Required: []string{"name"},
+			Properties: map[string]*openapi.Schema{
+				"name": stringSchema(),
+				"age":  {Type: openapi.Type{openapi.TypeInteger}},
+				"tags": arraySchema(stringSchema()),
+			},
+		},
+	}, false)
+
+	if _, err := b.ensureNamed("Thing", "ptr"); err != nil {
+		t.Fatalf("ensureNamed() error = %v", err)
+	}
+	fields := make(map[string]fieldIR)
+	for _, field := range b.types["Thing"].Fields {
+		fields[field.Name] = field
+	}
+
+	if got := fields["Name"]; got.Type != "string" || got.Tag != "`json:\"name\"`" {
+		t.Fatalf("required field = %+v", got)
+	}
+	if got := fields["Age"]; got.Type != "*int64" || got.Tag != "`json:\"age,omitempty\"`" {
+		t.Fatalf("optional scalar = %+v", got)
+	}
+	if got := fields["Tags"]; got.Type != "[]string" || got.Tag != "`json:\"tags,omitempty\"`" {
+		t.Fatalf("optional slice = %+v", got)
+	}
+}
+
+func TestJSONFieldTag(t *testing.T) {
+	tests := []struct {
+		name      string
+		property  string
+		omitEmpty bool
+		want      string
+		wantErr   string
+	}{
+		{name: "plain", property: "name", want: "`json:\"name\"`"},
+		{name: "omitempty", property: "name", omitEmpty: true, want: "`json:\"name,omitempty\"`"},
+		{name: "dash", property: "-", want: "`json:\"-,\"`"},
+		{name: "dash omitempty", property: "-", omitEmpty: true, want: "`json:\"-,omitempty\"`"},
+		{name: "comma", property: "a,b", wantErr: "comma"},
+		{name: "backtick", property: "a`b", wantErr: "backtick"},
+		{name: "control", property: "a\nb", wantErr: "control"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := jsonFieldTag(tt.property, tt.omitEmpty)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("jsonFieldTag() = %q, %v, want a %s error", got, err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Fatalf("jsonFieldTag() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestComponentNameFromRef(t *testing.T) {
 	tests := []struct {
 		ref     string

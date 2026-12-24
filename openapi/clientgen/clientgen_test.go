@@ -407,6 +407,8 @@ import (
 	zhclient "go.zerohttp.dev/client/v2"
 )
 
+func ptr[T any](v T) *T { return &v }
+
 func TestGeneratedRoundTrip(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -416,22 +418,22 @@ func TestGeneratedRoundTrip(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(UsersListResponse{
-				Users: []UserResponse{{ID: 1, Name: "Ada", Age: 36}},
+				Users: []UserResponse{{ID: ptr(int64(1)), Name: ptr("Ada"), Age: ptr(int64(36))}},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/users":
 			var body UserCreateRequest
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Errorf("decode request: %v", err)
 			}
-			if body.Name != "Grace" || body.Age != 37 {
+			if body.Name != "Grace" || body.Age == nil || *body.Age != 37 {
 				t.Errorf("request body = %+v", body)
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(UserResponse{ID: 2, Name: body.Name, Age: body.Age})
+			_ = json.NewEncoder(w).Encode(UserResponse{ID: ptr(int64(2)), Name: ptr(body.Name), Age: body.Age})
 		case r.Method == http.MethodGet && r.URL.Path == "/users/2":
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(UserResponse{ID: 2, Name: "Grace", Age: 37})
+			_ = json.NewEncoder(w).Encode(UserResponse{ID: ptr(int64(2)), Name: ptr("Grace"), Age: ptr(int64(37))})
 		case r.Method == http.MethodDelete && r.URL.Path == "/users/2":
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -449,21 +451,21 @@ func TestGeneratedRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListUsers: %v", err)
 	}
-	if len(list.Users) != 1 || list.Users[0].Name != "Ada" {
+	if len(list.Users) != 1 || list.Users[0].Name == nil || *list.Users[0].Name != "Ada" {
 		t.Fatalf("list = %+v", list)
 	}
-	created, err := c.CreateUser(context.Background(), &UserCreateRequest{Name: "Grace", Age: 37})
+	created, err := c.CreateUser(context.Background(), &UserCreateRequest{Name: "Grace", Age: ptr(int64(37))})
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
-	if created.ID != 2 || created.Name != "Grace" {
+	if created.ID == nil || *created.ID != 2 || created.Name == nil || *created.Name != "Grace" {
 		t.Fatalf("created = %+v", created)
 	}
 	got, err := c.GetUser(context.Background(), 2)
 	if err != nil {
 		t.Fatalf("GetUser: %v", err)
 	}
-	if got.ID != 2 || got.Name != "Grace" {
+	if got.ID == nil || *got.ID != 2 || got.Name == nil || *got.Name != "Grace" {
 		t.Fatalf("got = %+v", got)
 	}
 	if err := c.DeleteUser(context.Background(), 2); err != nil {

@@ -310,7 +310,10 @@ func newSessionClient(t *testing.T, baseURL string, extra ...Option) (*Client, *
 		WithBaseURL(baseURL),
 		WithCookieAuth(),
 		WithCSRF(CSRFConfig{TokenPath: "/api/csrf"}),
-		WithSessionRefresh(RefreshConfig{Path: "/api/auth/refresh"}),
+		WithSessionRefresh(RefreshConfig{
+			Path:      "/api/auth/refresh",
+			AuthPaths: []string{"/api/auth/login"},
+		}),
 		WithUnauthorizedHandler(func() {
 			unauthorized.Add(1)
 		}),

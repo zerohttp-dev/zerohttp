@@ -136,8 +136,8 @@ func TestTypeBuilderInlineObjects(t *testing.T) {
 	if address == nil || len(address.Fields) != 1 || address.Fields[0].Name != "City" {
 		t.Fatalf("address type = %+v", address)
 	}
-	if thing.Fields[0].Type != "ThingAddress" {
-		t.Fatalf("address field type = %q, want ThingAddress", thing.Fields[0].Type)
+	if thing.Fields[0].Type != "*ThingAddress" {
+		t.Fatalf("address field type = %q, want *ThingAddress", thing.Fields[0].Type)
 	}
 }
 

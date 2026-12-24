@@ -5,7 +5,7 @@ package usersapi
 // UserCreateRequest is generated from the OpenAPI document.
 type UserCreateRequest struct {
 	// Age in years
-	Age int64 `json:"age"`
+	Age *int64 `json:"age,omitempty"`
 	// Display name
 	Name string `json:"name"`
 }
@@ -13,15 +13,15 @@ type UserCreateRequest struct {
 // UserResponse is generated from the OpenAPI document.
 type UserResponse struct {
 	// Age in years
-	Age int64 `json:"age"`
+	Age *int64 `json:"age,omitempty"`
 	// User identifier
-	ID int64 `json:"id"`
+	ID *int64 `json:"id,omitempty"`
 	// Display name
-	Name string `json:"name"`
+	Name *string `json:"name,omitempty"`
 }
 
 // UsersListResponse is generated from the OpenAPI document.
 type UsersListResponse struct {
 	// Users matching the request
-	Users []UserResponse `json:"users"`
+	Users []UserResponse `json:"users,omitempty"`
 }

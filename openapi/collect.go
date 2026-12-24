@@ -1,6 +1,8 @@
 package openapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -65,6 +67,7 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 	security := newSecurityIndex(cfg.Security)
 	declared := make(map[string]bool, len(cfg.Security))
 	operationIDs := make(map[string]string)
+	derivedIDs := make(map[string]bool)
 	var documented []string
 
 	if len(cfg.Security) > 0 {
@@ -105,17 +108,22 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 
 		path := pathTemplate(route.Pattern)
 		operationID := info.Endpoint.OperationID
-		if operationID == "" {
+		derived := operationID == ""
+		if derived {
 			operationID = deriveOperationID(route.Method, path)
 		}
 		routeName := route.Method + " " + path
 		if previous, exists := operationIDs[operationID]; exists {
-			return nil, fmt.Errorf(
-				"openapi: duplicate operation ID %q for %s and %s",
-				operationID, previous, routeName,
-			)
+			if !derived || !derivedIDs[operationID] {
+				return nil, fmt.Errorf(
+					"openapi: duplicate operation ID %q for %s and %s",
+					operationID, previous, routeName,
+				)
+			}
+			operationID = disambiguatedOperationID(operationID, route.Method, path, operationIDs)
 		}
 		operationIDs[operationID] = routeName
+		derivedIDs[operationID] = derived
 
 		documented = append(documented, path)
 		item := doc.Paths[path]
@@ -156,6 +164,19 @@ func Collect(r zh.Router, cfg Config) (*Document, error) {
 		}
 	}
 	return doc, nil
+}
+
+// disambiguatedOperationID returns a stable operation ID for a derived ID
+// that collides with another route. The suffix hashes the route so the same
+// route always receives the same disambiguated name.
+func disambiguatedOperationID(base, method, path string, used map[string]string) string {
+	for n := 1; ; n++ {
+		sum := sha256.Sum256([]byte(method + " " + path + " " + strconv.Itoa(n)))
+		candidate := base + "_" + hex.EncodeToString(sum[:4])
+		if _, exists := used[candidate]; !exists {
+			return candidate
+		}
+	}
 }
 
 // inferredDocumentPath returns the default document path for the documented
@@ -292,7 +313,9 @@ func (b *builder) operation(info operationInfo, method, pattern, operationID str
 
 	responses := Responses{}
 	success := &Response{Description: statusText(statusCode)}
-	if status.BodyAllowed(statusCode) {
+	// HEAD responses never carry a body, so their representation schema is
+	// not documented even when the handler's response type has one.
+	if status.BodyAllowed(statusCode) && method != http.MethodHead {
 		schema, err := b.set.Schema(info.Resp)
 		if err != nil {
 			return nil, err
@@ -409,9 +432,7 @@ func (b *builder) parameters(reqType reflect.Type, pattern string) ([]*Parameter
 				return nil, err
 			}
 			param.Schema = schema
-			if err := b.applyParameterMetadata(param, field); err != nil {
-				return nil, fmt.Errorf("path parameter %s: %w", name, err)
-			}
+			b.applyParameterMetadata(param, field)
 		} else {
 			param.Schema = &Schema{Type: Type{TypeString}}
 		}
@@ -434,9 +455,7 @@ func (b *builder) parameters(reqType reflect.Type, pattern string) ([]*Parameter
 			return nil, err
 		}
 		param.Schema = schema
-		if err := b.applyParameterMetadata(param, field); err != nil {
-			return nil, fmt.Errorf("query parameter %s: %w", field.queryTag, err)
-		}
+		b.applyParameterMetadata(param, field)
 
 		params = append(params, param)
 		seen[field.queryTag] = true
@@ -454,20 +473,21 @@ func (b *builder) fieldSchema(field requestField) (*Schema, error) {
 	return schema, nil
 }
 
-// applyParameterMetadata copies doc and example tags onto a parameter.
-func (b *builder) applyParameterMetadata(param *Parameter, field requestField) error {
+// applyParameterMetadata copies doc and example tags onto a parameter. An
+// example that cannot be decoded for the field type is kept as its raw string
+// so documentation tags used by other tools do not break collection.
+func (b *builder) applyParameterMetadata(param *Parameter, field requestField) {
 	if field.doc != "" {
 		param.Description = field.doc
 	}
 	if !field.hasExample {
-		return nil
+		return
 	}
 	example, err := b.set.exampleValue(field.typ, field.example)
 	if err != nil {
-		return fmt.Errorf("example: %w", err)
+		example = field.example
 	}
 	param.Example = example
-	return nil
 }
 
 // requestFields flattens the fields of a request struct, including embedded

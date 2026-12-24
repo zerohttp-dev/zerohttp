@@ -646,6 +646,57 @@ func TestRetryStatus(t *testing.T) {
 	})
 }
 
+func TestRetryEditorErrorNotRetried(t *testing.T) {
+	editorErr := errors.New("editor rejected the request")
+
+	t.Run("request editor", func(t *testing.T) {
+		var editorCalls atomic.Int32
+		c := newTestClient(t, "http://example.invalid",
+			WithRetry(RetryConfig{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}),
+			WithRequestEditor(func(context.Context, *http.Request) error {
+				editorCalls.Add(1)
+				return editorErr
+			}),
+		)
+		err := c.Do(context.Background(), Request{
+			Method: http.MethodPost,
+			Path:   "/",
+			Header: http.Header{"Idempotency-Key": {"key-1"}},
+		}, nil)
+		if !errors.Is(err, editorErr) {
+			t.Fatalf("Do() error = %v, want the editor error", err)
+		}
+		if editorCalls.Load() != 1 {
+			t.Fatalf("editor calls = %d, want 1", editorCalls.Load())
+		}
+	})
+
+	t.Run("response editor", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		})
+		c := newTestClient(t, srv.URL,
+			WithRetry(RetryConfig{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}),
+			WithResponseEditor(func(context.Context, *http.Response) error {
+				return editorErr
+			}),
+		)
+		err := c.Do(context.Background(), Request{
+			Method: http.MethodPost,
+			Path:   "/",
+			Header: http.Header{"Idempotency-Key": {"key-1"}},
+		}, nil)
+		if !errors.Is(err, editorErr) {
+			t.Fatalf("Do() error = %v, want the editor error", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("server calls = %d, want 1", calls.Load())
+		}
+	})
+}
+
 func TestRetryTransportError(t *testing.T) {
 	var calls atomic.Int32
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
@@ -805,7 +856,11 @@ type pointerStringerValue struct{}
 
 func (*pointerStringerValue) String() string { return "pointer-stringer" }
 
-type namedString string
+type (
+	namedString string
+	namedTime   time.Time
+	namedBytes  []byte
+)
 
 func TestValue(t *testing.T) {
 	when := time.Date(2026, 12, 24, 10, 30, 0, 123, time.UTC)
@@ -825,6 +880,8 @@ func TestValue(t *testing.T) {
 		{name: "int pointer", in: new(42), want: "42"},
 		{name: "text marshaler", in: textValue("x"), want: "text:x"},
 		{name: "bytes", in: []byte("hello"), want: "aGVsbG8="},
+		{name: "named bytes", in: namedBytes("hello"), want: "aGVsbG8="},
+		{name: "named time", in: namedTime(when), want: when.Format(time.RFC3339Nano)},
 		{name: "stringer", in: stringerValue{}, want: "stringer"},
 		{name: "pointer stringer", in: &pointerStringerValue{}, want: "pointer-stringer"},
 		{name: "named string", in: namedString("n"), want: "n"},
@@ -871,6 +928,32 @@ func TestResolveURL(t *testing.T) {
 	err := c.Do(context.Background(), Request{
 		Method: http.MethodGet,
 		Path:   "/users/" + PathParam("a/b"),
+	}, nil)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+}
+
+func TestBaseURLQueryPreserved(t *testing.T) {
+	srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		if got := query.Get("api-version"); got != "2024-01-01" {
+			t.Errorf("api-version = %q", got)
+		}
+		if got := query.Get("limit"); got != "5" {
+			t.Errorf("limit = %q", got)
+		}
+		if got := query["tag"]; len(got) != 2 || got[0] != "base" || got[1] != "request" {
+			t.Errorf("tag = %v", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	c := newTestClient(t, srv.URL+"?api-version=2024-01-01&tag=base")
+	err := c.Do(context.Background(), Request{
+		Method: http.MethodGet,
+		Path:   "/users",
+		Query:  url.Values{"limit": {"5"}, "tag": {"request"}},
 	}, nil)
 	if err != nil {
 		t.Fatalf("Do() error = %v", err)

@@ -83,6 +83,17 @@ func Value(v any) string {
 		return Value(value.Elem().Interface())
 	}
 
+	// Generated clients use defined types for component schemas. Handle the
+	// underlying byte slice and time.Time shapes so those types keep the same
+	// encoding as their built-in counterparts.
+	if value.Kind() == reflect.Slice && value.Type().Elem().Kind() == reflect.Uint8 {
+		return base64.StdEncoding.EncodeToString(value.Bytes())
+	}
+	timeType := reflect.TypeFor[time.Time]()
+	if value.Type().ConvertibleTo(timeType) {
+		return value.Convert(timeType).Interface().(time.Time).Format(time.RFC3339Nano)
+	}
+
 	return fmt.Sprint(v)
 }
 

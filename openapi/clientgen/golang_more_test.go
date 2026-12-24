@@ -135,6 +135,12 @@ func TestPickJSONContent(t *testing.T) {
 			"a+json": {Schema: stringSchema},
 		}, wantKey: "a+json", wantFound: true},
 		{name: "no json", content: map[string]*openapi.MediaType{"text/plain": {Schema: stringSchema}}},
+		{name: "nil json", content: map[string]*openapi.MediaType{"application/json": nil}},
+		{name: "nil vendor", content: map[string]*openapi.MediaType{"application/vnd.api+json": nil}},
+		{name: "skips nil", content: map[string]*openapi.MediaType{
+			"application/json":         nil,
+			"application/problem+json": {Schema: stringSchema},
+		}, wantKey: "application/problem+json", wantFound: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

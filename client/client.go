@@ -14,8 +14,9 @@ import (
 	"strings"
 )
 
-// Version is the client runtime version.
-const Version = "devel"
+// Version is the client runtime version. Release builds can set it with
+// -ldflags -X.
+var Version = "devel"
 
 // DefaultUserAgent is sent when no user agent is configured. It tracks
 // [Version], so release builds that set Version with -ldflags update it too.
@@ -529,7 +530,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 
 	u, err := c.resolveURL(req.Path)
 	if err != nil {
-		return nil, err
+		return nil, nonRetryable(err)
 	}
 
 	header := make(http.Header, len(req.Header)+4)
@@ -543,7 +544,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	cookies := append([]*http.Cookie(nil), req.Cookies...)
 
 	if err := c.applyAuth(ctx, header, query, &cookies); err != nil {
-		return nil, err
+		return nil, nonRetryable(err)
 	}
 
 	if header.Get("Accept") == "" {
@@ -565,7 +566,14 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 		}
 	}
 	if len(query) > 0 {
-		u.RawQuery = query.Encode()
+		merged, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return nil, nonRetryable(fmt.Errorf("client: parse URL query: %w", err))
+		}
+		for name, values := range query {
+			merged[name] = append(merged[name], values...)
+		}
+		u.RawQuery = merged.Encode()
 	}
 
 	var reader io.Reader
@@ -574,7 +582,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, req.Method, u.String(), reader)
 	if err != nil {
-		return nil, fmt.Errorf("client: create request: %w", err)
+		return nil, nonRetryable(fmt.Errorf("client: create request: %w", err))
 	}
 	httpReq.Header = header
 	if host := httpReq.Header.Get("Host"); host != "" {
@@ -589,7 +597,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 
 	for _, editor := range c.requestEditors {
 		if err := editor(ctx, httpReq); err != nil {
-			return nil, err
+			return nil, nonRetryable(err)
 		}
 	}
 
@@ -630,7 +638,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 		}
 		if err := editor(ctx, synthetic); err != nil {
 			_ = synthetic.Body.Close()
-			return nil, err
+			return nil, nonRetryable(err)
 		}
 		_ = synthetic.Body.Close()
 	}
@@ -657,7 +665,22 @@ func (c *Client) resolveURL(reqPath string) (*url.URL, error) {
 		reqPath = "/" + reqPath
 	}
 
-	return url.Parse(baseString + reqPath)
+	u, err := url.Parse(baseString + reqPath)
+	if err != nil {
+		return nil, err
+	}
+	if c.baseURL.RawQuery != "" {
+		// A base URL may carry required parameters, such as an API version.
+		baseQuery, err := url.ParseQuery(c.baseURL.RawQuery)
+		if err != nil {
+			return nil, fmt.Errorf("client: parse base URL query: %w", err)
+		}
+		for name, values := range u.Query() {
+			baseQuery[name] = append(baseQuery[name], values...)
+		}
+		u.RawQuery = baseQuery.Encode()
+	}
+	return u, nil
 }
 
 func (c *Client) applyAuth(ctx context.Context, header http.Header, query url.Values, cookies *[]*http.Cookie) error {

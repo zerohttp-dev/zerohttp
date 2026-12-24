@@ -140,6 +140,8 @@ import (
 	zhclient "go.zerohttp.dev/client/v2"
 )
 
+func ptr[T any](v T) *T { return &v }
+
 func TestGeneratedParameters(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +177,7 @@ func TestGeneratedParameters(t *testing.T) {
 				}
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(ThingResponse{ID: "a/b"})
+			_ = json.NewEncoder(w).Encode(ThingResponse{ID: ptr("a/b")})
 		case r.Method == http.MethodPost && r.URL.Path == "/things":
 			body, _ := io.ReadAll(r.Body)
 			if string(body) == "null" {
@@ -186,13 +188,13 @@ func TestGeneratedParameters(t *testing.T) {
 				if err := json.Unmarshal(body, &created); err != nil {
 					t.Errorf("decode body: %v", err)
 				}
-				if created.Name != "Grace" {
-					t.Errorf("name = %q", created.Name)
+				if created.Name == nil || *created.Name != "Grace" {
+					t.Errorf("name = %v", created.Name)
 				}
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(ThingResponse{ID: "1", Name: "Grace"})
+			_ = json.NewEncoder(w).Encode(ThingResponse{ID: ptr("1"), Name: ptr("Grace")})
 		default:
 			http.NotFound(w, r)
 		}
@@ -211,7 +213,7 @@ func TestGeneratedParameters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetThing: %v", err)
 	}
-	if thing.ID != "a/b" {
+	if thing.ID == nil || *thing.ID != "a/b" {
 		t.Fatalf("thing = %+v", thing)
 	}
 	if _, err := c.GetThing(context.Background(), "a/b", nil); err != nil {
@@ -220,7 +222,7 @@ func TestGeneratedParameters(t *testing.T) {
 	if _, err := c.CreateThing(context.Background(), nil); err != nil {
 		t.Fatalf("CreateThing without body: %v", err)
 	}
-	if _, err := c.CreateThing(context.Background(), &ThingCreate{Name: "Grace"}); err != nil {
+	if _, err := c.CreateThing(context.Background(), &ThingCreate{Name: ptr("Grace")}); err != nil {
 		t.Fatalf("CreateThing: %v", err)
 	}
 }

@@ -93,10 +93,17 @@ func (p *Detail) MarshalJSON() ([]byte, error) {
 	return json.Marshal(result)
 }
 
-// UnmarshalJSON decodes a Problem Details response. Extension members are
-// preserved as top-level fields, and the standard RFC 9457 members are decoded
-// into their typed fields rather than duplicated in Extensions.
-func (p *Detail) UnmarshalJSON(data []byte) error {
+// Decode decodes a Problem Details response. Extension members are preserved
+// as top-level fields, and the standard RFC 9457 members are decoded into
+// their typed fields rather than duplicated in Extensions.
+//
+// Decode is a method rather than UnmarshalJSON so that structs embedding
+// Detail keep decoding their own fields normally.
+func (p *Detail) Decode(data []byte) error {
+	if p == nil {
+		return fmt.Errorf("problem: decode detail: nil receiver")
+	}
+
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("problem: decode detail: %w", err)

@@ -191,6 +191,11 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string)
 			return err
 		}
 		def.Kind = typeDefined
+		if underlying == "time.Time" {
+			// A defined type does not inherit time.Time's JSON methods, so
+			// use an alias to keep RFC 3339 encoding.
+			def.Kind = typeAlias
+		}
 		def.Underlying = underlying
 		return nil
 
@@ -296,6 +301,11 @@ func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr st
 	}
 	sort.Strings(names)
 
+	required := make(map[string]bool, len(schema.Required))
+	for _, name := range schema.Required {
+		required[name] = true
+	}
+
 	fields := make([]fieldIR, 0, len(names))
 	used := make(map[string]string, len(names))
 	for _, propName := range names {
@@ -321,7 +331,13 @@ func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr st
 		if err != nil {
 			return nil, err
 		}
-		tag, err := structTag("json", propName)
+		isRequired := required[propName]
+		if !isRequired {
+			// Optional properties must be distinguishable from zero values so
+			// a request does not clear fields the caller left unset.
+			fieldType = optionalType(fieldType)
+		}
+		tag, err := jsonFieldTag(propName, !isRequired)
 		if err != nil {
 			return nil, fmt.Errorf("clientgen: %s: %w", propPtr, err)
 		}
@@ -525,6 +541,29 @@ func structTag(key, value string) (string, error) {
 		return fmt.Sprintf("`%s:%s`", key, strconv.Quote("-,")), nil
 	}
 	return fmt.Sprintf("`%s:%s`", key, strconv.Quote(value)), nil
+}
+
+// jsonFieldTag returns the json struct tag for a model property. Optional
+// properties carry omitempty so an unset value is not sent as a zero value.
+func jsonFieldTag(name string, omitEmpty bool) (string, error) {
+	if strings.ContainsRune(name, '`') {
+		return "", fmt.Errorf("property %q contains a backtick and cannot be used in a struct tag", name)
+	}
+	if strings.ContainsRune(name, ',') {
+		return "", fmt.Errorf("property %q contains a comma and cannot be used in a struct tag", name)
+	}
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return "", fmt.Errorf("property %q contains a control character and cannot be used in a struct tag", name)
+	}
+
+	value := name
+	if omitEmpty {
+		value += ",omitempty"
+	} else if name == "-" {
+		// encoding/json omits json:"-" and uses json:"-," for a literal name.
+		value = "-,"
+	}
+	return fmt.Sprintf("`json:%s`", strconv.Quote(value)), nil
 }
 
 func escapePointerToken(token string) string {

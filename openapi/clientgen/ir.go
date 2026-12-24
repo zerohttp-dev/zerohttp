@@ -202,9 +202,20 @@ func buildOperation(
 		return nil, err
 	}
 
-	success, err := buildSuccess(method, path, op.Responses, allowAny)
+	responses, err := resolveResponses(doc.Components.Responses, op.Responses)
+	if err != nil {
+		return nil, fmt.Errorf("clientgen: %s %s: %w", method, path, err)
+	}
+	success, err := buildSuccess(method, path, responses, allowAny)
 	if err != nil {
 		return nil, err
+	}
+	if method == http.MethodHead {
+		// HTTP HEAD responses never carry a body, even when the operation
+		// documents the representation a GET would return.
+		success.HasContent = false
+		success.MediaType = ""
+		success.Schema = nil
 	}
 
 	security := op.Security
@@ -412,6 +423,42 @@ func buildRequestBody(method, path string, body *openapi.RequestBody, allowAny b
 	}, nil
 }
 
+const responseRefPrefix = "#/components/responses/"
+
+// resolveResponses replaces response references with the components they name.
+func resolveResponses(components map[string]*openapi.Response, responses openapi.Responses) (openapi.Responses, error) {
+	resolved := make(openapi.Responses, len(responses))
+	for status, response := range responses {
+		target, err := resolveResponse(components, response)
+		if err != nil {
+			return nil, fmt.Errorf("response %s: %w", status, err)
+		}
+		resolved[status] = target
+	}
+	return resolved, nil
+}
+
+func resolveResponse(components map[string]*openapi.Response, response *openapi.Response) (*openapi.Response, error) {
+	seen := make(map[string]bool)
+	for response != nil && response.Ref != "" {
+		if seen[response.Ref] {
+			return nil, fmt.Errorf("cyclic response reference %q", response.Ref)
+		}
+		seen[response.Ref] = true
+
+		name, ok := strings.CutPrefix(response.Ref, responseRefPrefix)
+		if !ok || name == "" {
+			return nil, fmt.Errorf("unsupported response reference %q", response.Ref)
+		}
+		next := components[name]
+		if next == nil {
+			return nil, fmt.Errorf("response component %q is missing", name)
+		}
+		response = next
+	}
+	return response, nil
+}
+
 func buildSuccess(method, path string, responses openapi.Responses, allowAny bool) (*responseIR, error) {
 	type entry struct {
 		status string
@@ -523,7 +570,7 @@ func pickJSONContent(content map[string]*openapi.MediaType) (string, *openapi.Me
 	if len(content) == 0 {
 		return "", nil, false
 	}
-	if mediaType, ok := content["application/json"]; ok {
+	if mediaType, ok := content["application/json"]; ok && mediaType != nil {
 		return "application/json", mediaType, true
 	}
 
@@ -533,13 +580,17 @@ func pickJSONContent(content map[string]*openapi.MediaType) (string, *openapi.Me
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
+		mediaType := content[key]
+		if mediaType == nil {
+			continue
+		}
 		base := key
 		if i := strings.IndexByte(base, ';'); i >= 0 {
 			base = base[:i]
 		}
 		base = strings.ToLower(strings.TrimSpace(base))
 		if base == "application/json" || strings.HasSuffix(base, "+json") {
-			return key, content[key], true
+			return key, mediaType, true
 		}
 	}
 	return "", nil, false

@@ -103,6 +103,9 @@ func TestCollect(t *testing.T) {
 	if heads == nil || heads.Head == nil || heads.Head.OperationID != "headUser" {
 		t.Fatalf("explicit HEAD operation missing: %+v", heads)
 	}
+	if resp := heads.Head.Responses["200"]; resp == nil || resp.Content != nil {
+		t.Fatalf("HEAD response should not document a body: %+v", resp)
+	}
 
 	post := users.Post
 	if post.OperationID != "createUser" || post.Summary != "Create a user" ||

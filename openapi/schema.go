@@ -688,7 +688,9 @@ func (s *SchemaSet) addFields(schema *Schema, t reflect.Type, visited map[reflec
 			}
 			example, err := s.exampleValue(exampleType, exampleTag)
 			if err != nil {
-				return nil, fmt.Errorf("field %s: example: %w", field.Name, err)
+				// Examples are documentation only. Tags written for another
+				// tool must not prevent document generation.
+				example = exampleTag
 			}
 			fieldSchema.Examples = []any{example}
 		}

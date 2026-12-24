@@ -2,7 +2,6 @@ package openapi
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 )
@@ -245,34 +244,39 @@ func TestSchema_ExampleUsesRegisteredSchema(t *testing.T) {
 	}
 }
 
-func TestSchema_DocAndExample_BadExample(t *testing.T) {
+func TestSchema_DocAndExample_BadExampleFallsBack(t *testing.T) {
 	tests := []struct {
 		name  string
 		value any
+		want  string
 	}{
 		{"integer", struct {
 			Count int `json:"count" example:"many"`
-		}{}},
+		}{}, "many"},
 		{"bool", struct {
 			Enabled bool `json:"enabled" example:"maybe"`
-		}{}},
+		}{}, "maybe"},
 		{"json", struct {
 			Tags []string `json:"tags" example:"not-json"`
-		}{}},
+		}{}, "not-json"},
 		{"duration", struct {
 			Wait time.Duration `json:"wait" example:"soon"`
-		}{}},
+		}{}, "soon"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			set := NewSchemaSet()
-			_, err := set.SchemaOf(tt.value)
-			if err == nil {
-				t.Fatal("SchemaOf() accepted an invalid example")
+			schema, err := NewSchemaSet().SchemaOf(tt.value)
+			if err != nil {
+				t.Fatalf("SchemaOf() error = %v", err)
 			}
-			if !strings.Contains(err.Error(), "example") {
-				t.Fatalf("error = %v, want an example error", err)
+			if len(schema.Properties) != 1 {
+				t.Fatalf("properties = %+v", schema.Properties)
+			}
+			for name, prop := range schema.Properties {
+				if !reflect.DeepEqual(prop.Examples, []any{tt.want}) {
+					t.Fatalf("%s examples = %#v, want the raw tag %q", name, prop.Examples, tt.want)
+				}
 			}
 		})
 	}
@@ -307,17 +311,17 @@ func TestParameters_DocAndExample(t *testing.T) {
 	}
 }
 
-func TestParameters_BadExample(t *testing.T) {
+func TestParameters_BadExampleFallsBack(t *testing.T) {
 	type params struct {
 		Limit int `query:"limit" json:"-" example:"many"`
 	}
 
 	b := &builder{set: NewSchemaSet()}
-	_, err := b.parameters(reflect.TypeFor[params](), "/users")
-	if err == nil {
-		t.Fatal("parameters() accepted an invalid example")
+	got, err := b.parameters(reflect.TypeFor[params](), "/users")
+	if err != nil {
+		t.Fatalf("parameters() error = %v", err)
 	}
-	if !strings.Contains(err.Error(), "query parameter limit") {
-		t.Fatalf("error = %v, want the parameter name", err)
+	if len(got) != 1 || got[0].Example != "many" {
+		t.Fatalf("parameters = %+v, want the raw example", got)
 	}
 }

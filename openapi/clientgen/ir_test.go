@@ -612,3 +612,91 @@ func TestBuildOperation(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildIR_ResponseReference(t *testing.T) {
+	response := jsonResponse(stringSchema())
+	doc := testDoc("getItem", &openapi.Response{Ref: "#/components/responses/Item"})
+	doc.Components.Responses = map[string]*openapi.Response{"Item": response}
+
+	api, err := buildIR(doc, false)
+	if err != nil {
+		t.Fatalf("buildIR() error = %v", err)
+	}
+	success := api.Operations[0].Success
+	if success == nil || !success.HasContent || success.MediaType != "application/json" {
+		t.Fatalf("success = %+v", success)
+	}
+	if success.Schema == nil || success.Schema.Type[0] != openapi.TypeString {
+		t.Fatalf("success schema = %+v", success.Schema)
+	}
+}
+
+func TestBuildIR_ResponseReferenceErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		ref        string
+		components map[string]*openapi.Response
+		want       string
+	}{
+		{name: "missing", ref: "#/components/responses/Missing", want: "missing"},
+		{name: "unsupported", ref: "https://example.com/response", want: "unsupported"},
+		{
+			name: "cycle",
+			ref:  "#/components/responses/A",
+			components: map[string]*openapi.Response{
+				"A": {Ref: "#/components/responses/B"},
+				"B": {Ref: "#/components/responses/A"},
+			},
+			want: "cyclic",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := testDoc("getItem", &openapi.Response{Ref: tt.ref})
+			doc.Components.Responses = tt.components
+			_, err := buildIR(doc, false)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("buildIR() = %v, want error %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestBuildIR_NilMediaType(t *testing.T) {
+	doc := testDoc("getItem", jsonResponse(stringSchema()))
+	doc.Paths["/items"].Get.Responses["200"].Content["application/json"] = nil
+	_, err := buildIR(doc, false)
+	if err == nil || !strings.Contains(err.Error(), "no JSON content") {
+		t.Fatalf("buildIR() = %v, want a JSON content error", err)
+	}
+
+	doc = testDoc("getItem", jsonResponse(stringSchema()))
+	doc.Paths["/items"].Get.RequestBody = &openapi.RequestBody{
+		Content: map[string]*openapi.MediaType{"application/json": nil},
+	}
+	_, err = buildIR(doc, false)
+	if err == nil || !strings.Contains(err.Error(), "no JSON content") {
+		t.Fatalf("buildIR() = %v, want a JSON content error", err)
+	}
+}
+
+func TestBuildIR_HeadHasNoContent(t *testing.T) {
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "T", Version: "1"},
+		Paths: openapi.Paths{
+			"/items": &openapi.PathItem{Head: &openapi.Operation{
+				OperationID: "headItem",
+				Responses:   openapi.Responses{"200": jsonResponse(stringSchema())},
+			}},
+		},
+	}
+	api, err := buildIR(doc, false)
+	if err != nil {
+		t.Fatalf("buildIR() error = %v", err)
+	}
+	success := api.Operations[0].Success
+	if success == nil || success.HasContent || success.Schema != nil || success.MediaType != "" {
+		t.Fatalf("HEAD success = %+v", success)
+	}
+}

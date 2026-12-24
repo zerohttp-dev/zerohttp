@@ -247,6 +247,35 @@ func TestRenderParamsFileMultiple(t *testing.T) {
 	}
 }
 
+func TestGenerateDateTimeComponent(t *testing.T) {
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Time API", Version: "1.0.0"},
+		Components: openapi.Components{Schemas: map[string]*openapi.Schema{
+			"Timestamp": {Type: openapi.Type{openapi.TypeString}, Format: "date-time"},
+		}},
+		Paths: openapi.Paths{
+			"/time": &openapi.PathItem{Get: &openapi.Operation{
+				OperationID: "getTime",
+				Responses:   openapi.Responses{"200": jsonResponse(&openapi.Schema{Ref: "#/components/schemas/Timestamp"})},
+			}},
+		},
+	}
+
+	dir := t.TempDir()
+	if err := Generate(doc, Options{Out: dir, Package: "timeapi", Module: "example.com/sdk/timeapi"}); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "models.gen.go")) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "type Timestamp = time.Time") {
+		t.Fatalf("date-time component is not an alias:\n%s", data)
+	}
+	compileGenerated(t, dir)
+}
+
 func TestGenerateModelsAlias(t *testing.T) {
 	doc := &openapi.Document{
 		OpenAPI: "3.1.0",

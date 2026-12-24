@@ -83,7 +83,7 @@ func TestDetail_MarshalJSON(t *testing.T) {
 	}
 }
 
-func TestDetail_UnmarshalJSON(t *testing.T) {
+func TestDetail_Decode(t *testing.T) {
 	input := `{
 		"type": "https://example.com/error",
 		"title": "Bad Request",
@@ -97,8 +97,8 @@ func TestDetail_UnmarshalJSON(t *testing.T) {
 	}`
 
 	var detail Detail
-	if err := json.Unmarshal([]byte(input), &detail); err != nil {
-		t.Fatalf("Unmarshal() error = %v", err)
+	if err := detail.Decode([]byte(input)); err != nil {
+		t.Fatalf("Decode() error = %v", err)
 	}
 
 	zhtest.AssertEqual(t, "https://example.com/error", detail.Type)
@@ -121,7 +121,7 @@ func TestDetail_UnmarshalJSON(t *testing.T) {
 	}
 }
 
-func TestDetail_UnmarshalJSON_RoundTrip(t *testing.T) {
+func TestDetail_Decode_RoundTrip(t *testing.T) {
 	original := &Detail{
 		Type:   "https://example.com/error",
 		Title:  "Conflict",
@@ -139,8 +139,8 @@ func TestDetail_UnmarshalJSON_RoundTrip(t *testing.T) {
 	}
 
 	var decoded Detail
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("Unmarshal() error = %v", err)
+	if err := decoded.Decode(data); err != nil {
+		t.Fatalf("Decode() error = %v", err)
 	}
 
 	zhtest.AssertEqual(t, original.Type, decoded.Type)
@@ -151,11 +151,11 @@ func TestDetail_UnmarshalJSON_RoundTrip(t *testing.T) {
 	zhtest.AssertEqual(t, []any{"name", "email"}, decoded.Extensions["fields"])
 }
 
-func TestDetail_UnmarshalJSON_Empty(t *testing.T) {
+func TestDetail_Decode_Empty(t *testing.T) {
 	for _, input := range []string{`{}`, `null`} {
 		var detail Detail
-		if err := json.Unmarshal([]byte(input), &detail); err != nil {
-			t.Fatalf("Unmarshal(%s) error = %v", input, err)
+		if err := detail.Decode([]byte(input)); err != nil {
+			t.Fatalf("Decode(%s) error = %v", input, err)
 		}
 		zhtest.AssertEmpty(t, detail.Title)
 		zhtest.AssertEqual(t, 0, detail.Status)
@@ -163,13 +163,55 @@ func TestDetail_UnmarshalJSON_Empty(t *testing.T) {
 	}
 }
 
-func TestDetail_UnmarshalJSON_Errors(t *testing.T) {
+func TestDetail_Decode_Errors(t *testing.T) {
 	for _, input := range []string{`[]`, `"text"`, `{"status":"bad"}`} {
 		var detail Detail
-		if err := json.Unmarshal([]byte(input), &detail); err == nil {
-			t.Fatalf("Unmarshal(%s) expected an error", input)
+		if err := detail.Decode([]byte(input)); err == nil {
+			t.Fatalf("Decode(%s) expected an error", input)
 		}
 	}
+
+	var nilDetail *Detail
+	if err := nilDetail.Decode([]byte(`{}`)); err == nil {
+		t.Fatal("Decode() on a nil receiver expected an error")
+	}
+}
+
+func TestDetail_EmbeddingPreservesOuterFields(t *testing.T) {
+	type APIError struct {
+		Detail
+		TraceID string `json:"traceId"`
+	}
+	type APIErrorPtr struct {
+		*Detail
+		TraceID string `json:"traceId"`
+	}
+	input := []byte(`{"title":"Conflict","status":409,"traceId":"abc"}`)
+
+	t.Run("value", func(t *testing.T) {
+		var got APIError
+		if err := json.Unmarshal(input, &got); err != nil {
+			t.Fatalf("Unmarshal() error = %v", err)
+		}
+		zhtest.AssertEqual(t, "Conflict", got.Title)
+		zhtest.AssertEqual(t, http.StatusConflict, got.Status)
+		zhtest.AssertEqual(t, "abc", got.TraceID)
+		zhtest.AssertLen(t, got.Extensions, 0)
+	})
+
+	t.Run("pointer", func(t *testing.T) {
+		var got APIErrorPtr
+		if err := json.Unmarshal(input, &got); err != nil {
+			t.Fatalf("Unmarshal() error = %v", err)
+		}
+		if got.Detail == nil {
+			t.Fatal("embedded Detail was not allocated")
+		}
+		zhtest.AssertEqual(t, "Conflict", got.Title)
+		zhtest.AssertEqual(t, http.StatusConflict, got.Status)
+		zhtest.AssertEqual(t, "abc", got.TraceID)
+		zhtest.AssertLen(t, got.Extensions, 0)
+	})
 }
 
 func TestNewValidationDetail(t *testing.T) {

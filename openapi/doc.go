@@ -370,9 +370,10 @@ type Encoding struct {
 
 // Response describes a single response.
 type Response struct {
-	Description string                `json:"description"`
+	Description string                `json:"description,omitempty"`
 	Headers     map[string]*Header    `json:"headers,omitempty"`
 	Content     map[string]*MediaType `json:"content,omitempty"`
+	Ref         string                `json:"$ref,omitempty"`
 }
 
 // Header describes a response header.

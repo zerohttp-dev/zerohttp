@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"path"
 	"strings"
 	"sync"
 )
@@ -20,8 +19,10 @@ type RefreshConfig struct {
 	// Path is the endpoint that rotates the session.
 	Path string
 	// AuthPaths are path prefixes that never trigger a refresh. They normally
-	// cover login, registration, and the refresh endpoint itself. When empty,
-	// the directory containing Path is used.
+	// cover login and registration endpoints. Entries match the exact path and
+	// its children. The refresh Path itself is always excluded. When AuthPaths
+	// is empty, only Path is excluded, so a refresh endpoint outside a
+	// dedicated auth directory does not disable refresh for its siblings.
 	AuthPaths []string
 }
 
@@ -49,17 +50,14 @@ func newRefreshManager(c *Client, cfg RefreshConfig) (*refreshManager, error) {
 	}
 
 	authPaths := append([]string(nil), cfg.AuthPaths...)
-	if len(authPaths) == 0 {
-		if dir := path.Dir(cfg.Path); dir != "/" && dir != "." {
-			authPaths = []string{dir + "/"}
-		}
-	}
+	// The refresh endpoint never triggers a refresh.
+	authPaths = append(authPaths, cfg.Path)
 	for i, prefix := range authPaths {
 		if !strings.HasPrefix(prefix, "/") {
 			return nil, fmt.Errorf("client: auth path %q must start with /", prefix)
 		}
-		if !strings.HasSuffix(prefix, "/") {
-			authPaths[i] = prefix + "/"
+		if prefix != "/" {
+			authPaths[i] = strings.TrimSuffix(prefix, "/")
 		}
 	}
 
@@ -71,8 +69,9 @@ func newRefreshManager(c *Client, cfg RefreshConfig) (*refreshManager, error) {
 }
 
 func (m *refreshManager) isAuthPath(reqPath string) bool {
+	reqPath = strings.TrimSuffix(reqPath, "/")
 	for _, prefix := range m.authPaths {
-		if strings.HasPrefix(reqPath, prefix) {
+		if prefix == "/" || reqPath == prefix || strings.HasPrefix(reqPath, prefix+"/") {
 			return true
 		}
 	}

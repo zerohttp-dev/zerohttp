@@ -86,7 +86,60 @@ func TestCollect_ErrorStatusResponse(t *testing.T) {
 	}
 }
 
-func TestCollect_PathParameterExampleError(t *testing.T) {
+func TestCollect_DerivedOperationIDCollision(t *testing.T) {
+	router := zh.NewRouter()
+	for _, path := range []string{"/UserProfiles", "/user/profiles"} {
+		router.GET(path, Handler(
+			Endpoint{},
+			func(w http.ResponseWriter, r *http.Request, req *NoBody) (*testUserResp, error) {
+				return &testUserResp{}, nil
+			},
+		))
+	}
+
+	ids := func(doc *Document) [2]string {
+		return [2]string{
+			doc.Paths["/UserProfiles"].Get.OperationID,
+			doc.Paths["/user/profiles"].Get.OperationID,
+		}
+	}
+
+	doc, err := Collect(router, Config{Info: Info{Title: "T", Version: "1"}})
+	if err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+	first := ids(doc)
+	if first[0] == first[1] {
+		t.Fatalf("derived operation IDs collide: %q", first[0])
+	}
+
+	doc, err = Collect(router, Config{Info: Info{Title: "T", Version: "1"}})
+	if err != nil {
+		t.Fatalf("Collect() second error = %v", err)
+	}
+	if second := ids(doc); second != first {
+		t.Fatalf("derived IDs are not deterministic: %v and %v", first, second)
+	}
+}
+
+func TestCollect_ExplicitOperationIDCollision(t *testing.T) {
+	router := zh.NewRouter()
+	for _, path := range []string{"/first", "/second"} {
+		router.GET(path, Handler(
+			Endpoint{OperationID: "same"},
+			func(w http.ResponseWriter, r *http.Request, req *NoBody) (*testUserResp, error) {
+				return &testUserResp{}, nil
+			},
+		))
+	}
+
+	if _, err := Collect(router, Config{Info: Info{Title: "T", Version: "1"}}); err == nil ||
+		!strings.Contains(err.Error(), "duplicate operation ID") {
+		t.Fatalf("Collect() error = %v, want a duplicate operation ID error", err)
+	}
+}
+
+func TestCollect_PathParameterExampleFallsBack(t *testing.T) {
 	type req struct {
 		ID int `path:"id" json:"id" example:"not-a-number"`
 	}
@@ -99,8 +152,12 @@ func TestCollect_PathParameterExampleError(t *testing.T) {
 		},
 	))
 
-	_, err := Collect(router, Config{Info: Info{Title: "T", Version: "1"}})
-	if err == nil || !strings.Contains(err.Error(), "path parameter id") {
+	doc, err := Collect(router, Config{Info: Info{Title: "T", Version: "1"}})
+	if err != nil {
 		t.Fatalf("Collect() error = %v", err)
+	}
+	params := doc.Paths["/bad-example/{id}"].Get.Parameters
+	if len(params) != 1 || params[0].Example != "not-a-number" {
+		t.Fatalf("parameters = %+v, want the raw example", params)
 	}
 }
