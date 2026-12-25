@@ -220,6 +220,69 @@ func TestValidateDocumentSchemas(t *testing.T) {
 			doc:  schemaDocument(`{"type": "string", "nullable": true}`),
 			want: "unsupported schema keywords: nullable",
 		},
+		{
+			name: "operation callbacks",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"paths": {"/x": {"post": {"operationId": "postX",
+					"callbacks": {"onEvent": {"{$request.body#/url}": {"post": {"responses": {"204": {"description": "none"}}}}}},
+					"responses": {"204": {"description": "none"}}
+				}}}
+			}`,
+			want: "/callbacks: callbacks are not supported",
+		},
+		{
+			name: "response links",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"paths": {"/x": {"get": {"operationId": "getX", "responses": {
+					"200": {"description": "ok", "links": {"next": {"operationId": "getX"}}}
+				}}}}
+			}`,
+			want: "/links: links are not supported",
+		},
+		{
+			name: "header content",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"paths": {"/x": {"get": {"operationId": "getX", "responses": {
+					"200": {"description": "ok", "headers": {
+						"X-Meta": {"content": {"application/json": {"schema": {"type": "string"}}}}
+					}}
+				}}}}
+			}`,
+			want: "headers/X-Meta/content: header content is not supported",
+		},
+		{
+			name: "parameter content",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"paths": {"/x": {"get": {"operationId": "getX",
+					"parameters": [{"name": "q", "in": "query",
+						"content": {"application/json": {"schema": {"type": "string"}}}}],
+					"responses": {"204": {"description": "none"}}
+				}}}
+			}`,
+			want: "parameters/0/content: parameter content is not supported",
+		},
+		{
+			name: "component callbacks",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"components": {"callbacks": {"OnEvent": {"expr": {"post": {"responses": {"204": {"description": "none"}}}}}}},
+				"paths": {}
+			}`,
+			want: "#/components/callbacks: callbacks are not supported",
+		},
+		{
+			name: "component links",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"components": {"links": {"Next": {"operationId": "getX"}}},
+				"paths": {}
+			}`,
+			want: "#/components/links: links are not supported",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -289,7 +352,7 @@ func TestValidateSchemaAtDepthLimit(t *testing.T) {
 
 func TestBuildIRRejectsUnsupportedSchemaKeywords(t *testing.T) {
 	doc := parseSchemaDocument(t, schemaDocument(`{"type": "array", "prefixItems": [{"type": "string"}]}`))
-	_, err := BuildIR(doc, false)
+	_, err := BuildIR(doc, BuildOptions{})
 	if err == nil || !strings.Contains(err.Error(), "prefixItems") {
 		t.Fatalf("BuildIR() = %v", err)
 	}

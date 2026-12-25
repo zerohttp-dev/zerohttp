@@ -318,6 +318,7 @@ type Operation struct {
 	Parameters   []*Parameter           `json:"parameters,omitempty"`
 	RequestBody  *RequestBody           `json:"requestBody,omitempty"`
 	Responses    Responses              `json:"responses"`
+	Callbacks    map[string]Callback    `json:"callbacks,omitempty"`
 	Deprecated   bool                   `json:"deprecated,omitempty"`
 	Security     []SecurityRequirement  `json:"security,omitempty"`
 	Servers      []Server               `json:"servers,omitempty"`
@@ -375,16 +376,28 @@ type Response struct {
 	Description string                `json:"description,omitempty"`
 	Headers     map[string]*Header    `json:"headers,omitempty"`
 	Content     map[string]*MediaType `json:"content,omitempty"`
+	Links       map[string]Link       `json:"links,omitempty"`
 	Ref         string                `json:"$ref,omitempty"`
 }
 
+// Callback holds a callback object. Client generation does not support
+// callbacks; the object is kept as raw JSON so unsupported use is reported
+// instead of silently dropped.
+type Callback map[string]json.RawMessage
+
+// Link holds a response link object. Client generation does not support
+// links; the object is kept as raw JSON so unsupported use is reported
+// instead of silently dropped.
+type Link map[string]json.RawMessage
+
 // Header describes a response header.
 type Header struct {
-	Ref         string  `json:"$ref,omitempty"`
-	Description string  `json:"description,omitempty"`
-	Required    bool    `json:"required,omitempty"`
-	Deprecated  bool    `json:"deprecated,omitempty"`
-	Schema      *Schema `json:"schema,omitempty"`
+	Ref         string                `json:"$ref,omitempty"`
+	Description string                `json:"description,omitempty"`
+	Required    bool                  `json:"required,omitempty"`
+	Deprecated  bool                  `json:"deprecated,omitempty"`
+	Schema      *Schema               `json:"schema,omitempty"`
+	Content     map[string]*MediaType `json:"content,omitempty"`
 }
 
 // Example is an example value.
@@ -403,6 +416,8 @@ type Components struct {
 	RequestBodies   map[string]*RequestBody    `json:"requestBodies,omitempty"`
 	Headers         map[string]*Header         `json:"headers,omitempty"`
 	SecuritySchemes map[string]*SecurityScheme `json:"securitySchemes,omitempty"`
+	Links           map[string]Link            `json:"links,omitempty"`
+	Callbacks       map[string]Callback        `json:"callbacks,omitempty"`
 }
 
 // SecurityScheme describes a security scheme that can be used by operations.

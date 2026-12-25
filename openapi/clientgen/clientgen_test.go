@@ -309,3 +309,82 @@ func TestGenerateRendererError(t *testing.T) {
 		t.Fatalf("Generate() = %v, want a renderer error", err)
 	}
 }
+
+func TestGenerateRequestMediaType(t *testing.T) {
+	schema := &openapi.Schema{
+		Type: openapi.Type{openapi.TypeObject},
+		Properties: map[string]*openapi.Schema{
+			"name": {Type: openapi.Type{openapi.TypeString}},
+		},
+	}
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Media API", Version: "1.0.0"},
+		Paths: openapi.Paths{
+			"/items": &openapi.PathItem{
+				Post: &openapi.Operation{
+					OperationID: "createItem",
+					RequestBody: &openapi.RequestBody{Content: map[string]*openapi.MediaType{
+						"application/json":                  {Schema: schema},
+						"application/x-www-form-urlencoded": {Schema: schema},
+					}},
+					Responses: openapi.Responses{"204": &openapi.Response{Description: "none"}},
+				},
+			},
+		},
+	}
+
+	tests := []struct {
+		language   string
+		file       string
+		formMarker string
+		jsonMarker string
+	}{
+		{language: "go", file: "client.gen.go", formMarker: "zhclient.FormBody(body)", jsonMarker: "req.JSON = body"},
+		{language: "ts", file: "client.gen.ts", formMarker: "formBody(body)", jsonMarker: "JSON.stringify(body)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.language, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := Generate(doc, Options{
+				Language:         tt.language,
+				Out:              dir,
+				Package:          "api",
+				RequestMediaType: "application/x-www-form-urlencoded",
+			}); err != nil {
+				t.Fatalf("Generate() error = %v", err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, tt.file)) //nolint:gosec // test-controlled path
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := string(data)
+			if !strings.Contains(client, tt.formMarker) {
+				t.Fatalf("preferred output missing %q:\n%s", tt.formMarker, client)
+			}
+			if strings.Contains(client, tt.jsonMarker) {
+				t.Fatalf("preferred output still contains %q:\n%s", tt.jsonMarker, client)
+			}
+
+			defaultDir := t.TempDir()
+			if err := Generate(doc, Options{
+				Language: tt.language,
+				Out:      defaultDir,
+				Package:  "api",
+			}); err != nil {
+				t.Fatalf("Generate(default) error = %v", err)
+			}
+			data, err = os.ReadFile(filepath.Join(defaultDir, tt.file)) //nolint:gosec // test-controlled path
+			if err != nil {
+				t.Fatal(err)
+			}
+			defaultClient := string(data)
+			if !strings.Contains(defaultClient, tt.jsonMarker) {
+				t.Fatalf("default output missing %q:\n%s", tt.jsonMarker, defaultClient)
+			}
+			if strings.Contains(defaultClient, tt.formMarker) {
+				t.Fatalf("default output contains %q:\n%s", tt.formMarker, defaultClient)
+			}
+		})
+	}
+}

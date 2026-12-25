@@ -43,6 +43,11 @@ deterministic files every time:
 `go.mod` is created only when `Module` is set and the file is missing, because
 the SDK repository owns its dependencies. Everything else is regenerated.
 
+Request bodies prefer JSON, then form, multipart, text, and binary
+representations. Set `Options.RequestMediaType` to a media type such as
+`multipart/form-data` to use it whenever an operation declares it. Operations
+that do not declare that type keep the default order.
+
 ## Use a generated client
 
 ```go
@@ -415,6 +420,8 @@ TypeScript backend has its own, narrower media type and parameter limits listed
 above. The Go generator does not support:
 
 - OpenAPI 3.0 documents, YAML input, remote specs, and remote `$ref` resolution.
+- Callbacks, response links, and header `content` objects. These are reported
+  instead of silently dropped.
 - Parameter `content` objects, label and matrix path styles, nested array
   parameters, object cookie parameters, and object parameters with
   `additionalProperties`.
