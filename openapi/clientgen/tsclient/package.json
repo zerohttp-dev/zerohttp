@@ -20,7 +20,7 @@
     "test:coverage": "npm run build && node --enable-source-maps --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-branches=70 --test-coverage-functions=75 test/"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=26"
   },
   "devDependencies": {
     "typescript": "7.1.2"
