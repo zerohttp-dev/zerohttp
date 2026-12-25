@@ -19,6 +19,8 @@ A lightweight, secure-by-default HTTP framework for Go. Built on `net/http` with
 
 **OpenAPI 3.1 from the same types.** Typed handlers declare their request and response structs, and the spec is generated from them, so documentation, validation, and binding cannot drift apart.
 
+**Typed clients for Go and TypeScript.** The same handlers generate standalone clients, not just a spec. Your SPA and your Go consumers get typed models, parameters, responses, and errors from one source of truth.
+
 ## Features
 
 - **Zero dependencies** - Single module, no external deps
@@ -33,6 +35,7 @@ A lightweight, secure-by-default HTTP framework for Go. Built on `net/http` with
 - **Web standards** - Problem Details, Digest Fields, Deprecation/Sunset, Prefer, 103 Early Hints, Alt-Svc, and more (see [Standards](#standards))
 - **Route introspection** - List routes and label requests by route pattern
 - **OpenAPI 3.1** - Generate a spec from typed handlers and your bind/validate structs
+- **Generated clients** - Typed Go and TypeScript clients generated from the same handlers and document
 - **Metrics** - Optional Prometheus-compatible metrics on a dedicated server
 - **Lifecycle hooks** - Pre/post startup and shutdown hooks
 - **Pluggable** - Bring your own validator, tracer, HTTP/3, WebSocket, SSE
@@ -105,6 +108,42 @@ go run main.go
 curl http://localhost:8080/hello/world
 {"message":"Hello, world!"}
 ```
+
+## Generated clients
+
+The same typed handlers that produce the OpenAPI document also produce the
+client. There is no exported spec to drift: `openapi.Collect` returns the
+document in memory, and `clientgen.Generate` writes a standalone client.
+
+```go
+doc, err := openapi.Collect(app, openapi.Config{Info: info})
+if err != nil {
+    log.Fatal(err)
+}
+if err := clientgen.Generate(doc, clientgen.Options{
+    Out:      "../web/src/api",
+    Language: "ts",       // Omit for Go output.
+    Package:  "usersapi", // Required for Go output; ignored for TypeScript.
+}); err != nil {
+    log.Fatal(err)
+}
+```
+
+Go clients use the standard library and `go.zerohttp.dev/client/v2`. TypeScript
+clients use the fetch-based `@zerohttp/client` runtime. Both cover:
+
+- Typed models, parameters, response statuses, response headers, and documented
+  errors.
+- JSON, form, multipart, text, binary, and streaming bodies.
+- Bearer, basic, API-key, OAuth2, and OIDC security.
+- Cookie sessions, CSRF, and refresh on 401.
+- Pagination, Server-Sent Events, idempotency, conditional requests, Prefer, and
+  rate limit metadata.
+
+Generation is deterministic. Commit the output and run `Generate` with
+`Check: true` in CI to fail without writing when the client drifts. See
+[`openapi/clientgen`](openapi/clientgen/) for the full guide, including
+TypeScript setup and publishing an SDK repository.
 
 ## Examples
 
@@ -214,61 +253,7 @@ _, _ = openapi.Collect(app, openapi.Config{
 })
 ```
 
-JSON only: no UI, no YAML. Schemas are derived from the same structs and `validate` tags used for binding. See [`examples/core/openapi`](examples/core/openapi).
-
-The same handlers generate a standalone, typed Go client. Generation runs in
-the server, from the in-memory document, so there is no spec file to go stale:
-
-```go
-doc, err := openapi.Collect(app, openapi.Config{Info: info})
-if err != nil {
-    log.Fatal(err)
-}
-if err := clientgen.Generate(doc, clientgen.Options{
-    Out:     "../users-sdk/usersapi",
-    Package: "usersapi",
-}); err != nil {
-    log.Fatal(err)
-}
-```
-
-Run that generation from a small command in the server repository, at build
-time, or in CI. `Out` can point at a checkout of a separate SDK repository.
-
-Generated packages depend only on the standard library and the
-`go.zerohttp.dev/client/v2` runtime. They cover:
-
-- Typed models for objects, enums, `allOf`, mixed `additionalProperties`,
-  discriminated `oneOf` unions, and input/output variants for `readOnly` and
-  `writeOnly` fields. Optional nullable fields use `zhclient.Optional[T]`, so
-  absent, null, and zero values stay distinct.
-- JSON, form, multipart, text, binary, and streaming request bodies, plus
-  JSON, text, and streaming responses.
-- Path, query, header, and cookie parameters, including `form`,
-  `spaceDelimited`, `pipeDelimited`, `deepObject`, `simple`, `explode`, and
-  `allowReserved`.
-- Server variables and operation-level server overrides.
-- Bearer, basic, API-key, OAuth2, and OIDC security with scopes and OR/AND
-  requirements.
-- Typed results for multiple success statuses and response headers, and typed
-  errors for every documented non-2xx response.
-- Cookie sessions, CSRF bootstrap and retry, refresh on 401, and opt-in
-  retries with replay protection for streams.
-
-Regeneration is deterministic. Commit the generated package and rerun the same
-generation in CI with `Check: true`; it fails without writing when committed
-output differs:
-
-```go
-err := clientgen.Generate(doc, clientgen.Options{
-    Out:     "../users-sdk/usersapi",
-    Package: "usersapi",
-    Check:   true,
-})
-```
-
-See [`openapi/clientgen`](openapi/clientgen/) for the full guide, including
-publishing an SDK repository and its release workflow.
+JSON only: no UI, no YAML. Schemas are derived from the same structs and `validate` tags used for binding. See [`examples/core/openapi`](examples/core/openapi). The same handler types generate typed Go and TypeScript clients; see [Generated clients](#generated-clients).
 
 ### Response Helpers
 

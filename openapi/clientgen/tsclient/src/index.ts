@@ -8,6 +8,13 @@ export {
   textResponse,
 } from "./client.js"
 export type { HttpClientOptions } from "./client.js"
+export type { CSRFConfig } from "./csrf.js"
+export {
+  browserRefreshCoordinator,
+  type BrowserRefreshCoordinatorOptions,
+  type RefreshConfig,
+  type RefreshCoordinator,
+} from "./refresh.js"
 export { decodeBase64, encodeBase64, encodePathParam, formatCookieValue, formatDate, formatValue, parseHeaderBoolean, parseHeaderDate, parseHeaderNumber } from "./encoding.js"
 export { ApiError, DecodeError, apiError, decodeJson, decodeText } from "./errors.js"
 export { formBody, multipartBody } from "./form.js"

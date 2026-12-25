@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -670,6 +671,126 @@ func TestSessionWithoutExplicitCookieAuth(t *testing.T) {
 	}
 	if got := state.refreshCalls(); got != 1 {
 		t.Errorf("refresh calls = %d, want 1", got)
+	}
+}
+
+func TestSessionFeaturesIgnoreForeignBaseURL(t *testing.T) {
+	var mainCalls atomic.Int32
+	main := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mainCalls.Add(1)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(main.Close)
+
+	var foreignCalls atomic.Int32
+	var foreignCSRF atomic.Bool
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		foreignCalls.Add(1)
+		if r.Header.Get("X-CSRF-Token") != "" {
+			foreignCSRF.Store(true)
+		}
+		writeProblem(w, http.StatusUnauthorized, "Unauthorized", "foreign")
+	}))
+	t.Cleanup(foreign.Close)
+
+	var unauthorized atomic.Int32
+	c, err := New(
+		WithBaseURL(main.URL),
+		WithCSRF(CSRFConfig{TokenPath: "/api/csrf"}),
+		WithSessionRefresh(RefreshConfig{Path: "/api/auth/refresh"}),
+		WithUnauthorizedHandler(func() {
+			unauthorized.Add(1)
+		}),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	err = c.Do(context.Background(), Request{
+		Method:  http.MethodPost,
+		Path:    "/api/notes",
+		BaseURL: foreign.URL,
+	}, nil)
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("Do() error = %v, want 401", err)
+	}
+	if got := mainCalls.Load(); got != 0 {
+		t.Errorf("main server calls = %d, want 0", got)
+	}
+	if got := foreignCalls.Load(); got != 1 {
+		t.Errorf("foreign server calls = %d, want 1", got)
+	}
+	if foreignCSRF.Load() {
+		t.Error("foreign request received the CSRF token")
+	}
+	if got := unauthorized.Load(); got != 0 {
+		t.Errorf("unauthorized calls = %d, want 0", got)
+	}
+}
+
+func TestSessionEndpointsUseRequestBaseURL(t *testing.T) {
+	const token = "csrf-token"
+	var mu sync.Mutex
+	var paths []string
+	var notesCalls atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/api/csrf":
+			w.Header().Set("X-CSRF-Token", token)
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/v2/api/notes":
+			if r.Header.Get("X-CSRF-Token") != token {
+				writeProblem(w, http.StatusForbidden, "Forbidden", "CSRF token is missing or invalid")
+				return
+			}
+			if notesCalls.Add(1) == 1 {
+				writeProblem(w, http.StatusUnauthorized, "Unauthorized", "access token expired")
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/v2/api/auth/refresh":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithCSRF(CSRFConfig{TokenPath: "/api/csrf"}),
+		WithSessionRefresh(RefreshConfig{Path: "/api/auth/refresh"}),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	err = c.Do(context.Background(), Request{
+		Method:  http.MethodPost,
+		Path:    "/api/notes",
+		BaseURL: srv.URL + "/v2",
+	}, nil)
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+
+	mu.Lock()
+	got := slices.Clone(paths)
+	mu.Unlock()
+	want := []string{
+		"/v2/api/csrf",
+		"/v2/api/notes",
+		"/v2/api/auth/refresh",
+		"/v2/api/notes",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("request paths = %v, want %v", got, want)
 	}
 }
 

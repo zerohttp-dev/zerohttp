@@ -89,8 +89,9 @@ func (m *refreshManager) revision() uint64 {
 
 // refresh refreshes the session unless a successful refresh has already
 // happened since the caller's request was sent, which is indicated by since.
-// Concurrent callers share one in-flight request. force ignores since.
-func (m *refreshManager) refresh(ctx context.Context, since uint64, force bool) error {
+// Concurrent callers share one in-flight request. force ignores since. baseURL
+// overrides the client base URL for the refresh request.
+func (m *refreshManager) refresh(ctx context.Context, since uint64, force bool, baseURL string) error {
 	for {
 		m.mu.Lock()
 		if !force && m.generation > since {
@@ -123,8 +124,9 @@ func (m *refreshManager) refresh(ctx context.Context, since uint64, force bool) 
 		m.mu.Unlock()
 
 		_, err := m.client.do(ctx, Request{
-			Method: http.MethodPost,
-			Path:   m.path,
+			Method:  http.MethodPost,
+			Path:    m.path,
+			BaseURL: baseURL,
 		}, nil, "", doOptions{
 			allowCSRF:    true,
 			allowRefresh: false,

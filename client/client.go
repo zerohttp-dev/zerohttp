@@ -443,7 +443,7 @@ func (c *Client) FetchCSRFToken(ctx context.Context) error {
 		return errors.New("client: CSRF is not configured")
 	}
 
-	return c.csrf.fetch(ctx, true)
+	return c.csrf.fetch(ctx, true, "")
 }
 
 // Refresh performs a session refresh eagerly. It returns an error when session
@@ -453,7 +453,7 @@ func (c *Client) Refresh(ctx context.Context) error {
 		return errors.New("client: session refresh is not configured")
 	}
 
-	return c.refresh.refresh(ctx, 0, true)
+	return c.refresh.refresh(ctx, 0, true, "")
 }
 
 // Do sends req and decodes a successful JSON response into out. Pass a nil out
@@ -582,6 +582,7 @@ type attemptState struct {
 
 func (c *Client) do(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
 	state := attemptState{}
+	sessionBase, session := c.sessionBaseURL(req)
 	for attempt := 0; ; attempt++ {
 		var revision uint64
 		if opts.allowRefresh && c.refresh != nil {
@@ -606,22 +607,22 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 
 		apiErr := c.newError(resp)
 
-		if opts.allowCSRF && c.csrf != nil && apiErr.StatusCode == http.StatusForbidden &&
+		if opts.allowCSRF && session && c.csrf != nil && apiErr.StatusCode == http.StatusForbidden &&
 			state.csrfAttempts < c.csrf.maxRetries && isCSRFProblem(apiErr.Problem) {
 			state.csrfAttempts++
-			if err := c.csrf.fetch(ctx, true); err != nil {
+			if err := c.csrf.fetch(ctx, true, sessionBase); err != nil {
 				return nil, err
 			}
 			continue
 		}
 
-		if opts.allowRefresh && c.refresh != nil && apiErr.StatusCode == http.StatusUnauthorized &&
+		if opts.allowRefresh && session && c.refresh != nil && apiErr.StatusCode == http.StatusUnauthorized &&
 			!c.refresh.isAuthPath(req.Path) {
 			if state.refreshed {
 				c.notifyUnauthorized()
 				return nil, decodeError(req, apiErr)
 			}
-			if err := c.refresh.refresh(ctx, revision, false); err != nil {
+			if err := c.refresh.refresh(ctx, revision, false, sessionBase); err != nil {
 				if isUnauthorizedProblem(err) {
 					c.notifyUnauthorized()
 				}
@@ -673,15 +674,15 @@ type response struct {
 }
 
 func (c *Client) send(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
-	if c.csrf != nil && !c.csrf.isSafe(req.Method) {
-		if err := c.csrf.ensure(ctx); err != nil {
-			return nil, err
-		}
-	}
-
 	u, err := c.resolveURL(req.Path, req.BaseURL)
 	if err != nil {
 		return nil, nonRetryable(err)
+	}
+	sessionBase, session := c.sessionBaseURL(req)
+	if c.csrf != nil && session && !c.csrf.isSafe(req.Method) {
+		if err := c.csrf.ensure(ctx, sessionBase); err != nil {
+			return nil, err
+		}
 	}
 
 	header := make(http.Header, len(req.Header)+4)
@@ -717,7 +718,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	if contentType != "" && header.Get("Content-Type") == "" {
 		header.Set("Content-Type", contentType)
 	}
-	if c.csrf != nil && !c.csrf.isSafe(req.Method) {
+	if c.csrf != nil && session && !c.csrf.isSafe(req.Method) {
 		if token := c.csrf.tokenValue(); token != "" && header.Get(c.csrf.headerName) == "" {
 			header.Set(c.csrf.headerName, token)
 		}
@@ -774,7 +775,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 		return nil, err
 	}
 
-	if c.csrf != nil {
+	if c.csrf != nil && session {
 		c.csrf.observe(httpResp.Header)
 	}
 
@@ -829,6 +830,37 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 		contentType: httpResp.Header.Get("Content-Type"),
 		request:     httpReq,
 	}, nil
+}
+
+// sessionBaseURL reports the base URL override for session endpoints and
+// whether req targets the client origin. A request to another origin never
+// uses managed CSRF or refresh.
+func (c *Client) sessionBaseURL(req Request) (string, bool) {
+	if req.BaseURL == "" {
+		return "", true
+	}
+	parsed, err := url.Parse(req.BaseURL)
+	if err != nil || !sameOrigin(parsed, c.baseURL) {
+		return "", false
+	}
+	return req.BaseURL, true
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	if !strings.EqualFold(a.Scheme, b.Scheme) {
+		return false
+	}
+	return strings.EqualFold(originHost(a), originHost(b))
+}
+
+func originHost(u *url.URL) string {
+	scheme := strings.ToLower(u.Scheme)
+	if port := u.Port(); port != "" {
+		if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+			return strings.ToLower(u.Hostname())
+		}
+	}
+	return strings.ToLower(u.Host)
 }
 
 func (c *Client) resolveURL(reqPath, baseOverride string) (*url.URL, error) {

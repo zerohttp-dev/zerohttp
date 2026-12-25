@@ -67,13 +67,20 @@ export function apiError(
   if (text === "") {
     return new ApiError(status, headers, body)
   }
-  let problem: ProblemDetails
+  let problem: unknown
   try {
-    problem = JSON.parse(text) as ProblemDetails
+    problem = JSON.parse(text)
   } catch {
     return new ApiError(status, headers, body)
   }
-  return new ApiError(status, headers, body, problem)
+  if (
+    problem === null ||
+    typeof problem !== "object" ||
+    Array.isArray(problem)
+  ) {
+    return new ApiError(status, headers, body)
+  }
+  return new ApiError(status, headers, body, problem as ProblemDetails)
 }
 
 /** Decodes a JSON response body, reporting malformed data as DecodeError. */

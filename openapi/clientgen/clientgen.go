@@ -37,7 +37,7 @@ const (
 	// TSRuntimePackage is the package imported by generated TypeScript clients.
 	TSRuntimePackage = typescript.RuntimePackage
 	// TSRuntimeVersion is the TypeScript runtime version recorded in lock files.
-	TSRuntimeVersion = "0.2.0"
+	TSRuntimeVersion = "0.3.0"
 )
 
 // Options configures Generate.

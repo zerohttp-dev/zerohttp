@@ -121,9 +121,10 @@ Path parameters are positional, other parameters form
 
 TypeScript covers the same features as Go. Differences: `date-time` is
 `string`, `byte` is base64 `string`, `binary` is `Uint8Array | Blob`, and
-unconstrained schemas are `unknown`. Go-only transport features such as CSRF,
-cookie jars, session refresh, and automatic retries are omitted. Go output
-remains the default.
+unconstrained schemas are `unknown`. CSRF management and session refresh are
+available through `HttpClientOptions`. Cookie jars are browser-native in
+TypeScript, and automatic retries beyond CSRF and session refresh remain
+Go-only. Go output remains the default.
 
 ## Package layout
 
