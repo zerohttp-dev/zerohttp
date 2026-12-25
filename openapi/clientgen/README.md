@@ -94,6 +94,10 @@ Generation writes these files:
 
 The output is strict TypeScript with no runtime dependencies. It calls `fetch`
 through `@zerohttp/client`, whose source lives in [`tsclient`](tsclient/).
+The runtime is source-only for now and is not published to npm. Build it in
+`tsclient`, then install it with a file or workspace dependency so the
+generated import resolves; `Options.RuntimeImport` covers runtimes packaged
+under another name.
 Run `tsc --strict --noEmit` over the generated directory, then use it directly:
 
 ```ts
@@ -143,7 +147,8 @@ runtime also omits Go-only transport features such as CSRF protection, session
 refresh, cookie jars, automatic retries, and request or response editors.
 
 `Options.RuntimeImport` overrides the `@zerohttp/client` specifier, which is
-useful when the runtime is consumed from a workspace path. The generator tests
+useful when the runtime is consumed from a workspace path or published under a
+different name. The generator tests
 run `tsc --strict --noEmit` and execute the generated client against the local
 runtime source, so generated output stays type-correct and wire-compatible as
 the runtime evolves.

@@ -8,6 +8,9 @@ Generated clients import this package and add typed models, parameter
 interfaces, and one method per operation. The runtime handles URLs, query
 serialization, headers, authentication, errors, and response decoding.
 
+> **Status:** source-only. This package is not published to npm yet. Build it
+> from this directory and install it with a file or workspace dependency.
+
 ## Build
 
 ```sh
@@ -21,6 +24,20 @@ npm run test:coverage
 exports `dist/index.js` and `dist/index.d.ts`. `npm run test:coverage` runs the
 same tests through Node's coverage runner and enforces minimums of 80% lines,
 70% branches, and 75% functions over `src`.
+
+## Use from source
+
+Until the package is published to npm, build it and install it as a local
+dependency. The package keeps its `@zerohttp/client` name, so generated imports
+resolve without changing `Options.RuntimeImport`:
+
+```json
+{
+  "dependencies": {
+    "@zerohttp/client": "file:../zerohttp/openapi/clientgen/tsclient"
+  }
+}
+```
 
 ## HttpClient
 
