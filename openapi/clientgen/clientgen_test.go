@@ -2,6 +2,7 @@ package clientgen
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"go.zerohttp.dev/zerohttp/v2/openapi"
 	"go.zerohttp.dev/zerohttp/v2/openapi/clientgen/internal/clienttest"
+	"go.zerohttp.dev/zerohttp/v2/openapi/clientgen/internal/engine"
 )
 
 func TestGenerateOptionsValidation(t *testing.T) {
@@ -159,5 +161,151 @@ func TestGoNamingHelpers(t *testing.T) {
 	}
 	if got := GoLocal("user_id"); got != "userID" {
 		t.Fatalf("GoLocal() = %q, want userID", got)
+	}
+}
+
+func TestGenerateWritesGoMod(t *testing.T) {
+	doc := clienttest.TestDoc("getItem", clienttest.JSONResponse(clienttest.StringSchema()))
+	dir := t.TempDir()
+	opts := Options{Out: dir, Package: "api", Module: "example.com/api"}
+	if err := Generate(doc, opts); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	path := filepath.Join(dir, "go.mod")
+	data, err := os.ReadFile(path) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "module example.com/api\n\ngo 1.27.0\n\nrequire go.zerohttp.dev/client/v2 v2.3.0\n"
+	if string(data) != want {
+		t.Fatalf("go.mod = %q, want %q", data, want)
+	}
+
+	clienttest.AppendFile(t, path, "\n// local change\n")
+	if err := Generate(doc, opts); err != nil {
+		t.Fatalf("Generate() with existing go.mod error = %v", err)
+	}
+	data, err = os.ReadFile(path) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "// local change") {
+		t.Fatalf("Generate() overwrote an existing go.mod:\n%s", data)
+	}
+
+	check := opts
+	check.Check = true
+	if err := Generate(doc, check); err != nil {
+		t.Fatalf("Generate(Check) with local go.mod error = %v", err)
+	}
+
+	tsDir := t.TempDir()
+	if err := Generate(doc, Options{
+		Language: "ts",
+		Out:      tsDir,
+		Module:   "example.com/api",
+	}); err != nil {
+		t.Fatalf("Generate(ts) error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tsDir, "go.mod")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("TypeScript output wrote go.mod: %v", err)
+	}
+}
+
+func TestGenerateCheckProblems(t *testing.T) {
+	doc := clienttest.TestDoc("getItem", clienttest.JSONResponse(clienttest.StringSchema()))
+	opts := Options{Out: t.TempDir(), Package: "api", Check: true}
+	if err := Generate(doc, Options{Out: opts.Out, Package: "api"}); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(opts.Out, "client.gen.go")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Generate(doc, opts); err == nil || !strings.Contains(err.Error(), "client.gen.go (missing)") {
+		t.Fatalf("Generate(Check) with missing file = %v, want a missing error", err)
+	}
+
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "client.gen.go"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	opts.Out = dir
+	if err := Generate(doc, opts); err == nil || !strings.Contains(err.Error(), "read") {
+		t.Fatalf("Generate(Check) with unreadable file = %v, want a read error", err)
+	}
+}
+
+func TestWriteGeneratedFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "go.mod")
+	if err := os.WriteFile(path, []byte("custom\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := []engine.File{{
+		Path:         "go.mod",
+		Data:         []byte("generated\n"),
+		OnlyIfAbsent: true,
+	}}
+
+	if err := writeGeneratedFiles(dir, files, true); err != nil {
+		t.Fatalf("writeGeneratedFiles(Check) error = %v", err)
+	}
+	if err := writeGeneratedFiles(dir, files, false); err != nil {
+		t.Fatalf("writeGeneratedFiles() error = %v", err)
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "custom\n" {
+		t.Fatalf("writeGeneratedFiles() overwrote OnlyIfAbsent file: %q", data)
+	}
+
+	outFile := filepath.Join(t.TempDir(), "out")
+	if err := os.WriteFile(outFile, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := engine.File{Path: "go.mod", Data: []byte("x"), OnlyIfAbsent: true}
+	if err := writeGeneratedFiles(outFile, []engine.File{file}, false); err == nil ||
+		!strings.Contains(err.Error(), "stat") {
+		t.Fatalf("writeGeneratedFiles() stat error = %v", err)
+	}
+	if err := writeGeneratedFiles(outFile, []engine.File{{Path: "client.gen.go", Data: []byte("x")}}, false); err == nil ||
+		!strings.Contains(err.Error(), "create directory") {
+		t.Fatalf("writeGeneratedFiles() mkdir error = %v", err)
+	}
+
+	blocked := t.TempDir()
+	if err := os.Mkdir(filepath.Join(blocked, "client.gen.go"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeGeneratedFiles(blocked, []engine.File{{Path: "client.gen.go", Data: []byte("x")}}, false); err == nil ||
+		!strings.Contains(err.Error(), "write") {
+		t.Fatalf("writeGeneratedFiles() write error = %v", err)
+	}
+}
+
+func TestGenerateEncodeDocumentError(t *testing.T) {
+	response := clienttest.JSONResponse(clienttest.StringSchema())
+	response.Content["application/json"].Example = func() {}
+	doc := clienttest.TestDoc("getItem", response)
+
+	err := Generate(doc, Options{Out: t.TempDir(), Package: "api"})
+	if err == nil || !strings.Contains(err.Error(), "encode document") {
+		t.Fatalf("Generate() = %v, want an encode error", err)
+	}
+}
+
+func TestGenerateRendererError(t *testing.T) {
+	falseValue := false
+	doc := clienttest.TestDoc("getItem", clienttest.JSONResponse(&openapi.Schema{
+		Boolean: &falseValue,
+	}))
+
+	err := Generate(doc, Options{Out: t.TempDir(), Package: "api"})
+	if err == nil || !strings.Contains(err.Error(), "false schemas") {
+		t.Fatalf("Generate() = %v, want a renderer error", err)
 	}
 }
