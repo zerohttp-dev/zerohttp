@@ -152,10 +152,10 @@ func TestGenerateTypeScriptParityFeatures(t *testing.T) {
 
 	errors := readGenerated(t, dir, "errors.gen.ts")
 	for _, want := range []string{
-		"export class ListUsersError extends Error",
+		"export class ListUsersError extends ApiError",
 		"status5xx?: Models.Problem",
 		"rateLimit(): RateLimitInfo | undefined",
-		"export class UpdateUserError extends Error",
+		"export class UpdateUserError extends ApiError",
 	} {
 		if !bytes.Contains([]byte(errors), []byte(want)) {
 			t.Errorf("errors.gen.ts does not contain %q:\n%s", want, errors)

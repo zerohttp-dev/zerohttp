@@ -77,7 +77,8 @@ Methods:
 - `stream(request)` returns the status, headers, and an unread
   `ReadableStream<Uint8Array>`.
 
-Every method rejects with `ApiError` for non-2xx responses. Set
+Every method rejects with `ApiError` for non-2xx responses. Generated typed
+errors extend `ApiError`, so the same checks work for documented failures. Set
 `allowNotModified` on the request to treat 304 Not Modified as a success, which
 conditional GET methods use. All methods accept `signal` for cancellation.
 
