@@ -31,6 +31,11 @@
 // whose Problem Details mention CSRF triggers a refetch and retry. A 401 on a
 // non-auth path triggers one refresh and one retry. Concurrent refreshes are
 // serialized, so a burst of 401 responses causes a single refresh request.
+// Managed CSRF and refresh apply only to requests on the client origin. A
+// same-origin [Request.BaseURL] override is used for the token and refresh
+// endpoints; an override on another origin is sent without the CSRF token and
+// never triggers a refresh. CSRF token requests refuse a redirect to another
+// origin, so the token cannot be forwarded there.
 //
 // # Bearer tokens
 //

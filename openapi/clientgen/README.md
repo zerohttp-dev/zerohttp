@@ -121,9 +121,10 @@ Path parameters are positional, other parameters form
 
 TypeScript covers the same features as Go. Differences: `date-time` is
 `string`, `byte` is base64 `string`, `binary` is `Uint8Array | Blob`, and
-unconstrained schemas are `unknown`. Go-only transport features such as CSRF,
-cookie jars, session refresh, and automatic retries are omitted. Go output
-remains the default.
+unconstrained schemas are `unknown`. CSRF management and session refresh are
+available through `HttpClientOptions`. Cookie jars are browser-native in
+TypeScript, and automatic retries beyond CSRF and session refresh remain
+Go-only. Go output remains the default.
 
 ## Package layout
 
@@ -334,7 +335,7 @@ users-sdk/
 3. Check drift in the server's CI with `Check: true`.
 4. Run `go test ./...` and `go vet ./...` in the SDK repository.
 5. Tag the module, for example `usersapi/v1.2.0`.
-6. Pin `go.zerohttp.dev/client/v2@v2.4.0`; the generated `go.mod` records the
+6. Pin `go.zerohttp.dev/client/v2@v2.5.0`; the generated `go.mod` records the
    minimum runtime version.
 
 See [`examples/sdk_repository`](../../examples/sdk_repository) for a complete

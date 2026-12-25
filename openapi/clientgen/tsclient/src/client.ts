@@ -1,8 +1,19 @@
-import { apiError, DecodeError } from "./errors.js"
+import { readLimited } from "./body.js"
+import {
+  CSRFManager,
+  isCSRFProblem,
+  validateCSRFConfig,
+  type CSRFConfig,
+} from "./csrf.js"
+import { ApiError, DecodeError, RedirectError, apiError } from "./errors.js"
 import { appendQuery, rawQueryURL } from "./query.js"
+import {
+  RefreshManager,
+  validateRefreshConfig,
+  type RefreshConfig,
+} from "./refresh.js"
 import type {
   AuthProvider,
-  ErrorDecoder,
   RequestInterceptor,
   RequestOptions,
   ResponseDecoder,
@@ -41,6 +52,33 @@ export interface HttpClientOptions {
   apiVersionHeader?: string
   /** Default Accept header for operations that select no representation. */
   accept?: string
+  /** CSRF token management for cookie sessions. */
+  csrf?: CSRFConfig
+  /** Transparent session refresh on 401. */
+  refresh?: RefreshConfig
+  /** Called when a session cannot be refreshed. */
+  onUnauthorized?: () => void | Promise<void>
+}
+
+interface RequestPolicy {
+  allowRefresh?: boolean
+  skipCSRF?: boolean
+  noRedirect?: boolean
+  requireSameOrigin?: boolean
+}
+
+interface SessionScope {
+  active: boolean
+  base: string
+  key: string
+  origin: string
+}
+
+const inactiveSession: SessionScope = {
+  active: false,
+  base: "",
+  key: "",
+  origin: "",
 }
 
 /** A fetch-based HTTP client used by generated TypeScript clients. */
@@ -57,6 +95,11 @@ export class HttpClient {
   private readonly apiVersion?: string
   private readonly apiVersionHeader: string
   private readonly defaultAccept?: string
+  private readonly csrfConfig?: CSRFConfig
+  private readonly refreshConfig?: RefreshConfig
+  private readonly csrfManagers = new Map<string, CSRFManager>()
+  private readonly refreshManagers = new Map<string, RefreshManager>()
+  private readonly onUnauthorized?: () => void | Promise<void>
 
   constructor(options: HttpClientOptions = {}) {
     this.baseUrl = options.baseUrl
@@ -67,10 +110,23 @@ export class HttpClient {
     this.security = options.security ?? {}
     this.requestInterceptors = options.requestInterceptors ?? []
     this.responseInterceptors = options.responseInterceptors ?? []
-    this.maxErrorBytes = options.maxErrorBytes ?? defaultMaxErrorBytes
+    const maxErrorBytes = options.maxErrorBytes ?? defaultMaxErrorBytes
+    if (!Number.isFinite(maxErrorBytes) || maxErrorBytes <= 0) {
+      throw new Error("client: max error bytes must be positive")
+    }
+    this.maxErrorBytes = maxErrorBytes
     this.apiVersion = options.apiVersion
     this.apiVersionHeader = options.apiVersionHeader ?? defaultAPIVersionHeader
     this.defaultAccept = options.accept
+    this.csrfConfig = options.csrf ?? undefined
+    this.refreshConfig = options.refresh ?? undefined
+    if (this.csrfConfig !== undefined) {
+      validateCSRFConfig(this.csrfConfig)
+    }
+    if (this.refreshConfig !== undefined) {
+      validateRefreshConfig(this.refreshConfig)
+    }
+    this.onUnauthorized = options.onUnauthorized
   }
 
   /** Sends a request and decodes its successful response. */
@@ -78,10 +134,7 @@ export class HttpClient {
     request: RequestOptions,
     decode: ResponseDecoder<T>,
   ): Promise<T> {
-    const response = await this.send(request)
-    if (!this.successful(response.status, request.allowNotModified)) {
-      throw await this.error(response, request.errorDecoder)
-    }
+    const response = await this.execute(request)
     const body = new Uint8Array(await response.arrayBuffer())
     try {
       return decode({ status: response.status, headers: response.headers, body })
@@ -115,14 +168,169 @@ export class HttpClient {
 
   /** Sends a request and returns the response body as a stream. */
   async stream(request: RequestOptions): Promise<StreamResponse> {
-    const response = await this.send(request)
-    if (!this.successful(response.status, request.allowNotModified)) {
-      throw await this.error(response, request.errorDecoder)
-    }
+    const response = await this.execute(request)
     return {
       status: response.status,
       headers: response.headers,
       body: response.body ?? emptyStream(),
+    }
+  }
+
+  /** Returns the client CSRF token for the client base URL, if known. */
+  csrfToken(): string {
+    const manager = this.csrfFor(this.defaultSession())
+    return manager?.tokenValue() ?? ""
+  }
+
+  /** Fetches a new CSRF token eagerly. */
+  fetchCSRFToken(signal?: AbortSignal): Promise<void> {
+    if (this.csrfConfig === undefined) {
+      return Promise.reject(new Error("client: CSRF is not configured"))
+    }
+    const session = this.defaultSession()
+    if (!session.active) {
+      return Promise.reject(new Error("client: base URL is required for CSRF"))
+    }
+    const manager = this.csrfFor(session)
+    if (manager === undefined) {
+      return Promise.reject(new Error("client: CSRF is not configured"))
+    }
+    if (signal?.aborted === true) {
+      return Promise.reject(abortReason(signal))
+    }
+    return abortable(
+      () =>
+        manager.fetch(true, (request) =>
+          this.sendOnce(
+            { ...request, baseUrl: session.base },
+            { skipCSRF: true },
+          ),
+        ),
+      signal,
+    )
+  }
+
+  /** Performs a session refresh eagerly. */
+  refresh(signal?: AbortSignal): Promise<void> {
+    if (this.refreshConfig === undefined) {
+      return Promise.reject(new Error("client: session refresh is not configured"))
+    }
+    const session = this.defaultSession()
+    if (!session.active) {
+      return Promise.reject(
+        new Error("client: base URL is required for session refresh"),
+      )
+    }
+    const manager = this.refreshFor(session)
+    if (manager === undefined) {
+      return Promise.reject(new Error("client: session refresh is not configured"))
+    }
+    if (signal?.aborted === true) {
+      return Promise.reject(abortReason(signal))
+    }
+    return abortable(
+      () => manager.refresh(0, true, () => this.refreshRequest(session.base)),
+      signal,
+    )
+  }
+
+  private defaultSession(): SessionScope {
+    if (this.baseUrl === undefined || this.baseUrl === "") {
+      return inactiveSession
+    }
+    return this.sessionForBase(this.baseUrl)
+  }
+
+  private sessionForBase(base: string): SessionScope {
+    try {
+      const url = new URL(base)
+      return { active: true, base, key: sessionKey(url), origin: url.origin }
+    } catch {
+      return inactiveSession
+    }
+  }
+
+  private resolveSession(request: RequestOptions): {
+    url: URL
+    session: SessionScope
+  } {
+    const url = this.resolve(request.path, request.baseUrl)
+    if (this.baseUrl !== undefined && this.baseUrl !== "") {
+      const trusted = this.sessionForBase(this.baseUrl)
+      if (!trusted.active || trusted.origin !== url.origin) {
+        return { url, session: inactiveSession }
+      }
+      if (
+        !isAbsoluteUrl(request.path) &&
+        request.baseUrl !== undefined &&
+        request.baseUrl !== ""
+      ) {
+        const effective = this.sessionForBase(request.baseUrl)
+        if (effective.active && effective.origin === trusted.origin) {
+          return { url, session: effective }
+        }
+      }
+      return { url, session: trusted }
+    }
+    if (isAbsoluteUrl(request.path)) {
+      return {
+        url,
+        session: {
+          active: true,
+          base: url.origin,
+          key: url.origin,
+          origin: url.origin,
+        },
+      }
+    }
+    if (request.baseUrl === undefined || request.baseUrl === "") {
+      return { url, session: inactiveSession }
+    }
+    return { url, session: this.sessionForBase(request.baseUrl) }
+  }
+
+  private csrfFor(session: SessionScope): CSRFManager | undefined {
+    if (!session.active || this.csrfConfig === undefined) {
+      return undefined
+    }
+    let manager = this.csrfManagers.get(session.key)
+    if (manager === undefined) {
+      manager = new CSRFManager(this.csrfConfig, this.maxErrorBytes)
+      this.csrfManagers.set(session.key, manager)
+    }
+    return manager
+  }
+
+  private refreshFor(session: SessionScope): RefreshManager | undefined {
+    if (!session.active || this.refreshConfig === undefined) {
+      return undefined
+    }
+    let manager = this.refreshManagers.get(session.key)
+    if (manager === undefined) {
+      manager = new RefreshManager(this.refreshConfig, session.origin)
+      this.refreshManagers.set(session.key, manager)
+    }
+    return manager
+  }
+
+  private authPath(request: RequestOptions, url: URL): string {
+    return isAbsoluteUrl(request.path) ? url.pathname : request.path
+  }
+
+  private isSessionResponse(
+    response: Response,
+    session: SessionScope,
+  ): boolean {
+    if (!session.active) {
+      return false
+    }
+    if (response.url === "") {
+      return true
+    }
+    try {
+      return new URL(response.url).origin === session.origin
+    } catch {
+      return false
     }
   }
 
@@ -133,8 +341,127 @@ export class HttpClient {
     )
   }
 
-  private async send(request: RequestOptions): Promise<Response> {
-    const url = this.resolve(request.path, request.baseUrl)
+  private async execute(
+    request: RequestOptions,
+    policy: RequestPolicy = {},
+  ): Promise<Response> {
+    const signal = request.signal
+    const replayable = isReplayableBody(request.body)
+    const { url, session } = this.resolveSession(request)
+    const csrf = this.csrfFor(session)
+    const refresh = this.refreshFor(session)
+    const authPath = this.authPath(request, url)
+    let csrfAttempts = 0
+    let refreshed = false
+
+    for (;;) {
+      const revision = refresh?.revision() ?? 0
+      const sentAt = Date.now()
+      const response = await this.sendOnce(request, policy)
+      const responseSession = this.isSessionResponse(response, session)
+      if (this.successful(response.status, request.allowNotModified)) {
+        if (policy.requireSameOrigin === true && !responseSession) {
+          throw new RedirectError()
+        }
+        return response
+      }
+
+      const body = await readLimited(response, this.maxErrorBytes)
+      const apiErr = apiError(response.status, response.headers, body)
+
+      if (
+        replayable &&
+        csrf !== undefined &&
+        responseSession &&
+        response.status === 403 &&
+        csrfAttempts < csrf.maxRetries &&
+        isCSRFProblem(apiErr.problem, body)
+      ) {
+        csrfAttempts++
+        await abortable(
+          () =>
+            csrf.fetch(true, (csrfRequest) =>
+              this.sendOnce(
+                { ...csrfRequest, baseUrl: session.base },
+                { skipCSRF: true },
+              ),
+            ),
+          signal,
+        )
+        continue
+      }
+
+      if (
+        replayable &&
+        refresh !== undefined &&
+        responseSession &&
+        policy.allowRefresh !== false &&
+        response.status === 401 &&
+        !refresh.isAuthPath(authPath)
+      ) {
+        if (refreshed) {
+          this.notifyUnauthorized()
+          throw this.errorFrom(request, response, body)
+        }
+
+        try {
+          await abortable(
+            () =>
+              refresh.refresh(
+                revision,
+                false,
+                () => this.refreshRequest(session.base),
+                sentAt,
+              ),
+            signal,
+          )
+        } catch (refreshErr) {
+          if (signal?.aborted === true) {
+            throw abortReason(signal)
+          }
+          if (refreshErr instanceof ApiError && refreshErr.status === 401) {
+            if (refresh.recentlyRefreshed()) {
+              refresh.markRefreshed()
+              refreshed = true
+              continue
+            }
+            this.notifyUnauthorized()
+          }
+          throw this.errorFrom(request, response, body)
+        }
+
+        refreshed = true
+        continue
+      }
+
+      throw this.errorFrom(request, response, body)
+    }
+  }
+
+  private async sendOnce(
+    request: RequestOptions,
+    policy: RequestPolicy = {},
+  ): Promise<Response> {
+    const method = request.method.toUpperCase()
+    const { url, session } = this.resolveSession(request)
+    const csrf = this.csrfFor(session)
+    if (
+      csrf !== undefined &&
+      policy.skipCSRF !== true &&
+      !csrf.isSafe(method)
+    ) {
+      await abortable(
+        () =>
+          csrf.ensure((csrfRequest) =>
+            this.sendOnce(
+              { ...csrfRequest, baseUrl: session.base },
+              { skipCSRF: true },
+            ),
+          ),
+        request.signal,
+      )
+    }
+
     appendQuery(url, request.query)
 
     const headers = new Headers(this.defaultHeaders)
@@ -152,6 +479,16 @@ export class HttpClient {
       const cookies = request.cookies.join("; ")
       headers.set("Cookie", existing === null ? cookies : `${existing}; ${cookies}`)
     }
+    if (
+      csrf !== undefined &&
+      policy.skipCSRF !== true &&
+      !csrf.isSafe(method)
+    ) {
+      const token = csrf.tokenValue()
+      if (token !== "" && !headers.get(csrf.headerName)) {
+        headers.set(csrf.headerName, token)
+      }
+    }
 
     const init: RequestInit = {
       method: request.method,
@@ -161,6 +498,14 @@ export class HttpClient {
     }
     if (request.body !== undefined && request.body !== null) {
       init.body = request.body as BodyInit
+    }
+    const noRedirect =
+      policy.noRedirect === true ||
+      (csrf !== undefined &&
+        (policy.skipCSRF === true ||
+          (!csrf.isSafe(method) && headers.get(csrf.headerName) !== null)))
+    if (noRedirect) {
+      init.redirect = "manual"
     }
 
     const context = { url, init }
@@ -175,19 +520,63 @@ export class HttpClient {
     const finalURL = rawQueryURL(context.url, request.rawQuery)
 
     const fetchInit = context.init as RequestInit & { duplex?: "half" }
-    if (
-      typeof ReadableStream !== "undefined" &&
-      fetchInit.body instanceof ReadableStream &&
-      fetchInit.duplex === undefined
-    ) {
+    if (isReadableStream(fetchInit.body) && fetchInit.duplex === undefined) {
       fetchInit.duplex = "half"
     }
 
     const response = await this.fetchImpl(finalURL, fetchInit)
+    if (noRedirect && isRedirectResponse(response)) {
+      throw new RedirectError()
+    }
+    if (csrf !== undefined && this.isSessionResponse(response, session)) {
+      csrf.observe(response.headers)
+    }
     for (const interceptor of this.responseInterceptors) {
       await interceptor(response)
     }
     return response
+  }
+
+  private async refreshRequest(baseUrl: string): Promise<void> {
+    if (this.refreshConfig === undefined) {
+      throw new Error("client: session refresh is not configured")
+    }
+    const response = await this.execute(
+      { method: "POST", path: this.refreshConfig.path, baseUrl },
+      {
+        allowRefresh: false,
+        noRedirect: true,
+        requireSameOrigin: true,
+      },
+    )
+    try {
+      await response.body?.cancel()
+    } catch {
+      // A response interceptor may already have consumed the body.
+    }
+  }
+
+  private errorFrom(
+    request: RequestOptions,
+    response: Response,
+    body: Uint8Array,
+  ): Error {
+    if (request.errorDecoder != null) {
+      return request.errorDecoder.decode(
+        response.status,
+        response.headers,
+        body,
+      )
+    }
+    return apiError(response.status, response.headers, body)
+  }
+
+  private notifyUnauthorized(): void {
+    try {
+      void Promise.resolve(this.onUnauthorized?.()).catch(() => {})
+    } catch {
+      // A session handler must not replace the request's error.
+    }
   }
 
   private async applyAuth(
@@ -217,17 +606,6 @@ export class HttpClient {
     for (const provider of this.auth) {
       await provider.apply(context)
     }
-  }
-
-  private async error(
-    response: Response,
-    decoder?: ErrorDecoder,
-  ): Promise<Error> {
-    const body = await readLimited(response, this.maxErrorBytes)
-    if (decoder) {
-      return decoder.decode(response.status, response.headers, body)
-    }
-    return apiError(response.status, response.headers, body)
   }
 
   private resolve(path: string, baseUrl?: string): URL {
@@ -291,6 +669,11 @@ function isAbsoluteUrl(path: string): boolean {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path)
 }
 
+function sessionKey(url: URL): string {
+  const path = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "")
+  return `${url.origin}${path}`
+}
+
 function toArray(
   value: AuthProvider | readonly AuthProvider[] | undefined,
 ): readonly AuthProvider[] {
@@ -312,49 +695,59 @@ function selectSecurity(
   return undefined
 }
 
-async function readLimited(
-  response: Response,
-  limit: number,
-): Promise<Uint8Array> {
-  if (!response.body) {
-    return new Uint8Array()
-  }
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) {
-      break
-    }
-    const remaining = limit - size
-    if (remaining <= 0) {
-      await reader.cancel()
-      break
-    }
-    const chunk =
-      value.byteLength > remaining ? value.subarray(0, remaining) : value
-    chunks.push(chunk)
-    size += chunk.byteLength
-    if (chunk.byteLength < value.byteLength) {
-      await reader.cancel()
-      break
-    }
-  }
-  return concat(chunks, size)
+function isReplayableBody(body: RequestOptions["body"]): boolean {
+  return !isReadableStream(body)
 }
 
-function concat(chunks: readonly Uint8Array[], size: number): Uint8Array {
-  if (chunks.length === 1) {
-    return chunks[0] ?? new Uint8Array()
+function isReadableStream(body: unknown): boolean {
+  return Object.prototype.toString.call(body) === "[object ReadableStream]"
+}
+
+const redirectStatuses = new Set([301, 302, 303, 307, 308])
+
+function isRedirectResponse(response: Response): boolean {
+  return (
+    response.status === 0 ||
+    response.type === "opaqueredirect" ||
+    redirectStatuses.has(response.status)
+  )
+}
+
+function abortable<T>(
+  start: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal === undefined) {
+    return start()
   }
-  const out = new Uint8Array(size)
-  let offset = 0
-  for (const chunk of chunks) {
-    out.set(chunk, offset)
-    offset += chunk.byteLength
+  if (signal.aborted) {
+    return Promise.reject(abortReason(signal))
   }
-  return out
+  const promise = start()
+  if (signal.aborted) {
+    promise.catch(() => {})
+    return Promise.reject(abortReason(signal))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(abortReason(signal))
+    signal.addEventListener("abort", onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return (
+    signal.reason ?? new DOMException("The request was aborted.", "AbortError")
+  )
 }
 
 function emptyStream(): ReadableStream<Uint8Array> {

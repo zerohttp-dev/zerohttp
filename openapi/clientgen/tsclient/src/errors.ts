@@ -26,7 +26,7 @@ export class ApiError extends Error {
   /** Field-level validation messages from Problem Details. */
   get fieldErrors(): Record<string, string[]> {
     const errors = this.problem?.errors
-    if (!errors) {
+    if (!Array.isArray(errors)) {
       return {}
     }
     const fields: Record<string, string[]> = {}
@@ -38,6 +38,16 @@ export class ApiError extends Error {
       }
     }
     return fields
+  }
+}
+
+/** Reports a redirect that a session request refused to follow. */
+export class RedirectError extends Error {
+  constructor(
+    message = "client: session request refused to follow a redirect",
+  ) {
+    super(message)
+    this.name = "RedirectError"
   }
 }
 
@@ -67,13 +77,20 @@ export function apiError(
   if (text === "") {
     return new ApiError(status, headers, body)
   }
-  let problem: ProblemDetails
+  let problem: unknown
   try {
-    problem = JSON.parse(text) as ProblemDetails
+    problem = JSON.parse(text)
   } catch {
     return new ApiError(status, headers, body)
   }
-  return new ApiError(status, headers, body, problem)
+  if (
+    problem === null ||
+    typeof problem !== "object" ||
+    Array.isArray(problem)
+  ) {
+    return new ApiError(status, headers, body)
+  }
+  return new ApiError(status, headers, body, problem as ProblemDetails)
 }
 
 /** Decodes a JSON response body, reporting malformed data as DecodeError. */
@@ -92,5 +109,9 @@ export function decodeText(body: Uint8Array): string {
 
 function isProblemContentType(contentType: string): boolean {
   const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? ""
-  return mediaType === problemMediaType || mediaType.endsWith("+json")
+  return (
+    mediaType === problemMediaType ||
+    mediaType === "application/json" ||
+    mediaType.endsWith("+json")
+  )
 }

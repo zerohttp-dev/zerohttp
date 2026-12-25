@@ -122,18 +122,20 @@ func (m *csrfManager) observe(header http.Header) {
 	}
 }
 
-// ensure returns the current token, fetching one if needed.
-func (m *csrfManager) ensure(ctx context.Context) error {
+// ensure returns the current token, fetching one if needed. baseURL overrides
+// the client base URL for the token request.
+func (m *csrfManager) ensure(ctx context.Context, baseURL string) error {
 	if m.tokenValue() != "" {
 		return nil
 	}
 
-	return m.fetch(ctx, false)
+	return m.fetch(ctx, false, baseURL)
 }
 
 // fetch fetches a token. When force is false, an already known token wins.
-// Concurrent calls share one in-flight request.
-func (m *csrfManager) fetch(ctx context.Context, force bool) error {
+// Concurrent calls share one in-flight request. baseURL overrides the client
+// base URL for the token request.
+func (m *csrfManager) fetch(ctx context.Context, force bool, baseURL string) error {
 	for {
 		m.fetchMu.Lock()
 		if m.fetching != nil {
@@ -164,7 +166,7 @@ func (m *csrfManager) fetch(ctx context.Context, force bool) error {
 		m.fetching = call
 		m.fetchMu.Unlock()
 
-		fetched, err := m.fetchOnce(ctx, force)
+		fetched, err := m.fetchOnce(ctx, force, baseURL)
 
 		m.fetchMu.Lock()
 		m.fetching = nil
@@ -177,19 +179,21 @@ func (m *csrfManager) fetch(ctx context.Context, force bool) error {
 	}
 }
 
-func (m *csrfManager) fetchOnce(ctx context.Context, force bool) (bool, error) {
+func (m *csrfManager) fetchOnce(ctx context.Context, force bool, baseURL string) (bool, error) {
 	if !force && m.tokenValue() != "" {
 		return false, nil
 	}
 
 	resp, err := m.client.do(ctx, Request{
-		Method: http.MethodGet,
-		Path:   m.tokenPath,
-		Accept: "application/json",
+		Method:  http.MethodGet,
+		Path:    m.tokenPath,
+		BaseURL: baseURL,
+		Accept:  "application/json",
 	}, nil, "", doOptions{
 		allowCSRF:    false,
 		allowRefresh: false,
 		skipRetry:    true,
+		skipCSRF:     true,
 	})
 	if err != nil {
 		return false, fmt.Errorf("client: fetch CSRF token: %w", err)
