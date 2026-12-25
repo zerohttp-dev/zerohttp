@@ -85,8 +85,9 @@ Methods:
 Every method rejects with `ApiError` for non-2xx responses. Generated typed
 errors extend `ApiError`, so the same checks work for documented failures. Set
 `allowNotModified` on the request to treat 304 Not Modified as a success, which
-conditional GET methods use. Request methods and the eager session helpers
-accept `signal` for cancellation.
+conditional GET methods use. Request methods accept `signal` for cancellation.
+Eager session helpers reject when their signal aborts, but a shared token or
+refresh request may continue for other callers.
 
 ## Requests
 
@@ -116,10 +117,11 @@ try {
 }
 ```
 
-`ApiError` parses Problem Details (`application/problem+json` and other `+json`
-media types) into `problem`, an RFC 9457 `ProblemDetails`. `fieldErrors` groups
-`errors[].detail` by `errors[].field`. The raw bytes are always available and
-are capped by `maxErrorBytes`.
+`ApiError` parses Problem Details from `application/problem+json`,
+`application/json`, and other `+json` media types into `problem`, an RFC 9457
+`ProblemDetails`. `fieldErrors` groups `errors[].detail` by `errors[].field`
+when `errors` is an array. The raw bytes are always available and are capped by
+`maxErrorBytes`.
 
 `DecodeError` reports a successful response whose body did not match the
 expected shape. Its `cause` contains the JSON parsing error.
@@ -134,6 +136,7 @@ import { HttpClient, browserRefreshCoordinator } from "@zerohttp/client"
 
 const http = new HttpClient({
   baseUrl: "https://api.example.com",
+  credentials: "include",
   csrf: { tokenPath: "/api/csrf" },
   refresh: {
     path: "/api/auth/refresh",
@@ -151,18 +154,21 @@ The runtime fetches a CSRF token before the first unsafe request, sends it,
 captures rotated tokens from response headers, and refetches and retries after
 a 403 whose body mentions CSRF. A 401 on a non-auth path triggers one refresh
 and one retry; concurrent requests share the refresh. Managed session behavior
-is scoped to the client base URL, so operation-level servers on other hosts
-never receive the CSRF token or trigger a local refresh. Without a client base
-URL, each per-request base URL gets its own token and refresh state. Session
-requests that send or fetch a CSRF token do not follow redirects, so a token
-cannot be forwarded to or accepted from another origin. The browser
-coordinator serializes refreshes across tabs with Web Locks and records the
-last successful refresh in localStorage, so a tab skips a refresh another tab
-already completed. Default lock and storage names include the resolved refresh
-endpoint; pass explicit names to coordinate across different clients.
+is scoped to the request's effective base URL, so operation-level servers on
+other hosts never receive the CSRF token or trigger a local refresh. Without a
+client base URL, each per-request base URL gets its own token and refresh state.
+Session requests that send or fetch a CSRF token do not follow redirects and
+throw `RedirectError`, so a token cannot be forwarded to or accepted from
+another origin. The browser coordinator serializes refreshes across tabs with
+Web Locks and records the last successful refresh in localStorage, so a tab
+skips a refresh another tab already completed. Default lock and storage names
+include the session origin and refresh path; pass explicit names to coordinate
+across different clients. Use `credentials: "include"` when the app and API are
+on different origins, and allow the app origin in CORS.
 
 Non-replayable bodies such as `ReadableStream` skip CSRF retry and session
-refresh because they cannot be sent twice.
+refresh because they cannot be sent twice. `csrf.maxRetries` defaults to 2;
+zero also selects the default.
 
 ## Authentication
 

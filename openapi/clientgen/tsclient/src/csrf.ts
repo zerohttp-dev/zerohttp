@@ -13,7 +13,7 @@ export interface CSRFConfig {
   header?: string
   /** Methods that do not require a CSRF token. Default: GET, HEAD, OPTIONS, TRACE. */
   safeMethods?: readonly string[]
-  /** Retries after refetching a rejected token. Default: 2. */
+  /** Retries after refetching a rejected token. Default: 2; 0 uses the default. */
   maxRetries?: number
 }
 
@@ -43,10 +43,15 @@ export function validateCSRFConfig(config: CSRFConfig): void {
   if (!httpToken.test(header)) {
     throw new Error(`client: invalid CSRF header name ${JSON.stringify(header)}`)
   }
-  const maxRetries = config.maxRetries ?? 2
-  if (!Number.isSafeInteger(maxRetries) || maxRetries < 0) {
+  normalizedMaxRetries(config.maxRetries)
+}
+
+function normalizedMaxRetries(value: number | undefined): number {
+  const configured = value ?? 2
+  if (!Number.isSafeInteger(configured) || configured < 0) {
     throw new Error("client: CSRF max retries must be a non-negative integer")
   }
+  return configured === 0 ? 2 : configured
 }
 
 /** Tracks a CSRF token and retries requests rejected after rotation. */
@@ -71,7 +76,7 @@ export class CSRFManager {
     this.safeMethods = new Set(
       methods.map((method) => method.toUpperCase()),
     )
-    this.maxRetries = config.maxRetries ?? 2
+    this.maxRetries = normalizedMaxRetries(config.maxRetries)
     this.maxErrorBytes = maxErrorBytes
   }
 
@@ -190,6 +195,13 @@ export function isCSRFProblem(
     typeof problem === "object"
   ) {
     text = `${problem.title ?? ""} ${problem.detail ?? ""}`
+    if (text.trim() === "") {
+      const record = problem as Record<string, unknown>
+      const message = record.message ?? record.error
+      if (typeof message === "string") {
+        text = message
+      }
+    }
   } else if (body !== undefined) {
     text = new TextDecoder().decode(body)
   }

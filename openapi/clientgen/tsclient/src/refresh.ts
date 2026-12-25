@@ -78,7 +78,7 @@ export class RefreshManager {
   private generation = 0
   private refreshing: Promise<void> | null = null
 
-  constructor(config: RefreshConfig, sessionKey = "") {
+  constructor(config: RefreshConfig, sessionOrigin = "") {
     validateRefreshConfig(config)
 
     this.path = config.path
@@ -87,7 +87,9 @@ export class RefreshManager {
     )
     this.coordinator = config.coordinator
     this.scope =
-      sessionKey === "" ? config.path : `${sessionKey}${config.path}`
+      sessionOrigin === ""
+        ? config.path
+        : `${sessionOrigin}${config.path}`
   }
 
   /** Returns the current successful-refresh generation. */

@@ -26,7 +26,7 @@ export class ApiError extends Error {
   /** Field-level validation messages from Problem Details. */
   get fieldErrors(): Record<string, string[]> {
     const errors = this.problem?.errors
-    if (!errors) {
+    if (!Array.isArray(errors)) {
       return {}
     }
     const fields: Record<string, string[]> = {}
@@ -38,6 +38,16 @@ export class ApiError extends Error {
       }
     }
     return fields
+  }
+}
+
+/** Reports a redirect that a session request refused to follow. */
+export class RedirectError extends Error {
+  constructor(
+    message = "client: session request refused to follow a redirect",
+  ) {
+    super(message)
+    this.name = "RedirectError"
   }
 }
 

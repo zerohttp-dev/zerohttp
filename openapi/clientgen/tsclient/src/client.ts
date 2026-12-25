@@ -5,7 +5,7 @@ import {
   validateCSRFConfig,
   type CSRFConfig,
 } from "./csrf.js"
-import { ApiError, DecodeError, apiError } from "./errors.js"
+import { ApiError, DecodeError, RedirectError, apiError } from "./errors.js"
 import { appendQuery, rawQueryURL } from "./query.js"
 import {
   RefreshManager,
@@ -63,6 +63,8 @@ export interface HttpClientOptions {
 interface RequestPolicy {
   allowRefresh?: boolean
   skipCSRF?: boolean
+  noRedirect?: boolean
+  requireSameOrigin?: boolean
 }
 
 interface SessionScope {
@@ -254,11 +256,21 @@ export class HttpClient {
   } {
     const url = this.resolve(request.path, request.baseUrl)
     if (this.baseUrl !== undefined && this.baseUrl !== "") {
-      const session = this.sessionForBase(this.baseUrl)
-      if (!session.active || session.origin !== url.origin) {
+      const trusted = this.sessionForBase(this.baseUrl)
+      if (!trusted.active || trusted.origin !== url.origin) {
         return { url, session: inactiveSession }
       }
-      return { url, session }
+      if (
+        !isAbsoluteUrl(request.path) &&
+        request.baseUrl !== undefined &&
+        request.baseUrl !== ""
+      ) {
+        const effective = this.sessionForBase(request.baseUrl)
+        if (effective.active && effective.origin === trusted.origin) {
+          return { url, session: effective }
+        }
+      }
+      return { url, session: trusted }
     }
     if (isAbsoluteUrl(request.path)) {
       return {
@@ -295,7 +307,7 @@ export class HttpClient {
     }
     let manager = this.refreshManagers.get(session.key)
     if (manager === undefined) {
-      manager = new RefreshManager(this.refreshConfig, session.key)
+      manager = new RefreshManager(this.refreshConfig, session.origin)
       this.refreshManagers.set(session.key, manager)
     }
     return manager
@@ -346,7 +358,11 @@ export class HttpClient {
       const revision = refresh?.revision() ?? 0
       const sentAt = Date.now()
       const response = await this.sendOnce(request, policy)
+      const responseSession = this.isSessionResponse(response, session)
       if (this.successful(response.status, request.allowNotModified)) {
+        if (policy.requireSameOrigin === true && !responseSession) {
+          throw new RedirectError()
+        }
         return response
       }
 
@@ -356,6 +372,7 @@ export class HttpClient {
       if (
         replayable &&
         csrf !== undefined &&
+        responseSession &&
         response.status === 403 &&
         csrfAttempts < csrf.maxRetries &&
         isCSRFProblem(apiErr.problem, body)
@@ -377,6 +394,7 @@ export class HttpClient {
       if (
         replayable &&
         refresh !== undefined &&
+        responseSession &&
         policy.allowRefresh !== false &&
         response.status === 401 &&
         !refresh.isAuthPath(authPath)
@@ -463,6 +481,7 @@ export class HttpClient {
     }
     if (
       csrf !== undefined &&
+      policy.skipCSRF !== true &&
       !csrf.isSafe(method)
     ) {
       const token = csrf.tokenValue()
@@ -480,12 +499,13 @@ export class HttpClient {
     if (request.body !== undefined && request.body !== null) {
       init.body = request.body as BodyInit
     }
-    if (
-      csrf !== undefined &&
-      (policy.skipCSRF === true ||
-        (!csrf.isSafe(method) && headers.get(csrf.headerName) !== null))
-    ) {
-      init.redirect = "error"
+    const noRedirect =
+      policy.noRedirect === true ||
+      (csrf !== undefined &&
+        (policy.skipCSRF === true ||
+          (!csrf.isSafe(method) && headers.get(csrf.headerName) !== null)))
+    if (noRedirect) {
+      init.redirect = "manual"
     }
 
     const context = { url, init }
@@ -505,6 +525,9 @@ export class HttpClient {
     }
 
     const response = await this.fetchImpl(finalURL, fetchInit)
+    if (noRedirect && isRedirectResponse(response)) {
+      throw new RedirectError()
+    }
     if (csrf !== undefined && this.isSessionResponse(response, session)) {
       csrf.observe(response.headers)
     }
@@ -520,7 +543,11 @@ export class HttpClient {
     }
     const response = await this.execute(
       { method: "POST", path: this.refreshConfig.path, baseUrl },
-      { allowRefresh: false },
+      {
+        allowRefresh: false,
+        noRedirect: true,
+        requireSameOrigin: true,
+      },
     )
     try {
       await response.body?.cancel()
@@ -674,6 +701,16 @@ function isReplayableBody(body: RequestOptions["body"]): boolean {
 
 function isReadableStream(body: unknown): boolean {
   return Object.prototype.toString.call(body) === "[object ReadableStream]"
+}
+
+const redirectStatuses = new Set([301, 302, 303, 307, 308])
+
+function isRedirectResponse(response: Response): boolean {
+  return (
+    response.status === 0 ||
+    response.type === "opaqueredirect" ||
+    redirectStatuses.has(response.status)
+  )
 }
 
 function abortable<T>(

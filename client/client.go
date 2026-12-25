@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"runtime/debug"
 	"strings"
+	"sync"
 )
 
 const modulePath = "go.zerohttp.dev/client/v2"
@@ -314,8 +315,11 @@ type Client struct {
 	tokenSource      TokenSource
 	basic            *basicAuth
 	apiKey           *apiKey
-	csrf             *csrfManager
-	refresh          *refreshManager
+	csrfConfig       *CSRFConfig
+	refreshConfig    *RefreshConfig
+	csrfManagers     map[string]*csrfManager
+	refreshManagers  map[string]*refreshManager
+	managersMu       sync.Mutex
 	unauthorized     func()
 	userAgent        string
 	maxErrorBytes    int64
@@ -374,7 +378,7 @@ func New(opts ...Option) (*Client, error) {
 		}
 		httpClient.Jar = jar
 	}
-	if cfg.csrf != nil {
+	if cfg.csrf != nil || cfg.refresh != nil {
 		httpClient.CheckRedirect = sessionRedirectGuard(httpClient.CheckRedirect)
 	}
 
@@ -393,20 +397,26 @@ func New(opts ...Option) (*Client, error) {
 		apiVersionHeader: cfg.apiVersionHeader,
 		apiVersion:       cfg.apiVersion,
 		defaultAccept:    cfg.defaultAccept,
+		csrfManagers:     make(map[string]*csrfManager),
+		refreshManagers:  make(map[string]*refreshManager),
 	}
 	if cfg.csrf != nil {
-		csrf, err := newCSRFManager(c, *cfg.csrf)
+		copied := *cfg.csrf
+		c.csrfConfig = &copied
+		csrf, err := newCSRFManager(c, copied)
 		if err != nil {
 			return nil, err
 		}
-		c.csrf = csrf
+		c.csrfManagers[c.sessionKey("")] = csrf
 	}
 	if cfg.refresh != nil {
-		refresh, err := newRefreshManager(c, *cfg.refresh)
+		copied := *cfg.refresh
+		c.refreshConfig = &copied
+		refresh, err := newRefreshManager(c, copied)
 		if err != nil {
 			return nil, err
 		}
-		c.refresh = refresh
+		c.refreshManagers[c.sessionKey("")] = refresh
 	}
 	if cfg.retry != nil {
 		retry, err := newRetryPolicy(*cfg.retry)
@@ -433,31 +443,34 @@ func (c *Client) HTTPClient() *http.Client {
 // CSRFToken returns the current CSRF token, or an empty string when CSRF is
 // not configured or no token has been seen.
 func (c *Client) CSRFToken() string {
-	if c.csrf == nil {
+	manager := c.csrfManager("")
+	if manager == nil {
 		return ""
 	}
 
-	return c.csrf.tokenValue()
+	return manager.tokenValue()
 }
 
 // FetchCSRFToken fetches a new CSRF token eagerly. It returns an error when
 // CSRF is not configured.
 func (c *Client) FetchCSRFToken(ctx context.Context) error {
-	if c.csrf == nil {
+	manager := c.csrfManager("")
+	if manager == nil {
 		return errors.New("client: CSRF is not configured")
 	}
 
-	return c.csrf.fetch(ctx, true, "")
+	return manager.fetch(ctx, true, "")
 }
 
 // Refresh performs a session refresh eagerly. It returns an error when session
 // refresh is not configured.
 func (c *Client) Refresh(ctx context.Context) error {
-	if c.refresh == nil {
+	manager := c.refreshManager("")
+	if manager == nil {
 		return errors.New("client: session refresh is not configured")
 	}
 
-	return c.refresh.refresh(ctx, 0, true, "")
+	return manager.refresh(ctx, 0, true, "")
 }
 
 // Do sends req and decodes a successful JSON response into out. Pass a nil out
@@ -573,11 +586,12 @@ func prepareRequest(req Request) ([]byte, string, bool, error) {
 }
 
 type doOptions struct {
-	allowCSRF    bool
-	allowRefresh bool
-	skipRetry    bool
-	skipCSRF     bool
-	stream       bool
+	allowCSRF     bool
+	allowRefresh  bool
+	skipRetry     bool
+	skipCSRF      bool
+	guardRedirect bool
+	stream        bool
 }
 
 type attemptState struct {
@@ -587,11 +601,19 @@ type attemptState struct {
 
 func (c *Client) do(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
 	state := attemptState{}
-	sessionBase, _ := c.sessionBaseURL(req)
+	sessionBase, requestSession := c.sessionBaseURL(req)
+	var csrf *csrfManager
+	if opts.allowCSRF && requestSession {
+		csrf = c.csrfManager(sessionBase)
+	}
+	var refresh *refreshManager
+	if opts.allowRefresh && requestSession {
+		refresh = c.refreshManager(sessionBase)
+	}
 	for attempt := 0; ; attempt++ {
 		var revision uint64
-		if opts.allowRefresh && c.refresh != nil {
-			revision = c.refresh.revision()
+		if refresh != nil {
+			revision = refresh.revision()
 		}
 
 		resp, err := c.send(ctx, req, body, contentType, opts)
@@ -612,22 +634,22 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 
 		apiErr := c.newError(resp)
 
-		if opts.allowCSRF && resp.session && c.csrf != nil && apiErr.StatusCode == http.StatusForbidden &&
-			state.csrfAttempts < c.csrf.maxRetries && isCSRFProblem(apiErr.Problem) {
+		if csrf != nil && resp.session && apiErr.StatusCode == http.StatusForbidden &&
+			state.csrfAttempts < csrf.maxRetries && isCSRFProblem(apiErr.Problem) {
 			state.csrfAttempts++
-			if err := c.csrf.fetch(ctx, true, sessionBase); err != nil {
+			if err := csrf.fetch(ctx, true, sessionBase); err != nil {
 				return nil, err
 			}
 			continue
 		}
 
-		if opts.allowRefresh && resp.session && c.refresh != nil && apiErr.StatusCode == http.StatusUnauthorized &&
-			!c.refresh.isAuthPath(req.Path) {
+		if refresh != nil && resp.session && apiErr.StatusCode == http.StatusUnauthorized &&
+			!refresh.isAuthPath(req.Path) {
 			if state.refreshed {
 				c.notifyUnauthorized()
 				return nil, decodeError(req, apiErr)
 			}
-			if err := c.refresh.refresh(ctx, revision, false, sessionBase); err != nil {
+			if err := refresh.refresh(ctx, revision, false, sessionBase); err != nil {
 				if isUnauthorizedProblem(err) {
 					c.notifyUnauthorized()
 				}
@@ -685,8 +707,12 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 		return nil, nonRetryable(err)
 	}
 	sessionBase, session := c.sessionBaseURL(req)
-	if c.csrf != nil && !opts.skipCSRF && session && !c.csrf.isSafe(req.Method) {
-		if err := c.csrf.ensure(ctx, sessionBase); err != nil {
+	var csrf *csrfManager
+	if c.csrfConfig != nil && session {
+		csrf = c.csrfManager(sessionBase)
+	}
+	if csrf != nil && !opts.skipCSRF && !csrf.isSafe(req.Method) {
+		if err := csrf.ensure(ctx, sessionBase); err != nil {
 			return nil, err
 		}
 	}
@@ -724,13 +750,14 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	if contentType != "" && header.Get("Content-Type") == "" {
 		header.Set("Content-Type", contentType)
 	}
-	if c.csrf != nil && !opts.skipCSRF && session && !c.csrf.isSafe(req.Method) {
-		if token := c.csrf.tokenValue(); token != "" && header.Get(c.csrf.headerName) == "" {
-			header.Set(c.csrf.headerName, token)
+	if csrf != nil && !opts.skipCSRF && !csrf.isSafe(req.Method) {
+		if token := csrf.tokenValue(); token != "" && header.Get(csrf.headerName) == "" {
+			header.Set(csrf.headerName, token)
 		}
 	}
-	csrfSensitive := c.csrf != nil && session &&
-		(opts.skipCSRF || (!c.csrf.isSafe(req.Method) && header.Get(c.csrf.headerName) != ""))
+	csrfSensitive := csrf != nil &&
+		(opts.skipCSRF || (!csrf.isSafe(req.Method) && header.Get(csrf.headerName) != ""))
+	redirectSensitive := csrfSensitive || (opts.guardRedirect && session)
 	if len(query) > 0 {
 		merged, err := url.ParseQuery(u.RawQuery)
 		if err != nil {
@@ -771,7 +798,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 			httpReq.AddCookie(cookie)
 		}
 	}
-	if csrfSensitive {
+	if redirectSensitive {
 		origin := u.Scheme + "://" + u.Host
 		httpReq = httpReq.WithContext(
 			context.WithValue(httpReq.Context(), sessionOriginKey{}, origin),
@@ -796,8 +823,8 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	if httpResp.Request != nil {
 		sessionResponse = sessionResponse && sameOrigin(httpResp.Request.URL, u)
 	}
-	if c.csrf != nil && sessionResponse {
-		c.csrf.observe(httpResp.Header)
+	if csrf != nil && sessionResponse {
+		csrf.observe(httpResp.Header)
 	}
 
 	if opts.stream && httpResp.StatusCode >= 200 && httpResp.StatusCode < 300 {
@@ -863,16 +890,14 @@ func sessionRedirectGuard(
 	next func(*http.Request, []*http.Request) error,
 ) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
-		if err := rejectCrossOriginSessionRedirect(req, via); err != nil {
-			return err
-		}
 		if next != nil {
-			return next(req, via)
-		}
-		if len(via) >= 10 {
+			if err := next(req, via); err != nil {
+				return err
+			}
+		} else if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
 		}
-		return nil
+		return rejectCrossOriginSessionRedirect(req, via)
 	}
 }
 
@@ -897,6 +922,62 @@ func rejectCrossOriginSessionRedirect(req *http.Request, via []*http.Request) er
 		return nil
 	}
 	return fmt.Errorf("%w to %s", errCrossOriginRedirect, req.URL.Redacted())
+}
+
+func (c *Client) sessionKey(baseOverride string) string {
+	base := c.baseURL
+	if baseOverride != "" {
+		if parsed, err := url.Parse(baseOverride); err == nil {
+			base = parsed
+		}
+	}
+	key := strings.ToLower(base.Scheme) + "://" + originHost(base)
+	if path := strings.TrimSuffix(base.EscapedPath(), "/"); path != "" {
+		key += path
+	}
+	return key
+}
+
+func (c *Client) csrfManager(baseOverride string) *csrfManager {
+	if c.csrfConfig == nil {
+		return nil
+	}
+	key := c.sessionKey(baseOverride)
+	c.managersMu.Lock()
+	defer c.managersMu.Unlock()
+	if manager := c.csrfManagers[key]; manager != nil {
+		return manager
+	}
+	manager, err := newCSRFManager(c, *c.csrfConfig)
+	if err != nil {
+		return nil
+	}
+	if c.csrfManagers == nil {
+		c.csrfManagers = make(map[string]*csrfManager)
+	}
+	c.csrfManagers[key] = manager
+	return manager
+}
+
+func (c *Client) refreshManager(baseOverride string) *refreshManager {
+	if c.refreshConfig == nil {
+		return nil
+	}
+	key := c.sessionKey(baseOverride)
+	c.managersMu.Lock()
+	defer c.managersMu.Unlock()
+	if manager := c.refreshManagers[key]; manager != nil {
+		return manager
+	}
+	manager, err := newRefreshManager(c, *c.refreshConfig)
+	if err != nil {
+		return nil
+	}
+	if c.refreshManagers == nil {
+		c.refreshManagers = make(map[string]*refreshManager)
+	}
+	c.refreshManagers[key] = manager
+	return manager
 }
 
 // sessionBaseURL reports the base URL override for session endpoints and

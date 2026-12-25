@@ -123,15 +123,19 @@ func (m *refreshManager) refresh(ctx context.Context, since uint64, force bool, 
 		m.refreshing = call
 		m.mu.Unlock()
 
-		_, err := m.client.do(ctx, Request{
+		resp, err := m.client.do(ctx, Request{
 			Method:  http.MethodPost,
 			Path:    m.path,
 			BaseURL: baseURL,
 		}, nil, "", doOptions{
-			allowCSRF:    true,
-			allowRefresh: false,
-			skipRetry:    true,
+			allowCSRF:     true,
+			allowRefresh:  false,
+			skipRetry:     true,
+			guardRedirect: true,
 		})
+		if err == nil && !resp.session {
+			err = errors.New("client: refresh response was redirected to another origin")
+		}
 
 		m.mu.Lock()
 		if err == nil {

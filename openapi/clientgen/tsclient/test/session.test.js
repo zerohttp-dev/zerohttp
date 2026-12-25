@@ -4,6 +4,7 @@ import test from "node:test"
 import {
   ApiError,
   HttpClient,
+  RedirectError,
   bearerAuth,
   browserRefreshCoordinator,
 } from "../dist/index.js"
@@ -306,6 +307,39 @@ test("absolute paths ignore the request base URL for session helpers", async () 
   )
 })
 
+test("same-origin request bases scope session endpoints", async () => {
+  const requestBase = `${baseUrl}/v2`
+  const { calls, fetch } = scripted([
+    json({ token: "managed" }, 200, { "X-CSRF-Token": "managed" }),
+    problem({ title: "Unauthorized" }, 401),
+    empty(204),
+    json({ ok: true }),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+    refresh: { path: "/api/auth/refresh" },
+  })
+
+  await client.requestJSON({
+    method: "POST",
+    path: "/api/notes",
+    baseUrl: requestBase,
+    body: "{}",
+  })
+
+  assert.deepEqual(
+    calls.map(({ url }) => String(url)),
+    [
+      `${requestBase}/api/csrf`,
+      `${requestBase}/api/notes`,
+      `${requestBase}/api/auth/refresh`,
+      `${requestBase}/api/notes`,
+    ],
+  )
+})
+
 test("CSRF captures rotated tokens from responses", async () => {
   const { calls, fetch } = scripted([
     json({ token: "csrf-1" }, 200, { "X-CSRF-Token": "csrf-1" }),
@@ -357,6 +391,32 @@ test("CSRF rejection refetches the token and retries", async () => {
     calls.map(({ url }) => urlPath(url)),
     ["/api/csrf", "/api/notes", "/api/csrf", "/api/notes"],
   )
+  assert.equal(header(calls[3].init, "X-CSRF-Token"), "fresh")
+})
+
+test("CSRF bootstrap does not send the rejected token", async () => {
+  const { calls, fetch } = scripted([
+    json({ token: "old" }, 200, { "X-CSRF-Token": "old" }),
+    problem({ title: "Forbidden", detail: "CSRF token is missing or invalid" }, 403),
+    json({ token: "fresh" }, 200, { "X-CSRF-Token": "fresh" }),
+    json({ ok: true }),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: {
+      tokenPath: "/api/csrf",
+      safeMethods: ["HEAD", "OPTIONS", "TRACE"],
+    },
+  })
+
+  await client.requestJSON({
+    method: "POST",
+    path: "/api/notes",
+    body: "{}",
+  })
+
+  assert.equal(header(calls[2].init, "X-CSRF-Token"), null)
   assert.equal(header(calls[3].init, "X-CSRF-Token"), "fresh")
 })
 
@@ -440,6 +500,46 @@ test("a JSON field named csrf is not a CSRF rejection", async () => {
   assert.equal(calls.length, 2)
 })
 
+test("a JSON message still triggers CSRF recovery", async () => {
+  const { calls, fetch } = scripted([
+    json({ token: "old" }, 200, { "X-CSRF-Token": "old" }),
+    json({ message: "CSRF token is invalid" }, 403),
+    json({ token: "fresh" }, 200, { "X-CSRF-Token": "fresh" }),
+    json({ ok: true }),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+  })
+
+  const result = await client.requestJSON({
+    method: "POST",
+    path: "/api/notes",
+    body: "{}",
+  })
+
+  assert.deepEqual(result, { ok: true })
+  assert.equal(calls.length, 4)
+  assert.equal(header(calls[3].init, "X-CSRF-Token"), "fresh")
+})
+
+test("fieldErrors ignores a non-array errors member", async () => {
+  const { fetch } = scripted([
+    json({ errors: { email: ["is invalid"] } }, 422),
+  ])
+  const client = new HttpClient({ baseUrl, fetch })
+
+  await assert.rejects(
+    client.requestJSON({ method: "GET", path: "/api/me" }),
+    (error) => {
+      assert.ok(error instanceof ApiError)
+      assert.deepEqual(error.fieldErrors, {})
+      return true
+    },
+  )
+})
+
 test("CSRF-bearing requests do not follow redirects", async () => {
   const { calls, fetch } = scripted([
     json({ token: "managed" }, 200, { "X-CSRF-Token": "managed" }),
@@ -459,9 +559,96 @@ test("CSRF-bearing requests do not follow redirects", async () => {
   })
   await client.requestJSON({ method: "GET", path: "/api/notes" })
 
-  assert.equal(calls[0].init.redirect, "error")
-  assert.equal(calls[1].init.redirect, "error")
+  assert.equal(calls[0].init.redirect, "manual")
+  assert.equal(calls[1].init.redirect, "manual")
   assert.equal(calls[2].init.redirect, undefined)
+})
+
+test("a session redirect becomes a RedirectError", async () => {
+  const { calls, fetch } = scripted([
+    json({ token: "managed" }, 200, { "X-CSRF-Token": "managed" }),
+    new Response(null, {
+      status: 302,
+      headers: { Location: "https://other.example.com/login" },
+    }),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+  })
+
+  await assert.rejects(
+    client.requestJSON({
+      method: "POST",
+      path: "/api/notes",
+      body: "{}",
+    }),
+    (error) => {
+      assert.ok(error instanceof RedirectError)
+      return true
+    },
+  )
+  assert.equal(calls.length, 2)
+})
+
+test("a redirected refresh does not count as a refresh", async () => {
+  const { calls, fetch } = scripted([
+    problem({ title: "Unauthorized" }, 401),
+    new Response(null, {
+      status: 302,
+      headers: { Location: "https://login.example.com" },
+    }),
+  ])
+  let unauthorized = 0
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    refresh: { path: "/api/auth/refresh" },
+    onUnauthorized: () => {
+      unauthorized++
+    },
+  })
+
+  await assert.rejects(
+    client.requestJSON({ method: "GET", path: "/api/me" }),
+    (error) => {
+      assert.ok(error instanceof ApiError)
+      assert.equal(error.status, 401)
+      return true
+    },
+  )
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].init.redirect, "manual")
+  assert.equal(unauthorized, 0)
+})
+
+test("a foreign 401 response does not refresh", async () => {
+  const response = problem({ title: "Unauthorized" }, 401)
+  Object.defineProperty(response, "url", {
+    value: "https://idp.example.com/login",
+  })
+  const { calls, fetch } = scripted([response])
+  let unauthorized = 0
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    refresh: { path: "/api/auth/refresh" },
+    onUnauthorized: () => {
+      unauthorized++
+    },
+  })
+
+  await assert.rejects(
+    client.requestJSON({ method: "GET", path: "/api/me" }),
+    (error) => {
+      assert.ok(error instanceof ApiError)
+      assert.equal(error.status, 401)
+      return true
+    },
+  )
+  assert.equal(calls.length, 1)
+  assert.equal(unauthorized, 0)
 })
 
 test("an already-aborted request does not fetch a CSRF token", async () => {
@@ -547,6 +734,36 @@ test("CSRF retries stop at the configured limit", async () => {
     },
   )
   assert.equal(calls.length, 4)
+})
+
+test("zero CSRF retries uses the default", async () => {
+  const { calls, fetch } = scripted([
+    json({ token: "1" }, 200, { "X-CSRF-Token": "1" }),
+    problem({ title: "Forbidden", detail: "CSRF token is missing or invalid" }, 403),
+    json({ token: "2" }, 200, { "X-CSRF-Token": "2" }),
+    problem({ title: "Forbidden", detail: "CSRF token is missing or invalid" }, 403),
+    json({ token: "3" }, 200, { "X-CSRF-Token": "3" }),
+    problem({ title: "Forbidden", detail: "CSRF token is missing or invalid" }, 403),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf", maxRetries: 0 },
+  })
+
+  await assert.rejects(
+    client.requestJSON({
+      method: "POST",
+      path: "/api/notes",
+      body: "{}",
+    }),
+    (error) => {
+      assert.ok(error instanceof ApiError)
+      assert.equal(error.status, 403)
+      return true
+    },
+  )
+  assert.equal(calls.length, 6)
 })
 
 test("concurrent requests share one CSRF fetch", async () => {
@@ -1456,7 +1673,7 @@ test("error decoders still apply after retry decisions", async () => {
   )
 })
 
-test("refresh coordinator scope includes the session base", async () => {
+test("refresh coordinator scope includes the session origin", async () => {
   await withFakeBrowser({ locks: true }, async ({ store, lockNames }) => {
     const { fetch } = scripted([
       problem({ title: "Unauthorized" }, 401),
@@ -1473,6 +1690,38 @@ test("refresh coordinator scope includes the session base", async () => {
     })
 
     await client.requestJSON({ method: "GET", path: "/api/me" })
+
+    assert.deepEqual([...store.keys()], [
+      `zerohttp:last-refresh:${baseUrl}/api/auth/refresh`,
+    ])
+    assert.equal(
+      lockNames[0],
+      `zerohttp:refresh:${baseUrl}/api/auth/refresh`,
+    )
+  })
+})
+
+test("refresh coordinator defaults span same-origin bases", async () => {
+  await withFakeBrowser({ locks: true }, async ({ store, lockNames }) => {
+    const { fetch } = scripted([
+      problem({ title: "Unauthorized" }, 401),
+      empty(204),
+      json({ ok: true }),
+    ])
+    const client = new HttpClient({
+      baseUrl,
+      fetch,
+      refresh: {
+        path: "/api/auth/refresh",
+        coordinator: browserRefreshCoordinator(),
+      },
+    })
+
+    await client.requestJSON({
+      method: "GET",
+      path: "/api/me",
+      baseUrl: `${baseUrl}/v2`,
+    })
 
     assert.deepEqual([...store.keys()], [
       `zerohttp:last-refresh:${baseUrl}/api/auth/refresh`,
