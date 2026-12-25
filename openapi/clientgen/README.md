@@ -1,9 +1,10 @@
 # OpenAPI client generator
 
 `openapi/clientgen` turns a zerohttp OpenAPI 3.1 document into a standalone,
-typed Go client. Generated clients depend only on the standard library and the
-`go.zerohttp.dev/client/v2` runtime, so they can live in another module or
-another repository.
+typed Go or TypeScript client. Generated clients have no generator runtime
+dependency: Go clients use the standard library and `go.zerohttp.dev/client/v2`,
+and TypeScript clients use `@zerohttp/client`. They can live in another module,
+package, or repository.
 
 ## Generate
 
@@ -66,6 +67,98 @@ Generated methods take path parameters positionally, group query, header, and
 cookie parameters into an `<Operation>Params` struct, and take a body when the
 operation documents one. Optional parameters and body fields are pointers or
 `zhclient.Optional[T]`.
+
+## TypeScript clients
+
+Set `Language: "ts"` to generate an ES module TypeScript client instead:
+
+```go
+err := clientgen.Generate(doc, clientgen.Options{
+    Language: "ts",
+    Out:      "../web/src/api/generated",
+})
+```
+
+Generation writes these files:
+
+| File | Contents |
+|------|----------|
+| `client.gen.ts` | `Client`, `ClientOptions`, the default base URL, and one method per operation |
+| `models.gen.ts` | Interfaces, aliases, enums, union types, and inline nested objects |
+| `params.gen.ts` | Parameter interfaces for query, header, and cookie parameters |
+| `results.gen.ts` | Result types for operations with typed response metadata |
+| `errors.gen.ts` | Typed error classes for documented failure responses |
+| `index.gen.ts` | Re-exports of the generated modules |
+| `openapi.json` | The input document, embedded for reference |
+| `zhclient.lock` | Generator version, spec hash, and runtime version |
+
+The output is strict TypeScript with no runtime dependencies. It calls `fetch`
+through `@zerohttp/client`, whose source lives in [`tsclient`](tsclient/).
+Run `tsc --strict --noEmit` over the generated directory, then use it directly:
+
+```ts
+import { ApiError } from "@zerohttp/client"
+import { Client } from "./api/generated/index.gen.js"
+
+const client = new Client({ baseUrl: "https://api.example.com" })
+
+try {
+  const user = await client.getUser(42)
+  const created = await client.createUser({ name: "Ada" })
+  console.log(user.name, created.id)
+} catch (error) {
+  if (error instanceof ApiError && error.status === 404) {
+    // Problem Details are parsed into error.problem.
+  }
+}
+```
+
+Path parameters are method arguments, query, header, and cookie parameters form
+`Params.<Operation>Params`, and a request body is the `body` argument. Server
+defaults and auth are configured on `HttpClientOptions` (`baseUrl`, `headers`,
+`credentials`, `auth`, `requestInterceptors`, and `responseInterceptors`).
+`ClientOptions` is an alias of that interface, and `client.http` exposes the
+underlying runtime for direct calls.
+
+TypeScript schema coverage matches the Go models for objects, arrays, maps,
+primitives, nullable values, `allOf`, `oneOf` and `anyOf` unions, enums, and
+recursive references. Nullable component objects become type aliases so the
+null branch is part of the declared type.
+
+Go and TypeScript clients come from the same intermediate representation and
+cover the same document features: JSON, form, multipart, text, binary, and
+streaming request bodies; JSON, text, binary, streaming, and Server-Sent Events
+responses; multiple success statuses, response headers, typed errors,
+operation servers, security requirements with scopes, cookies, object and
+deep-object parameters, `allowReserved` query values, pagination iterators,
+idempotency keys, conditional 304 responses, `Prefer`, and rate-limit
+metadata. Both are exercised against the same wire-level fixtures, so requests
+and responses agree across languages.
+
+The runtimes differ where the languages do. TypeScript models `date-time` as
+`string`, `byte` values as base64 `string`, and `binary` values as
+`Uint8Array | Blob`, while Go uses `time.Time` and `[]byte`; the wire formats
+match. The TypeScript
+runtime also omits Go-only transport features such as CSRF protection, session
+refresh, cookie jars, automatic retries, and request or response editors.
+
+`Options.RuntimeImport` overrides the `@zerohttp/client` specifier, which is
+useful when the runtime is consumed from a workspace path. The generator tests
+run `tsc --strict --noEmit` and execute the generated client against the local
+runtime source, so generated output stays type-correct and wire-compatible as
+the runtime evolves.
+
+Go output remains the default.
+
+## Package layout
+
+The public API is the `clientgen` package at the root. It owns `Generate`,
+options, lock files, and writing output. Shared OpenAPI analysis lives in
+`internal/engine`, and each language has its own renderer in
+`internal/golang` or `internal/typescript`. Adding a language means adding a
+backend that consumes the same IR, not changing the others. Generator
+integration tests live with their backend, and `internal/clienttest` holds the
+shared black-box helpers they use to compile and run generated packages.
 
 ## Models
 
@@ -312,8 +405,9 @@ repository layout and CI workflow.
 
 ## Limits
 
-Generation fails instead of guessing. The remaining unsupported constructs
-are:
+Generation fails instead of guessing. These limits describe Go output; the
+TypeScript backend has its own, narrower media type and parameter limits listed
+above. The Go generator does not support:
 
 - OpenAPI 3.0 documents, YAML input, remote specs, and remote `$ref` resolution.
 - Parameter `content` objects, label and matrix path styles, nested array

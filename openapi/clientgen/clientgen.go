@@ -2,8 +2,9 @@
 // documents produced by the openapi package.
 //
 // Generation is deterministic: the same document and options produce the same
-// files. Generated packages are independent of the server application and
-// import the zerohttp client runtime at go.zerohttp.dev/client/v2.
+// files. Generated packages are independent of the server application. Go
+// clients import go.zerohttp.dev/client/v2, and TypeScript clients import
+// @zerohttp/client, both maintained in this repository.
 package clientgen
 
 import (
@@ -19,6 +20,9 @@ import (
 	"strings"
 
 	"go.zerohttp.dev/zerohttp/v2/openapi"
+	"go.zerohttp.dev/zerohttp/v2/openapi/clientgen/internal/engine"
+	"go.zerohttp.dev/zerohttp/v2/openapi/clientgen/internal/golang"
+	"go.zerohttp.dev/zerohttp/v2/openapi/clientgen/internal/typescript"
 )
 
 // Version is recorded in generated files and lock files. Release builds can
@@ -30,11 +34,15 @@ const (
 	RuntimeModule = "go.zerohttp.dev/client/v2"
 	// RuntimeVersion is the runtime version required by a new generated go.mod.
 	RuntimeVersion = "v2.3.0"
+	// TSRuntimePackage is the package imported by generated TypeScript clients.
+	TSRuntimePackage = typescript.RuntimePackage
+	// TSRuntimeVersion is the TypeScript runtime version recorded in lock files.
+	TSRuntimeVersion = "0.1.0"
 )
 
 // Options configures Generate.
 type Options struct {
-	// Language selects the output language. Empty means "go".
+	// Language selects the output language: "go" or "ts". Empty means "go".
 	Language string
 
 	// Out is the output directory. It is required.
@@ -51,14 +59,13 @@ type Options struct {
 	Check bool
 
 	// AllowAny emits json.RawMessage for unconstrained schemas instead of
-	// returning an error.
+	// returning an error. TypeScript output always allows unconstrained
+	// schemas and emits unknown.
 	AllowAny bool
-}
 
-type generatedFile struct {
-	path         string
-	data         []byte
-	onlyIfAbsent bool
+	// RuntimeImport overrides the package TypeScript output imports the runtime
+	// from. Empty means TSRuntimePackage.
+	RuntimeImport string
 }
 
 // Generate writes a client package for doc into opts.Out. When opts.Check is
@@ -71,25 +78,30 @@ func Generate(doc *openapi.Document, opts Options) error {
 	if opts.Out == "" {
 		return errors.New("clientgen: output directory is required")
 	}
-	if opts.Package == "" {
-		return errors.New("clientgen: package name is required")
-	}
-	if !validPackageName(opts.Package) {
-		return fmt.Errorf("clientgen: %q is not a valid Go package name", opts.Package)
-	}
-	if opts.Module != "" && !validModulePath(opts.Module) {
-		return fmt.Errorf("clientgen: %q is not a valid module path", opts.Module)
-	}
 
 	language := opts.Language
 	if language == "" {
 		language = "go"
 	}
-	if language != "go" {
+	switch language {
+	case "go":
+		if opts.Package == "" {
+			return errors.New("clientgen: package name is required")
+		}
+		if !engine.ValidPackageName(opts.Package) {
+			return fmt.Errorf("clientgen: %q is not a valid Go package name", opts.Package)
+		}
+		if opts.Module != "" && !validModulePath(opts.Module) {
+			return fmt.Errorf("clientgen: %q is not a valid module path", opts.Module)
+		}
+	case "ts":
+	default:
 		return fmt.Errorf("clientgen: unsupported language %q", language)
 	}
 
-	api, err := buildIR(doc, opts.AllowAny)
+	// TypeScript has an unknown type, so an unconstrained schema needs no
+	// opt-in there.
+	api, err := engine.BuildIR(doc, opts.AllowAny || language == "ts")
 	if err != nil {
 		return err
 	}
@@ -106,41 +118,55 @@ func Generate(doc *openapi.Document, opts Options) error {
 		Version, doc.OpenAPI, specHash,
 	)
 
-	files, err := renderGo(api, opts, header)
+	var files []engine.File
+	lock := lockFile{
+		Generator:  "zhclient",
+		Version:    Version,
+		Language:   language,
+		OpenAPI:    doc.OpenAPI,
+		SpecSHA256: specHash,
+	}
+	switch language {
+	case "go":
+		files, err = golang.Render(api, golang.Options{
+			Package:  opts.Package,
+			AllowAny: opts.AllowAny,
+		}, header)
+		lock.Package = opts.Package
+		lock.Module = opts.Module
+		lock.Runtime = RuntimeModule
+		lock.RuntimeVersion = RuntimeVersion
+	case "ts":
+		files, err = typescript.Render(api, typescript.Options{
+			RuntimeImport: opts.RuntimeImport,
+		}, header)
+		lock.Runtime = TSRuntimePackage
+		lock.RuntimeVersion = TSRuntimeVersion
+	}
 	if err != nil {
 		return err
 	}
 
-	files = append(files, generatedFile{
-		path: "openapi.json",
-		data: append(append([]byte(nil), specJSON...), '\n'),
+	files = append(files, engine.File{
+		Path: "openapi.json",
+		Data: append(append([]byte(nil), specJSON...), '\n'),
 	})
-	lockData, err := lockFileData(lockFile{
-		Generator:      "zhclient",
-		Version:        Version,
-		Language:       language,
-		Package:        opts.Package,
-		Module:         opts.Module,
-		OpenAPI:        doc.OpenAPI,
-		SpecSHA256:     specHash,
-		Runtime:        RuntimeModule,
-		RuntimeVersion: RuntimeVersion,
-	})
+	lockData, err := lockFileData(lock)
 	if err != nil {
 		return fmt.Errorf("clientgen: encode lock file: %w", err)
 	}
-	files = append(files, generatedFile{
-		path: "zhclient.lock",
-		data: lockData,
+	files = append(files, engine.File{
+		Path: "zhclient.lock",
+		Data: lockData,
 	})
-	if opts.Module != "" {
-		files = append(files, generatedFile{
-			path: "go.mod",
-			data: []byte(
+	if language == "go" && opts.Module != "" {
+		files = append(files, engine.File{
+			Path: "go.mod",
+			Data: []byte(
 				"module " + opts.Module + "\n\ngo 1.27.0\n\nrequire " +
 					RuntimeModule + " " + RuntimeVersion + "\n",
 			),
-			onlyIfAbsent: true,
+			OnlyIfAbsent: true,
 		})
 	}
 
@@ -151,7 +177,7 @@ type lockFile struct {
 	Generator      string `json:"generator"`
 	Version        string `json:"version"`
 	Language       string `json:"language"`
-	Package        string `json:"package"`
+	Package        string `json:"package,omitempty"`
 	Module         string `json:"module,omitempty"`
 	OpenAPI        string `json:"openapi"`
 	SpecSHA256     string `json:"specSha256"`
@@ -190,25 +216,25 @@ func validModulePath(path string) bool {
 	return true
 }
 
-func writeGeneratedFiles(out string, files []generatedFile, check bool) error {
+func writeGeneratedFiles(out string, files []engine.File, check bool) error {
 	sort.Slice(files, func(i, j int) bool {
-		return files[i].path < files[j].path
+		return files[i].Path < files[j].Path
 	})
 
 	if check {
 		var problems []string
 		for _, file := range files {
-			path := filepath.Join(out, filepath.FromSlash(file.path))
+			path := filepath.Join(out, filepath.FromSlash(file.Path))
 			data, err := os.ReadFile(path) //nolint:gosec // paths are generated constants
 			switch {
 			case errors.Is(err, os.ErrNotExist):
-				problems = append(problems, file.path+" (missing)")
+				problems = append(problems, file.Path+" (missing)")
 			case err != nil:
 				return fmt.Errorf("clientgen: read %s: %w", path, err)
-			case file.onlyIfAbsent:
+			case file.OnlyIfAbsent:
 				// The user owns this file once it exists.
-			case !bytes.Equal(data, file.data):
-				problems = append(problems, file.path+" (out of date)")
+			case !bytes.Equal(data, file.Data):
+				problems = append(problems, file.Path+" (out of date)")
 			}
 		}
 		if len(problems) > 0 {
@@ -221,8 +247,8 @@ func writeGeneratedFiles(out string, files []generatedFile, check bool) error {
 	}
 
 	for _, file := range files {
-		path := filepath.Join(out, filepath.FromSlash(file.path))
-		if file.onlyIfAbsent {
+		path := filepath.Join(out, filepath.FromSlash(file.Path))
+		if file.OnlyIfAbsent {
 			_, err := os.Stat(path)
 			if err == nil {
 				continue
@@ -235,7 +261,7 @@ func writeGeneratedFiles(out string, files []generatedFile, check bool) error {
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			return fmt.Errorf("clientgen: create directory for %s: %w", path, err)
 		}
-		if err := os.WriteFile(path, file.data, 0o644); err != nil { //nolint:gosec // generated files are source code, not secrets
+		if err := os.WriteFile(path, file.Data, 0o644); err != nil { //nolint:gosec // generated files are source code, not secrets
 			return fmt.Errorf("clientgen: write %s: %w", path, err)
 		}
 	}
