@@ -38,7 +38,7 @@ func testPaginationDocument(pageSchema *openapi.Schema, response *openapi.Schema
 
 func generatePaginationSource(t *testing.T, doc *openapi.Document) string {
 	t.Helper()
-	api, err := engine.BuildIR(doc, false)
+	api, err := engine.BuildIR(doc, engine.BuildOptions{})
 	if err != nil {
 		t.Fatalf("BuildIR() error = %v", err)
 	}
@@ -124,7 +124,7 @@ func TestPaginationIteratorNameCollision(t *testing.T) {
 		OperationID: "listItemsPages",
 		Responses:   openapi.Responses{"200": matrixJSONResponse(matrixString())},
 	}}
-	api, err := engine.BuildIR(paginated, false)
+	api, err := engine.BuildIR(paginated, engine.BuildOptions{})
 	if err != nil {
 		t.Fatalf("BuildIR() error = %v", err)
 	}

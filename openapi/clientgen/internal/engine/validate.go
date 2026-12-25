@@ -16,6 +16,12 @@ func validateDocumentSchemas(doc *openapi.Document) error {
 	if doc == nil {
 		return nil
 	}
+	if len(doc.Components.Callbacks) > 0 {
+		return fmt.Errorf("clientgen: #/components/callbacks: callbacks are not supported")
+	}
+	if len(doc.Components.Links) > 0 {
+		return fmt.Errorf("clientgen: #/components/links: links are not supported")
+	}
 
 	names := make([]string, 0, len(doc.Components.Schemas))
 	for name := range doc.Components.Schemas {
@@ -119,6 +125,9 @@ func validatePathSchemas(item *openapi.PathItem, path string) error {
 			continue
 		}
 		ptr := JSONPointer("paths", path, strings.ToLower(method.name))
+		if len(op.Callbacks) > 0 {
+			return fmt.Errorf("clientgen: %s/callbacks: callbacks are not supported", ptr)
+		}
 		for i, parameter := range op.Parameters {
 			if err := validateParameterSchemas(parameter, ptr+"/parameters/"+fmt.Sprint(i)); err != nil {
 				return err
@@ -145,10 +154,13 @@ func validateParameterSchemas(parameter *openapi.Parameter, ptr string) error {
 	if parameter == nil {
 		return nil
 	}
+	if len(parameter.Content) > 0 {
+		return fmt.Errorf("clientgen: %s/content: parameter content is not supported", ptr)
+	}
 	if err := validateSchemaAt(parameter.Schema, ptr+"/schema", 0); err != nil {
 		return err
 	}
-	return validateContentSchemas(parameter.Content, ptr+"/content")
+	return nil
 }
 
 func validateRequestBodySchemas(body *openapi.RequestBody, ptr string) error {
@@ -161,6 +173,9 @@ func validateRequestBodySchemas(body *openapi.RequestBody, ptr string) error {
 func validateResponseSchemas(response *openapi.Response, ptr string) error {
 	if response == nil {
 		return nil
+	}
+	if len(response.Links) > 0 {
+		return fmt.Errorf("clientgen: %s/links: links are not supported", ptr)
 	}
 	if err := validateContentSchemas(response.Content, ptr+"/content"); err != nil {
 		return err
@@ -184,6 +199,9 @@ func validateResponseSchemas(response *openapi.Response, ptr string) error {
 func validateHeaderSchema(header *openapi.Header, ptr string) error {
 	if header == nil {
 		return nil
+	}
+	if len(header.Content) > 0 {
+		return fmt.Errorf("clientgen: %s/content: header content is not supported", ptr)
 	}
 	return validateSchemaAt(header.Schema, ptr+"/schema", 0)
 }

@@ -114,7 +114,16 @@ var operationMethods = []struct {
 	{http.MethodTrace, func(item *openapi.PathItem) *openapi.Operation { return item.Trace }},
 }
 
-func BuildIR(doc *openapi.Document, allowAny bool) (*API, error) {
+// BuildOptions configures IR construction.
+type BuildOptions struct {
+	// AllowAny permits unconstrained schemas instead of failing generation.
+	AllowAny bool
+	// RequestMediaType prefers this request body media type when an operation
+	// declares it. Empty uses the default JSON-first ranking.
+	RequestMediaType string
+}
+
+func BuildIR(doc *openapi.Document, opts BuildOptions) (*API, error) {
 	if doc == nil {
 		return nil, fmt.Errorf("clientgen: nil document")
 	}
@@ -161,7 +170,7 @@ func BuildIR(doc *openapi.Document, allowAny bool) (*API, error) {
 				continue
 			}
 
-			built, err := buildOperation(doc, item, op, method.name, path, allowAny)
+			built, err := buildOperation(doc, item, op, method.name, path, opts)
 			if err != nil {
 				return nil, err
 			}
@@ -187,7 +196,7 @@ func buildOperation(
 	item *openapi.PathItem,
 	op *openapi.Operation,
 	method, path string,
-	allowAny bool,
+	opts BuildOptions,
 ) (*Operation, error) {
 	if strings.TrimSpace(op.OperationID) == "" {
 		return nil, fmt.Errorf("clientgen: %s %s: operationId is required", method, path)
@@ -258,7 +267,7 @@ func buildOperation(
 	if err != nil {
 		return nil, fmt.Errorf("clientgen: %s %s: %w", method, path, err)
 	}
-	body, err := buildRequestBody(method, path, requestBody, doc.Components.Schemas, allowAny)
+	body, err := buildRequestBody(method, path, requestBody, doc.Components.Schemas, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -267,11 +276,11 @@ func buildOperation(
 	if err != nil {
 		return nil, fmt.Errorf("clientgen: %s %s: %w", method, path, err)
 	}
-	successes, err := buildResponses(method, path, responses, allowAny)
+	successes, err := buildResponses(method, path, responses, opts.AllowAny)
 	if err != nil {
 		return nil, err
 	}
-	failures, err := buildFailures(method, path, responses, allowAny)
+	failures, err := buildFailures(method, path, responses, opts.AllowAny)
 	if err != nil {
 		return nil, err
 	}
@@ -587,13 +596,13 @@ func buildRequestBody(
 	method, path string,
 	body *openapi.RequestBody,
 	components map[string]*openapi.Schema,
-	allowAny bool,
+	opts BuildOptions,
 ) (*RequestBody, error) {
 	if body == nil {
 		return nil, nil
 	}
 
-	mediaType, content, kind, ok := pickRequestBodyContent(body.Content)
+	mediaType, content, kind, ok := pickRequestBodyContent(body.Content, opts.RequestMediaType)
 	if !ok {
 		return nil, fmt.Errorf("clientgen: %s %s: request body has no supported content", method, path)
 	}
@@ -601,7 +610,7 @@ func buildRequestBody(
 	switch kind {
 	case BodyJSON:
 		if schema == nil {
-			if !allowAny {
+			if !opts.AllowAny {
 				return nil, fmt.Errorf(
 					"clientgen: %s %s: request body %s has no schema (use -allow-any to emit json.RawMessage)",
 					method, path, mediaType,
@@ -997,12 +1006,25 @@ func formTypes(schema *openapi.Schema) openapi.Type {
 
 func pickRequestBodyContent(
 	content map[string]*openapi.MediaType,
+	preferred string,
 ) (string, *openapi.MediaType, BodyKind, bool) {
 	keys := make([]string, 0, len(content))
 	for key := range content {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+
+	if preferred != "" {
+		base := MediaBase(preferred)
+		for _, key := range keys {
+			mediaType := content[key]
+			if mediaType == nil || MediaBase(key) != base {
+				continue
+			}
+			_, kind := bodyMediaRank(base)
+			return key, mediaType, kind, true
+		}
+	}
 
 	bestRank := 1 << 30
 	var bestKey string

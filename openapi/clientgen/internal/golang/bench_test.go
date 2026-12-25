@@ -12,7 +12,7 @@ func BenchmarkGenerateLarge(b *testing.B) {
 	doc := largeDocument(200)
 	b.ReportAllocs()
 	for b.Loop() {
-		api, err := engine.BuildIR(doc, true)
+		api, err := engine.BuildIR(doc, engine.BuildOptions{AllowAny: true})
 		if err != nil {
 			b.Fatal(err)
 		}

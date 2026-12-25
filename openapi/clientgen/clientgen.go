@@ -63,6 +63,12 @@ type Options struct {
 	// schemas and emits unknown.
 	AllowAny bool
 
+	// RequestMediaType prefers this request body media type when an operation
+	// declares it, for example "multipart/form-data". Empty uses the default
+	// JSON-first ranking. Operations that do not declare the preferred type
+	// fall back to that ranking.
+	RequestMediaType string
+
 	// RuntimeImport overrides the package TypeScript output imports the runtime
 	// from. Empty means TSRuntimePackage.
 	RuntimeImport string
@@ -101,7 +107,10 @@ func Generate(doc *openapi.Document, opts Options) error {
 
 	// TypeScript has an unknown type, so an unconstrained schema needs no
 	// opt-in there.
-	api, err := engine.BuildIR(doc, opts.AllowAny || language == "ts")
+	api, err := engine.BuildIR(doc, engine.BuildOptions{
+		AllowAny:         opts.AllowAny || language == "ts",
+		RequestMediaType: opts.RequestMediaType,
+	})
 	if err != nil {
 		return err
 	}

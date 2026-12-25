@@ -220,7 +220,7 @@ func TestBuildRequestBodyBranches(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := buildRequestBody("POST", "/x", tt.body, nil, tt.any)
+			got, err := buildRequestBody("POST", "/x", tt.body, nil, BuildOptions{AllowAny: tt.any})
 			if tt.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.err) {
 					t.Fatalf("buildRequestBody() = %+v, %v, want %q", got, err, tt.err)
@@ -291,7 +291,7 @@ func TestBuildRequestBodyFormValidation(t *testing.T) {
 			body := &openapi.RequestBody{Content: map[string]*openapi.MediaType{
 				"application/x-www-form-urlencoded": {Schema: &openapi.Schema{Ref: "#/components/schemas/" + tt.ref}},
 			}}
-			_, err := buildRequestBody("POST", "/x", body, components, false)
+			_, err := buildRequestBody("POST", "/x", body, components, BuildOptions{})
 			if tt.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.err) {
 					t.Fatalf("buildRequestBody() = %v, want %q", err, tt.err)
@@ -336,7 +336,7 @@ func TestMediaRanks(t *testing.T) {
 	if got := MediaBase(" Application/JSON; charset=utf-8 "); got != "application/json" {
 		t.Errorf("MediaBase() = %q", got)
 	}
-	if _, _, _, ok := pickRequestBodyContent(nil); ok {
+	if _, _, _, ok := pickRequestBodyContent(nil, ""); ok {
 		t.Fatal("empty content selected")
 	}
 	mediaType, _, kind, ok := pickRequestBodyContent(map[string]*openapi.MediaType{
@@ -344,7 +344,7 @@ func TestMediaRanks(t *testing.T) {
 		"image/png":                         {},
 		"application/json":                  {},
 		"application/x-www-form-urlencoded": {},
-	})
+	}, "")
 	if !ok || mediaType != "application/json" || kind != BodyJSON {
 		t.Fatalf("pickRequestBodyContent() = %q, %v, %v", mediaType, kind, ok)
 	}
@@ -385,7 +385,7 @@ func TestBuildOperationErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := buildOperation(&openapi.Document{}, &openapi.PathItem{}, tt.op, "GET", "/x", false)
+			_, err := buildOperation(&openapi.Document{}, &openapi.PathItem{}, tt.op, "GET", "/x", BuildOptions{})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("buildOperation() = %v, want %q", err, tt.want)
 			}
@@ -402,11 +402,46 @@ func TestBuildOperationHead(t *testing.T) {
 			"error": {Type: openapi.Type{openapi.TypeString}},
 		}}),
 	}}
-	ir, err := buildOperation(&openapi.Document{}, &openapi.PathItem{}, op, "HEAD", "/x", false)
+	ir, err := buildOperation(&openapi.Document{}, &openapi.PathItem{}, op, "HEAD", "/x", BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ir.Success.Kind != ResponseNone || ir.Failures[0].Kind != ResponseNone {
 		t.Fatalf("HEAD responses = %+v, %+v", ir.Success, ir.Failures)
+	}
+}
+
+func TestPickRequestBodyContentPreference(t *testing.T) {
+	content := map[string]*openapi.MediaType{
+		"application/json":                  {},
+		"application/x-www-form-urlencoded": {},
+		"multipart/form-data":               {},
+	}
+	tests := []struct {
+		name      string
+		content   map[string]*openapi.MediaType
+		preferred string
+		want      string
+		kind      BodyKind
+	}{
+		{"default", content, "", "application/json", BodyJSON},
+		{"form", content, "application/x-www-form-urlencoded", "application/x-www-form-urlencoded", BodyForm},
+		{"parameters and case", content, "Multipart/Form-Data; boundary=x", "multipart/form-data", BodyMultipart},
+		{"not declared", content, "text/plain", "application/json", BodyJSON},
+		{
+			"nil preferred",
+			map[string]*openapi.MediaType{"application/json": {}, "text/plain": nil},
+			"text/plain",
+			"application/json",
+			BodyJSON,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mediaType, _, kind, ok := pickRequestBodyContent(tt.content, tt.preferred)
+			if !ok || mediaType != tt.want || kind != tt.kind {
+				t.Fatalf("pickRequestBodyContent() = %q, %v, %v; want %q, %v", mediaType, kind, ok, tt.want, tt.kind)
+			}
+		})
 	}
 }

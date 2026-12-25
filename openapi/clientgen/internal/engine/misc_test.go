@@ -18,7 +18,7 @@ func TestUniqueArgName(t *testing.T) {
 func TestBuildIR_NilEntries(t *testing.T) {
 	doc := testDoc(jsonResponse(stringSchema()))
 	doc.Paths["/items"].Parameters = []*openapi.Parameter{nil}
-	if _, err := BuildIR(doc, false); err != nil {
+	if _, err := BuildIR(doc, BuildOptions{}); err != nil {
 		t.Fatalf("BuildIR() with a nil parameter = %v", err)
 	}
 
@@ -27,7 +27,7 @@ func TestBuildIR_NilEntries(t *testing.T) {
 		"200": nil,
 		"204": {Description: "No Content"},
 	}
-	if _, err := BuildIR(doc, false); err != nil {
+	if _, err := BuildIR(doc, BuildOptions{}); err != nil {
 		t.Fatalf("BuildIR() with a nil response = %v", err)
 	}
 }

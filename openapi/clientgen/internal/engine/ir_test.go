@@ -245,7 +245,7 @@ func TestBuildRequestBody(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := buildRequestBody("POST", "/items", tt.body, nil, tt.allowAny)
+			got, err := buildRequestBody("POST", "/items", tt.body, nil, BuildOptions{AllowAny: tt.allowAny})
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("buildRequestBody() = %+v, %v, want error %q", got, err, tt.wantErr)
@@ -498,7 +498,7 @@ func TestBuildIRValidation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := BuildIR(tt.doc, false)
+			got, err := BuildIR(tt.doc, BuildOptions{})
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("BuildIR() = %+v, %v, want error %q", got, err, tt.wantErr)
@@ -535,7 +535,7 @@ func TestBuildOperation(t *testing.T) {
 		Responses: openapi.Responses{"200": jsonResponse(stringSchema)},
 	}
 
-	got, err := buildOperation(doc, item, op, "GET", "/items/{id}", false)
+	got, err := buildOperation(doc, item, op, "GET", "/items/{id}", BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +557,7 @@ func TestBuildOperation(t *testing.T) {
 
 	op.Security = []openapi.SecurityRequirement{}
 	op.Servers = []openapi.Server{{URL: "https://items.example.com"}}
-	got, err = buildOperation(doc, item, op, "GET", "/items/{id}", false)
+	got, err = buildOperation(doc, item, op, "GET", "/items/{id}", BuildOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +635,7 @@ func TestBuildOperation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := buildOperation(doc, item, tt.op, "GET", tt.path, false)
+			_, err := buildOperation(doc, item, tt.op, "GET", tt.path, BuildOptions{})
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("buildOperation() = %v, want error %q", err, tt.wantErr)
 			}
@@ -648,7 +648,7 @@ func TestBuildIR_ResponseReference(t *testing.T) {
 	doc := testDoc(&openapi.Response{Ref: "#/components/responses/Item"})
 	doc.Components.Responses = map[string]*openapi.Response{"Item": response}
 
-	api, err := BuildIR(doc, false)
+	api, err := BuildIR(doc, BuildOptions{})
 	if err != nil {
 		t.Fatalf("BuildIR() error = %v", err)
 	}
@@ -684,7 +684,7 @@ func TestBuildIR_ResponseReferenceErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			doc := testDoc(&openapi.Response{Ref: tt.ref})
 			doc.Components.Responses = tt.components
-			_, err := BuildIR(doc, false)
+			_, err := BuildIR(doc, BuildOptions{})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("BuildIR() = %v, want error %q", err, tt.want)
 			}
@@ -695,7 +695,7 @@ func TestBuildIR_ResponseReferenceErrors(t *testing.T) {
 func TestBuildIR_NilMediaType(t *testing.T) {
 	doc := testDoc(jsonResponse(stringSchema()))
 	doc.Paths["/items"].Get.Responses["200"].Content["application/json"] = nil
-	_, err := BuildIR(doc, false)
+	_, err := BuildIR(doc, BuildOptions{})
 	if err == nil || !strings.Contains(err.Error(), "no supported content") {
 		t.Fatalf("BuildIR() = %v, want a JSON content error", err)
 	}
@@ -704,7 +704,7 @@ func TestBuildIR_NilMediaType(t *testing.T) {
 	doc.Paths["/items"].Get.RequestBody = &openapi.RequestBody{
 		Content: map[string]*openapi.MediaType{"application/json": nil},
 	}
-	_, err = BuildIR(doc, false)
+	_, err = BuildIR(doc, BuildOptions{})
 	if err == nil || !strings.Contains(err.Error(), "no supported content") {
 		t.Fatalf("BuildIR() = %v, want a JSON content error", err)
 	}
@@ -721,12 +721,53 @@ func TestBuildIR_HeadHasNoContent(t *testing.T) {
 			}},
 		},
 	}
-	api, err := BuildIR(doc, false)
+	api, err := BuildIR(doc, BuildOptions{})
 	if err != nil {
 		t.Fatalf("BuildIR() error = %v", err)
 	}
 	success := api.Operations[0].Success
 	if success == nil || success.HasContent || success.Schema != nil || success.MediaType != "" {
 		t.Fatalf("HEAD success = %+v", success)
+	}
+}
+
+func TestBuildRequestBodyPrefersDeclaredMediaType(t *testing.T) {
+	schema := &openapi.Schema{
+		Type: openapi.Type{openapi.TypeObject},
+		Properties: map[string]*openapi.Schema{
+			"name": {Type: openapi.Type{openapi.TypeString}},
+		},
+	}
+	body := &openapi.RequestBody{Content: map[string]*openapi.MediaType{
+		"application/json":                  {Schema: schema},
+		"application/x-www-form-urlencoded": {Schema: schema},
+	}}
+
+	got, err := buildRequestBody("POST", "/items", body, nil, BuildOptions{
+		RequestMediaType: "application/x-www-form-urlencoded",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MediaType != "application/x-www-form-urlencoded" || got.Kind != BodyForm || got.Schema != schema {
+		t.Fatalf("preferred body = %+v", got)
+	}
+
+	got, err = buildRequestBody("POST", "/items", body, nil, BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MediaType != "application/json" || got.Kind != BodyJSON {
+		t.Fatalf("default body = %+v", got)
+	}
+
+	got, err = buildRequestBody("POST", "/items", body, nil, BuildOptions{
+		RequestMediaType: "text/plain",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MediaType != "application/json" || got.Kind != BodyJSON {
+		t.Fatalf("fallback body = %+v", got)
 	}
 }

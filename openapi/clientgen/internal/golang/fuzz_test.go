@@ -37,7 +37,7 @@ func FuzzGenerate(f *testing.F) {
 		if err := json.Unmarshal(data, &doc); err != nil {
 			return
 		}
-		api, err := engine.BuildIR(&doc, true)
+		api, err := engine.BuildIR(&doc, engine.BuildOptions{AllowAny: true})
 		if err != nil {
 			return
 		}
