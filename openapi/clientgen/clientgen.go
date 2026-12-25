@@ -69,6 +69,11 @@ type Options struct {
 	// fall back to that ranking.
 	RequestMediaType string
 
+	// IncludeDocument writes the input OpenAPI document to openapi.json in the
+	// output directory. The lock file always records the document hash, so most
+	// clients leave this off. Default: false.
+	IncludeDocument bool
+
 	// RuntimeImport overrides the package TypeScript output imports the runtime
 	// from. Empty means TSRuntimePackage.
 	RuntimeImport string
@@ -156,10 +161,12 @@ func Generate(doc *openapi.Document, opts Options) error {
 		return err
 	}
 
-	files = append(files, engine.File{
-		Path: "openapi.json",
-		Data: append(append([]byte(nil), specJSON...), '\n'),
-	})
+	if opts.IncludeDocument {
+		files = append(files, engine.File{
+			Path: "openapi.json",
+			Data: append(append([]byte(nil), specJSON...), '\n'),
+		})
+	}
 	lockData, err := lockFileData(lock)
 	if err != nil {
 		return fmt.Errorf("clientgen: encode lock file: %w", err)

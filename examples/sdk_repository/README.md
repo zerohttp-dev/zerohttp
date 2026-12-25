@@ -20,7 +20,6 @@ users-sdk/
     doc.gen.go
     models.gen.go
     params.gen.go
-    openapi.json
     zhclient.lock
   .github/workflows/verify.yaml
 ```
@@ -28,7 +27,8 @@ users-sdk/
 Keep the generated package in a subdirectory when the repository may hold more
 than one package. Tag it as `usersapi/v1.2.0`. If the repository holds exactly
 one package, the generated files may live at the repository root and be tagged
-as `v1.2.0`.
+as `v1.2.0`. The lock file records the input document hash; set
+`Options.IncludeDocument` if you also want a copy of the spec.
 
 ## Generate from the server
 

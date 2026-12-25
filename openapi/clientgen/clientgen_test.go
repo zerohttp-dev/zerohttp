@@ -1,6 +1,7 @@
 package clientgen
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -85,6 +86,49 @@ func TestGenerateDispatchesLanguages(t *testing.T) {
 				t.Fatalf("lock language = %q, want %q", lock.Language, tt.wantLock)
 			}
 		})
+	}
+}
+
+func TestGenerateDocumentIsOptIn(t *testing.T) {
+	doc := clienttest.TestDoc("getItem", clienttest.JSONResponse(clienttest.StringSchema()))
+	want, err := doc.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, '\n')
+
+	for _, language := range []string{"go", "ts"} {
+		t.Run(language, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := Generate(doc, Options{
+				Language:        language,
+				Out:             dir,
+				Package:         "api",
+				IncludeDocument: true,
+			}); err != nil {
+				t.Fatalf("Generate() error = %v", err)
+			}
+
+			got, err := os.ReadFile(filepath.Join(dir, "openapi.json")) //nolint:gosec // test-controlled path
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("openapi.json = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestGenerateOmitsDocumentByDefault(t *testing.T) {
+	doc := clienttest.TestDoc("getItem", clienttest.JSONResponse(clienttest.StringSchema()))
+	dir := t.TempDir()
+	if err := Generate(doc, Options{Out: dir, Package: "api"}); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "openapi.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("openapi.json error = %v, want not exist", err)
 	}
 }
 
