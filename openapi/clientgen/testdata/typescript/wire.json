@@ -1,0 +1,68 @@
+{
+  "listUsers": {
+    "method": "GET",
+    "path": "/users",
+    "query": "csv=x%2Cy&filter%5Bactive%5D=true&filter%5Brole%5D=admin&page=2&perPage=10&tags=a&tags=b&raw=a/b:c",
+    "headers": {
+      "Authorization": "Bearer token",
+      "Cookie": "session=s; flags=\"f1,f2\"",
+      "X-Trace": "trace",
+      "X-Filter": "max,5,min,1"
+    }
+  },
+  "createUser": {
+    "method": "POST",
+    "path": "/users",
+    "query": "",
+    "headers": {
+      "Authorization": "Bearer named",
+      "Content-Type": "application/json",
+      "Idempotency-Key": "fixed"
+    },
+    "jsonBody": {"id": 1, "name": "Ada"}
+  },
+  "submitForm": {
+    "method": "POST",
+    "path": "/form",
+    "query": "",
+    "headers": {
+      "Authorization": "Bearer token",
+      "Content-Type": "application/x-www-form-urlencoded"
+    },
+    "body": "name=Ada&tags=a&tags=b"
+  },
+  "upload": {
+    "method": "POST",
+    "path": "/upload",
+    "query": "",
+    "headers": {
+      "Authorization": "Bearer token"
+    },
+    "multipart": {
+      "name": "Ada",
+      "files": {
+        "avatar": "aGVsbG8=",
+        "attachments": ["d29ybGQ="]
+      }
+    }
+  },
+  "getConditional": {
+    "method": "GET",
+    "path": "/conditional/9",
+    "query": "",
+    "headers": {
+      "Authorization": "Bearer token",
+      "If-None-Match": "W/\"2\""
+    }
+  },
+  "submitBlob": {
+    "method": "POST",
+    "path": "/blob",
+    "query": "",
+    "headers": {
+      "Authorization": "Bearer token",
+      "Content-Type": "application/pdf"
+    },
+    "bodyBase64": "AQID"
+  }
+}

@@ -1,0 +1,259 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Parity", "version": "1.0.0"},
+  "servers": [{"url": "https://api.example.com/v1"}],
+  "security": [{"bearerAuth": []}],
+  "paths": {
+    "/users": {
+      "get": {
+        "operationId": "listUsers",
+        "parameters": [
+          {"name": "page", "in": "query", "schema": {"type": "integer"}},
+          {"name": "perPage", "in": "query", "schema": {"type": "integer"}},
+          {"name": "filter", "in": "query", "style": "deepObject", "explode": true, "schema": {"type": "object", "properties": {"role": {"type": "string"}, "active": {"type": "boolean"}}}},
+          {"name": "tags", "in": "query", "schema": {"type": "array", "items": {"type": "string"}}},
+          {"name": "optionalTags", "in": "query", "schema": {"type": ["array", "null"], "items": {"type": "string"}}},
+          {"name": "csv", "in": "query", "style": "form", "explode": false, "schema": {"type": "array", "items": {"type": "string"}}},
+          {"name": "raw", "in": "query", "allowReserved": true, "schema": {"type": "string"}},
+          {"name": "session", "in": "cookie", "schema": {"type": "string"}},
+          {"name": "flags", "in": "cookie", "style": "form", "explode": false, "schema": {"type": "array", "items": {"type": "string"}}},
+          {"name": "X-Trace", "in": "header", "schema": {"type": "string"}},
+          {"name": "X-Filter", "in": "header", "style": "simple", "explode": false, "schema": {"type": "object", "properties": {"min": {"type": "integer"}, "max": {"type": "integer"}}}}
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Total": {"description": "Total items", "schema": {"type": "integer"}},
+              "X-Total-Pages": {"schema": {"type": "integer"}},
+              "X-Page": {"schema": {"type": "integer"}},
+              "X-Per-Page": {"schema": {"type": "integer"}},
+              "X-Next-Page": {"schema": {"type": "integer"}},
+              "ETag": {"description": "Entity tag", "schema": {"type": "string"}},
+              "RateLimit-Policy": {"schema": {"type": "string"}},
+              "X-RateLimit-Limit": {"schema": {"type": "integer"}}
+            },
+            "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/User"}}}}
+          },
+          "304": {"description": "Not Modified"},
+          "400": {"description": "Bad Request", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}},
+          "5XX": {"description": "Server Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
+        }
+      },
+      "post": {
+        "operationId": "createUser",
+        "security": [{"oauth": ["write"]}],
+        "parameters": [
+          {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}}}},
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "X-Idempotency-Replay": {"schema": {"type": "boolean"}},
+              "Preference-Applied": {"schema": {"type": "string"}},
+              "X-RateLimit-Limit": {"schema": {"type": "integer"}}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}}}
+          },
+          "202": {"description": "Accepted"},
+          "429": {
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {"schema": {"type": "integer"}},
+              "X-RateLimit-Limit": {"schema": {"type": "integer"}}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}
+          }
+        }
+      }
+    },
+    "/users/{id}": {
+      "patch": {
+        "operationId": "updateUser",
+        "servers": [{"url": "https://alt.example.com/v2"}],
+        "security": [{"oauth": ["write"]}, {"apiKeyAuth": []}],
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}},
+          {"name": "If-Match", "in": "header", "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}}}},
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}}}},
+          "412": {"description": "Precondition Failed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
+        }
+      }
+    },
+    "/conditional/{id}": {
+      "get": {
+        "operationId": "getConditional",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}},
+          {"name": "If-None-Match", "in": "header", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "ETag": {"schema": {"type": "string"}},
+              "Last-Modified": {"schema": {"type": "string", "format": "date-time"}}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}}}
+          },
+          "304": {"description": "Not Modified"},
+          "404": {"description": "Missing", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
+        }
+      }
+    },
+    "/accounts": {
+      "post": {
+        "operationId": "createAccount",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Account"}}}},
+        "responses": {
+          "200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Account"}}}}
+        }
+      }
+    },
+    "/form": {
+      "post": {
+        "operationId": "submitForm",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {"type": "string"},
+                  "tags": {"type": "array", "items": {"type": "string"}}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"204": {"description": "No Content"}}
+      }
+    },
+    "/upload": {
+      "post": {
+        "operationId": "upload",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {"type": "string"},
+                  "avatar": {"type": "string", "format": "byte"},
+                  "attachments": {"type": "array", "items": {"type": "string", "format": "byte"}}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"204": {"description": "No Content"}}
+      }
+    },
+    "/text": {
+      "post": {
+        "operationId": "submitText",
+        "requestBody": {"required": true, "content": {"text/plain": {"schema": {"type": "string"}}}},
+        "responses": {
+          "200": {"description": "OK", "content": {"text/plain": {"schema": {"type": "string"}}}},
+          "400": {"description": "Bad Request", "content": {"text/plain": {"schema": {"type": "string"}}}}
+        }
+      }
+    },
+    "/binary": {
+      "post": {
+        "operationId": "submitBinary",
+        "requestBody": {"required": true, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
+        "responses": {
+          "200": {"description": "OK", "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}
+        }
+      }
+    },
+    "/blob": {
+      "post": {
+        "operationId": "submitBlob",
+        "requestBody": {"required": true, "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}},
+        "responses": {"204": {"description": "No Content"}}
+      }
+    },
+    "/events": {
+      "get": {
+        "operationId": "listEvents",
+        "responses": {
+          "200": {"description": "OK", "content": {"text/event-stream": {"schema": {"$ref": "#/components/schemas/Event"}}}}
+        }
+      }
+    },
+    "/messages": {
+      "get": {
+        "operationId": "listMessages",
+        "responses": {
+          "200": {"description": "OK", "content": {"text/event-stream": {"schema": {"type": "string"}}}}
+        }
+      }
+    },
+    "/public": {
+      "get": {
+        "operationId": "getPublic",
+        "security": [],
+        "responses": {"204": {"description": "No Content"}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "User": {
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": {
+          "id": {"type": "integer"},
+          "name": {"type": "string"},
+          "email": {"type": "string"}
+        }
+      },
+      "Account": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "integer", "readOnly": true},
+          "name": {"type": "string"},
+          "secret": {"type": "string", "writeOnly": true}
+        }
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "type": {"type": "string"},
+          "data": {"type": "string"}
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string"},
+          "detail": {"type": "string"}
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {"type": "http", "scheme": "bearer"},
+      "apiKeyAuth": {"type": "apiKey", "in": "header", "name": "X-API-Key"},
+      "oauth": {
+        "type": "oauth2",
+        "flows": {
+          "clientCredentials": {
+            "tokenUrl": "https://auth.example.com/token",
+            "scopes": {"read": "Read access", "write": "Write access"}
+          }
+        }
+      }
+    }
+  }
+}

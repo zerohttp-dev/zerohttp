@@ -1,0 +1,96 @@
+import type { ProblemDetails } from "./types.js"
+
+const problemMediaType = "application/problem+json"
+
+/** An error response from the server. */
+export class ApiError extends Error {
+  readonly status: number
+  readonly headers: Headers
+  readonly body: Uint8Array
+  readonly problem?: ProblemDetails
+
+  constructor(
+    status: number,
+    headers: Headers,
+    body: Uint8Array,
+    problem?: ProblemDetails,
+  ) {
+    super(problem?.detail ?? problem?.title ?? `HTTP ${status}`)
+    this.name = "ApiError"
+    this.status = status
+    this.headers = headers
+    this.body = body
+    this.problem = problem
+  }
+
+  /** Field-level validation messages from Problem Details. */
+  get fieldErrors(): Record<string, string[]> {
+    const errors = this.problem?.errors
+    if (!errors) {
+      return {}
+    }
+    const fields: Record<string, string[]> = {}
+    for (const item of errors) {
+      if (item.field && item.detail) {
+        const values = fields[item.field] ?? []
+        values.push(item.detail)
+        fields[item.field] = values
+      }
+    }
+    return fields
+  }
+}
+
+/** Reports a response body that did not match its declared type. */
+export class DecodeError extends Error {
+  readonly status: number
+  override readonly cause: unknown
+
+  constructor(status: number, cause: unknown) {
+    super(`decode response status ${status}`)
+    this.name = "DecodeError"
+    this.status = status
+    this.cause = cause
+  }
+}
+
+export function apiError(
+  status: number,
+  headers: Headers,
+  body: Uint8Array,
+): ApiError {
+  const contentType = headers.get("Content-Type") ?? ""
+  if (!isProblemContentType(contentType)) {
+    return new ApiError(status, headers, body)
+  }
+  const text = new TextDecoder().decode(body)
+  if (text === "") {
+    return new ApiError(status, headers, body)
+  }
+  let problem: ProblemDetails
+  try {
+    problem = JSON.parse(text) as ProblemDetails
+  } catch {
+    return new ApiError(status, headers, body)
+  }
+  return new ApiError(status, headers, body, problem)
+}
+
+/** Decodes a JSON response body, reporting malformed data as DecodeError. */
+export function decodeJson<T>(status: number, body: Uint8Array): T {
+  try {
+    return JSON.parse(new TextDecoder().decode(body)) as T
+  } catch (error) {
+    throw new DecodeError(status, error)
+  }
+}
+
+/** Decodes a response body as UTF-8 text. */
+export function decodeText(body: Uint8Array): string {
+  return new TextDecoder().decode(body)
+}
+
+function isProblemContentType(contentType: string): boolean {
+  const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  return mediaType === problemMediaType || mediaType.endsWith("+json")
+}
