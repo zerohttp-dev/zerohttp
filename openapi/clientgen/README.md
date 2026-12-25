@@ -1,15 +1,12 @@
 # OpenAPI client generator
 
-`openapi/clientgen` turns a zerohttp OpenAPI 3.1 document into a standalone,
-typed Go or TypeScript client. Generated clients have no generator runtime
-dependency: Go clients use the standard library and `go.zerohttp.dev/client/v2`,
-and TypeScript clients use `@zerohttp/client`. They can live in another module,
-package, or repository.
+`openapi/clientgen` generates a standalone, typed Go or TypeScript client from a
+zerohttp OpenAPI 3.1 document. Generated code depends only on the language
+runtime, not the server.
 
 ## Generate
 
-The server owns generation. It already has the document after
-`openapi.Collect`, so generation is a direct call:
+The server owns generation and already has the document after `openapi.Collect`:
 
 ```go
 doc, err := openapi.Collect(app, openapi.Config{Info: info})
@@ -25,10 +22,9 @@ if err != nil {
 }
 ```
 
-Run this from a small command in the server repository or at build time. `Out`
-may point at a checkout of a separate SDK repository. Pass `Module` only when
-the output directory is itself a module root. Generation writes the same
-deterministic files every time:
+Run this from the server repository or at build time. `Out` may be an SDK
+checkout; `Module` creates a `go.mod` only when the file is missing. Output is
+deterministic:
 
 | File | Contents |
 |------|----------|
@@ -40,13 +36,9 @@ deterministic files every time:
 | `go.mod` | Created once when `Module` is set and the file is missing |
 | `zhclient.lock` | Generator version, spec hash, and runtime version |
 
-`go.mod` is created only when `Module` is set and the file is missing, because
-the SDK repository owns its dependencies. Everything else is regenerated.
-
-Request bodies prefer JSON, then form, multipart, text, and binary
-representations. Set `Options.RequestMediaType` to a media type such as
-`multipart/form-data` to use it whenever an operation declares it. Operations
-that do not declare that type keep the default order.
+Request bodies default to JSON, then form, multipart, text, and binary. Set
+`Options.RequestMediaType` to prefer a declared type; operations without it keep
+the default order.
 
 ## Use a generated client
 
@@ -68,14 +60,12 @@ if err != nil {
 }
 ```
 
-Generated methods take path parameters positionally, group query, header, and
-cookie parameters into an `<Operation>Params` struct, and take a body when the
-operation documents one. Optional parameters and body fields are pointers or
-`zhclient.Optional[T]`.
+Path parameters are positional, other parameters form an `<Operation>Params`
+struct, and optional fields are pointers or `zhclient.Optional[T]`.
 
 ## TypeScript clients
 
-Set `Language: "ts"` to generate an ES module TypeScript client instead:
+Set `Language: "ts"` for an ES module TypeScript client:
 
 ```go
 err := clientgen.Generate(doc, clientgen.Options{
@@ -83,8 +73,6 @@ err := clientgen.Generate(doc, clientgen.Options{
     Out:      "../web/src/api/generated",
 })
 ```
-
-Generation writes these files:
 
 | File | Contents |
 |------|----------|
@@ -97,13 +85,10 @@ Generation writes these files:
 | `openapi.json` | The input document, embedded for reference |
 | `zhclient.lock` | Generator version, spec hash, and runtime version |
 
-The output is strict TypeScript with no runtime dependencies. It calls `fetch`
-through `@zerohttp/client`, whose source lives in [`tsclient`](tsclient/).
-The runtime is source-only for now and is not published to npm. Build it in
-`tsclient`, then install it with a file or workspace dependency so the
-generated import resolves; `Options.RuntimeImport` covers runtimes packaged
-under another name.
-Run `tsc --strict --noEmit` over the generated directory, then use it directly:
+The runtime is source-only and not published to npm. Build
+[`tsclient`](tsclient/) and install it with a file or workspace dependency, or
+set `Options.RuntimeImport` when it is packaged under another name. Then run
+`tsc --strict --noEmit` over the generated directory:
 
 ```ts
 import { ApiError } from "@zerohttp/client"
@@ -122,73 +107,35 @@ try {
 }
 ```
 
-Path parameters are method arguments, query, header, and cookie parameters form
-`Params.<Operation>Params`, and a request body is the `body` argument. Server
-defaults and auth are configured on `HttpClientOptions` (`baseUrl`, `headers`,
-`credentials`, `auth`, `requestInterceptors`, and `responseInterceptors`).
-`ClientOptions` is an alias of that interface, and `client.http` exposes the
-underlying runtime for direct calls.
+Path parameters are positional, other parameters form
+`Params.<Operation>Params`, and a request body is the `body` argument. Configure
+`baseUrl`, headers, credentials, auth, interceptors, and fetch on
+`HttpClientOptions`; `client.http` exposes the runtime directly.
 
-TypeScript schema coverage matches the Go models for objects, arrays, maps,
-primitives, nullable values, `allOf`, `oneOf` and `anyOf` unions, enums, and
-recursive references. Nullable component objects become type aliases so the
-null branch is part of the declared type.
-
-Go and TypeScript clients come from the same intermediate representation and
-cover the same document features: JSON, form, multipart, text, binary, and
-streaming request bodies; JSON, text, binary, streaming, and Server-Sent Events
-responses; multiple success statuses, response headers, typed errors,
-operation servers, security requirements with scopes, cookies, object and
-deep-object parameters, `allowReserved` query values, pagination iterators,
-idempotency keys, conditional 304 responses, `Prefer`, and rate-limit
-metadata. Both are exercised against the same wire-level fixtures, so requests
-and responses agree across languages.
-
-The runtimes differ where the languages do. TypeScript models `date-time` as
-`string`, `byte` values as base64 `string`, and `binary` values as
-`Uint8Array | Blob`, while Go uses `time.Time` and `[]byte`; the wire formats
-match. The TypeScript
-runtime also omits Go-only transport features such as CSRF protection, session
-refresh, cookie jars, automatic retries, and request or response editors.
-
-`Options.RuntimeImport` overrides the `@zerohttp/client` specifier, which is
-useful when the runtime is consumed from a workspace path or published under a
-different name. The generator tests
-run `tsc --strict --noEmit` and execute the generated client against the local
-runtime source, so generated output stays type-correct and wire-compatible as
-the runtime evolves.
-
-Go output remains the default.
+TypeScript covers the same features as Go. Differences: `date-time` is
+`string`, `byte` is base64 `string`, `binary` is `Uint8Array | Blob`, and
+unconstrained schemas are `unknown`. Go-only transport features such as CSRF,
+cookie jars, session refresh, and automatic retries are omitted. Go output
+remains the default.
 
 ## Package layout
 
-The public API is the `clientgen` package at the root. It owns `Generate`,
-options, lock files, and writing output. Shared OpenAPI analysis lives in
-`internal/engine`, and each language has its own renderer in
-`internal/golang` or `internal/typescript`. Adding a language means adding a
-backend that consumes the same IR, not changing the others. Generator
-integration tests live with their backend, and `internal/clienttest` holds the
-shared black-box helpers they use to compile and run generated packages.
+The root package owns `Generate`, options, lock files, and output.
+`internal/engine` holds shared OpenAPI analysis, `internal/golang` and
+`internal/typescript` render the clients, and `internal/clienttest` holds shared
+test helpers.
 
 ## Models
 
-- Objects, arrays, maps, primitives, nullable values, boolean schemas, and
-  component aliases.
-- Named enums with generated constants.
-- `allOf` objects are merged, and conflicting definitions fail generation.
-- `additionalProperties` generates maps. Objects that mix fixed properties and
-  additional properties get custom JSON codecs that preserve unknown members.
-  Boolean schemas also work: `true` allows arbitrary values and
-  `additionalProperties: false` closes a fixed object. In other positions,
-  `false` fails generation because no value can satisfy it.
-- Discriminated `oneOf` generates a variant interface and a discriminator-based
-  unmarshaler. A `oneOf`, `anyOf`, or multi-type array without a discriminator
-  becomes an explicit `json.RawMessage` wrapper instead of a guess.
-- Component references for parameters, request bodies, response headers, and
-  responses are resolved, including reference chains.
-- `readOnly` and `writeOnly` fields produce `<Type>Input` and `<Type>Output`
-  variants only when a component is used in both directions and its effective
-  fields differ.
+- Objects, arrays, maps, primitives, nullable values, boolean schemas, aliases,
+  and named enums with constants.
+- `allOf` is merged and conflicts fail generation. `additionalProperties`
+  becomes a map; mixed objects use codecs that preserve unknown members. `true`
+  allows any value and `false` closes a fixed object, but fails elsewhere.
+- Discriminated `oneOf` generates a variant interface and unmarshaler. Other
+  `oneOf`, `anyOf`, and multi-type schemas become `json.RawMessage`.
+- References are resolved, including chains. `readOnly` and `writeOnly` produce
+  `<Type>Input` and `<Type>Output` variants only when the directions differ.
 
 A field that is both optional and nullable uses `zhclient.Optional[T]`:
 
@@ -200,30 +147,31 @@ type UserPatchRequest struct {
 req := usersapi.UserPatchRequest{Name: zhclient.Some("Ada")}
 ```
 
-Unset optionals are omitted. `zhclient.Null[T]()` writes an explicit JSON
-null, and `zhclient.Some(value)` writes the value. Optional arrays and maps also
-use `zhclient.Optional`, so an explicitly empty slice or map is sent instead of
-being dropped by `omitempty`.
+Unset optionals are omitted, `zhclient.Null[T]()` sends JSON null, and
+`zhclient.Some(value)` sends the value. Optional arrays and maps use it too, so
+an explicitly empty value is not lost to `omitempty`.
 
 ## Bodies and streaming
 
-Request bodies support JSON, `application/x-www-form-urlencoded`,
-`multipart/form-data`, text, binary, and streaming. Form and multipart bodies
-are structs serialized by `zhclient.FormBody` and `zhclient.MultipartBody`;
-`[]byte` multipart fields become file parts.
+Request bodies support JSON, form, multipart, text, binary, and streaming. Form
+and multipart bodies are structs serialized by `zhclient.FormBody` and
+`zhclient.MultipartBody`. Nested objects and arrays become JSON text values;
+arrays repeat by default and `encoding` style or explode can join them with
+commas, spaces, or pipes. File members honor an encoding content type, while
+encoding headers, `allowReserved`, and content types on non-file members fail
+generation.
 
-Responses support JSON, text, and binary or streaming. Streaming responses
-return `*zhclient.Stream`, whose `Body` the caller closes. A streaming request
-body is an `io.Reader`; because it cannot be replayed, it disables CSRF retry,
-session refresh, and request retries for that call.
+Responses support JSON, text, binary, and streaming. Streaming responses return
+`*zhclient.Stream`, whose `Body` the caller closes. Streaming request bodies
+cannot be replayed, so they disable CSRF retry, session refresh, and retries for
+that call.
 
 ## Pagination
 
 Mark a typed route with `openapi.Endpoint.Paginated` to document the response
-headers written by the server's `pagination` package. When the response also
-takes a `page` query parameter, the generated client returns an
-`<Operation>Result` with typed header fields, a `Pagination` method, and an
-`<Operation>Pages` iterator:
+headers written by the server's `pagination` package. A list operation that
+takes a `page` query parameter returns an `<Operation>Result` with typed headers,
+a `Pagination` method, and a page iterator:
 
 ```go
 users, err := zhpagination.Collect(c.ListUsersPages(ctx, params))
@@ -232,19 +180,14 @@ if err != nil {
 }
 ```
 
-`Pagination` reads `X-Total`, `X-Total-Pages`, `X-Page`, and `X-Per-Page`, and
-derives previous and next navigation when the optional headers are absent. The
-iterator follows the reported next page, never mutates the caller's params, and
-stops when no valid next page remains or a page request returns 304 Not
-Modified. `zhpagination.FromHeader` parses the same metadata from an
-`http.Header` directly.
+`Pagination` reads `X-Total`, `X-Total-Pages`, `X-Page`, and `X-Per-Page` and
+derives navigation when optional headers are absent. The iterator follows the
+reported next page and stops at the end or on a 304.
 
 ## Server-sent events
 
 A `text/event-stream` response with a schema becomes a typed
-`*zhsse.Stream[T]`. The stream decodes the SSE wire format, ignores comments
-and heartbeats, tracks `Last-Event-ID`, and reconnects using the server's retry
-delay:
+`*zhsse.Stream[T]`:
 
 ```go
 stream, err := c.ListEvents(ctx, params)
@@ -261,72 +204,59 @@ for event, err := range stream.Events() {
 }
 ```
 
-Event data decoding follows the declared schema: string schemas decode raw
-data with `zhsse.String` (or `zhsse.Text` for a defined string type and
-`zhsse.Time` for date-time), byte schemas use `zhsse.Bytes`, and every other
-schema uses `zhsse.JSON[T]`. Nullable schemas wrap the decoder with
-`zhsse.Ptr`. The generated reconnect function repeats the original request
-with `Last-Event-ID` when an event ID was seen, so missed events can be
-replayed by the server. Without a schema, the method keeps returning the raw
+The stream handles comments, heartbeats, `Last-Event-ID`, retry hints, and
+reconnects. String schemas decode raw data, byte schemas use `zhsse.Bytes`, and
+other schemas use `zhsse.JSON[T]`. Without a schema the method returns the raw
 `*zhclient.Stream`.
 
 ## Idempotency and conditional requests
 
-`openapi.Endpoint.Idempotent` documents the `Idempotency-Key` request header
-and the `X-Idempotency-Replay` response header. Generated methods create a key
-with `zhclient.NewIdempotencyKey` when the caller does not supply one, and the
-runtime retries reuse that key. `X-Idempotency-Replay` is exposed as a typed
-result field.
+`openapi.Endpoint.Idempotent` documents `Idempotency-Key` and
+`X-Idempotency-Replay`. Generated methods create a key when the caller does not
+supply one, and retries reuse it.
 
 `openapi.Endpoint.Conditional` documents `If-None-Match`, `If-Match`, `ETag`, a
-304 response for GET and HEAD, and a 412 response for failed preconditions. The
-generated result exposes `ETag` and `NotModified`; a 304 is returned as a
-successful result instead of an error. Pass the previous result's `ETag` as
-`IfNoneMatch` to revalidate.
+304 for GET and HEAD, and a 412 for failed preconditions. Results expose `ETag`
+and `NotModified`, and a 304 is a successful result.
 
 ## Preferences and rate limits
 
-`openapi.Endpoint.Prefer` documents the `Prefer` request header and
-`Preference-Applied` response header. Build values with the `prefer` runtime
-package:
+`openapi.Endpoint.Prefer` documents `Prefer` and `Preference-Applied`. Build
+values with the `prefer` runtime package:
 
 ```go
 value, err := prefer.Preferences{RespondAsync: true}.Header()
 params.Prefer = &value
 ```
 
-`openapi.Endpoint.RateLimited` documents both standard and legacy rate limit
-response headers on successful responses, plus the 429 rejection response with
-`Retry-After`. Generated results expose `RateLimitInfo`, which parses the
-policy, limit, remaining quota, window, reset time, and `Retry-After` into
-`ratelimit.Info`. Generated error types expose the same method so a throttled
-call can read the quota and retry delay.
+`openapi.Endpoint.RateLimited` documents standard and legacy rate limit headers
+plus the 429 response with `Retry-After`. Results and generated errors expose
+`RateLimitInfo` from the `ratelimit` package.
 
 ## Versioning
 
-Use `zhclient.WithAPIVersion("v2")` to send the `API-Version` header, or
-`zhclient.WithAPIVersionHeader(name, version)` for a custom header. Use
-`zhclient.WithAccept(mediaType)` for vendor media type negotiation. A caller
-header or generated per-operation Accept always takes precedence.
+Use `zhclient.WithAPIVersion("v2")` for the `API-Version` header,
+`zhclient.WithAPIVersionHeader(name, version)` for a custom header, or
+`zhclient.WithAccept(mediaType)` for vendor media type negotiation.
 
 ## Parameters and servers
 
-Path, query, header, and cookie parameters support the OpenAPI serialization
-rules the generator can prove are lossless:
+Path, query, header, and cookie parameters support the serialization rules the
+generator can prove lossless:
 
 - `form` for query and cookie parameters, with `explode`.
 - `spaceDelimited`, `pipeDelimited`, and `deepObject` for query parameters.
 - `simple` for path and header parameters.
 - Scalar query parameters with `allowReserved`.
 
-Server variables are expanded from their defaults. A relative server URL is
-resolved against the document's default server, and an operation-level server
-override is sent as the request's `BaseURL`.
+Server variables are expanded from defaults. Relative server URLs resolve
+against the document server, and operation-level overrides set `BaseURL` for
+that call.
 
 ## Security
 
-Security scheme names and OAuth2 or OIDC scopes become package constants, and
-each operation carries its OR and AND requirements:
+Scheme names and OAuth2 or OIDC scopes become constants, and operations carry
+their OR and AND requirements:
 
 ```go
 c, err := usersapi.NewClient(
@@ -335,15 +265,13 @@ c, err := usersapi.NewClient(
 )
 ```
 
-`WithSecurityBearerTokenSource` accepts a `zhclient.TokenSource`. When the
-source also implements `zhclient.ScopedTokenSource`, the scopes for the
-operation are passed to `TokenScopes`. OR requirements succeed when any one
-named scheme is configured; AND requirements require every scheme.
+`WithSecurityBearerTokenSource` accepts a `zhclient.TokenSource`; a
+`zhclient.ScopedTokenSource` receives the operation's scopes. OR requirements
+need one configured scheme, and AND requirements need all of them.
 
 ## Responses and errors
 
-An operation with multiple success statuses or response headers returns a
-typed result:
+Multiple success statuses or response headers produce a typed result:
 
 ```go
 result, err := c.GetUser(ctx, 42)
@@ -352,8 +280,8 @@ result.ETag
 result.Status200
 ```
 
-Every documented non-2xx response, including status ranges and `default`,
-produces a typed error that wraps `*zhclient.Error`:
+Every documented non-2xx response, including ranges and `default`, produces a
+typed error wrapping `*zhclient.Error`:
 
 ```go
 if apiErr, ok := errors.AsType[*usersapi.GetUserError](err); ok {
@@ -364,14 +292,12 @@ if apiErr, ok := errors.AsType[*usersapi.GetUserError](err); ok {
 }
 ```
 
-JSON and text error bodies are decoded. Binary error bodies remain available
-through `apiErr.Base.Body`. Malformed documented error bodies surface as
-`*zhclient.DecodeError`.
+JSON and text errors are decoded; binary bodies remain in `apiErr.Base.Body`.
+Malformed documented errors surface as `*zhclient.DecodeError`.
 
 ## Drift detection in CI
 
-Commit generated output and run the same generation with `Check` in the
-server's CI:
+Commit generated output and check it from the server's CI:
 
 ```go
 err := clientgen.Generate(doc, clientgen.Options{
@@ -381,13 +307,12 @@ err := clientgen.Generate(doc, clientgen.Options{
 })
 ```
 
-`Check` reads the existing files and fails with the list of missing or
-out-of-date outputs. It never writes.
+`Check` fails with missing or out-of-date files and never writes.
 
 ## Publish an SDK repository
 
-A generated client is a normal Go module. A repository can contain one or
-several generated packages:
+A generated client is a normal Go module. A repository can hold one or several
+generated packages:
 
 ```
 users-sdk/
@@ -397,42 +322,29 @@ users-sdk/
     verify.yaml          build, vet, and tests
 ```
 
-Recommended workflow:
-
-1. Generate from the server into the SDK checkout, using the zerohttp version
-   pinned in the server's `go.mod`.
-2. Commit the output and the lock file.
-3. Check drift from the server's CI by regenerating with `Check: true` against
-   the SDK checkout.
+1. Generate from the server into the SDK checkout.
+2. Commit the output and lock file.
+3. Check drift in the server's CI with `Check: true`.
 4. Run `go test ./...` and `go vet ./...` in the SDK repository.
-5. Tag the module with semantic versions, for example `usersapi/v1.2.0` when
-   the package is in a subdirectory.
-6. Pin the runtime with `go get go.zerohttp.dev/client/v2@v2.3.0`. The generated
-   `go.mod` records the minimum runtime version.
+5. Tag the module, for example `usersapi/v1.2.0`.
+6. Pin `go.zerohttp.dev/client/v2@v2.4.0`; the generated `go.mod` records the
+   minimum runtime version.
 
 See [`examples/sdk_repository`](../../examples/sdk_repository) for a complete
-repository layout and CI workflow.
+layout and CI workflow.
 
 ## Limits
 
-Generation fails instead of guessing. These limits describe Go output; the
-TypeScript backend has its own, narrower media type and parameter limits listed
-above. The Go generator does not support:
+Generation fails instead of guessing. Go output does not support:
 
-- OpenAPI 3.0 documents, YAML input, remote specs, and remote `$ref` resolution.
-- Callbacks, response links, and header `content` objects. These are reported
-  instead of silently dropped.
-- Parameter `content` objects, label and matrix path styles, nested array
-  parameters, object cookie parameters, and object parameters with
-  `additionalProperties`.
-- Nested objects in form and multipart bodies.
-- Streaming responses combined with response headers or multiple success
-  statuses.
-- Object and array enum schemas, and `not`.
-- Nullable component schemas. Nullable fields and inline schemas are supported.
-- `$ref` siblings other than annotations, `x-*` extensions, `readOnly`, and
-  `writeOnly`.
-- Unrecognized JSON Schema keywords. Validation is strict and covers component
-  schemas, parameters, headers, request bodies, and every response media type,
-  including media types that generation does not select.
+- OpenAPI 3.0, YAML input, remote specs, or remote `$ref`.
+- Callbacks, response links, or header `content` objects.
+- Parameter `content`, label and matrix path styles, nested array parameters,
+  object cookie parameters, or object parameters with `additionalProperties`.
+- Streaming responses with headers or multiple success statuses.
+- Object and array enums, or `not`.
+- Nullable component schemas. Nullable fields and inline schemas work.
+- `$ref` siblings other than annotations, `x-*`, `readOnly`, and `writeOnly`.
+- Unrecognized JSON Schema keywords. Validation covers components, parameters,
+  headers, request bodies, and every response media type, selected or not.
 - Unconstrained schemas, unless `Options.AllowAny` is set.

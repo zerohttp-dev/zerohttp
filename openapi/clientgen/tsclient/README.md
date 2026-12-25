@@ -179,14 +179,17 @@ same wire values.
 
 ## Bodies and responses
 
-`formBody(values)` serializes `application/x-www-form-urlencoded` bodies with
-sorted names, repeated arrays, and null omission. `multipartBody(values, files)`
-builds `FormData`, including `Uint8Array`, `Blob`, and string file parts. A
-file entry can be a name string for raw binary data or
-`{ name, base64: true }` for OpenAPI `byte` strings. `jsonResponse`,
-`textResponse`, `bytesResponse`, and `noContentResponse`
-are the standard response decoders used by generated clients. `stream` returns
-the unread body for binary or event streams.
+`formBody(values, encodings)` serializes `application/x-www-form-urlencoded`
+bodies with sorted names, repeated arrays, and null omission. Nested objects
+and arrays become JSON text values. `encodings` can set a separator for array
+members, matching generated `encoding` style and explode metadata.
+`multipartBody(values, files, encodings)` builds `FormData` with the same
+value encoding, including `Uint8Array`, `Blob`, and string file parts. A file
+entry can be a name string for raw binary data or an object with `base64` for
+OpenAPI `byte` strings and `contentType` for the part media type.
+`jsonResponse`, `textResponse`, `bytesResponse`, and
+`noContentResponse` are the standard response decoders used by generated
+clients. `stream` returns the unread body for binary or event streams.
 
 ## Pagination and rate limits
 
