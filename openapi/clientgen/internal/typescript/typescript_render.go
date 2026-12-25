@@ -1238,8 +1238,8 @@ func renderTSErrors(decls []*tsFailureDecl, runtime, header string) []byte {
 	}
 
 	out.WriteString("import {\n")
+	out.WriteString("  ApiError,\n")
 	out.WriteString("  apiError,\n")
-	out.WriteString("  type ApiError,\n")
 	out.WriteString("  type ErrorDecoder,\n")
 	if usesJSON {
 		out.WriteString("  decodeJson,\n")
@@ -1262,7 +1262,8 @@ func renderTSErrors(decls []*tsFailureDecl, runtime, header string) []byte {
 			out.WriteString("\n")
 		}
 		writeTSDoc(&out, decl.Doc, "")
-		fmt.Fprintf(&out, "export class %s extends Error {\n", decl.Name)
+		fmt.Fprintf(&out, "export class %s extends ApiError {\n", decl.Name)
+		out.WriteString("  /** The undecorated error from the runtime. */\n")
 		out.WriteString("  readonly base: ApiError\n")
 		for _, status := range decl.Statuses {
 			if status.Type == "" {
@@ -1271,20 +1272,16 @@ func renderTSErrors(decls []*tsFailureDecl, runtime, header string) []byte {
 			fmt.Fprintf(&out, "  %s?: %s\n", status.Field, status.Type)
 		}
 		out.WriteString("\n  constructor(base: ApiError) {\n")
-		out.WriteString("    super(base.message)\n")
+		out.WriteString("    super(base.status, base.headers, base.body, base.problem)\n")
 		fmt.Fprintf(&out, "    this.name = %s\n", tsQuote(decl.Name))
 		out.WriteString("    this.base = base\n")
 		out.WriteString("  }\n\n")
 		out.WriteString("  /** The HTTP status code of the failed response. */\n")
-		out.WriteString("  get statusCode(): number {\n    return this.base.status\n  }\n\n")
-		out.WriteString("  /** The headers of the failed response. */\n")
-		out.WriteString("  get headers(): Headers {\n    return this.base.headers\n  }\n\n")
-		out.WriteString("  /** Parsed Problem Details, when the response carried them. */\n")
-		out.WriteString("  get problem(): ApiError[\"problem\"] {\n    return this.base.problem\n  }\n")
+		out.WriteString("  get statusCode(): number {\n    return this.status\n  }\n")
 		if decl.RateLimited {
 			out.WriteString("\n  /** Returns the rate limit metadata from the response headers. */\n")
 			out.WriteString("  rateLimit(): RateLimitInfo | undefined {\n")
-			out.WriteString("    return rateLimitFromHeaders(this.base.headers)\n  }\n")
+			out.WriteString("    return rateLimitFromHeaders(this.headers)\n  }\n")
 		}
 		out.WriteString("}\n\n")
 

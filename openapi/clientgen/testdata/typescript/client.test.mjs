@@ -209,7 +209,11 @@ test("createUser sends a JSON body and named security scopes", async () => {
 })
 
 test("conditional requests decode errors and 304 responses", async () => {
-  const problem = { title: "Missing", detail: "no such item" }
+  const problem = {
+    title: "Missing",
+    detail: "no such item",
+    errors: [{ field: "id", detail: "not found" }],
+  }
   const { calls, fetch } = queue([
     problemResponse(problem, 404),
     empty(304, {
@@ -225,10 +229,13 @@ test("conditional requests decode errors and 304 responses", async () => {
 
   await assert.rejects(client.getConditional(9), (error) => {
     assert.ok(error instanceof GetConditionalError)
+    assert.ok(error instanceof ApiError)
     assert.ok(error.base instanceof ApiError)
+    assert.equal(error.status, 404)
     assert.equal(error.statusCode, 404)
     assert.equal(error.status404.title, "Missing")
     assert.equal(error.problem.detail, "no such item")
+    assert.deepEqual(error.fieldErrors, { id: ["not found"] })
     return true
   })
 
@@ -401,6 +408,9 @@ test("documented rate limit failures expose retry metadata", async () => {
 
   await assert.rejects(client.createUser(user), (error) => {
     assert.ok(error instanceof CreateUserError)
+    assert.ok(error instanceof ApiError)
+    assert.equal(error.status, 429)
+    assert.equal(error.headers.get("Retry-After"), "2")
     assert.equal(error.status429.title, "Slow down")
     const info = error.rateLimit()
     assert.equal(info.limit, 5)

@@ -80,7 +80,7 @@ err := clientgen.Generate(doc, clientgen.Options{
 | `models.gen.ts` | Interfaces, aliases, enums, union types, and inline nested objects |
 | `params.gen.ts` | Parameter interfaces for query, header, and cookie parameters |
 | `results.gen.ts` | Result types for operations with typed response metadata |
-| `errors.gen.ts` | Typed error classes for documented failure responses |
+| `errors.gen.ts` | Typed `ApiError` subclasses for documented failure responses |
 | `index.gen.ts` | Re-exports of the generated modules |
 | `openapi.json` | The input document, embedded for reference |
 | `zhclient.lock` | Generator version, spec hash, and runtime version |
@@ -106,6 +106,11 @@ try {
   }
 }
 ```
+
+Operations with documented failures throw typed error classes that extend
+`ApiError`, so `instanceof ApiError`, `status`, `headers`, `body`, `problem`,
+and `fieldErrors` all work. The undecorated error remains available as `.base`,
+matching the Go client's `Base` field.
 
 Path parameters are positional, other parameters form
 `Params.<Operation>Params`, and a request body is the `body` argument. Configure
