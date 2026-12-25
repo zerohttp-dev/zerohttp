@@ -263,6 +263,15 @@ func TestBuildRequestBodyFormValidation(t *testing.T) {
 			Type:                 openapi.Type{openapi.TypeObject},
 			AdditionalProperties: &openapi.Schema{Type: openapi.Type{openapi.TypeString}},
 		},
+		"Closed": {
+			Type:                 openapi.Type{openapi.TypeObject},
+			Properties:           map[string]*openapi.Schema{"name": {Type: openapi.Type{openapi.TypeString}}},
+			AdditionalProperties: booleanSchema(false),
+		},
+		"ClosedEmpty": {
+			Type:                 openapi.Type{openapi.TypeObject},
+			AdditionalProperties: booleanSchema(false),
+		},
 	}
 	tests := []struct {
 		name string
@@ -274,6 +283,8 @@ func TestBuildRequestBodyFormValidation(t *testing.T) {
 		{name: "mixed", ref: "Mixed", err: "additionalProperties"},
 		{name: "object", ref: "Object"},
 		{name: "map", ref: "Map"},
+		{name: "closed", ref: "Closed"},
+		{name: "closed empty", ref: "ClosedEmpty"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

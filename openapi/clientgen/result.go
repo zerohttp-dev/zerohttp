@@ -188,8 +188,11 @@ func (b *typeBuilder) headerSchemaTypeDepth(
 			return b.headerSchemaTypeDepth(schema.AnyOf[0], ptr, depth+1)
 		}
 	}
-	if len(schema.AnyOf) > 0 {
+	if len(schema.AnyOf) > 0 || len(schema.OneOf) > 0 {
 		return "", "", fmt.Errorf("clientgen: %s: union schemas are not supported in response headers", ptr)
+	}
+	if schema.IsFalse() {
+		return "", "", fmt.Errorf("clientgen: %s: false schemas are not supported", ptr)
 	}
 
 	types := b.effectiveTypes(schema)

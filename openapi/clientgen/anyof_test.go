@@ -117,3 +117,52 @@ func TestGeneralUnions(t *testing.T) {
 	}
 	testGenerated(t, dir)
 }
+
+func TestGeneratedNullableNestedUnion(t *testing.T) {
+	doc := matrixDocument(
+		map[string]*openapi.Schema{
+			"Holder": {
+				Type:     openapi.Type{openapi.TypeObject},
+				Required: []string{"value"},
+				Properties: map[string]*openapi.Schema{
+					"value": {AnyOf: []*openapi.Schema{
+						{AnyOf: []*openapi.Schema{
+							{Type: openapi.Type{openapi.TypeString}},
+							{Type: openapi.Type{openapi.TypeInteger}},
+						}},
+						{Type: openapi.Type{openapi.TypeNull}},
+					}},
+				},
+			},
+		},
+		openapi.Paths{"/holder": {Get: &openapi.Operation{
+			OperationID: "getHolder",
+			Responses: openapi.Responses{
+				"200": matrixJSONResponse(&openapi.Schema{Ref: openapi.Ref("Holder")}),
+			},
+		}}},
+	)
+	dir := t.TempDir()
+	if err := Generate(doc, Options{
+		Out:     dir,
+		Package: "unionapi",
+		Module:  "example.com/sdk/unionapi",
+	}); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	models, err := os.ReadFile(filepath.Join(dir, "models.gen.go")) //nolint:gosec // test-controlled generated path
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := strings.Join(strings.Fields(string(models)), " ")
+	for _, want := range []string{
+		"type HolderValue struct { Value json.RawMessage }",
+		"Value *HolderValue",
+	} {
+		if !strings.Contains(source, want) {
+			t.Fatalf("models.gen.go missing %q\n%s", want, source)
+		}
+	}
+	compileGenerated(t, dir)
+	vetGenerated(t, dir)
+}

@@ -76,7 +76,8 @@ operation documents one. Optional parameters and body fields are pointers or
 - `additionalProperties` generates maps. Objects that mix fixed properties and
   additional properties get custom JSON codecs that preserve unknown members.
   Boolean schemas also work: `true` allows arbitrary values and
-  `additionalProperties: false` closes a fixed object.
+  `additionalProperties: false` closes a fixed object. In other positions,
+  `false` fails generation because no value can satisfy it.
 - Discriminated `oneOf` generates a variant interface and a discriminator-based
   unmarshaler. A `oneOf`, `anyOf`, or multi-type array without a discriminator
   becomes an explicit `json.RawMessage` wrapper instead of a guess.
@@ -322,6 +323,7 @@ are:
 - Streaming responses combined with response headers or multiple success
   statuses.
 - Object and array enum schemas, and `not`.
+- Nullable component schemas. Nullable fields and inline schemas are supported.
 - `$ref` siblings other than annotations, `x-*` extensions, `readOnly`, and
   `writeOnly`.
 - Unrecognized JSON Schema keywords. Validation is strict and covers component

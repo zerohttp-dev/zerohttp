@@ -202,6 +202,16 @@ func TestHeaderSchemaTypeErrors(t *testing.T) {
 	}, "header"); err == nil {
 		t.Fatal("union header succeeded")
 	}
+	if _, _, err := tb.headerSchemaType(&openapi.Schema{OneOf: []*openapi.Schema{
+		{Type: openapi.Type{openapi.TypeString}},
+		{Type: openapi.Type{openapi.TypeInteger}},
+	}}, "header"); err == nil {
+		t.Fatal("oneOf header succeeded")
+	}
+	falseValue := false
+	if _, _, err := tb.headerSchemaType(&openapi.Schema{Boolean: &falseValue}, "header"); err == nil {
+		t.Fatal("false header succeeded")
+	}
 }
 
 func TestUniqueResultField(t *testing.T) {

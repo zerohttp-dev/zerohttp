@@ -253,6 +253,19 @@ func validateSchemaAt(schema *openapi.Schema, ptr string, depth int) error {
 	if schema.Not != nil {
 		return fmt.Errorf("clientgen: %s: not is not supported", ptr)
 	}
+	seenTypes := make(map[string]bool, len(schema.Type))
+	for _, typ := range schema.Type {
+		switch typ {
+		case openapi.TypeArray, openapi.TypeBoolean, openapi.TypeInteger,
+			openapi.TypeNull, openapi.TypeNumber, openapi.TypeObject, openapi.TypeString:
+		default:
+			return fmt.Errorf("clientgen: %s: unsupported type %q", ptr, typ)
+		}
+		if seenTypes[typ] {
+			return fmt.Errorf("clientgen: %s: duplicate type %q", ptr, typ)
+		}
+		seenTypes[typ] = true
+	}
 	if schema.Ref != "" {
 		if err := validateRefSiblings(schema, ptr); err != nil {
 			return err

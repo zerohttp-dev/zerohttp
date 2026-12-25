@@ -545,7 +545,7 @@ func parameterSchemaKind(schema *openapi.Schema, components map[string]*openapi.
 		}
 		return parameterArray, nil
 	case openapi.TypeObject:
-		if schema.AdditionalProperties != nil {
+		if schema.AdditionalProperties != nil && !schema.AdditionalProperties.IsFalse() {
 			return parameterScalar, errors.New("object parameters with additionalProperties are not supported")
 		}
 		if len(schema.Properties) == 0 {
@@ -871,7 +871,7 @@ func validateFormBody(
 			return err
 		}
 	}
-	if resolved.AdditionalProperties != nil {
+	if resolved.AdditionalProperties != nil && !resolved.AdditionalProperties.IsFalse() {
 		member, err := resolveFormSchema(
 			resolved.AdditionalProperties,
 			components,

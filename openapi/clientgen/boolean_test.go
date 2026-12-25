@@ -149,3 +149,120 @@ func TestGeneratedFalseSchema(t *testing.T) {
 		t.Fatalf("Generate() = %v", err)
 	}
 }
+
+func TestGeneratedAllOfBooleanSchemas(t *testing.T) {
+	closed := func(required string) *openapi.Schema {
+		return &openapi.Schema{
+			Type:     openapi.Type{openapi.TypeObject},
+			Required: []string{required},
+			Properties: map[string]*openapi.Schema{
+				required: matrixString(),
+			},
+			AdditionalProperties: booleanSchema(false),
+		}
+	}
+	doc := matrixDocument(
+		map[string]*openapi.Schema{
+			"Combined": {
+				AllOf: []*openapi.Schema{closed("a"), closed("b")},
+			},
+			"Open": {
+				AllOf: []*openapi.Schema{booleanSchema(true)},
+			},
+			"ClosedMixed": {
+				AllOf: []*openapi.Schema{
+					closed("a"),
+					{
+						Type:                 openapi.Type{openapi.TypeObject},
+						AdditionalProperties: booleanSchema(true),
+					},
+				},
+			},
+			"ClosedEmpty": {
+				Type:                 openapi.Type{openapi.TypeObject},
+				AdditionalProperties: booleanSchema(false),
+			},
+		},
+		openapi.Paths{
+			"/combined": {Get: &openapi.Operation{
+				OperationID: "getCombined",
+				Responses: openapi.Responses{
+					"200": matrixJSONResponse(&openapi.Schema{Ref: openapi.Ref("Combined")}),
+				},
+			}},
+			"/open": {Get: &openapi.Operation{
+				OperationID: "getOpen",
+				Responses: openapi.Responses{
+					"200": matrixJSONResponse(&openapi.Schema{Ref: openapi.Ref("Open")}),
+				},
+			}},
+			"/closed-mixed": {Get: &openapi.Operation{
+				OperationID: "getClosedMixed",
+				Responses: openapi.Responses{
+					"200": matrixJSONResponse(&openapi.Schema{Ref: openapi.Ref("ClosedMixed")}),
+				},
+			}},
+			"/closed-empty": {Get: &openapi.Operation{
+				OperationID: "getClosedEmpty",
+				Responses: openapi.Responses{
+					"200": matrixJSONResponse(&openapi.Schema{Ref: openapi.Ref("ClosedEmpty")}),
+				},
+			}},
+		},
+	)
+	dir := t.TempDir()
+	if err := Generate(doc, Options{
+		Out:     dir,
+		Package: "boolapi",
+		Module:  "example.com/sdk/boolapi",
+	}); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	models, err := os.ReadFile(filepath.Join(dir, "models.gen.go")) //nolint:gosec // test-controlled generated path
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := strings.Join(strings.Fields(string(models)), " ")
+	for _, want := range []string{
+		"type Combined struct { A string `json:\"a\"` B string `json:\"b\"` }",
+		"type Open = json.RawMessage",
+		"type ClosedMixed struct { A string `json:\"a\"` }",
+		"type ClosedEmpty struct { }",
+	} {
+		if !strings.Contains(source, want) {
+			t.Fatalf("models.gen.go missing %q\n%s", want, source)
+		}
+	}
+	if strings.Contains(source, "AdditionalProperties") {
+		t.Fatalf("closed allOf gained additional properties\n%s", source)
+	}
+	compileGenerated(t, dir)
+	vetGenerated(t, dir)
+}
+
+func TestGeneratedAllOfFalseSchema(t *testing.T) {
+	doc := matrixDocument(
+		map[string]*openapi.Schema{
+			"Never": {
+				AllOf: []*openapi.Schema{
+					{Type: openapi.Type{openapi.TypeString}},
+					booleanSchema(false),
+				},
+			},
+		},
+		openapi.Paths{"/never": {Get: &openapi.Operation{
+			OperationID: "getNever",
+			Responses: openapi.Responses{
+				"200": matrixJSONResponse(&openapi.Schema{Ref: openapi.Ref("Never")}),
+			},
+		}}},
+	)
+	err := Generate(doc, Options{
+		Out:     t.TempDir(),
+		Package: "boolapi",
+		Module:  "example.com/sdk/boolapi",
+	})
+	if err == nil || !strings.Contains(err.Error(), "false schemas are not supported") {
+		t.Fatalf("Generate() = %v", err)
+	}
+}

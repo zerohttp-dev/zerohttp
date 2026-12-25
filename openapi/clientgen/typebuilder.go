@@ -367,10 +367,10 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string,
 
 	switch types[0] {
 	case openapi.TypeObject:
-		if len(schema.Properties) > 0 {
+		if len(schema.Properties) > 0 || schema.AdditionalProperties.IsFalse() {
 			return b.buildStruct(def, schema, ptr, dir)
 		}
-		if schema.AdditionalProperties != nil && !schema.AdditionalProperties.IsFalse() {
+		if schema.AdditionalProperties != nil {
 			valueType, err := b.additionalValueType(
 				schema.AdditionalProperties,
 				def.Name+"Value",
@@ -522,6 +522,16 @@ func (b *typeBuilder) goTypeBaseDir(
 	if len(schema.OneOf) > 0 {
 		return b.unionType(schema, hint, ptr, dir)
 	}
+	if len(schema.AnyOf) > 0 {
+		if !nullableAnyOf(schema) {
+			return b.rawUnionType(hint, ptr), nil
+		}
+		base, _, err := b.unwrapNullable(schema, ptr)
+		if err != nil {
+			return "", err
+		}
+		return b.goTypeBaseDir(base, hint, ptr, dir)
+	}
 	if schema.Boolean != nil {
 		if !*schema.Boolean {
 			return "", fmt.Errorf("clientgen: %s: false schemas are not supported", ptr)
@@ -545,10 +555,10 @@ func (b *typeBuilder) goTypeBaseDir(
 
 	switch types[0] {
 	case openapi.TypeObject:
-		if len(schema.Properties) > 0 {
+		if len(schema.Properties) > 0 || schema.AdditionalProperties.IsFalse() {
 			return b.inlineStructType(schema, hint, ptr, dir)
 		}
-		if schema.AdditionalProperties != nil && !schema.AdditionalProperties.IsFalse() {
+		if schema.AdditionalProperties != nil {
 			valueType, err := b.additionalValueType(
 				schema.AdditionalProperties,
 				hint+"Value",

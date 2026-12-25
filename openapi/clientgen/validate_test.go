@@ -191,6 +191,16 @@ func TestValidateDocumentSchemas(t *testing.T) {
 			want: "not is not supported",
 		},
 		{
+			name: "unknown type in union",
+			doc:  schemaDocument(`{"type": ["string", "bogus"]}`),
+			want: `unsupported type "bogus"`,
+		},
+		{
+			name: "duplicate type",
+			doc:  schemaDocument(`{"type": ["string", "string"]}`),
+			want: `duplicate type "string"`,
+		},
+		{
 			name: "ref sibling",
 			doc: `{
 				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
