@@ -784,7 +784,6 @@ func TestBuildFormEncodings(t *testing.T) {
 			}},
 		},
 	}
-	boolean := func(value bool) *bool { return &value }
 	tests := []struct {
 		name     string
 		encoding map[string]*openapi.Encoding
@@ -793,10 +792,10 @@ func TestBuildFormEncodings(t *testing.T) {
 	}{
 		{name: "empty"},
 		{name: "explode", encoding: map[string]*openapi.Encoding{
-			"tags": {Explode: boolean(true)},
+			"tags": {Explode: new(true)},
 		}},
 		{name: "comma", encoding: map[string]*openapi.Encoding{
-			"tags": {Explode: boolean(false)},
+			"tags": {Explode: new(false)},
 		}, want: []FormEncoding{{Name: "tags", Separator: ","}}},
 		{name: "space", encoding: map[string]*openapi.Encoding{
 			"tags": {Style: "spaceDelimited"},
@@ -818,7 +817,7 @@ func TestBuildFormEncodings(t *testing.T) {
 			"files": {ContentType: "image/png"},
 		}, want: []FormEncoding{{Name: "files", ContentType: "image/png"}}},
 		{name: "joined file array", encoding: map[string]*openapi.Encoding{
-			"files": {Explode: boolean(false)},
+			"files": {Explode: new(false)},
 		}, wantErr: "cannot be joined"},
 		{name: "headers", encoding: map[string]*openapi.Encoding{
 			"meta": {Headers: map[string]*openapi.Header{"X-Test": {}}},
@@ -833,7 +832,7 @@ func TestBuildFormEncodings(t *testing.T) {
 			"meta": {Style: "spaceDelimited"},
 		}, wantErr: "applies only to arrays"},
 		{name: "explode on object", encoding: map[string]*openapi.Encoding{
-			"meta": {Explode: boolean(false)},
+			"meta": {Explode: new(false)},
 		}, wantErr: "applies only to arrays"},
 	}
 	for _, tt := range tests {

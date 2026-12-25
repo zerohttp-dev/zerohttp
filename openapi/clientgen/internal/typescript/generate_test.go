@@ -633,7 +633,6 @@ func TestGenerateTypeScriptNestedFormBodies(t *testing.T) {
 			"role": {Type: openapi.Type{openapi.TypeString}},
 		},
 	}
-	falseValue := false
 	doc := &openapi.Document{
 		OpenAPI: "3.1.0",
 		Info:    openapi.Info{Title: "Form API", Version: "1.0.0"},
@@ -650,7 +649,7 @@ func TestGenerateTypeScriptNestedFormBodies(t *testing.T) {
 							},
 						},
 						Encoding: map[string]*openapi.Encoding{
-							"tags": {Explode: &falseValue},
+							"tags": {Explode: new(false)},
 						},
 					},
 				}},

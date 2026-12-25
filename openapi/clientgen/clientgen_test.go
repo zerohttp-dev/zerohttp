@@ -299,9 +299,8 @@ func TestGenerateEncodeDocumentError(t *testing.T) {
 }
 
 func TestGenerateRendererError(t *testing.T) {
-	falseValue := false
 	doc := clienttest.TestDoc("getItem", clienttest.JSONResponse(&openapi.Schema{
-		Boolean: &falseValue,
+		Boolean: new(false),
 	}))
 
 	err := Generate(doc, Options{Out: t.TempDir(), Package: "api"})

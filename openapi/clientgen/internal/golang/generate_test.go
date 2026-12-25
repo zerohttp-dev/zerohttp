@@ -233,7 +233,7 @@ func TestGenerateNestedFormBodies(t *testing.T) {
 							},
 						},
 						Encoding: map[string]*openapi.Encoding{
-							"tags": {Explode: boolPointer(false)},
+							"tags": {Explode: new(false)},
 						},
 					},
 				}},
@@ -281,5 +281,3 @@ func TestGenerateNestedFormBodies(t *testing.T) {
 	}
 	clienttest.CompileGenerated(t, dir)
 }
-
-func boolPointer(value bool) *bool { return &value }

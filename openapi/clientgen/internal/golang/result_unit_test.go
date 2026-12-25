@@ -209,8 +209,7 @@ func TestHeaderSchemaTypeErrors(t *testing.T) {
 	}}, "header"); err == nil {
 		t.Fatal("oneOf header succeeded")
 	}
-	falseValue := false
-	if _, _, err := tb.headerSchemaType(&openapi.Schema{Boolean: &falseValue}, "header"); err == nil {
+	if _, _, err := tb.headerSchemaType(&openapi.Schema{Boolean: new(false)}, "header"); err == nil {
 		t.Fatal("false header succeeded")
 	}
 }
