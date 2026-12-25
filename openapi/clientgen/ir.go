@@ -187,7 +187,15 @@ func buildOperation(
 		return nil, fmt.Errorf("clientgen: %s %s: operationId is required", method, path)
 	}
 
-	merged := mergeParameters(item.Parameters, op.Parameters)
+	baseParameters, err := resolveParameterList(doc.Components.Parameters, item.Parameters)
+	if err != nil {
+		return nil, fmt.Errorf("clientgen: %s %s: %w", method, path, err)
+	}
+	opParameters, err := resolveParameterList(doc.Components.Parameters, op.Parameters)
+	if err != nil {
+		return nil, fmt.Errorf("clientgen: %s %s: %w", method, path, err)
+	}
+	merged := mergeParameters(baseParameters, opParameters)
 	parameters := make([]*parameterIR, 0, len(merged))
 	for _, param := range merged {
 		if param == nil {
@@ -240,12 +248,16 @@ func buildOperation(
 		}
 	}
 
-	body, err := buildRequestBody(method, path, op.RequestBody, doc.Components.Schemas, allowAny)
+	requestBody, err := resolveRequestBody(doc.Components.RequestBodies, op.RequestBody)
+	if err != nil {
+		return nil, fmt.Errorf("clientgen: %s %s: %w", method, path, err)
+	}
+	body, err := buildRequestBody(method, path, requestBody, doc.Components.Schemas, allowAny)
 	if err != nil {
 		return nil, err
 	}
 
-	responses, err := resolveResponses(doc.Components.Responses, op.Responses)
+	responses, err := resolveResponses(doc.Components.Responses, doc.Components.Headers, op.Responses)
 	if err != nil {
 		return nil, fmt.Errorf("clientgen: %s %s: %w", method, path, err)
 	}
@@ -450,6 +462,9 @@ func parameterSchemaKind(schema *openapi.Schema, components map[string]*openapi.
 	if schema == nil {
 		return parameterScalar, errors.New("schema is missing")
 	}
+	if schema.IsBoolean() {
+		return parameterScalar, errors.New("boolean schemas are not supported in parameters")
+	}
 	if depth > maxSchemaDepth {
 		return parameterScalar, errors.New("schema reference is too deep or cyclic")
 	}
@@ -616,13 +631,28 @@ func buildRequestBody(
 
 const responseRefPrefix = "#/components/responses/"
 
-// resolveResponses replaces response references with the components they name.
-func resolveResponses(components map[string]*openapi.Response, responses openapi.Responses) (openapi.Responses, error) {
+// resolveResponses replaces response and response header references with the
+// components they name. Referenced response objects are cloned before their
+// headers are replaced so the document is not mutated.
+func resolveResponses(
+	components map[string]*openapi.Response,
+	headers map[string]*openapi.Header,
+	responses openapi.Responses,
+) (openapi.Responses, error) {
 	resolved := make(openapi.Responses, len(responses))
 	for status, response := range responses {
 		target, err := resolveResponse(components, response)
 		if err != nil {
 			return nil, fmt.Errorf("response %s: %w", status, err)
+		}
+		if target != nil && len(target.Headers) > 0 {
+			resolvedHeaders, headerErr := resolveHeaderMap(headers, target.Headers)
+			if headerErr != nil {
+				return nil, fmt.Errorf("response %s: %w", status, headerErr)
+			}
+			clone := *target
+			clone.Headers = resolvedHeaders
+			target = &clone
 		}
 		resolved[status] = target
 	}
@@ -816,7 +846,9 @@ func validateFormBody(
 	if !formObjectSchema(resolved) {
 		return errors.New(prefix + "schema must be an object")
 	}
-	if len(resolved.Properties) > 0 && resolved.AdditionalProperties != nil {
+	if len(resolved.Properties) > 0 &&
+		resolved.AdditionalProperties != nil &&
+		!resolved.AdditionalProperties.IsFalse() {
 		return errors.New(prefix + "nested additionalProperties are not supported")
 	}
 	names := make([]string, 0, len(resolved.Properties))
@@ -868,6 +900,13 @@ func validateFormMember(
 	resolved, err := resolveFormSchema(schema, components, prefix+": ", 0, map[string]bool{})
 	if err != nil {
 		return err
+	}
+	if resolved.IsBoolean() {
+		return errors.New(prefix + ": boolean schemas are not supported in form bodies")
+	}
+	if len(resolved.OneOf) > 0 || resolved.Not != nil ||
+		(len(resolved.AnyOf) > 0 && !nullableAnyOf(resolved)) {
+		return errors.New(prefix + ": unions are not supported in form bodies")
 	}
 	types := formTypes(resolved)
 	if len(types) == 0 {

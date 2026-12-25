@@ -15,7 +15,7 @@ func (g *goBuilder) sseDecodeFor(schema *openapi.Schema, ptr, goType string) (st
 	if err != nil {
 		return "", err
 	}
-	if resolved != nil {
+	if resolved != nil && len(resolved.OneOf) == 0 && len(resolved.AnyOf) == 0 {
 		types := g.tb.effectiveTypes(resolved)
 		if len(types) == 1 && types[0] == openapi.TypeString {
 			return g.tb.sseStringDecoder(resolved, goType), nil
@@ -94,7 +94,8 @@ func (b *typeBuilder) sseSchema(
 		return b.sseSchema(target, ptr, depth+1)
 	}
 	if len(schema.OneOf) == 0 &&
-		(len(schema.AnyOf) > 0 || containsType(schema.Type, openapi.TypeNull)) {
+		(nullableAnyOf(schema) ||
+			(len(schema.AnyOf) == 0 && containsType(schema.Type, openapi.TypeNull))) {
 		base, _, err := b.unwrapNullable(schema, ptr)
 		if err != nil {
 			return nil, err

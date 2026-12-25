@@ -69,14 +69,19 @@ operation documents one. Optional parameters and body fields are pointers or
 
 ## Models
 
-- Objects, arrays, maps, primitives, nullable values, and component aliases.
+- Objects, arrays, maps, primitives, nullable values, boolean schemas, and
+  component aliases.
 - Named enums with generated constants.
 - `allOf` objects are merged, and conflicting definitions fail generation.
 - `additionalProperties` generates maps. Objects that mix fixed properties and
   additional properties get custom JSON codecs that preserve unknown members.
+  Boolean schemas also work: `true` allows arbitrary values and
+  `additionalProperties: false` closes a fixed object.
 - Discriminated `oneOf` generates a variant interface and a discriminator-based
-  unmarshaler. A `oneOf` without a discriminator becomes an explicit
-  `json.RawMessage` wrapper instead of a guess.
+  unmarshaler. A `oneOf`, `anyOf`, or multi-type array without a discriminator
+  becomes an explicit `json.RawMessage` wrapper instead of a guess.
+- Component references for parameters, request bodies, response headers, and
+  responses are resolved, including reference chains.
 - `readOnly` and `writeOnly` fields produce `<Type>Input` and `<Type>Output`
   variants only when a component is used in both directions and its effective
   fields differ.
@@ -316,8 +321,7 @@ are:
 - Nested objects in form and multipart bodies.
 - Streaming responses combined with response headers or multiple success
   statuses.
-- Object and array enum schemas, non-discriminated typed unions, `not`, `anyOf`
-  except for nullable schemas, and unions expressed as a `type` array.
+- Object and array enum schemas, and `not`.
 - `$ref` siblings other than annotations, `x-*` extensions, `readOnly`, and
   `writeOnly`.
 - Unrecognized JSON Schema keywords. Validation is strict and covers component

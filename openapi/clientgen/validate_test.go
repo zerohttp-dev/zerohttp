@@ -186,24 +186,9 @@ func TestValidateDocumentSchemas(t *testing.T) {
 			want: "/oneOf/0: unsupported schema keywords: prefixItems",
 		},
 		{
-			name: "anyOf arity",
-			doc:  schemaDocument(`{"anyOf": [{"type": "string"}]}`),
-			want: "anyOf is only supported for nullable schemas",
-		},
-		{
 			name: "not",
 			doc:  schemaDocument(`{"not": {"type": "string"}}`),
 			want: "not is not supported",
-		},
-		{
-			name: "anyOf",
-			doc:  schemaDocument(`{"anyOf": [{"type": "string"}, {"type": "integer"}]}`),
-			want: "anyOf is only supported for nullable schemas",
-		},
-		{
-			name: "union type",
-			doc:  schemaDocument(`{"type": ["string", "integer"]}`),
-			want: "union type",
 		},
 		{
 			name: "ref sibling",

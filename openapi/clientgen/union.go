@@ -9,6 +9,25 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/openapi"
 )
 
+// rawUnionType creates a type that preserves an ambiguous union value as raw
+// JSON. It backs anyOf and multi-type schemas without a discriminator.
+func (b *typeBuilder) rawUnionType(hint, ptr string) string {
+	name := b.uniqueInlineName(hint, ptr)
+	def := &typeIR{Name: name}
+	b.setRawUnion(def)
+	b.types[name] = def
+	return name
+}
+
+// setRawUnion marks def as a raw JSON union.
+func (b *typeBuilder) setRawUnion(def *typeIR) {
+	def.Kind = typeUnion
+	def.Union = &unionIR{Raw: true}
+	if def.Doc == "" {
+		def.Doc = def.Name + " preserves a union value as raw JSON."
+	}
+}
+
 // unionType creates an inline union type.
 func (b *typeBuilder) unionType(
 	schema *openapi.Schema,

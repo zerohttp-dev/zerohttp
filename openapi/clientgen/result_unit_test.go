@@ -162,14 +162,6 @@ func TestHeaderSchemaType(t *testing.T) {
 			}},
 			typ: "bool", kind: "bool",
 		},
-		{
-			name: "unknown",
-			schema: &openapi.Schema{AnyOf: []*openapi.Schema{
-				{Type: openapi.Type{openapi.TypeString}},
-				{Type: openapi.Type{openapi.TypeInteger}},
-			}},
-			typ: "string", kind: "string",
-		},
 		{name: "object", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeObject}}, typ: "string", kind: "string"},
 	}
 	for _, tt := range tests {
@@ -198,6 +190,17 @@ func TestHeaderSchemaTypeErrors(t *testing.T) {
 		{Ref: "#/components/schemas/Missing"},
 	}}, "header"); err == nil {
 		t.Fatal("allOf error succeeded")
+	}
+	if _, _, err := tb.headerSchemaType(&openapi.Schema{AnyOf: []*openapi.Schema{
+		{Type: openapi.Type{openapi.TypeString}},
+		{Type: openapi.Type{openapi.TypeInteger}},
+	}}, "header"); err == nil {
+		t.Fatal("anyOf header succeeded")
+	}
+	if _, _, err := tb.headerSchemaType(&openapi.Schema{
+		Type: openapi.Type{openapi.TypeString, openapi.TypeInteger},
+	}, "header"); err == nil {
+		t.Fatal("union header succeeded")
 	}
 }
 

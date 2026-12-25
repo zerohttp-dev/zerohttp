@@ -238,6 +238,9 @@ func validateSchemaAt(schema *openapi.Schema, ptr string, depth int) error {
 	if schema == nil {
 		return nil
 	}
+	if schema.IsBoolean() {
+		return nil
+	}
 	if depth > maxSchemaDepth {
 		return fmt.Errorf("clientgen: %s: schema is too deep or cyclic", ptr)
 	}
@@ -249,12 +252,6 @@ func validateSchemaAt(schema *openapi.Schema, ptr string, depth int) error {
 	}
 	if schema.Not != nil {
 		return fmt.Errorf("clientgen: %s: not is not supported", ptr)
-	}
-	if len(schema.AnyOf) > 0 && !nullableAnyOf(schema) {
-		return fmt.Errorf("clientgen: %s: anyOf is only supported for nullable schemas", ptr)
-	}
-	if types := formTypes(schema); len(types) > 1 {
-		return fmt.Errorf("clientgen: %s: union type %v is not supported", ptr, []string(types))
 	}
 	if schema.Ref != "" {
 		if err := validateRefSiblings(schema, ptr); err != nil {

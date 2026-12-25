@@ -188,8 +188,20 @@ func (b *typeBuilder) headerSchemaTypeDepth(
 			return b.headerSchemaTypeDepth(schema.AnyOf[0], ptr, depth+1)
 		}
 	}
+	if len(schema.AnyOf) > 0 {
+		return "", "", fmt.Errorf("clientgen: %s: union schemas are not supported in response headers", ptr)
+	}
 
 	types := b.effectiveTypes(schema)
+	nonNull := 0
+	for _, typ := range types {
+		if typ != openapi.TypeNull {
+			nonNull++
+		}
+	}
+	if nonNull > 1 {
+		return "", "", fmt.Errorf("clientgen: %s: union schemas are not supported in response headers", ptr)
+	}
 	for _, typ := range types {
 		if typ == openapi.TypeNull {
 			continue
