@@ -1,11 +1,20 @@
 import { decodeBase64, formatValue } from "./encoding.js"
 
+/** FormEncoding overrides how a form member serializes an array.
+ * An empty or absent separator repeats the member.
+ */
+export interface FormEncoding {
+  separator?: string
+}
+
+export type FormEncodings = Record<string, FormEncoding>
+
 /**
  * Encodes an object as application/x-www-form-urlencoded data. Slices repeat
- * the member, null and undefined members are omitted, and nested objects are
- * rejected.
+ * the member, nested objects and arrays become JSON text values, and null or
+ * undefined members are omitted.
  */
-export function formBody(value: object): string {
+export function formBody(value: object, encodings: FormEncodings = {}): string {
   const record = value as Record<string, unknown>
   const params = new URLSearchParams()
   for (const name of Object.keys(record).sort()) {
@@ -14,15 +23,10 @@ export function formBody(value: object): string {
       continue
     }
     if (Array.isArray(field)) {
-      for (const item of field) {
-        if (item === undefined || item === null) {
-          continue
-        }
-        params.append(name, formScalar(name, item))
-      }
+      appendArray(field, encodings[name]?.separator, (value) => params.append(name, value))
       continue
     }
-    params.append(name, formScalar(name, field))
+    params.append(name, formValue(field))
   }
   return params.toString()
 }
@@ -30,7 +34,9 @@ export function formBody(value: object): string {
 /** A multipart file member. A string name writes raw bytes; an object with
  * base64 true writes string values as OpenAPI byte data.
  */
-export type MultipartFile = string | { name: string; base64?: boolean }
+export type MultipartFile =
+  | string
+  | { name: string; base64?: boolean; contentType?: string }
 
 /**
  * Encodes an object as multipart/form-data. Members named in files are
@@ -42,14 +48,18 @@ export type MultipartFile = string | { name: string; base64?: boolean }
 export function multipartBody(
   value: object,
   files: readonly MultipartFile[] = [],
+  encodings: FormEncodings = {},
 ): FormData {
   const record = value as Record<string, unknown>
-  const fileFields = new Map<string, boolean>()
+  const fileFields = new Map<string, { base64: boolean; contentType?: string }>()
   for (const file of files) {
     if (typeof file === "string") {
-      fileFields.set(file, false)
+      fileFields.set(file, { base64: false })
     } else {
-      fileFields.set(file.name, file.base64 === true)
+      fileFields.set(file.name, {
+        base64: file.base64 === true,
+        contentType: file.contentType,
+      })
     }
   }
   const form = new FormData()
@@ -58,20 +68,16 @@ export function multipartBody(
     if (field === undefined || field === null) {
       continue
     }
-    if (fileFields.has(name)) {
-      appendFiles(form, name, field, fileFields.get(name) === true)
+    const file = fileFields.get(name)
+    if (file !== undefined) {
+      appendFiles(form, name, field, file.base64, file.contentType)
       continue
     }
     if (Array.isArray(field)) {
-      for (const item of field) {
-        if (item === undefined || item === null) {
-          continue
-        }
-        form.append(name, formScalar(name, item))
-      }
+      appendArray(field, encodings[name]?.separator, (value) => form.append(name, value))
       continue
     }
-    form.append(name, formScalar(name, field))
+    form.append(name, formValue(field))
   }
   return form
 }
@@ -81,28 +87,36 @@ function appendFiles(
   name: string,
   value: unknown,
   base64: boolean,
+  contentType?: string,
 ): void {
   const values: readonly unknown[] = Array.isArray(value) ? value : [value]
   for (const item of values) {
     if (item === undefined || item === null) {
       continue
     }
-    form.append(name, filePart(name, item, base64), name)
+    form.append(name, filePart(name, item, base64, contentType), name)
   }
 }
 
-function filePart(name: string, value: unknown, base64: boolean): Blob {
+function filePart(
+  name: string,
+  value: unknown,
+  base64: boolean,
+  contentType?: string,
+): Blob {
+  const type = contentType ?? "application/octet-stream"
   if (value instanceof Blob) {
-    return value
+    if (contentType === undefined || value.type === contentType) {
+      return value
+    }
+    return new Blob([value], { type })
   }
   if (value instanceof Uint8Array) {
-    return new Blob([bytesPart(value)], { type: "application/octet-stream" })
+    return new Blob([bytesPart(value)], { type })
   }
   if (typeof value === "string") {
-    const bytes = base64
-      ? decodeBase64(value)
-      : new TextEncoder().encode(value)
-    return new Blob([bytesPart(bytes)], { type: "application/octet-stream" })
+    const bytes = base64 ? decodeBase64(value) : new TextEncoder().encode(value)
+    return new Blob([bytesPart(bytes)], { type })
   }
   throw new Error(`client: multipart file ${JSON.stringify(name)} must be bytes`)
 }
@@ -113,9 +127,29 @@ function bytesPart(value: Uint8Array): BlobPart {
   return value as BlobPart
 }
 
-function formScalar(name: string, value: unknown): string {
+function formValue(value: unknown): string {
   if (typeof value === "object" && !(value instanceof Date) && !(value instanceof Uint8Array)) {
-    throw new Error(`client: nested form object ${JSON.stringify(name)} is not supported`)
+    return JSON.stringify(value)
   }
   return formatValue(value)
+}
+
+function appendArray(
+  values: readonly unknown[],
+  separator: string | undefined,
+  append: (value: string) => void,
+): void {
+  if (separator !== undefined && separator !== "") {
+    const parts = values
+      .filter((item) => item !== undefined && item !== null)
+      .map(formValue)
+    append(parts.join(separator))
+    return
+  }
+  for (const item of values) {
+    if (item === undefined || item === null) {
+      continue
+    }
+    append(formValue(item))
+  }
 }

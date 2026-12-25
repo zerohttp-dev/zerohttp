@@ -100,12 +100,6 @@ func TestFormBodyErrors(t *testing.T) {
 	if _, err := FormBody("scalar"); err == nil {
 		t.Fatal("FormBody() accepted a scalar")
 	}
-	type nested struct {
-		Value formPayload `json:"value"`
-	}
-	if _, err := FormBody(nested{}); err == nil {
-		t.Fatal("FormBody() accepted a nested object")
-	}
 	if _, err := FormBody(map[int]string{1: "a"}); err == nil {
 		t.Fatal("FormBody() accepted non-string map keys")
 	}
@@ -154,5 +148,110 @@ func TestMultipartBody(t *testing.T) {
 	}
 	if got := files["data"]; got != "file" {
 		t.Errorf("file = %q", got)
+	}
+}
+
+func TestFormBodyNestedValues(t *testing.T) {
+	type metadata struct {
+		Role  string `json:"role"`
+		Count int    `json:"count"`
+	}
+	type payload struct {
+		Metadata metadata          `json:"metadata"`
+		Items    []metadata        `json:"items"`
+		Labels   map[string]string `json:"labels"`
+		Tags     []string          `json:"tags"`
+	}
+	body, err := FormBody(payload{
+		Metadata: metadata{Role: "admin", Count: 2},
+		Items:    []metadata{{Role: "one"}, {Role: "two"}},
+		Labels:   map[string]string{"env": "prod"},
+		Tags:     []string{"a", "b"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := values.Get("metadata"); got != `{"role":"admin","count":2}` {
+		t.Errorf("metadata = %q", got)
+	}
+	if got := values["items"]; len(got) != 2 || got[0] != `{"role":"one","count":0}` || got[1] != `{"role":"two","count":0}` {
+		t.Errorf("items = %v", got)
+	}
+	if got := values.Get("labels"); got != `{"env":"prod"}` {
+		t.Errorf("labels = %q", got)
+	}
+	if got := values["tags"]; len(got) != 2 {
+		t.Errorf("tags = %v", got)
+	}
+}
+
+func TestFormBodySeparator(t *testing.T) {
+	type payload struct {
+		Tags []string `json:"tags"`
+	}
+	body, err := FormBody(payload{Tags: []string{"a", "b"}}, FormEncoding{Name: "tags", Separator: ","})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := values["tags"]; len(got) != 1 || got[0] != "a,b" {
+		t.Fatalf("tags = %v", got)
+	}
+}
+
+func TestMultipartBodyNestedValues(t *testing.T) {
+	type payload struct {
+		Metadata map[string]string `json:"metadata"`
+		File     []byte            `json:"file"`
+	}
+	body, contentType, err := MultipartBody(payload{
+		Metadata: map[string]string{"role": "admin"},
+		File:     []byte("data"),
+	}, FormEncoding{Name: "file", ContentType: "application/pdf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	fields := make(map[string]string)
+	files := make(map[string]string)
+	partTypes := make(map[string]string)
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if part.FileName() != "" {
+			files[part.FormName()] = string(data)
+			partTypes[part.FormName()] = part.Header.Get("Content-Type")
+		} else {
+			fields[part.FormName()] = string(data)
+		}
+	}
+	if got := fields["metadata"]; got != `{"role":"admin"}` {
+		t.Errorf("metadata = %q", got)
+	}
+	if got := files["file"]; got != "data" {
+		t.Errorf("file = %q", got)
+	}
+	if got := partTypes["file"]; got != "application/pdf" {
+		t.Errorf("file content type = %q", got)
 	}
 }

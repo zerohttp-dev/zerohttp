@@ -106,7 +106,21 @@ test("form bodies sort, repeat arrays, and omit nulls", () => {
     }),
     "a=x&a=y&b=two&when=2020-01-02T03%3A04%3A05Z",
   )
-  assert.throws(() => formBody({ nested: { a: 1 } }), /nested form object/)
+})
+
+test("form bodies encode nested values and array separators", () => {
+  const body = formBody(
+    {
+      metadata: { role: "admin" },
+      items: [{ id: 1 }, { id: 2 }],
+      tags: ["a", "b"],
+    },
+    { tags: { separator: "," } },
+  )
+  const params = new URLSearchParams(body)
+  assert.equal(params.get("metadata"), '{"role":"admin"}')
+  assert.deepEqual(params.getAll("items"), ['{"id":1}', '{"id":2}'])
+  assert.deepEqual(params.getAll("tags"), ["a,b"])
 })
 
 test("multipart bodies write byte and binary file parts", async () => {
@@ -125,6 +139,14 @@ test("multipart bodies write byte and binary file parts", async () => {
   assert.ok(rawFile instanceof Blob)
   assert.equal(await rawFile.text(), "hello")
 
+  const typed = multipartBody(
+    { file: "hello" },
+    [{ name: "file", contentType: "application/pdf" }],
+  )
+  const typedFile = typed.get("file")
+  assert.ok(typedFile instanceof Blob)
+  assert.equal(typedFile.type, "application/pdf")
+
   const bytes = multipartBody({ file: new Uint8Array([1, 2, 3]) }, ["file"])
   const bytesFile = bytes.get("file")
   assert.ok(bytesFile instanceof Blob)
@@ -132,6 +154,14 @@ test("multipart bodies write byte and binary file parts", async () => {
     new Uint8Array(await bytesFile.arrayBuffer()),
     new Uint8Array([1, 2, 3]),
   )
+
+  const nested = multipartBody(
+    { metadata: { role: "admin" }, tags: ["a", "b"] },
+    [],
+    { tags: { separator: "|" } },
+  )
+  assert.equal(nested.get("metadata"), '{"role":"admin"}')
+  assert.equal(nested.get("tags"), "a|b")
 })
 
 test("named security selects a requirement and passes scopes", async () => {

@@ -31,6 +31,7 @@ type goMethod struct {
 	BodyArg            string
 	BodyRequired       bool
 	BodyKind           engine.BodyKind
+	FormEncodings      []engine.FormEncoding
 	ContentType        string
 	Accept             string
 	RawQuery           bool
@@ -280,6 +281,7 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 		bodyArg := ""
 		bodyRequired := false
 		bodyKind := engine.BodyJSON
+		var formEncodings []engine.FormEncoding
 		contentType := ""
 		if op.RequestBody != nil {
 			bodyKind = op.RequestBody.Kind
@@ -310,6 +312,7 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 			args = append(args, goArg{Name: "body", Type: bodyType})
 			bodyArg = "body"
 			bodyRequired = op.RequestBody.Required
+			formEncodings = op.RequestBody.FormEncodings
 			if bodyKind != engine.BodyMultipart &&
 				(bodyKind != engine.BodyJSON || op.RequestBody.MediaType != "application/json") {
 				contentType = op.RequestBody.MediaType
@@ -444,6 +447,7 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 			BodyArg:       bodyArg,
 			BodyRequired:  bodyRequired,
 			BodyKind:      bodyKind,
+			FormEncodings: formEncodings,
 			ContentType:   contentType,
 			Accept:        accept,
 			RawQuery:      rawQuery,
@@ -777,6 +781,25 @@ func methodErrorReturn(method goMethod) string {
 	return "return nil, err"
 }
 
+func formEncodingArgs(encodings []engine.FormEncoding) string {
+	if len(encodings) == 0 {
+		return ""
+	}
+	var args strings.Builder
+	for _, encoding := range encodings {
+		args.WriteString(", zhclient.FormEncoding{Name: ")
+		args.WriteString(strconv.Quote(encoding.Name))
+		args.WriteString(", Separator: ")
+		args.WriteString(strconv.Quote(encoding.Separator))
+		if encoding.ContentType != "" {
+			args.WriteString(", ContentType: ")
+			args.WriteString(strconv.Quote(encoding.ContentType))
+		}
+		args.WriteString("}")
+	}
+	return args.String()
+}
+
 func writeRequestBody(b *strings.Builder, method goMethod) {
 	if method.BodyArg == "" {
 		return
@@ -791,12 +814,12 @@ func writeRequestBody(b *strings.Builder, method goMethod) {
 		b.WriteString("\treq.Body = []byte(zhclient.Value(body))\n")
 	case engine.BodyForm:
 		b.WriteString("\tif body != nil {\n")
-		b.WriteString("\t\tdata, err := zhclient.FormBody(body)\n")
+		b.WriteString("\t\tdata, err := zhclient.FormBody(body" + formEncodingArgs(method.FormEncodings) + ")\n")
 		b.WriteString("\t\tif err != nil {\n\t\t\t" + errReturn + "\n\t\t}\n")
 		b.WriteString("\t\treq.Body = data\n\t}\n")
 	case engine.BodyMultipart:
 		b.WriteString("\tif body != nil {\n")
-		b.WriteString("\t\tdata, contentType, err := zhclient.MultipartBody(body)\n")
+		b.WriteString("\t\tdata, contentType, err := zhclient.MultipartBody(body" + formEncodingArgs(method.FormEncodings) + ")\n")
 		b.WriteString("\t\tif err != nil {\n\t\t\t" + errReturn + "\n\t\t}\n")
 		b.WriteString("\t\treq.Body = data\n\t\treq.ContentType = contentType\n\t}\n")
 	default:

@@ -279,7 +279,7 @@ func TestBuildRequestBodyFormValidation(t *testing.T) {
 		err  string
 	}{
 		{name: "array", ref: "Array", err: "must be an object"},
-		{name: "nested", ref: "Nested", err: "nested objects"},
+		{name: "nested", ref: "Nested"},
 		{name: "mixed", ref: "Mixed", err: "additionalProperties"},
 		{name: "object", ref: "Object"},
 		{name: "map", ref: "Map"},

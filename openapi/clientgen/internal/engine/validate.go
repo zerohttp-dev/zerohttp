@@ -75,6 +75,7 @@ func validateDocumentSchemas(doc *openapi.Document) error {
 		if err := validateRequestBodySchemas(
 			doc.Components.RequestBodies[name],
 			JSONPointer("components", "requestBodies", name),
+			doc.Components.Schemas,
 		); err != nil {
 			return err
 		}
@@ -100,14 +101,14 @@ func validateDocumentSchemas(doc *openapi.Document) error {
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
-		if err := validatePathSchemas(doc.Paths[path], path); err != nil {
+		if err := validatePathSchemas(doc.Paths[path], path, doc.Components.Schemas); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validatePathSchemas(item *openapi.PathItem, path string) error {
+func validatePathSchemas(item *openapi.PathItem, path string, components map[string]*openapi.Schema) error {
 	if item == nil {
 		return nil
 	}
@@ -133,7 +134,7 @@ func validatePathSchemas(item *openapi.PathItem, path string) error {
 				return err
 			}
 		}
-		if err := validateRequestBodySchemas(op.RequestBody, ptr+"/requestBody"); err != nil {
+		if err := validateRequestBodySchemas(op.RequestBody, ptr+"/requestBody", components); err != nil {
 			return err
 		}
 		statuses := make([]string, 0, len(op.Responses))
@@ -163,11 +164,47 @@ func validateParameterSchemas(parameter *openapi.Parameter, ptr string) error {
 	return nil
 }
 
-func validateRequestBodySchemas(body *openapi.RequestBody, ptr string) error {
+func validateRequestBodySchemas(
+	body *openapi.RequestBody,
+	ptr string,
+	components map[string]*openapi.Schema,
+) error {
 	if body == nil {
 		return nil
 	}
-	return validateContentSchemas(body.Content, ptr+"/content")
+	if err := validateContentSchemas(body.Content, ptr+"/content"); err != nil {
+		return err
+	}
+	names := make([]string, 0, len(body.Content))
+	for name := range body.Content {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		mediaType := body.Content[name]
+		if mediaType == nil {
+			continue
+		}
+		_, kind := bodyMediaRank(MediaBase(name))
+		if kind != BodyForm && kind != BodyMultipart {
+			if len(mediaType.Encoding) > 0 {
+				return fmt.Errorf(
+					"clientgen: %s/content/%s: encoding is only supported for form bodies",
+					ptr, EscapePointerToken(name),
+				)
+			}
+			continue
+		}
+		if _, err := buildFormEncodings(
+			mediaType.Schema,
+			mediaType.Encoding,
+			components,
+			"clientgen: "+ptr+"/content/"+EscapePointerToken(name)+": ",
+		); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validateResponseSchemas(response *openapi.Response, ptr string) error {

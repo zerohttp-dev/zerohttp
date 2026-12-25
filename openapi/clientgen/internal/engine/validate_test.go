@@ -283,6 +283,34 @@ func TestValidateDocumentSchemas(t *testing.T) {
 			}`,
 			want: "#/components/links: links are not supported",
 		},
+		{
+			name: "encoding on non-form body",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"paths": {"/x": {"post": {"operationId": "postX",
+					"requestBody": {"content": {"application/json": {
+						"schema": {"type": "string"},
+						"encoding": {"name": {}}
+					}}},
+					"responses": {"204": {"description": "none"}}
+				}}}
+			}`,
+			want: "encoding is only supported for form bodies",
+		},
+		{
+			name: "form encoding content type",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"paths": {"/x": {"post": {"operationId": "postX",
+					"requestBody": {"content": {"application/x-www-form-urlencoded": {
+						"schema": {"type": "object", "properties": {"meta": {"type": "object"}}},
+						"encoding": {"meta": {"contentType": "application/json"}}
+					}}},
+					"responses": {"204": {"description": "none"}}
+				}}}
+			}`,
+			want: "contentType applies only to file members",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

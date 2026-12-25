@@ -625,3 +625,76 @@ func TestGenerateTypeScriptSSEStringEnum(t *testing.T) {
 	}
 	compileTypeScript(t, dir)
 }
+
+func TestGenerateTypeScriptNestedFormBodies(t *testing.T) {
+	metadata := &openapi.Schema{
+		Type: openapi.Type{openapi.TypeObject},
+		Properties: map[string]*openapi.Schema{
+			"role": {Type: openapi.Type{openapi.TypeString}},
+		},
+	}
+	falseValue := false
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Form API", Version: "1.0.0"},
+		Paths: openapi.Paths{
+			"/form": &openapi.PathItem{Post: &openapi.Operation{
+				OperationID: "submitForm",
+				RequestBody: &openapi.RequestBody{Content: map[string]*openapi.MediaType{
+					"application/x-www-form-urlencoded": {
+						Schema: &openapi.Schema{
+							Type: openapi.Type{openapi.TypeObject},
+							Properties: map[string]*openapi.Schema{
+								"metadata": metadata,
+								"tags":     {Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}},
+							},
+						},
+						Encoding: map[string]*openapi.Encoding{
+							"tags": {Explode: &falseValue},
+						},
+					},
+				}},
+				Responses: openapi.Responses{"204": &openapi.Response{Description: "none"}},
+			}},
+			"/upload": &openapi.PathItem{Post: &openapi.Operation{
+				OperationID: "upload",
+				RequestBody: &openapi.RequestBody{Content: map[string]*openapi.MediaType{
+					"multipart/form-data": {
+						Schema: &openapi.Schema{
+							Type: openapi.Type{openapi.TypeObject},
+							Properties: map[string]*openapi.Schema{
+								"metadata": metadata,
+								"file":     {Type: openapi.Type{openapi.TypeString}, Format: "binary"},
+								"tags":     {Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}},
+							},
+						},
+						Encoding: map[string]*openapi.Encoding{
+							"file": {ContentType: "application/pdf"},
+							"tags": {Style: "pipeDelimited"},
+						},
+					},
+				}},
+				Responses: openapi.Responses{"204": &openapi.Response{Description: "none"}},
+			}},
+		},
+	}
+
+	dir := t.TempDir()
+	if err := clientgen.Generate(doc, clientgen.Options{Language: "ts", Out: dir}); err != nil {
+		t.Fatalf("clientgen.Generate() error = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "client.gen.ts")) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(data)
+	for _, want := range []string{
+		`formBody(body, {"tags": { separator: "," }})`,
+		`multipartBody(body, [{ name: "file", contentType: "application/pdf" }], {"tags": { separator: "|" }})`,
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("generated client is missing %q:\n%s", want, source)
+		}
+	}
+	compileTypeScript(t, dir)
+}

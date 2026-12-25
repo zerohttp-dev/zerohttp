@@ -64,10 +64,19 @@ const (
 )
 
 type RequestBody struct {
-	Required  bool
-	MediaType string
-	Schema    *openapi.Schema
-	Kind      BodyKind
+	Required      bool
+	MediaType     string
+	Schema        *openapi.Schema
+	Kind          BodyKind
+	FormEncodings []FormEncoding
+}
+
+// FormEncoding overrides how a form body member serializes an array.
+// Separator is empty when the member repeats, and otherwise joins elements.
+type FormEncoding struct {
+	Name        string
+	Separator   string
+	ContentType string
 }
 
 type BodyKind int
@@ -607,6 +616,10 @@ func buildRequestBody(
 		return nil, fmt.Errorf("clientgen: %s %s: request body has no supported content", method, path)
 	}
 	schema := content.Schema
+	var (
+		encodings []FormEncoding
+		err       error
+	)
 	switch kind {
 	case BodyJSON:
 		if schema == nil {
@@ -634,13 +647,23 @@ func buildRequestBody(
 		if err := validateFormBody(schema, components, method, path, mediaType); err != nil {
 			return nil, err
 		}
+		encodings, err = buildFormEncodings(
+			schema,
+			content.Encoding,
+			components,
+			fmt.Sprintf("clientgen: %s %s: request body %s: ", method, path, mediaType),
+		)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return &RequestBody{
-		Required:  body.Required,
-		MediaType: mediaType,
-		Schema:    schema,
-		Kind:      kind,
+		Required:      body.Required,
+		MediaType:     mediaType,
+		Schema:        schema,
+		Kind:          kind,
+		FormEncodings: encodings,
 	}, nil
 }
 
@@ -904,6 +927,145 @@ func validateFormBody(
 	return nil
 }
 
+// buildFormEncodings validates OpenAPI encoding metadata and returns the
+// non-default array separators used by the form runtimes.
+func buildFormEncodings(
+	schema *openapi.Schema,
+	encoding map[string]*openapi.Encoding,
+	components map[string]*openapi.Schema,
+	prefix string,
+) ([]FormEncoding, error) {
+	if len(encoding) == 0 || schema == nil {
+		return nil, nil
+	}
+	resolved, err := resolveFormSchema(schema, components, prefix, 0, map[string]bool{})
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(encoding))
+	for name := range encoding {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var encodings []FormEncoding
+	for _, name := range names {
+		item := encoding[name]
+		if item == nil {
+			continue
+		}
+		property := resolved.Properties[name]
+		if property == nil {
+			return nil, fmt.Errorf("%sencoding for unknown property %q", prefix, name)
+		}
+		if len(item.Headers) > 0 {
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: headers are not supported",
+				prefix, name,
+			)
+		}
+		if item.AllowReserved {
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: allowReserved is not supported",
+				prefix, name,
+			)
+		}
+
+		member, err := resolveFormSchema(
+			property,
+			components,
+			prefix+"property "+strconv.Quote(name)+": ",
+			0,
+			map[string]bool{},
+		)
+		if err != nil {
+			return nil, err
+		}
+		types := formTypes(member)
+		isArray := len(types) == 1 && types[0] == openapi.TypeArray
+		if len(types) == 0 && member.Items != nil {
+			isArray = true
+		}
+		fileMember := formFileMember(member, components, prefix)
+		switch item.Style {
+		case "", "form":
+		case "spaceDelimited", "pipeDelimited":
+			if !isArray {
+				return nil, fmt.Errorf(
+					"%sencoding for property %q: style %q applies only to arrays",
+					prefix, name, item.Style,
+				)
+			}
+		default:
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: style %q is not supported",
+				prefix, name, item.Style,
+			)
+		}
+
+		explode := true
+		if item.Explode != nil {
+			explode = *item.Explode
+		}
+		if !isArray && !explode {
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: explode false applies only to arrays",
+				prefix, name,
+			)
+		}
+
+		separator := ""
+		if isArray {
+			switch {
+			case item.Style == "spaceDelimited":
+				separator = " "
+			case item.Style == "pipeDelimited":
+				separator = "|"
+			case !explode:
+				separator = ","
+			}
+		}
+		if fileMember && separator != "" {
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: file arrays repeat and cannot be joined",
+				prefix, name,
+			)
+		}
+		if item.ContentType != "" && !fileMember {
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: contentType applies only to file members",
+				prefix, name,
+			)
+		}
+		if separator != "" || (fileMember && item.ContentType != "") {
+			encodings = append(encodings, FormEncoding{
+				Name:        name,
+				Separator:   separator,
+				ContentType: item.ContentType,
+			})
+		}
+	}
+	return encodings, nil
+}
+
+func formFileMember(
+	schema *openapi.Schema,
+	components map[string]*openapi.Schema,
+	prefix string,
+) bool {
+	types := formTypes(schema)
+	if len(types) == 1 && types[0] == openapi.TypeArray && schema.Items != nil {
+		items, err := resolveFormSchema(schema.Items, components, prefix, 0, map[string]bool{})
+		if err != nil {
+			return false
+		}
+		schema = items
+		types = formTypes(schema)
+	}
+	return len(types) == 1 && types[0] == openapi.TypeString &&
+		(schema.Format == "binary" || schema.Format == "byte")
+}
+
 func validateFormMember(
 	schema *openapi.Schema,
 	components map[string]*openapi.Schema,
@@ -928,7 +1090,7 @@ func validateFormMember(
 		if resolved.Items != nil {
 			types = openapi.Type{openapi.TypeArray}
 		} else if resolved.Properties != nil || resolved.AdditionalProperties != nil {
-			return errors.New(prefix + ": nested objects are not supported in form bodies")
+			return nil
 		} else {
 			return nil
 		}
@@ -937,13 +1099,9 @@ func validateFormMember(
 		return fmt.Errorf("%s: union type %v is not supported in form bodies", prefix, []string(types))
 	}
 	switch types[0] {
-	case openapi.TypeArray:
-		if resolved.Items == nil {
-			return nil
-		}
-		return validateFormMember(resolved.Items, components, prefix+" items")
-	case openapi.TypeObject:
-		return errors.New(prefix + ": nested objects are not supported in form bodies")
+	case openapi.TypeArray, openapi.TypeObject:
+		// Arrays and nested objects are encoded as JSON text values.
+		return nil
 	case openapi.TypeString, openapi.TypeInteger, openapi.TypeNumber, openapi.TypeBoolean:
 		return nil
 	default:
