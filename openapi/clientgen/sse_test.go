@@ -70,6 +70,39 @@ func TestGeneratedSSE(t *testing.T) {
 			want:   []string{"*zhsse.Stream[*string]", "zhsse.Ptr(zhsse.String)"},
 		},
 		{
+			name: "nullable ref string event",
+			schema: &openapi.Schema{AnyOf: []*openapi.Schema{
+				{Ref: openapi.Ref("Tick")},
+				{Type: openapi.Type{openapi.TypeNull}},
+			}},
+			components: map[string]*openapi.Schema{
+				"Tick": matrixString(),
+			},
+			want: []string{"*zhsse.Stream[*Tick]", "zhsse.Ptr(zhsse.Text[Tick])"},
+		},
+		{
+			name: "nullable ref date-time event",
+			schema: &openapi.Schema{AnyOf: []*openapi.Schema{
+				{Ref: openapi.Ref("Stamped")},
+				{Type: openapi.Type{openapi.TypeNull}},
+			}},
+			components: map[string]*openapi.Schema{
+				"Stamped": {Type: openapi.Type{openapi.TypeString}, Format: "date-time"},
+			},
+			want: []string{"*zhsse.Stream[*Stamped]", "zhsse.Ptr(zhsse.Time)"},
+		},
+		{
+			name: "nullable ref byte event",
+			schema: &openapi.Schema{AnyOf: []*openapi.Schema{
+				{Ref: openapi.Ref("Blob")},
+				{Type: openapi.Type{openapi.TypeNull}},
+			}},
+			components: map[string]*openapi.Schema{
+				"Blob": {Type: openapi.Type{openapi.TypeString}, Format: "byte"},
+			},
+			want: []string{"*zhsse.Stream[*Blob]", "zhsse.Ptr(zhsse.Raw[Blob])"},
+		},
+		{
 			name:   "ref byte event",
 			schema: &openapi.Schema{Ref: openapi.Ref("Blob")},
 			components: map[string]*openapi.Schema{

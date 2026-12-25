@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -166,7 +167,7 @@ func retryAfter(header http.Header) time.Duration {
 		return 0
 	}
 	if seconds, err := strconv.Atoi(value); err == nil {
-		if seconds <= 0 {
+		if seconds <= 0 || int64(seconds) > math.MaxInt64/int64(time.Second) {
 			return 0
 		}
 		return time.Duration(seconds) * time.Second

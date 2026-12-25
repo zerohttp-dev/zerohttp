@@ -126,8 +126,9 @@ if err != nil {
 `Pagination` reads `X-Total`, `X-Total-Pages`, `X-Page`, and `X-Per-Page`, and
 derives previous and next navigation when the optional headers are absent. The
 iterator follows the reported next page, never mutates the caller's params, and
-stops when no valid next page remains. `zhpagination.FromHeader` parses the
-same metadata from an `http.Header` directly.
+stops when no valid next page remains or a page request returns 304 Not
+Modified. `zhpagination.FromHeader` parses the same metadata from an
+`http.Header` directly.
 
 ## Server-sent events
 

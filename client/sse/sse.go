@@ -166,7 +166,7 @@ func newDecoder[T any](r io.Reader, decode DecodeFunc[T], lastEventID string) *D
 	}
 }
 
-// LastEventID returns the most recently dispatched event ID. An ID from a
+// LastEventID returns the most recently committed event ID. An ID from a
 // truncated event is not committed. It is the value sent in Last-Event-ID when
 // resuming.
 func (d *Decoder[T]) LastEventID() string {
@@ -341,22 +341,28 @@ func NewStream[T any](
 	events := &Stream[T]{
 		ctx:       ctx,
 		stream:    stream,
-		decoder:   newDecoder(stream.Body, cfg.Decode, ""),
 		decode:    cfg.Decode,
 		reconnect: cfg.Reconnect,
 		retry:     retry,
 	}
 	if stream.StatusCode == http.StatusNoContent {
 		events.done = true
-	} else if err := validateEventStream(stream); err != nil {
-		events.terminalErr = err
+		return events
 	}
+	if err := validateEventStream(stream); err != nil {
+		events.terminalErr = err
+		return events
+	}
+	events.decoder = newDecoder(stream.Body, cfg.Decode, "")
 	return events
 }
 
-// LastEventID returns the most recent event ID received. It is the value sent
-// when the stream reconnects.
+// LastEventID returns the most recently committed event ID. It is the value
+// sent when the stream reconnects.
 func (s *Stream[T]) LastEventID() string {
+	if s.decoder == nil {
+		return ""
+	}
 	return s.decoder.LastEventID()
 }
 
@@ -403,15 +409,20 @@ func (s *Stream[T]) Next() (Event[T], error) {
 		if reconnectErr != nil {
 			return Event[T]{}, reconnectErr
 		}
-		if next == nil || next.Body == nil {
+		if next == nil {
+			return Event[T]{}, errors.New("sse: reconnect returned an empty stream")
+		}
+		if next.StatusCode == http.StatusNoContent {
+			_ = s.stream.Close()
+			s.stream = next
+			s.done = true
+			return Event[T]{}, io.EOF
+		}
+		if next.Body == nil {
 			return Event[T]{}, errors.New("sse: reconnect returned an empty stream")
 		}
 		_ = s.stream.Close()
 		s.stream = next
-		if next.StatusCode == http.StatusNoContent {
-			s.done = true
-			return Event[T]{}, io.EOF
-		}
 		if contentTypeErr := validateEventStream(next); contentTypeErr != nil {
 			s.terminalErr = contentTypeErr
 			return Event[T]{}, contentTypeErr

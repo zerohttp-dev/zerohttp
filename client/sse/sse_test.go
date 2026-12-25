@@ -274,7 +274,6 @@ func TestStreamStopsOnNoContent(t *testing.T) {
 	reconnects := 0
 	stream := NewStream(context.Background(), &zhclient.Stream{
 		StatusCode: http.StatusNoContent,
-		Body:       io.NopCloser(strings.NewReader("")),
 	}, StreamConfig[string]{
 		Decode: String,
 		Reconnect: func(context.Context, string) (*zhclient.Stream, error) {
@@ -288,6 +287,9 @@ func TestStreamStopsOnNoContent(t *testing.T) {
 	}
 	if _, err := stream.Next(); !errors.Is(err, io.EOF) {
 		t.Fatalf("second Next() error = %v, want EOF", err)
+	}
+	if stream.LastEventID() != "" {
+		t.Fatalf("LastEventID() = %q", stream.LastEventID())
 	}
 	if reconnects != 0 {
 		t.Fatalf("reconnected %d times after 204", reconnects)
@@ -327,7 +329,6 @@ func TestStreamReconnectNoContent(t *testing.T) {
 			reconnects++
 			return &zhclient.Stream{
 				StatusCode: http.StatusNoContent,
-				Body:       io.NopCloser(strings.NewReader("")),
 			}, nil
 		},
 	})

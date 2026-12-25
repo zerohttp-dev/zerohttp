@@ -93,12 +93,13 @@ func (b *typeBuilder) sseSchema(
 		}
 		return b.sseSchema(target, ptr, depth+1)
 	}
-	if len(schema.AnyOf) > 0 || containsType(schema.Type, openapi.TypeNull) {
+	if len(schema.OneOf) == 0 &&
+		(len(schema.AnyOf) > 0 || containsType(schema.Type, openapi.TypeNull)) {
 		base, _, err := b.unwrapNullable(schema, ptr)
 		if err != nil {
 			return nil, err
 		}
-		return base, nil
+		return b.sseSchema(base, ptr, depth+1)
 	}
 	return schema, nil
 }

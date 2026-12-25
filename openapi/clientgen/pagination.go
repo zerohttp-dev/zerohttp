@@ -162,7 +162,8 @@ func writePaginationMethods(b *strings.Builder, methods []goMethod) {
 		b.WriteString("//\n")
 		b.WriteString("// It starts with params and requests the next page while the response reports\n")
 		b.WriteString("// one. The caller's params are not modified. Request and response errors are\n")
-		b.WriteString("// yielded as they occur.\n")
+		b.WriteString("// yielded as they occur. A response without a page body, such as 304 Not\n")
+		b.WriteString("// Modified, stops iteration without yielding a page.\n")
 		fmt.Fprintf(
 			b,
 			"func (c *Client) %sPages(ctx context.Context, params *%sParams) iter.Seq2[%s, error] {\n",
@@ -173,6 +174,7 @@ func writePaginationMethods(b *strings.Builder, methods []goMethod) {
 		b.WriteString("\t\tfor {\n")
 		fmt.Fprintf(b, "\t\t\tresult, err := c.%s(ctx, next)\n", method.Name)
 		b.WriteString("\t\t\tif err != nil {\n\t\t\t\tyield(nil, err)\n\t\t\t\treturn\n\t\t\t}\n")
+		fmt.Fprintf(b, "\t\t\tif result.%s == nil {\n\t\t\t\treturn\n\t\t\t}\n", page.ResultStatus)
 		b.WriteString("\t\t\tinfo, err := result.Pagination()\n")
 		b.WriteString("\t\t\tif err != nil {\n\t\t\t\tyield(nil, err)\n\t\t\t\treturn\n\t\t\t}\n")
 		fmt.Fprintf(b, "\t\t\tif !yield(*result.%s, nil) {\n\t\t\t\treturn\n\t\t\t}\n", page.ResultStatus)

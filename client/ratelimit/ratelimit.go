@@ -1,8 +1,8 @@
 // Package ratelimit parses rate limit response headers.
 //
 // It understands the IETF RateLimit-Policy and RateLimit headers and the
-// legacy X-RateLimit-* headers. Generated result types for operations that
-// declare rate limit headers expose a RateLimit method.
+// legacy X-RateLimit-* headers. Generated result and error types for
+// operations that declare rate limit headers expose a RateLimitInfo method.
 package ratelimit
 
 import (
@@ -155,7 +155,7 @@ func parseRetryAfter(value string) time.Duration {
 // secondsDuration converts a non-negative seconds count to a duration. It
 // reports false when the count is negative or would overflow time.Duration.
 func secondsDuration(seconds int) (time.Duration, bool) {
-	if seconds < 0 || seconds > math.MaxInt64/int(time.Second) {
+	if seconds < 0 || int64(seconds) > math.MaxInt64/int64(time.Second) {
 		return 0, false
 	}
 	return time.Duration(seconds) * time.Second, true

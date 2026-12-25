@@ -704,9 +704,10 @@ func buildResponses(method, path string, responses openapi.Responses, allowAny b
 	return successes, nil
 }
 
-// buildFailures returns every documented non-2xx response. Exact codes come
-// first, then status ranges, then default. A failure response that is not
-// decodable as JSON or text contributes only its status, headers, and raw body.
+// buildFailures returns every documented non-2xx response except 304 Not
+// Modified, which is a successful result. Exact codes come first, then status
+// ranges, then default. A failure response that is not decodable as JSON or
+// text contributes only its status, headers, and raw body.
 func buildFailures(method, path string, responses openapi.Responses, allowAny bool) ([]*responseIR, error) {
 	type entry struct {
 		status string

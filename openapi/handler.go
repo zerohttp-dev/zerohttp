@@ -59,8 +59,9 @@ type Endpoint struct {
 
 	// RateLimited documents the response headers written by the rate limit
 	// middleware. Both the standard RateLimit headers and the legacy
-	// X-RateLimit headers are documented as optional. Generated clients expose
-	// typed rate limit metadata.
+	// X-RateLimit headers are documented as optional, and a 429 response
+	// documents the rejection with Retry-After. Generated clients expose
+	// typed rate limit metadata on results and errors.
 	RateLimited bool
 }
 
