@@ -658,8 +658,8 @@ func buildSuccess(method, path string, responses openapi.Responses, allowAny boo
 	return successes[0], nil
 }
 
-// buildResponses returns every documented 2xx response, with a wildcard 2XX
-// last. Statuses may carry different bodies and headers.
+// buildResponses returns every documented 2xx response and 304 Not Modified,
+// with a wildcard 2XX last. Statuses may carry different bodies and headers.
 func buildResponses(method, path string, responses openapi.Responses, allowAny bool) ([]*responseIR, error) {
 	type entry struct {
 		status string
@@ -674,6 +674,10 @@ func buildResponses(method, path string, responses openapi.Responses, allowAny b
 		}
 		if status == "2XX" {
 			entries = append(entries, entry{status: status, resp: resp, code: 300})
+			continue
+		}
+		if status == "304" {
+			entries = append(entries, entry{status: status, resp: resp, code: 304})
 			continue
 		}
 		code, err := strconv.Atoi(status)
@@ -700,9 +704,10 @@ func buildResponses(method, path string, responses openapi.Responses, allowAny b
 	return successes, nil
 }
 
-// buildFailures returns every documented non-2xx response. Exact codes come
-// first, then status ranges, then default. A failure response that is not
-// decodable as JSON or text contributes only its status, headers, and raw body.
+// buildFailures returns every documented non-2xx response except 304 Not
+// Modified, which is a successful result. Exact codes come first, then status
+// ranges, then default. A failure response that is not decodable as JSON or
+// text contributes only its status, headers, and raw body.
 func buildFailures(method, path string, responses openapi.Responses, allowAny bool) ([]*responseIR, error) {
 	type entry struct {
 		status string
@@ -719,6 +724,9 @@ func buildFailures(method, path string, responses openapi.Responses, allowAny bo
 		switch {
 		case status == "default":
 			entries = append(entries, entry{status: status, resp: resp, rank: 2})
+		case status == "304":
+			// 304 Not Modified is a successful result, not a failure.
+			continue
 		case isStatusRange(status, '1'), isStatusRange(status, '3'),
 			isStatusRange(status, '4'), isStatusRange(status, '5'):
 			entries = append(entries, entry{status: status, resp: resp, rank: 1, code: int(status[0] - '0')})
@@ -761,7 +769,9 @@ func buildResponse(method, path, status string, resp *openapi.Response, allowAny
 		Description: resp.Description,
 		Headers:     resp.Headers,
 	}
-	if len(resp.Content) == 0 {
+	if status == "304" || len(resp.Content) == 0 {
+		// A 304 Not Modified never carries a body, even when the document
+		// reuses the representation schema.
 		response.Kind = responseNone
 		return response, nil
 	}

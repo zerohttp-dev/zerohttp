@@ -40,6 +40,29 @@ type Endpoint struct {
 	// generators can use those headers to expose pagination metadata and
 	// page iterators.
 	Paginated bool
+
+	// Idempotent documents the contract of the idempotency middleware. It
+	// adds an Idempotency-Key request header and an X-Idempotency-Replay
+	// response header. Generated clients create a key per call and reuse it
+	// across retries.
+	Idempotent bool
+
+	// Conditional documents conditional request support. It adds If-None-Match
+	// and If-Match request headers, an ETag response header, a 304 response for
+	// GET and HEAD, and a 412 response for failed preconditions. Generated
+	// clients expose the ETag and treat 304 as a successful result.
+	Conditional bool
+
+	// Prefer documents RFC 7240 preference support. It adds a Prefer request
+	// header and a Preference-Applied response header.
+	Prefer bool
+
+	// RateLimited documents the response headers written by the rate limit
+	// middleware. Both the standard RateLimit headers and the legacy
+	// X-RateLimit headers are documented as optional, and a 429 response
+	// documents the rejection with Retry-After. Generated clients expose
+	// typed rate limit metadata on results and errors.
+	RateLimited bool
 }
 
 // NoBody is a request type for typed handlers that take no request body.

@@ -1195,4 +1195,9 @@ func TestRetryAfter(t *testing.T) {
 	if got := retryAfter(header); got != 0 {
 		t.Errorf("negative = %v", got)
 	}
+
+	header.Set("Retry-After", "9223372037")
+	if got := retryAfter(header); got != 0 {
+		t.Errorf("overflow = %v", got)
+	}
 }

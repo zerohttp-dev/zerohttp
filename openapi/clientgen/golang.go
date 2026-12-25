@@ -16,40 +16,50 @@ type goArg struct {
 }
 
 type goMethod struct {
-	Name          string
-	Doc           string
-	Args          []goArg
-	Response      string
-	ResponseValue string
-	Method        string
-	PathExpr      string
-	Query         []goParam
-	Header        []goParam
-	Cookies       []goParam
-	BodyArg       string
-	BodyRequired  bool
-	BodyKind      bodyKind
-	ContentType   string
-	Accept        string
-	RawQuery      bool
-	BaseURL       string
-	Security      [][]goSecurityScheme
-	SecuritySet   bool
-	ResponseKind  responseKind
-	ErrorDecoder  string
-	Pagination    *goPagination
+	Name               string
+	Doc                string
+	Args               []goArg
+	Response           string
+	ResponseValue      string
+	Method             string
+	PathExpr           string
+	Query              []goParam
+	Header             []goParam
+	Cookies            []goParam
+	BodyArg            string
+	BodyRequired       bool
+	BodyKind           bodyKind
+	ContentType        string
+	Accept             string
+	RawQuery           bool
+	BaseURL            string
+	Security           [][]goSecurityScheme
+	SecuritySet        bool
+	ResponseKind       responseKind
+	ErrorDecoder       string
+	Pagination         *goPagination
+	SSE                *goSSE
+	AutoIdempotencyKey bool
+	AllowNotModified   bool
+}
+
+// goSSE describes a typed Server-Sent Events response.
+type goSSE struct {
+	EventType string
+	Decode    string
 }
 
 type goParam struct {
-	Name          string
-	Field         string
-	Type          string
-	Pointer       bool
-	Slice         bool
-	Kind          parameterKind
-	Style         string
-	Explode       bool
-	AllowReserved bool
+	Name               string
+	Field              string
+	Type               string
+	Pointer            bool
+	Slice              bool
+	Kind               parameterKind
+	Style              string
+	Explode            bool
+	AllowReserved      bool
+	AutoIdempotencyKey bool
 }
 
 type goParams struct {
@@ -171,6 +181,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			"context": true, "http": true, "url": true, "zhclient": true,
 			"json": true, "time": true, "io": true, "rawQuery": true,
 			"data": true, "stream": true, "err": true,
+			"reconnect": true, "lastEventID": true,
 		}
 		args := []goArg{{Name: "ctx", Type: "context.Context"}}
 
@@ -246,6 +257,9 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 					Style:         param.Style,
 					Explode:       param.Explode,
 					AllowReserved: param.AllowReserved,
+					AutoIdempotencyKey: param.In == "header" &&
+						strings.EqualFold(param.Name, "Idempotency-Key") &&
+						!param.Required,
 				}
 				switch param.In {
 				case "query":
@@ -304,6 +318,7 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 		accept := ""
 		responseKind := responseJSON
 		var pageIter *goPagination
+		var sseInfo *goSSE
 		if op.NeedsResult {
 			pointer := jsonPointer("paths", op.Path, strings.ToLower(op.Method), "responses")
 			resultName, err := g.buildResult(methodName, pointer, op.Successes)
@@ -351,6 +366,28 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			case responseStream:
 				responseType = "*zhclient.Stream"
 				responseValue = "zhclient.Stream"
+				ptr := jsonPointer(
+					"paths", op.Path, strings.ToLower(op.Method), "responses",
+					op.Success.Status, "content", op.Success.MediaType, "schema",
+				)
+				if mediaBase(op.Success.MediaType) == "text/event-stream" && op.Success.Schema != nil {
+					eventType, err := g.tb.goTypeDir(
+						op.Success.Schema,
+						methodName+"Event",
+						ptr,
+						dirOutput,
+					)
+					if err != nil {
+						return nil, err
+					}
+					decode, err := g.sseDecodeFor(op.Success.Schema, ptr, eventType)
+					if err != nil {
+						return nil, err
+					}
+					sseInfo = &goSSE{EventType: eventType, Decode: decode}
+					responseType = "*zhsse.Stream[" + eventType + "]"
+					responseValue = "zhsse.Stream[" + eventType + "]"
+				}
 			}
 			if op.Success.MediaType != "application/json" {
 				accept = op.Success.MediaType
@@ -386,9 +423,13 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			}
 			methodSecurity = append(methodSecurity, schemes)
 		}
+		methodDocumentation := methodDoc(op, methodName)
+		if sseInfo != nil {
+			methodDocumentation += "\n\nThe response is read as a typed Server-Sent Events stream. Use Events or Next and close the stream when done."
+		}
 		g.methods = append(g.methods, goMethod{
 			Name:          methodName,
-			Doc:           methodDoc(op, methodName),
+			Doc:           methodDocumentation,
 			Args:          args,
 			Response:      responseType,
 			ResponseValue: responseValue,
@@ -409,6 +450,13 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 			ResponseKind:  responseKind,
 			ErrorDecoder:  errorDecoder,
 			Pagination:    pageIter,
+			SSE:           sseInfo,
+			AutoIdempotencyKey: slices.ContainsFunc(headerParams, func(param goParam) bool {
+				return param.AutoIdempotencyKey
+			}),
+			AllowNotModified: slices.ContainsFunc(op.Successes, func(response *responseIR) bool {
+				return response.Status == "304"
+			}),
 		})
 	}
 	g.security = buildSecurityConstants(api, g.tb.names)
@@ -547,6 +595,10 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		if method.Pagination != nil {
 			imports = append(imports, `"iter"`)
 		}
+		if method.SSE != nil {
+			imports = append(imports, `zhsse "go.zerohttp.dev/client/v2/sse"`)
+			imports = append(imports, typeImportPathsForString(method.SSE.EventType)...)
+		}
 		for _, arg := range method.Args {
 			imports = append(imports, typeImportPathsForString(arg.Type)...)
 		}
@@ -613,6 +665,10 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		if len(method.Header) > 0 {
 			b.WriteString("\tvar header http.Header\n")
 		}
+		if method.AutoIdempotencyKey {
+			b.WriteString("\theader = make(http.Header)\n")
+			b.WriteString("\theader.Set(\"Idempotency-Key\", zhclient.NewIdempotencyKey())\n")
+		}
 		if len(method.Cookies) > 0 {
 			b.WriteString("\tvar cookies []*http.Cookie\n")
 		}
@@ -622,8 +678,8 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 			if len(method.Query) > 0 {
 				b.WriteString("\t\tquery = make(url.Values)\n")
 			}
-			if len(method.Header) > 0 {
-				b.WriteString("\t\theader = make(http.Header)\n")
+			if len(method.Header) > 0 && !method.AutoIdempotencyKey {
+				b.WriteString("\t\tif header == nil {\n\t\t\theader = make(http.Header)\n\t\t}\n")
 			}
 			for _, param := range method.Query {
 				writeQueryParam(&b, param, returnOnError)
@@ -665,12 +721,33 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 		if method.ErrorDecoder != "" {
 			fmt.Fprintf(&b, "\treq.ErrorDecoder = &%s{}\n", method.ErrorDecoder)
 		}
+		if method.AllowNotModified {
+			b.WriteString("\treq.AllowNotModified = true\n")
+		}
 		writeRequestBody(&b, method)
 		writeSecurity(&b, method)
 
 		switch method.ResponseKind {
 		case responseStream:
-			b.WriteString("\treturn c.Client.DoStream(ctx, req)\n")
+			if method.SSE == nil {
+				b.WriteString("\treturn c.Client.DoStream(ctx, req)\n")
+				break
+			}
+			b.WriteString("\tstream, err := c.Client.DoStream(ctx, req)\n")
+			b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+			b.WriteString("\treconnect := func(ctx context.Context, lastEventID string) (*zhclient.Stream, error) {\n")
+			b.WriteString("\t\tnext := req\n")
+			b.WriteString("\t\tif req.Header != nil {\n\t\t\tnext.Header = req.Header.Clone()\n")
+			b.WriteString("\t\t} else {\n\t\t\tnext.Header = make(http.Header)\n\t\t}\n")
+			b.WriteString("\t\tif lastEventID != \"\" {\n")
+			b.WriteString("\t\t\tnext.Header.Set(zhsse.LastEventIDHeader, lastEventID)\n")
+			b.WriteString("\t\t}\n")
+			b.WriteString("\t\treturn c.Client.DoStream(ctx, next)\n\t}\n")
+			fmt.Fprintf(
+				&b,
+				"\treturn zhsse.NewStream(ctx, stream, zhsse.StreamConfig[%s]{Decode: %s, Reconnect: reconnect}), nil\n",
+				method.SSE.EventType, method.SSE.Decode,
+			)
 		case responseText:
 			b.WriteString("\tstream, err := c.Client.DoStream(ctx, req)\n")
 			b.WriteString("\tif err != nil {\n\t\treturn \"\", err\n\t}\n")

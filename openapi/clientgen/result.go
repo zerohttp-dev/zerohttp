@@ -2,6 +2,7 @@ package clientgen
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,18 @@ func (g *goBuilder) buildResult(methodName, ptr string, successes []*responseIR)
 		// Pagination is a generated method, so a header named Pagination must
 		// not claim the same Go field name.
 		used["Pagination"] = true
+	}
+	def.Result.NotModified = slices.ContainsFunc(successes, func(response *responseIR) bool {
+		return response.Status == "304"
+	})
+	if def.Result.NotModified {
+		used["NotModified"] = true
+	}
+	def.Result.RateLimited = hasRateLimitHeaders(headerNames)
+	if def.Result.RateLimited {
+		// RateLimitInfo is a generated method, so a header named RateLimitInfo
+		// must not claim the same Go field name.
+		used["RateLimitInfo"] = true
 	}
 
 	for _, headerName := range headerNames {
@@ -212,6 +225,9 @@ func resultImportPaths(def *typeIR) []string {
 	if def.Result.Paginated {
 		paths = append(paths, `zhpagination "go.zerohttp.dev/client/v2/pagination"`)
 	}
+	if def.Result.RateLimited {
+		paths = append(paths, `zhratelimit "go.zerohttp.dev/client/v2/ratelimit"`)
+	}
 	needsJSON := false
 	needsFmt := false
 	needsStrconv := false
@@ -263,6 +279,9 @@ func writeResult(b *strings.Builder, def *typeIR) {
 	fmt.Fprintf(b, "type %s struct {\n", def.Name)
 	b.WriteString("\tStatusCode int\n")
 	b.WriteString("\tHeader http.Header\n")
+	if result.NotModified {
+		b.WriteString("\tNotModified bool\n")
+	}
 	for _, header := range result.Headers {
 		if header.Doc != "" {
 			writeComment(b, header.Doc)
@@ -284,6 +303,9 @@ func writeResult(b *strings.Builder, def *typeIR) {
 	fmt.Fprintf(b, "func (r *%s) DecodeResponse(status int, header http.Header, body []byte) error {\n", def.Name)
 	b.WriteString("\tr.StatusCode = status\n")
 	b.WriteString("\tr.Header = header\n")
+	if result.NotModified {
+		b.WriteString("\tr.NotModified = status == http.StatusNotModified\n")
+	}
 	for _, header := range result.Headers {
 		writeResultHeader(b, header)
 	}
@@ -311,6 +333,11 @@ func writeResult(b *strings.Builder, def *typeIR) {
 		b.WriteString("\n// Pagination returns the pagination metadata from the response headers.\n")
 		fmt.Fprintf(b, "func (r *%s) Pagination() (zhpagination.Info, error) {\n", def.Name)
 		b.WriteString("\treturn zhpagination.FromHeader(r.Header)\n}\n")
+	}
+	if result.RateLimited {
+		b.WriteString("\n// RateLimitInfo returns the rate limit metadata from the response headers.\n")
+		fmt.Fprintf(b, "func (r *%s) RateLimitInfo() (zhratelimit.Info, bool) {\n", def.Name)
+		b.WriteString("\treturn zhratelimit.FromHeader(r.Header)\n}\n")
 	}
 }
 

@@ -7,7 +7,8 @@ import (
 
 // failureIR describes the documented non-2xx responses of an operation.
 type failureIR struct {
-	Statuses []failureStatusIR
+	Statuses    []failureStatusIR
+	RateLimited bool
 }
 
 type failureStatusIR struct {
@@ -31,7 +32,11 @@ func (g *goBuilder) buildFailure(methodName, ptr string, failures []*responseIR)
 	g.tb.types[name] = def
 
 	used := make(map[string]bool, len(failures))
+	var headerNames []string
 	for _, failure := range failures {
+		for name := range failure.Headers {
+			headerNames = append(headerNames, name)
+		}
 		field := failureField(failure.Status, used)
 		status := failureStatusIR{
 			Code:  failure.Status,
@@ -58,6 +63,7 @@ func (g *goBuilder) buildFailure(methodName, ptr string, failures []*responseIR)
 		}
 		def.Failure.Statuses = append(def.Failure.Statuses, status)
 	}
+	def.Failure.RateLimited = hasRateLimitHeaders(headerNames)
 	return name, nil
 }
 
@@ -78,6 +84,9 @@ func failureImportPaths(def *typeIR) []string {
 	paths := []string{`zhclient "go.zerohttp.dev/client/v2"`}
 	if def.Failure == nil {
 		return paths
+	}
+	if def.Failure.RateLimited {
+		paths = append(paths, `zhratelimit "go.zerohttp.dev/client/v2/ratelimit"`)
 	}
 	for _, status := range def.Failure.Statuses {
 		if status.Kind == responseJSON {
@@ -111,6 +120,13 @@ func writeFailure(b *strings.Builder, def *typeIR) {
 
 	b.WriteString("// Unwrap returns the underlying client error.\n")
 	fmt.Fprintf(b, "func (e *%s) Unwrap() error {\n\treturn e.Base\n}\n\n", def.Name)
+
+	if failure.RateLimited {
+		b.WriteString("// RateLimitInfo returns the rate limit metadata from the response headers.\n")
+		fmt.Fprintf(b, "func (e *%s) RateLimitInfo() (zhratelimit.Info, bool) {\n", def.Name)
+		b.WriteString("\tif e.Base == nil {\n\t\treturn zhratelimit.Info{}, false\n\t}\n")
+		b.WriteString("\treturn zhratelimit.FromHeader(e.Base.Header)\n}\n\n")
+	}
 
 	b.WriteString("// DecodeError implements zhclient.ErrorDecoder.\n")
 	fmt.Fprintf(b, "func (e *%s) DecodeError(base *zhclient.Error) error {\n", def.Name)

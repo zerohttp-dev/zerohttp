@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -285,6 +286,15 @@ func (b *builder) operation(info operationInfo, method, pattern, operationID str
 	if err != nil {
 		return nil, err
 	}
+	if info.Endpoint.Idempotent {
+		params = append(params, idempotencyParameter())
+	}
+	if info.Endpoint.Conditional {
+		params = append(params, conditionalParameters()...)
+	}
+	if info.Endpoint.Prefer {
+		params = append(params, preferParameter())
+	}
 	op.Parameters = params
 
 	if hasRequestBody(method, info.Req) {
@@ -313,9 +323,7 @@ func (b *builder) operation(info operationInfo, method, pattern, operationID str
 
 	responses := Responses{}
 	success := &Response{Description: statusText(statusCode)}
-	if info.Endpoint.Paginated {
-		success.Headers = paginationResponseHeaders()
-	}
+	success.Headers = clientResponseHeaders(info.Endpoint)
 	// HEAD responses never carry a body, so their representation schema is
 	// not documented even when the handler's response type has one.
 	if status.BodyAllowed(statusCode) && method != http.MethodHead {
@@ -339,6 +347,31 @@ func (b *builder) operation(info operationInfo, method, pattern, operationID str
 		}
 		responses[strconv.Itoa(code)] = &Response{
 			Description: statusText(code),
+			Content: map[string]*MediaType{
+				httpx.MIMEApplicationProblemJSON: {Schema: b.problemRef()},
+			},
+		}
+	}
+	if info.Endpoint.Conditional {
+		if method == http.MethodGet || method == http.MethodHead {
+			responses[strconv.Itoa(http.StatusNotModified)] = &Response{
+				Description: statusText(http.StatusNotModified),
+				Headers:     conditionalResponseHeaders(),
+			}
+		}
+		if statusCode != http.StatusPreconditionFailed {
+			responses[strconv.Itoa(http.StatusPreconditionFailed)] = &Response{
+				Description: statusText(http.StatusPreconditionFailed),
+				Content: map[string]*MediaType{
+					httpx.MIMEApplicationProblemJSON: {Schema: b.problemRef()},
+				},
+			}
+		}
+	}
+	if info.Endpoint.RateLimited && statusCode != http.StatusTooManyRequests {
+		responses[strconv.Itoa(http.StatusTooManyRequests)] = &Response{
+			Description: statusText(http.StatusTooManyRequests),
+			Headers:     rateLimitRejectionHeaders(),
 			Content: map[string]*MediaType{
 				httpx.MIMEApplicationProblemJSON: {Schema: b.problemRef()},
 			},
@@ -372,6 +405,124 @@ func paginationResponseHeaders() map[string]*Header {
 			Schema:      &Schema{Type: Type{TypeString}},
 		},
 	}
+}
+
+// idempotencyParameter returns the request header understood by the
+// idempotency middleware.
+func idempotencyParameter() *Parameter {
+	return &Parameter{
+		Name:        httpx.HeaderIdempotencyKey,
+		In:          "header",
+		Description: "Key that identifies one logical request across retries.",
+		Schema:      &Schema{Type: Type{TypeString}},
+	}
+}
+
+// conditionalParameters returns the standard conditional request headers.
+func conditionalParameters() []*Parameter {
+	return []*Parameter{
+		{
+			Name:        httpx.HeaderIfNoneMatch,
+			In:          "header",
+			Description: "Entity tags to match for a 304 Not Modified response.",
+			Schema:      &Schema{Type: Type{TypeString}},
+		},
+		{
+			Name:        httpx.HeaderIfMatch,
+			In:          "header",
+			Description: "Entity tags that must match for the request to proceed.",
+			Schema:      &Schema{Type: Type{TypeString}},
+		},
+	}
+}
+
+// conditionalResponseHeaders returns the response headers used by conditional
+// requests.
+func conditionalResponseHeaders() map[string]*Header {
+	return map[string]*Header{
+		httpx.HeaderETag: {
+			Description: "Entity tag for the selected representation.",
+			Schema:      &Schema{Type: Type{TypeString}},
+		},
+	}
+}
+
+// preferParameter returns the RFC 7240 preference request header.
+func preferParameter() *Parameter {
+	return &Parameter{
+		Name:        httpx.HeaderPrefer,
+		In:          "header",
+		Description: "RFC 7240 preferences for this request.",
+		Schema:      &Schema{Type: Type{TypeString}},
+	}
+}
+
+// rateLimitResponseHeaders returns the response headers written by the rate
+// limit middleware on every response. Retry-After is documented on the 429
+// response only because the middleware sets it only when a request is
+// rejected.
+func rateLimitResponseHeaders() map[string]*Header {
+	integer := func(description string) *Header {
+		return &Header{
+			Description: description,
+			Schema:      &Schema{Type: Type{TypeInteger}, Format: "int64"},
+		}
+	}
+	stringHeader := func(description string) *Header {
+		return &Header{
+			Description: description,
+			Schema:      &Schema{Type: Type{TypeString}},
+		}
+	}
+	return map[string]*Header{
+		httpx.HeaderRateLimitPolicy:     stringHeader("Rate limit policy quota fields."),
+		httpx.HeaderRateLimit:           stringHeader("Rate limit quota fields."),
+		httpx.HeaderXRateLimitLimit:     integer("Configured requests per window."),
+		httpx.HeaderXRateLimitRemaining: integer("Requests remaining in the window."),
+		httpx.HeaderXRateLimitReset:     integer("Unix time when the window resets."),
+		httpx.HeaderXRateLimitWindow:    stringHeader("Rate limit window duration."),
+	}
+}
+
+// rateLimitRejectionHeaders returns the headers of a rate-limited response.
+func rateLimitRejectionHeaders() map[string]*Header {
+	headers := rateLimitResponseHeaders()
+	headers[httpx.HeaderRetryAfter] = &Header{
+		Description: "Delay before retrying a limited request.",
+		Schema:      &Schema{Type: Type{TypeString}},
+	}
+	return headers
+}
+
+// clientResponseHeaders returns the success response headers implied by the
+// endpoint's client contract flags. Each call builds fresh schemas.
+func clientResponseHeaders(endpoint Endpoint) map[string]*Header {
+	headers := make(map[string]*Header)
+	if endpoint.Paginated {
+		maps.Copy(headers, paginationResponseHeaders())
+	}
+	if endpoint.Idempotent {
+		headers[httpx.HeaderXIdempotencyReplay] = &Header{
+			Description: "True when the response was replayed from the idempotency store.",
+			Schema:      &Schema{Type: Type{TypeBoolean}},
+		}
+	}
+	if endpoint.Conditional {
+		maps.Copy(headers, conditionalResponseHeaders())
+	}
+	if endpoint.Prefer {
+		headers[httpx.HeaderPreferenceApplied] = &Header{
+			Description: "Preferences the server applied to this response.",
+			Schema:      &Schema{Type: Type{TypeString}},
+		}
+	}
+	if endpoint.RateLimited {
+		maps.Copy(headers, rateLimitResponseHeaders())
+	}
+	if len(headers) == 0 {
+		return nil
+	}
+	return headers
 }
 
 // problemRef registers the shared Problem Details schema and returns a

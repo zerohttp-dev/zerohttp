@@ -29,7 +29,7 @@ const (
 	// RuntimeModule is the module path imported by generated Go clients.
 	RuntimeModule = "go.zerohttp.dev/client/v2"
 	// RuntimeVersion is the runtime version required by a new generated go.mod.
-	RuntimeVersion = "v2.2.0"
+	RuntimeVersion = "v2.3.0"
 )
 
 // Options configures Generate.

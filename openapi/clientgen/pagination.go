@@ -56,23 +56,32 @@ func hasPaginationHeaderNames(names []string) bool {
 }
 
 // buildPagination returns iterator metadata for a paginated list operation.
-// It returns nil when the operation is not a single, array-valued paginated
-// response with an integer page query parameter. The result type still exposes
-// pagination metadata whenever the headers are declared.
+// It returns nil when the operation does not have exactly one body-bearing
+// success, that success is not a JSON array, or the page query parameter is
+// not an integer. Bodyless successes such as 304 Not Modified are allowed. The
+// result type still exposes pagination metadata whenever the headers are
+// declared.
 func (g *goBuilder) buildPagination(
 	op *operationIR,
 	resultName string,
 	queryParams []goParam,
 ) (*goPagination, error) {
-	if len(op.Successes) != 1 || op.Success == nil || op.Success.Kind != responseJSON {
+	var bodies []*responseIR
+	for _, success := range op.Successes {
+		if success.HasContent {
+			bodies = append(bodies, success)
+		}
+	}
+	if len(bodies) != 1 || bodies[0].Kind != responseJSON {
 		return nil, nil
 	}
-	if !hasPaginationHeaders(op.Success.Headers) {
+	response := bodies[0]
+	if !hasPaginationHeaders(response.Headers) {
 		return nil, nil
 	}
 
-	ptr := jsonPointer("paths", op.Path, strings.ToLower(op.Method), "responses", op.Success.Status, "content", op.Success.MediaType, "schema")
-	array, err := g.tb.isArraySchema(op.Success.Schema, ptr)
+	ptr := jsonPointer("paths", op.Path, strings.ToLower(op.Method), "responses", response.Status, "content", response.MediaType, "schema")
+	array, err := g.tb.isArraySchema(response.Schema, ptr)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +162,8 @@ func writePaginationMethods(b *strings.Builder, methods []goMethod) {
 		b.WriteString("//\n")
 		b.WriteString("// It starts with params and requests the next page while the response reports\n")
 		b.WriteString("// one. The caller's params are not modified. Request and response errors are\n")
-		b.WriteString("// yielded as they occur.\n")
+		b.WriteString("// yielded as they occur. A response without a page body, such as 304 Not\n")
+		b.WriteString("// Modified, stops iteration without yielding a page.\n")
 		fmt.Fprintf(
 			b,
 			"func (c *Client) %sPages(ctx context.Context, params *%sParams) iter.Seq2[%s, error] {\n",
@@ -164,6 +174,7 @@ func writePaginationMethods(b *strings.Builder, methods []goMethod) {
 		b.WriteString("\t\tfor {\n")
 		fmt.Fprintf(b, "\t\t\tresult, err := c.%s(ctx, next)\n", method.Name)
 		b.WriteString("\t\t\tif err != nil {\n\t\t\t\tyield(nil, err)\n\t\t\t\treturn\n\t\t\t}\n")
+		fmt.Fprintf(b, "\t\t\tif result.%s == nil {\n\t\t\t\treturn\n\t\t\t}\n", page.ResultStatus)
 		b.WriteString("\t\t\tinfo, err := result.Pagination()\n")
 		b.WriteString("\t\t\tif err != nil {\n\t\t\t\tyield(nil, err)\n\t\t\t\treturn\n\t\t\t}\n")
 		fmt.Fprintf(b, "\t\t\tif !yield(*result.%s, nil) {\n\t\t\t\treturn\n\t\t\t}\n", page.ResultStatus)
