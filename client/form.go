@@ -218,7 +218,7 @@ func appendFormValue(
 	if !value.IsValid() {
 		return fields, nil
 	}
-	if value.Kind() == reflect.Map && value.IsNil() {
+	if (value.Kind() == reflect.Map || value.Kind() == reflect.Slice) && value.IsNil() {
 		return fields, nil
 	}
 

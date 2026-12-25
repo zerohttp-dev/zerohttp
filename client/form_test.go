@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -316,5 +317,36 @@ func TestMultipartBodyEscapesMemberName(t *testing.T) {
 	}
 	if got := part.Header.Get("X-Injected"); got != "" {
 		t.Fatalf("injected header = %q", got)
+	}
+}
+
+func TestMultipartBodyRawMessageValuesAreFields(t *testing.T) {
+	type payload struct {
+		Tags []json.RawMessage `json:"tags"`
+	}
+	body, contentType, err := MultipartBody(payload{
+		Tags: []json.RawMessage{json.RawMessage(`"x"`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	part, err := reader.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if part.FileName() != "" {
+		t.Fatalf("raw JSON value written as a file part: %q", part.FileName())
+	}
+	data, err := io.ReadAll(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != `"x"` {
+		t.Fatalf("part = %q", data)
 	}
 }

@@ -791,6 +791,7 @@ func TestBuildFormEncodings(t *testing.T) {
 				{Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}},
 				{Type: openapi.Type{openapi.TypeNull}},
 			}},
+			"itemFiles": {Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "binary"}},
 		},
 	}
 	tests := []struct {
@@ -834,6 +835,9 @@ func TestBuildFormEncodings(t *testing.T) {
 		{name: "nullable file content type", encoding: map[string]*openapi.Encoding{
 			"maybeFile": {ContentType: "application/pdf"},
 		}, want: []FormEncoding{{Name: "maybeFile", ContentType: "application/pdf"}}},
+		{name: "items-only file array", encoding: map[string]*openapi.Encoding{
+			"itemFiles": {ContentType: "image/png"},
+		}, want: []FormEncoding{{Name: "itemFiles", ContentType: "image/png"}}},
 		{name: "nullable array explode", encoding: map[string]*openapi.Encoding{
 			"maybeTags": {Explode: new(false)},
 		}, want: []FormEncoding{{Name: "maybeTags", Separator: ","}}},
