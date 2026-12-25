@@ -33,7 +33,8 @@
 // serialized, so a burst of 401 responses causes a single refresh request.
 // Managed CSRF and refresh apply only to requests on the client origin. A
 // [Request.BaseURL] override on another origin is sent without the CSRF token
-// and never triggers a refresh.
+// and never triggers a refresh. CSRF token requests refuse a redirect to
+// another origin, so the token cannot be forwarded there.
 //
 // # Bearer tokens
 //

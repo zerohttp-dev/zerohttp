@@ -59,7 +59,7 @@ Options:
 
 | Option | Default | Purpose |
 |--------|---------|---------|
-| `baseUrl` | none | Base for relative request paths. Absolute paths are sent unchanged. |
+| `baseUrl` | none | Base for relative request paths. Absolute paths are sent unchanged. An empty value is treated as absent. |
 | `fetch` | global `fetch` | Custom fetch implementation, for tests or polyfills. |
 | `headers` | none | Headers sent with every request. |
 | `credentials` | `"same-origin"` | Fetch credentials mode. |
@@ -151,12 +151,15 @@ The runtime fetches a CSRF token before the first unsafe request, sends it,
 captures rotated tokens from response headers, and refetches and retries after
 a 403 whose body mentions CSRF. A 401 on a non-auth path triggers one refresh
 and one retry; concurrent requests share the refresh. Managed session behavior
-applies only when the request origin matches the base URL, so operation-level
-servers on other hosts never receive the CSRF token or trigger a local refresh.
-The browser coordinator serializes refreshes across tabs with Web Locks and
-records the last successful refresh in localStorage, so a tab skips a refresh
-another tab already completed. Default lock and storage names include the
-refresh path; pass explicit names to coordinate across different clients.
+is scoped to the client base URL, so operation-level servers on other hosts
+never receive the CSRF token or trigger a local refresh. Without a client base
+URL, each per-request base URL gets its own token and refresh state. Session
+requests that send or fetch a CSRF token do not follow redirects, so a token
+cannot be forwarded to or accepted from another origin. The browser
+coordinator serializes refreshes across tabs with Web Locks and records the
+last successful refresh in localStorage, so a tab skips a refresh another tab
+already completed. Default lock and storage names include the resolved refresh
+endpoint; pass explicit names to coordinate across different clients.
 
 Non-replayable bodies such as `ReadableStream` skip CSRF retry and session
 refresh because they cannot be sent twice.

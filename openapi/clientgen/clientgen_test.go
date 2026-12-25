@@ -221,7 +221,7 @@ func TestGenerateWritesGoMod(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "module example.com/api\n\ngo 1.27.0\n\nrequire go.zerohttp.dev/client/v2 v2.4.0\n"
+	want := "module example.com/api\n\ngo 1.27.0\n\nrequire go.zerohttp.dev/client/v2 v2.5.0\n"
 	if string(data) != want {
 		t.Fatalf("go.mod = %q, want %q", data, want)
 	}

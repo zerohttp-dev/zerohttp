@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -954,5 +955,178 @@ func TestCSRFInitiatorCancellationDoesNotFailWaiter(t *testing.T) {
 	}
 	if got := csrfCalls.Load(); got != 2 {
 		t.Errorf("CSRF fetches = %d, want 2", got)
+	}
+}
+
+func TestSessionRejectsCrossOriginRedirect(t *testing.T) {
+	const token = "csrf-token"
+	var foreignCalls atomic.Int32
+	var foreignCSRF atomic.Bool
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		foreignCalls.Add(1)
+		if r.Header.Get("X-CSRF-Token") != "" {
+			foreignCSRF.Store(true)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(foreign.Close)
+
+	main := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/csrf":
+			w.Header().Set("X-CSRF-Token", token)
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/notes":
+			http.Redirect(w, r, foreign.URL+"/api/notes", http.StatusTemporaryRedirect)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(main.Close)
+
+	c, err := New(
+		WithBaseURL(main.URL),
+		WithCSRF(CSRFConfig{TokenPath: "/api/csrf"}),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if err := c.FetchCSRFToken(context.Background()); err != nil {
+		t.Fatalf("FetchCSRFToken() error = %v", err)
+	}
+
+	err = c.Do(context.Background(), Request{
+		Method: http.MethodPost,
+		Path:   "/api/notes",
+	}, nil)
+	if !errors.Is(err, errCrossOriginRedirect) {
+		t.Fatalf("Do() error = %v, want cross-origin redirect rejection", err)
+	}
+	if got := foreignCalls.Load(); got != 0 {
+		t.Errorf("foreign server calls = %d, want 0", got)
+	}
+	if foreignCSRF.Load() {
+		t.Error("foreign redirect target received the CSRF token")
+	}
+}
+
+func TestSessionAllowsSameOriginRedirect(t *testing.T) {
+	const token = "csrf-token"
+	var redirected atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/csrf":
+			w.Header().Set("X-CSRF-Token", token)
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/notes":
+			http.Redirect(w, r, "/api/notes2", http.StatusTemporaryRedirect)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/notes2":
+			if r.Header.Get("X-CSRF-Token") != token {
+				writeProblem(w, http.StatusForbidden, "Forbidden", "CSRF token is missing or invalid")
+				return
+			}
+			redirected.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithCSRF(CSRFConfig{TokenPath: "/api/csrf"}),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if err := c.FetchCSRFToken(context.Background()); err != nil {
+		t.Fatalf("FetchCSRFToken() error = %v", err)
+	}
+
+	if err := c.Do(context.Background(), Request{
+		Method: http.MethodPost,
+		Path:   "/api/notes",
+	}, nil); err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if got := redirected.Load(); got != 1 {
+		t.Errorf("redirect target calls = %d, want 1", got)
+	}
+}
+
+func TestCSRFSafeMethodsExcludingGet(t *testing.T) {
+	const token = "csrf-token"
+	var fetches atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/csrf":
+			fetches.Add(1)
+			w.Header().Set("X-CSRF-Token", token)
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/public":
+			if r.Header.Get("X-CSRF-Token") != token {
+				writeProblem(w, http.StatusForbidden, "Forbidden", "CSRF token is missing or invalid")
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithCSRF(CSRFConfig{
+			TokenPath: "/api/csrf",
+			SafeMethods: []string{
+				http.MethodHead,
+				http.MethodOptions,
+				http.MethodTrace,
+			},
+		}),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := c.FetchCSRFToken(ctx); err != nil {
+		t.Fatalf("FetchCSRFToken() error = %v", err)
+	}
+	if err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/api/public"}, nil); err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if got := fetches.Load(); got != 1 {
+		t.Errorf("CSRF fetches = %d, want 1", got)
+	}
+}
+
+func TestSameOriginNormalizesDefaultPorts(t *testing.T) {
+	cases := []struct {
+		a    string
+		b    string
+		want bool
+	}{
+		{a: "http://example.com", b: "http://example.com:80", want: true},
+		{a: "https://example.com", b: "https://example.com:443", want: true},
+		{a: "http://[::1]", b: "http://[::1]:80", want: true},
+		{a: "http://example.com", b: "https://example.com", want: false},
+		{a: "http://example.com:8080", b: "http://example.com:8081", want: false},
+	}
+	for _, tc := range cases {
+		a, err := url.Parse(tc.a)
+		if err != nil {
+			t.Fatalf("parse %q: %v", tc.a, err)
+		}
+		b, err := url.Parse(tc.b)
+		if err != nil {
+			t.Fatalf("parse %q: %v", tc.b, err)
+		}
+		if got := sameOrigin(a, b); got != tc.want {
+			t.Errorf("sameOrigin(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
 	}
 }

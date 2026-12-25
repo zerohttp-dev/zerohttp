@@ -99,5 +99,9 @@ export function decodeText(body: Uint8Array): string {
 
 function isProblemContentType(contentType: string): boolean {
   const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? ""
-  return mediaType === problemMediaType || mediaType.endsWith("+json")
+  return (
+    mediaType === problemMediaType ||
+    mediaType === "application/json" ||
+    mediaType.endsWith("+json")
+  )
 }

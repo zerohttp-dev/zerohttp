@@ -50,36 +50,44 @@ const maxFutureSkewMs = 5_000
 
 type RefreshRequestSender = () => Promise<void>
 
+/** Validates session refresh configuration. */
+export function validateRefreshConfig(config: RefreshConfig): void {
+  if (!config.path) {
+    throw new Error("client: refresh path is required")
+  }
+  if (!config.path.startsWith("/")) {
+    throw new Error(
+      `client: refresh path ${JSON.stringify(config.path)} must start with /`,
+    )
+  }
+  for (const prefix of [...(config.authPaths ?? []), config.path]) {
+    if (!prefix.startsWith("/")) {
+      throw new Error(
+        `client: auth path ${JSON.stringify(prefix)} must start with /`,
+      )
+    }
+  }
+}
+
 /** Tracks refresh generations and serializes refresh requests. */
 export class RefreshManager {
   readonly path: string
   private readonly authPaths: readonly string[]
   private readonly coordinator?: RefreshCoordinator
+  private readonly scope: string
   private generation = 0
   private refreshing: Promise<void> | null = null
 
-  constructor(config: RefreshConfig) {
-    if (!config.path) {
-      throw new Error("client: refresh path is required")
-    }
-    if (!config.path.startsWith("/")) {
-      throw new Error(
-        `client: refresh path ${JSON.stringify(config.path)} must start with /`,
-      )
-    }
-
-    const authPaths = [...(config.authPaths ?? []), config.path]
-    for (const prefix of authPaths) {
-      if (!prefix.startsWith("/")) {
-        throw new Error(
-          `client: auth path ${JSON.stringify(prefix)} must start with /`,
-        )
-      }
-    }
+  constructor(config: RefreshConfig, sessionKey = "") {
+    validateRefreshConfig(config)
 
     this.path = config.path
-    this.authPaths = authPaths.map(normalizePrefix)
+    this.authPaths = [...(config.authPaths ?? []), config.path].map(
+      normalizePrefix,
+    )
     this.coordinator = config.coordinator
+    this.scope =
+      sessionKey === "" ? config.path : `${sessionKey}${config.path}`
   }
 
   /** Returns the current successful-refresh generation. */
@@ -100,7 +108,7 @@ export class RefreshManager {
 
   /** Reports whether another context refreshed within the coordinator grace. */
   recentlyRefreshed(): boolean {
-    return this.coordinator?.recentlyRefreshed?.(this.path) ?? false
+    return this.coordinator?.recentlyRefreshed?.(this.scope) ?? false
   }
 
   /** Records a refresh completed outside this manager, such as another tab. */
@@ -150,7 +158,7 @@ export class RefreshManager {
       await this.coordinator.run(
         send,
         force ? undefined : sentAt,
-        this.path,
+        this.scope,
       )
     } else {
       await send()

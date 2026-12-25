@@ -193,6 +193,7 @@ func (m *csrfManager) fetchOnce(ctx context.Context, force bool, baseURL string)
 		allowCSRF:    false,
 		allowRefresh: false,
 		skipRetry:    true,
+		skipCSRF:     true,
 	})
 	if err != nil {
 		return false, fmt.Errorf("client: fetch CSRF token: %w", err)

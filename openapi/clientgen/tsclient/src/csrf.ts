@@ -29,6 +29,26 @@ interface CSRFRequest {
   forced: boolean
 }
 
+/** Validates CSRF configuration. */
+export function validateCSRFConfig(config: CSRFConfig): void {
+  if (!config.tokenPath) {
+    throw new Error("client: CSRF token path is required")
+  }
+  if (!config.tokenPath.startsWith("/")) {
+    throw new Error(
+      `client: CSRF token path ${JSON.stringify(config.tokenPath)} must start with /`,
+    )
+  }
+  const header = config.header || defaultCSRFHeader
+  if (!httpToken.test(header)) {
+    throw new Error(`client: invalid CSRF header name ${JSON.stringify(header)}`)
+  }
+  const maxRetries = config.maxRetries ?? 2
+  if (!Number.isSafeInteger(maxRetries) || maxRetries < 0) {
+    throw new Error("client: CSRF max retries must be a non-negative integer")
+  }
+}
+
 /** Tracks a CSRF token and retries requests rejected after rotation. */
 export class CSRFManager {
   readonly headerName: string
@@ -40,35 +60,18 @@ export class CSRFManager {
   private fetching: CSRFRequest | null = null
 
   constructor(config: CSRFConfig, maxErrorBytes: number) {
-    if (!config.tokenPath) {
-      throw new Error("client: CSRF token path is required")
-    }
-    if (!config.tokenPath.startsWith("/")) {
-      throw new Error(
-        `client: CSRF token path ${JSON.stringify(config.tokenPath)} must start with /`,
-      )
-    }
-    const header = config.header || defaultCSRFHeader
-    if (!httpToken.test(header)) {
-      throw new Error(
-        `client: invalid CSRF header name ${JSON.stringify(header)}`,
-      )
-    }
+    validateCSRFConfig(config)
     const methods =
       config.safeMethods && config.safeMethods.length > 0
         ? config.safeMethods
         : defaultSafeMethods
-    const maxRetries = config.maxRetries ?? 2
-    if (maxRetries < 0) {
-      throw new Error("client: CSRF max retries cannot be negative")
-    }
 
     this.tokenPath = config.tokenPath
-    this.headerName = header
+    this.headerName = config.header || defaultCSRFHeader
     this.safeMethods = new Set(
       methods.map((method) => method.toUpperCase()),
     )
-    this.maxRetries = maxRetries
+    this.maxRetries = config.maxRetries ?? 2
     this.maxErrorBytes = maxErrorBytes
   }
 

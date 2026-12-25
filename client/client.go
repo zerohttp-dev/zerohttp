@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -373,6 +374,9 @@ func New(opts ...Option) (*Client, error) {
 		}
 		httpClient.Jar = jar
 	}
+	if cfg.csrf != nil {
+		httpClient.CheckRedirect = sessionRedirectGuard(httpClient.CheckRedirect)
+	}
 
 	c := &Client{
 		baseURL:          baseURL,
@@ -572,6 +576,7 @@ type doOptions struct {
 	allowCSRF    bool
 	allowRefresh bool
 	skipRetry    bool
+	skipCSRF     bool
 	stream       bool
 }
 
@@ -582,7 +587,7 @@ type attemptState struct {
 
 func (c *Client) do(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
 	state := attemptState{}
-	sessionBase, session := c.sessionBaseURL(req)
+	sessionBase, _ := c.sessionBaseURL(req)
 	for attempt := 0; ; attempt++ {
 		var revision uint64
 		if opts.allowRefresh && c.refresh != nil {
@@ -607,7 +612,7 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 
 		apiErr := c.newError(resp)
 
-		if opts.allowCSRF && session && c.csrf != nil && apiErr.StatusCode == http.StatusForbidden &&
+		if opts.allowCSRF && resp.session && c.csrf != nil && apiErr.StatusCode == http.StatusForbidden &&
 			state.csrfAttempts < c.csrf.maxRetries && isCSRFProblem(apiErr.Problem) {
 			state.csrfAttempts++
 			if err := c.csrf.fetch(ctx, true, sessionBase); err != nil {
@@ -616,7 +621,7 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 			continue
 		}
 
-		if opts.allowRefresh && session && c.refresh != nil && apiErr.StatusCode == http.StatusUnauthorized &&
+		if opts.allowRefresh && resp.session && c.refresh != nil && apiErr.StatusCode == http.StatusUnauthorized &&
 			!c.refresh.isAuthPath(req.Path) {
 			if state.refreshed {
 				c.notifyUnauthorized()
@@ -671,6 +676,7 @@ type response struct {
 	contentType string
 	request     *http.Request
 	bodyReader  io.ReadCloser
+	session     bool
 }
 
 func (c *Client) send(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
@@ -679,7 +685,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 		return nil, nonRetryable(err)
 	}
 	sessionBase, session := c.sessionBaseURL(req)
-	if c.csrf != nil && session && !c.csrf.isSafe(req.Method) {
+	if c.csrf != nil && !opts.skipCSRF && session && !c.csrf.isSafe(req.Method) {
 		if err := c.csrf.ensure(ctx, sessionBase); err != nil {
 			return nil, err
 		}
@@ -718,11 +724,13 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	if contentType != "" && header.Get("Content-Type") == "" {
 		header.Set("Content-Type", contentType)
 	}
-	if c.csrf != nil && session && !c.csrf.isSafe(req.Method) {
+	if c.csrf != nil && !opts.skipCSRF && session && !c.csrf.isSafe(req.Method) {
 		if token := c.csrf.tokenValue(); token != "" && header.Get(c.csrf.headerName) == "" {
 			header.Set(c.csrf.headerName, token)
 		}
 	}
+	csrfSensitive := c.csrf != nil && session &&
+		(opts.skipCSRF || (!c.csrf.isSafe(req.Method) && header.Get(c.csrf.headerName) != ""))
 	if len(query) > 0 {
 		merged, err := url.ParseQuery(u.RawQuery)
 		if err != nil {
@@ -763,6 +771,12 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 			httpReq.AddCookie(cookie)
 		}
 	}
+	if csrfSensitive {
+		origin := u.Scheme + "://" + u.Host
+		httpReq = httpReq.WithContext(
+			context.WithValue(httpReq.Context(), sessionOriginKey{}, origin),
+		)
+	}
 
 	for _, editor := range c.requestEditors {
 		if err := editor(ctx, httpReq); err != nil {
@@ -772,10 +786,17 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 
 	httpResp, err := c.httpClient.Do(httpReq)
 	if err != nil {
+		if errors.Is(err, errCrossOriginRedirect) {
+			return nil, nonRetryable(err)
+		}
 		return nil, err
 	}
 
-	if c.csrf != nil && session {
+	sessionResponse := session
+	if httpResp.Request != nil {
+		sessionResponse = sessionResponse && sameOrigin(httpResp.Request.URL, u)
+	}
+	if c.csrf != nil && sessionResponse {
 		c.csrf.observe(httpResp.Header)
 	}
 
@@ -786,6 +807,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 			contentType: httpResp.Header.Get("Content-Type"),
 			request:     httpReq,
 			bodyReader:  httpResp.Body,
+			session:     sessionResponse,
 		}, nil
 	}
 
@@ -829,7 +851,52 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 		body:        data,
 		contentType: httpResp.Header.Get("Content-Type"),
 		request:     httpReq,
+		session:     sessionResponse,
 	}, nil
+}
+
+var errCrossOriginRedirect = errors.New("client: refused cross-origin redirect")
+
+type sessionOriginKey struct{}
+
+func sessionRedirectGuard(
+	next func(*http.Request, []*http.Request) error,
+) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if err := rejectCrossOriginSessionRedirect(req, via); err != nil {
+			return err
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+}
+
+func rejectCrossOriginSessionRedirect(req *http.Request, via []*http.Request) error {
+	raw, ok := req.Context().Value(sessionOriginKey{}).(string)
+	if !ok {
+		for _, previous := range via {
+			raw, ok = previous.Context().Value(sessionOriginKey{}).(string)
+			if ok {
+				break
+			}
+		}
+	}
+	if !ok {
+		return nil
+	}
+	origin, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("client: parse session origin: %w", err)
+	}
+	if sameOrigin(req.URL, origin) {
+		return nil
+	}
+	return fmt.Errorf("%w to %s", errCrossOriginRedirect, req.URL.Redacted())
 }
 
 // sessionBaseURL reports the base URL override for session endpoints and
@@ -854,13 +921,17 @@ func sameOrigin(a, b *url.URL) bool {
 }
 
 func originHost(u *url.URL) string {
-	scheme := strings.ToLower(u.Scheme)
-	if port := u.Port(); port != "" {
-		if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
-			return strings.ToLower(u.Hostname())
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
 		}
 	}
-	return strings.ToLower(u.Host)
+	return net.JoinHostPort(host, port)
 }
 
 func (c *Client) resolveURL(reqPath, baseOverride string) (*url.URL, error) {

@@ -1,8 +1,17 @@
 import { readLimited } from "./body.js"
-import { CSRFManager, isCSRFProblem, type CSRFConfig } from "./csrf.js"
+import {
+  CSRFManager,
+  isCSRFProblem,
+  validateCSRFConfig,
+  type CSRFConfig,
+} from "./csrf.js"
 import { ApiError, DecodeError, apiError } from "./errors.js"
 import { appendQuery, rawQueryURL } from "./query.js"
-import { RefreshManager, type RefreshConfig } from "./refresh.js"
+import {
+  RefreshManager,
+  validateRefreshConfig,
+  type RefreshConfig,
+} from "./refresh.js"
 import type {
   AuthProvider,
   RequestInterceptor,
@@ -56,6 +65,20 @@ interface RequestPolicy {
   skipCSRF?: boolean
 }
 
+interface SessionScope {
+  active: boolean
+  base: string
+  key: string
+  origin: string
+}
+
+const inactiveSession: SessionScope = {
+  active: false,
+  base: "",
+  key: "",
+  origin: "",
+}
+
 /** A fetch-based HTTP client used by generated TypeScript clients. */
 export class HttpClient {
   readonly baseUrl?: string
@@ -70,8 +93,10 @@ export class HttpClient {
   private readonly apiVersion?: string
   private readonly apiVersionHeader: string
   private readonly defaultAccept?: string
-  private readonly csrfManager?: CSRFManager
-  private readonly refreshManager?: RefreshManager
+  private readonly csrfConfig?: CSRFConfig
+  private readonly refreshConfig?: RefreshConfig
+  private readonly csrfManagers = new Map<string, CSRFManager>()
+  private readonly refreshManagers = new Map<string, RefreshManager>()
   private readonly onUnauthorized?: () => void | Promise<void>
 
   constructor(options: HttpClientOptions = {}) {
@@ -91,14 +116,14 @@ export class HttpClient {
     this.apiVersion = options.apiVersion
     this.apiVersionHeader = options.apiVersionHeader ?? defaultAPIVersionHeader
     this.defaultAccept = options.accept
-    this.csrfManager =
-      options.csrf != null
-        ? new CSRFManager(options.csrf, this.maxErrorBytes)
-        : undefined
-    this.refreshManager =
-      options.refresh != null
-        ? new RefreshManager(options.refresh)
-        : undefined
+    this.csrfConfig = options.csrf ?? undefined
+    this.refreshConfig = options.refresh ?? undefined
+    if (this.csrfConfig !== undefined) {
+      validateCSRFConfig(this.csrfConfig)
+    }
+    if (this.refreshConfig !== undefined) {
+      validateRefreshConfig(this.refreshConfig)
+    }
     this.onUnauthorized = options.onUnauthorized
   }
 
@@ -149,39 +174,152 @@ export class HttpClient {
     }
   }
 
-  /** Returns the current CSRF token, or an empty string when none is known. */
+  /** Returns the client CSRF token for the client base URL, if known. */
   csrfToken(): string {
-    return this.csrfManager?.tokenValue() ?? ""
+    const manager = this.csrfFor(this.defaultSession())
+    return manager?.tokenValue() ?? ""
   }
 
   /** Fetches a new CSRF token eagerly. */
   fetchCSRFToken(signal?: AbortSignal): Promise<void> {
-    if (this.csrfManager === undefined) {
+    if (this.csrfConfig === undefined) {
+      return Promise.reject(new Error("client: CSRF is not configured"))
+    }
+    const session = this.defaultSession()
+    if (!session.active) {
+      return Promise.reject(new Error("client: base URL is required for CSRF"))
+    }
+    const manager = this.csrfFor(session)
+    if (manager === undefined) {
       return Promise.reject(new Error("client: CSRF is not configured"))
     }
     if (signal?.aborted === true) {
       return Promise.reject(abortReason(signal))
     }
     return abortable(
-      this.csrfManager.fetch(true, (request) =>
-        this.sendOnce(request, { skipCSRF: true }),
-      ),
+      () =>
+        manager.fetch(true, (request) =>
+          this.sendOnce(
+            { ...request, baseUrl: session.base },
+            { skipCSRF: true },
+          ),
+        ),
       signal,
     )
   }
 
   /** Performs a session refresh eagerly. */
   refresh(signal?: AbortSignal): Promise<void> {
-    if (this.refreshManager === undefined) {
+    if (this.refreshConfig === undefined) {
+      return Promise.reject(new Error("client: session refresh is not configured"))
+    }
+    const session = this.defaultSession()
+    if (!session.active) {
+      return Promise.reject(
+        new Error("client: base URL is required for session refresh"),
+      )
+    }
+    const manager = this.refreshFor(session)
+    if (manager === undefined) {
       return Promise.reject(new Error("client: session refresh is not configured"))
     }
     if (signal?.aborted === true) {
       return Promise.reject(abortReason(signal))
     }
     return abortable(
-      this.refreshManager.refresh(0, true, () => this.refreshRequest()),
+      () => manager.refresh(0, true, () => this.refreshRequest(session.base)),
       signal,
     )
+  }
+
+  private defaultSession(): SessionScope {
+    if (this.baseUrl === undefined || this.baseUrl === "") {
+      return inactiveSession
+    }
+    return this.sessionForBase(this.baseUrl)
+  }
+
+  private sessionForBase(base: string): SessionScope {
+    try {
+      const url = new URL(base)
+      return { active: true, base, key: sessionKey(url), origin: url.origin }
+    } catch {
+      return inactiveSession
+    }
+  }
+
+  private resolveSession(request: RequestOptions): {
+    url: URL
+    session: SessionScope
+  } {
+    const url = this.resolve(request.path, request.baseUrl)
+    if (this.baseUrl !== undefined && this.baseUrl !== "") {
+      const session = this.sessionForBase(this.baseUrl)
+      if (!session.active || session.origin !== url.origin) {
+        return { url, session: inactiveSession }
+      }
+      return { url, session }
+    }
+    if (isAbsoluteUrl(request.path)) {
+      return {
+        url,
+        session: {
+          active: true,
+          base: url.origin,
+          key: url.origin,
+          origin: url.origin,
+        },
+      }
+    }
+    if (request.baseUrl === undefined || request.baseUrl === "") {
+      return { url, session: inactiveSession }
+    }
+    return { url, session: this.sessionForBase(request.baseUrl) }
+  }
+
+  private csrfFor(session: SessionScope): CSRFManager | undefined {
+    if (!session.active || this.csrfConfig === undefined) {
+      return undefined
+    }
+    let manager = this.csrfManagers.get(session.key)
+    if (manager === undefined) {
+      manager = new CSRFManager(this.csrfConfig, this.maxErrorBytes)
+      this.csrfManagers.set(session.key, manager)
+    }
+    return manager
+  }
+
+  private refreshFor(session: SessionScope): RefreshManager | undefined {
+    if (!session.active || this.refreshConfig === undefined) {
+      return undefined
+    }
+    let manager = this.refreshManagers.get(session.key)
+    if (manager === undefined) {
+      manager = new RefreshManager(this.refreshConfig, session.key)
+      this.refreshManagers.set(session.key, manager)
+    }
+    return manager
+  }
+
+  private authPath(request: RequestOptions, url: URL): string {
+    return isAbsoluteUrl(request.path) ? url.pathname : request.path
+  }
+
+  private isSessionResponse(
+    response: Response,
+    session: SessionScope,
+  ): boolean {
+    if (!session.active) {
+      return false
+    }
+    if (response.url === "") {
+      return true
+    }
+    try {
+      return new URL(response.url).origin === session.origin
+    } catch {
+      return false
+    }
   }
 
   private successful(status: number, allowNotModified?: boolean): boolean {
@@ -197,15 +335,15 @@ export class HttpClient {
   ): Promise<Response> {
     const signal = request.signal
     const replayable = isReplayableBody(request.body)
-    const session = this.isSessionOrigin(
-      this.resolve(request.path, request.baseUrl),
-      request.baseUrl,
-    )
+    const { url, session } = this.resolveSession(request)
+    const csrf = this.csrfFor(session)
+    const refresh = this.refreshFor(session)
+    const authPath = this.authPath(request, url)
     let csrfAttempts = 0
     let refreshed = false
 
     for (;;) {
-      const revision = this.refreshManager?.revision() ?? 0
+      const revision = refresh?.revision() ?? 0
       const sentAt = Date.now()
       const response = await this.sendOnce(request, policy)
       if (this.successful(response.status, request.allowNotModified)) {
@@ -217,20 +355,20 @@ export class HttpClient {
 
       if (
         replayable &&
-        session &&
-        this.csrfManager !== undefined &&
+        csrf !== undefined &&
         response.status === 403 &&
-        csrfAttempts < this.csrfManager.maxRetries &&
+        csrfAttempts < csrf.maxRetries &&
         isCSRFProblem(apiErr.problem, body)
       ) {
         csrfAttempts++
         await abortable(
-          this.csrfManager.fetch(true, (csrfRequest) =>
-            this.sendOnce(
-              { ...csrfRequest, baseUrl: request.baseUrl },
-              { skipCSRF: true },
+          () =>
+            csrf.fetch(true, (csrfRequest) =>
+              this.sendOnce(
+                { ...csrfRequest, baseUrl: session.base },
+                { skipCSRF: true },
+              ),
             ),
-          ),
           signal,
         )
         continue
@@ -238,11 +376,10 @@ export class HttpClient {
 
       if (
         replayable &&
-        session &&
+        refresh !== undefined &&
         policy.allowRefresh !== false &&
-        this.refreshManager !== undefined &&
         response.status === 401 &&
-        !this.refreshManager.isAuthPath(request.path)
+        !refresh.isAuthPath(authPath)
       ) {
         if (refreshed) {
           this.notifyUnauthorized()
@@ -251,12 +388,13 @@ export class HttpClient {
 
         try {
           await abortable(
-            this.refreshManager.refresh(
-              revision,
-              false,
-              () => this.refreshRequest(request.baseUrl),
-              sentAt,
-            ),
+            () =>
+              refresh.refresh(
+                revision,
+                false,
+                () => this.refreshRequest(session.base),
+                sentAt,
+              ),
             signal,
           )
         } catch (refreshErr) {
@@ -264,8 +402,8 @@ export class HttpClient {
             throw abortReason(signal)
           }
           if (refreshErr instanceof ApiError && refreshErr.status === 401) {
-            if (this.refreshManager.recentlyRefreshed()) {
-              this.refreshManager.markRefreshed()
+            if (refresh.recentlyRefreshed()) {
+              refresh.markRefreshed()
               refreshed = true
               continue
             }
@@ -287,21 +425,21 @@ export class HttpClient {
     policy: RequestPolicy = {},
   ): Promise<Response> {
     const method = request.method.toUpperCase()
-    const url = this.resolve(request.path, request.baseUrl)
-    const session = this.isSessionOrigin(url, request.baseUrl)
+    const { url, session } = this.resolveSession(request)
+    const csrf = this.csrfFor(session)
     if (
-      this.csrfManager !== undefined &&
-      session &&
+      csrf !== undefined &&
       policy.skipCSRF !== true &&
-      !this.csrfManager.isSafe(method)
+      !csrf.isSafe(method)
     ) {
       await abortable(
-        this.csrfManager.ensure((csrfRequest) =>
-          this.sendOnce(
-            { ...csrfRequest, baseUrl: request.baseUrl },
-            { skipCSRF: true },
+        () =>
+          csrf.ensure((csrfRequest) =>
+            this.sendOnce(
+              { ...csrfRequest, baseUrl: session.base },
+              { skipCSRF: true },
+            ),
           ),
-        ),
         request.signal,
       )
     }
@@ -324,13 +462,12 @@ export class HttpClient {
       headers.set("Cookie", existing === null ? cookies : `${existing}; ${cookies}`)
     }
     if (
-      this.csrfManager !== undefined &&
-      session &&
-      !this.csrfManager.isSafe(method)
+      csrf !== undefined &&
+      !csrf.isSafe(method)
     ) {
-      const token = this.csrfManager.tokenValue()
-      if (token !== "" && !headers.get(this.csrfManager.headerName)) {
-        headers.set(this.csrfManager.headerName, token)
+      const token = csrf.tokenValue()
+      if (token !== "" && !headers.get(csrf.headerName)) {
+        headers.set(csrf.headerName, token)
       }
     }
 
@@ -342,6 +479,13 @@ export class HttpClient {
     }
     if (request.body !== undefined && request.body !== null) {
       init.body = request.body as BodyInit
+    }
+    if (
+      csrf !== undefined &&
+      (policy.skipCSRF === true ||
+        (!csrf.isSafe(method) && headers.get(csrf.headerName) !== null))
+    ) {
+      init.redirect = "error"
     }
 
     const context = { url, init }
@@ -361,19 +505,21 @@ export class HttpClient {
     }
 
     const response = await this.fetchImpl(finalURL, fetchInit)
-    this.csrfManager?.observe(response.headers)
+    if (csrf !== undefined && this.isSessionResponse(response, session)) {
+      csrf.observe(response.headers)
+    }
     for (const interceptor of this.responseInterceptors) {
       await interceptor(response)
     }
     return response
   }
 
-  private async refreshRequest(baseUrl?: string): Promise<void> {
-    if (this.refreshManager === undefined) {
+  private async refreshRequest(baseUrl: string): Promise<void> {
+    if (this.refreshConfig === undefined) {
       throw new Error("client: session refresh is not configured")
     }
     const response = await this.execute(
-      { method: "POST", path: this.refreshManager.path, baseUrl },
+      { method: "POST", path: this.refreshConfig.path, baseUrl },
       { allowRefresh: false },
     )
     try {
@@ -404,16 +550,6 @@ export class HttpClient {
     } catch {
       // A session handler must not replace the request's error.
     }
-  }
-
-  private isSessionOrigin(url: URL, requestBaseUrl?: string): boolean {
-    // The client base URL is the trusted session origin. A per-request base
-    // URL defines it only when the client has none.
-    const base = this.baseUrl ?? requestBaseUrl
-    if (base === undefined || base === "") {
-      return false
-    }
-    return url.origin === new URL(base).origin
   }
 
   private async applyAuth(
@@ -506,6 +642,11 @@ function isAbsoluteUrl(path: string): boolean {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path)
 }
 
+function sessionKey(url: URL): string {
+  const path = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "")
+  return `${url.origin}${path}`
+}
+
 function toArray(
   value: AuthProvider | readonly AuthProvider[] | undefined,
 ): readonly AuthProvider[] {
@@ -535,11 +676,19 @@ function isReadableStream(body: unknown): boolean {
   return Object.prototype.toString.call(body) === "[object ReadableStream]"
 }
 
-function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+function abortable<T>(
+  start: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
   if (signal === undefined) {
-    return promise
+    return start()
   }
   if (signal.aborted) {
+    return Promise.reject(abortReason(signal))
+  }
+  const promise = start()
+  if (signal.aborted) {
+    promise.catch(() => {})
     return Promise.reject(abortReason(signal))
   }
   return new Promise<T>((resolve, reject) => {
