@@ -487,9 +487,12 @@ func buildTSBody(b *tsBuilder, op *engine.Operation, methodName string) (*tsBody
 			break
 		}
 		savedBinaryForm := b.binaryForm
+		savedBinaryDepth := b.binaryDepth
 		b.binaryForm = body.Kind == engine.BodyMultipart
+		b.binaryDepth = 0
 		typ, err := b.methodTypeExpr(body.Schema, methodName+"Request", ptr, engine.DirInput)
 		b.binaryForm = savedBinaryForm
+		b.binaryDepth = savedBinaryDepth
 		if err != nil {
 			return nil, err
 		}

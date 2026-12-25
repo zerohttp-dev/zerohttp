@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"slices"
 	"sort"
@@ -631,6 +632,14 @@ func buildRequestBody(
 			}
 			schema = &openapi.Schema{}
 		}
+	case BodyText:
+		if err := validateTextBodySchema(
+			schema,
+			components,
+			fmt.Sprintf("clientgen: %s %s: request body %s: ", method, path, mediaType),
+		); err != nil {
+			return nil, err
+		}
 	case BodyForm, BodyMultipart:
 		if schema == nil {
 			return nil, fmt.Errorf(
@@ -649,6 +658,7 @@ func buildRequestBody(
 		}
 		encodings, err = buildFormEncodings(
 			schema,
+			kind,
 			content.Encoding,
 			components,
 			fmt.Sprintf("clientgen: %s %s: request body %s: ", method, path, mediaType),
@@ -869,8 +879,8 @@ func buildResponse(method, path, status string, resp *openapi.Response, allowAny
 }
 
 // validateFormBody rejects schemas that FormBody and MultipartBody cannot
-// encode at runtime: a root other than an object, nested objects or maps, and
-// mixed fixed and additional properties.
+// encode at runtime: a root other than an object, nested arrays, and mixed
+// fixed and additional properties.
 func validateFormBody(
 	schema *openapi.Schema,
 	components map[string]*openapi.Schema,
@@ -927,10 +937,35 @@ func validateFormBody(
 	return nil
 }
 
+func validateTextBodySchema(
+	schema *openapi.Schema,
+	components map[string]*openapi.Schema,
+	prefix string,
+) error {
+	if schema == nil {
+		return nil
+	}
+	resolved, err := resolveFormSchema(schema, components, prefix, 0, map[string]bool{})
+	if err != nil {
+		return err
+	}
+	types := formTypes(resolved)
+	if len(types) != 1 {
+		return errors.New(prefix + "text request body must have a scalar schema")
+	}
+	switch types[0] {
+	case openapi.TypeString, openapi.TypeInteger, openapi.TypeNumber, openapi.TypeBoolean:
+		return nil
+	default:
+		return errors.New(prefix + "text request body must have a scalar schema")
+	}
+}
+
 // buildFormEncodings validates OpenAPI encoding metadata and returns the
 // non-default array separators used by the form runtimes.
 func buildFormEncodings(
 	schema *openapi.Schema,
+	kind BodyKind,
 	encoding map[string]*openapi.Encoding,
 	components map[string]*openapi.Schema,
 	prefix string,
@@ -986,7 +1021,10 @@ func buildFormEncodings(
 		if len(types) == 0 && member.Items != nil {
 			isArray = true
 		}
-		fileMember := formFileMember(member, components, prefix)
+		fileMember, err := formFileMember(member, components, prefix)
+		if err != nil {
+			return nil, err
+		}
 		switch item.Style {
 		case "", "form":
 		case "spaceDelimited", "pipeDelimited":
@@ -1031,17 +1069,36 @@ func buildFormEncodings(
 				prefix, name,
 			)
 		}
-		if item.ContentType != "" && !fileMember {
+		contentType := item.ContentType
+		if contentType != "" && kind != BodyMultipart {
 			return nil, fmt.Errorf(
-				"%sencoding for property %q: contentType applies only to file members",
+				"%sencoding for property %q: contentType applies only to multipart bodies",
 				prefix, name,
 			)
 		}
-		if separator != "" || (fileMember && item.ContentType != "") {
+		if contentType != "" {
+			base := MediaBase(contentType)
+			if !fileMember && base != "application/json" && !strings.HasSuffix(base, "+json") {
+				return nil, fmt.Errorf(
+					"%sencoding for property %q: contentType must be JSON for non-file members",
+					prefix, name,
+				)
+			}
+			if _, _, err := mime.ParseMediaType(contentType); err != nil {
+				return nil, fmt.Errorf(
+					"%sencoding for property %q: invalid contentType: %w",
+					prefix, name, err,
+				)
+			}
+			if !fileMember {
+				contentType = ""
+			}
+		}
+		if separator != "" || (fileMember && contentType != "") {
 			encodings = append(encodings, FormEncoding{
 				Name:        name,
 				Separator:   separator,
-				ContentType: item.ContentType,
+				ContentType: contentType,
 			})
 		}
 	}
@@ -1052,18 +1109,22 @@ func formFileMember(
 	schema *openapi.Schema,
 	components map[string]*openapi.Schema,
 	prefix string,
-) bool {
+) (bool, error) {
 	types := formTypes(schema)
+	if len(types) == 0 && schema.Items != nil {
+		types = openapi.Type{openapi.TypeArray}
+	}
 	if len(types) == 1 && types[0] == openapi.TypeArray && schema.Items != nil {
 		items, err := resolveFormSchema(schema.Items, components, prefix, 0, map[string]bool{})
 		if err != nil {
-			return false
+			return false, err
 		}
 		schema = items
 		types = formTypes(schema)
 	}
 	return len(types) == 1 && types[0] == openapi.TypeString &&
-		(schema.Format == "binary" || schema.Format == "byte")
+		len(schema.Enum) == 0 &&
+		(schema.Format == "binary" || schema.Format == "byte"), nil
 }
 
 func validateFormMember(
@@ -1099,8 +1160,30 @@ func validateFormMember(
 		return fmt.Errorf("%s: union type %v is not supported in form bodies", prefix, []string(types))
 	}
 	switch types[0] {
-	case openapi.TypeArray, openapi.TypeObject:
-		// Arrays and nested objects are encoded as JSON text values.
+	case openapi.TypeArray:
+		if resolved.Items == nil {
+			return nil
+		}
+		items, err := resolveFormSchema(
+			resolved.Items,
+			components,
+			prefix+" items: ",
+			0,
+			map[string]bool{},
+		)
+		if err != nil {
+			return err
+		}
+		itemTypes := formTypes(items)
+		if len(itemTypes) == 0 && items.Items != nil {
+			itemTypes = openapi.Type{openapi.TypeArray}
+		}
+		if len(itemTypes) == 1 && itemTypes[0] == openapi.TypeArray {
+			return errors.New(prefix + ": nested arrays are not supported in form bodies")
+		}
+		return nil
+	case openapi.TypeObject:
+		// Nested objects are encoded as JSON text values.
 		return nil
 	case openapi.TypeString, openapi.TypeInteger, openapi.TypeNumber, openapi.TypeBoolean:
 		return nil
@@ -1125,6 +1208,13 @@ func resolveFormSchema(
 			return nil, err
 		}
 		schema = merged
+	}
+	if NullableAnyOf(schema) {
+		branch := schema.AnyOf[0]
+		if IsNullSchema(branch) {
+			branch = schema.AnyOf[1]
+		}
+		return resolveFormSchema(branch, components, prefix, depth+1, refs)
 	}
 	if schema.Ref == "" {
 		return schema, nil
@@ -1172,8 +1262,7 @@ func pickRequestBodyContent(
 	}
 	sort.Strings(keys)
 
-	if preferred != "" {
-		base := MediaBase(preferred)
+	if base := MediaBase(preferred); base != "" {
 		for _, key := range keys {
 			mediaType := content[key]
 			if mediaType == nil || MediaBase(key) != base {

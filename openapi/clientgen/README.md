@@ -155,11 +155,11 @@ an explicitly empty value is not lost to `omitempty`.
 
 Request bodies support JSON, form, multipart, text, binary, and streaming. Form
 and multipart bodies are structs serialized by `zhclient.FormBody` and
-`zhclient.MultipartBody`. Nested objects and arrays become JSON text values;
-arrays repeat by default and `encoding` style or explode can join them with
-commas, spaces, or pipes. File members honor an encoding content type, while
-encoding headers, `allowReserved`, and content types on non-file members fail
-generation.
+`zhclient.MultipartBody`. Nested objects and arrays become JSON text values
+using JSON field names; arrays repeat by default and `encoding` style or explode can join them with
+commas, spaces, or pipes. File members honor an encoding content type, and
+nested values accept JSON content types. Encoding headers, `allowReserved`, and
+non-JSON value content types fail generation.
 
 Responses support JSON, text, binary, and streaming. Streaming responses return
 `*zhclient.Stream`, whose `Body` the caller closes. Streaming request bodies
@@ -335,7 +335,9 @@ layout and CI workflow.
 
 ## Limits
 
-Generation fails instead of guessing. Go output does not support:
+Generation fails instead of guessing. Both backends reject callbacks, response
+links, header `content`, parameter `content`, and unrecognized schema keywords.
+The remaining limits describe Go output:
 
 - OpenAPI 3.0, YAML input, remote specs, or remote `$ref`.
 - Callbacks, response links, or header `content` objects.

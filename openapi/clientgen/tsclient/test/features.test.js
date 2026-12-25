@@ -121,6 +121,10 @@ test("form bodies encode nested values and array separators", () => {
   assert.equal(params.get("metadata"), '{"role":"admin"}')
   assert.deepEqual(params.getAll("items"), ['{"id":1}', '{"id":2}'])
   assert.deepEqual(params.getAll("tags"), ["a,b"])
+  assert.equal(
+    formBody({ bytes: new Uint8Array([65, 66]) }),
+    "bytes=QUI%3D",
+  )
 })
 
 test("multipart bodies write byte and binary file parts", async () => {

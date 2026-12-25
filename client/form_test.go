@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/url"
 	"testing"
+	"time"
 )
 
 type formPayload struct {
@@ -206,6 +207,17 @@ func TestFormBodySeparator(t *testing.T) {
 	}
 }
 
+func TestMultipartBodyRejectsInvalidContentType(t *testing.T) {
+	type payload struct {
+		File []byte `json:"file"`
+	}
+	if _, _, err := MultipartBody(payload{File: []byte("x")}, FormEncoding{
+		Name: "file", ContentType: "application/pdf\r\nX-Injected: yes",
+	}); err == nil {
+		t.Fatal("MultipartBody() accepted an invalid content type")
+	}
+}
+
 func TestMultipartBodyNestedValues(t *testing.T) {
 	type payload struct {
 		Metadata map[string]string `json:"metadata"`
@@ -253,5 +265,56 @@ func TestMultipartBodyNestedValues(t *testing.T) {
 	}
 	if got := partTypes["file"]; got != "application/pdf" {
 		t.Errorf("file content type = %q", got)
+	}
+}
+
+func TestFormBodyNestedEdgeValues(t *testing.T) {
+	type Date time.Time
+	when := Date(time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC))
+	body, err := FormBody(map[string]any{
+		"when":  when,
+		"items": []any{map[string]string(nil), map[string]string{"a": "b"}},
+		"bytes": []any{[]byte("x")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := values.Get("when"); got != "2020-01-02T03:04:05Z" {
+		t.Errorf("when = %q", got)
+	}
+	if got := values["items"]; len(got) != 1 || got[0] != `{"a":"b"}` {
+		t.Errorf("items = %v", got)
+	}
+	if got := values.Get("bytes"); got != "eA==" {
+		t.Errorf("bytes = %q", got)
+	}
+}
+
+func TestMultipartBodyEscapesMemberName(t *testing.T) {
+	name := `a"b`
+	body, contentType, err := MultipartBody(map[string][]byte{name: []byte("x")}, FormEncoding{
+		Name: name, ContentType: "application/pdf",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	part, err := reader.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := part.FormName(); got != name {
+		t.Fatalf("FormName() = %q, want %q", got, name)
+	}
+	if got := part.Header.Get("X-Injected"); got != "" {
+		t.Fatalf("injected header = %q", got)
 	}
 }

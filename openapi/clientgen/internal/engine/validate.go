@@ -22,6 +22,12 @@ func validateDocumentSchemas(doc *openapi.Document) error {
 	if len(doc.Components.Links) > 0 {
 		return fmt.Errorf("clientgen: #/components/links: links are not supported")
 	}
+	if len(doc.Components.PathItems) > 0 {
+		return fmt.Errorf("clientgen: #/components/pathItems: path item components are not supported")
+	}
+	if len(doc.Webhooks) > 0 {
+		return fmt.Errorf("clientgen: #/webhooks: webhooks are not supported")
+	}
 
 	names := make([]string, 0, len(doc.Components.Schemas))
 	for name := range doc.Components.Schemas {
@@ -186,6 +192,15 @@ func validateRequestBodySchemas(
 			continue
 		}
 		_, kind := bodyMediaRank(MediaBase(name))
+		if kind == BodyText {
+			if err := validateTextBodySchema(
+				mediaType.Schema,
+				components,
+				"clientgen: "+ptr+"/content/"+EscapePointerToken(name)+": ",
+			); err != nil {
+				return err
+			}
+		}
 		if kind != BodyForm && kind != BodyMultipart {
 			if len(mediaType.Encoding) > 0 {
 				return fmt.Errorf(
@@ -197,6 +212,7 @@ func validateRequestBodySchemas(
 		}
 		if _, err := buildFormEncodings(
 			mediaType.Schema,
+			kind,
 			mediaType.Encoding,
 			components,
 			"clientgen: "+ptr+"/content/"+EscapePointerToken(name)+": ",
@@ -213,6 +229,25 @@ func validateResponseSchemas(response *openapi.Response, ptr string) error {
 	}
 	if len(response.Links) > 0 {
 		return fmt.Errorf("clientgen: %s/links: links are not supported", ptr)
+	}
+	contentTypes := make([]string, 0, len(response.Content))
+	for name := range response.Content {
+		contentTypes = append(contentTypes, name)
+	}
+	sort.Strings(contentTypes)
+	for _, name := range contentTypes {
+		mediaType := response.Content[name]
+		if mediaType == nil {
+			continue
+		}
+		for _, encoding := range mediaType.Encoding {
+			if encoding != nil {
+				return fmt.Errorf(
+					"clientgen: %s/content/%s/encoding: encoding is not supported for responses",
+					ptr, EscapePointerToken(name),
+				)
+			}
+		}
 	}
 	if err := validateContentSchemas(response.Content, ptr+"/content"); err != nil {
 		return err

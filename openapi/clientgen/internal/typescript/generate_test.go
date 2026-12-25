@@ -561,6 +561,9 @@ func TestGenerateTypeScriptMultipartBinary(t *testing.T) {
 					Properties: map[string]*openapi.Schema{
 						"binaryFile": {Type: openapi.Type{openapi.TypeString}, Format: "binary"},
 						"byteFile":   {Type: openapi.Type{openapi.TypeString}, Format: "byte"},
+						"metadata": {Type: openapi.Type{openapi.TypeObject}, Properties: map[string]*openapi.Schema{
+							"avatar": {Type: openapi.Type{openapi.TypeString}, Format: "binary"},
+						}},
 					},
 				}}},
 			},
@@ -576,6 +579,7 @@ func TestGenerateTypeScriptMultipartBinary(t *testing.T) {
 	for _, want := range []string{
 		"binaryFile?: Uint8Array | Blob",
 		"byteFile?: string",
+		"avatar?: string",
 	} {
 		if !bytes.Contains([]byte(models), []byte(want)) {
 			t.Errorf("models.gen.ts does not contain %q:\n%s", want, models)
@@ -588,6 +592,9 @@ func TestGenerateTypeScriptMultipartBinary(t *testing.T) {
 		if !bytes.Contains([]byte(client), []byte(want)) {
 			t.Errorf("client.gen.ts does not contain %q:\n%s", want, client)
 		}
+	}
+	if bytes.Contains([]byte(models), []byte("avatar?: Uint8Array")) {
+		t.Errorf("nested binary member is not a base64 string:\n%s", models)
 	}
 	compileTypeScript(t, dir)
 }

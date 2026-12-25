@@ -181,7 +181,7 @@ same wire values.
 
 `formBody(values, encodings)` serializes `application/x-www-form-urlencoded`
 bodies with sorted names, repeated arrays, and null omission. Nested objects
-and arrays become JSON text values. `encodings` can set a separator for array
+and arrays become JSON text values using their object keys. `encodings` can set a separator for array
 members, matching generated `encoding` style and explode metadata.
 `multipartBody(values, files, encodings)` builds `FormData` with the same
 value encoding, including `Uint8Array`, `Blob`, and string file parts. A file

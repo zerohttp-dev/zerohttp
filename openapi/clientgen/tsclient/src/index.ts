@@ -11,7 +11,7 @@ export type { HttpClientOptions } from "./client.js"
 export { decodeBase64, encodeBase64, encodePathParam, formatCookieValue, formatDate, formatValue, parseHeaderBoolean, parseHeaderDate, parseHeaderNumber } from "./encoding.js"
 export { ApiError, DecodeError, apiError, decodeJson, decodeText } from "./errors.js"
 export { formBody, multipartBody } from "./form.js"
-export type { MultipartFile } from "./form.js"
+export type { FormEncoding, FormEncodings, MultipartFile } from "./form.js"
 export { newIdempotencyKey } from "./idempotency.js"
 export {
   PaginationError,

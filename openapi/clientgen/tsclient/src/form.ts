@@ -1,4 +1,4 @@
-import { decodeBase64, formatValue } from "./encoding.js"
+import { decodeBase64, encodeBase64, formatValue } from "./encoding.js"
 
 /** FormEncoding overrides how a form member serializes an array.
  * An empty or absent separator repeats the member.
@@ -128,7 +128,13 @@ function bytesPart(value: Uint8Array): BlobPart {
 }
 
 function formValue(value: unknown): string {
-  if (typeof value === "object" && !(value instanceof Date) && !(value instanceof Uint8Array)) {
+  if (value instanceof Uint8Array) {
+    return encodeBase64(value)
+  }
+  if (value instanceof Blob) {
+    throw new Error("client: Blob values are only supported in file members")
+  }
+  if (typeof value === "object" && !(value instanceof Date)) {
     return JSON.stringify(value)
   }
   return formatValue(value)

@@ -2,9 +2,11 @@ package client
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/textproto"
 	"net/url"
@@ -66,9 +68,14 @@ func MultipartBody(value any, encodings ...FormEncoding) ([]byte, string, error)
 				}
 				part = created
 			} else {
+				if _, _, err := mime.ParseMediaType(field.contentType); err != nil {
+					return nil, "", fmt.Errorf(
+						"client: multipart file %q content type: %w", field.name, err,
+					)
+				}
 				header := make(textproto.MIMEHeader)
 				header.Set("Content-Disposition", fmt.Sprintf(
-					`form-data; name="%s"; filename="%s"`, field.name, field.name,
+					"form-data; name=%q; filename=%q", field.name, field.name,
 				))
 				header.Set("Content-Type", field.contentType)
 				created, err := writer.CreatePart(header)
@@ -216,12 +223,12 @@ func appendFormValue(
 	}
 
 	if value.Kind() == reflect.Slice || value.Kind() == reflect.Array {
-		if value.Kind() == reflect.Slice && value.Type().Elem().Kind() == reflect.Uint8 {
+		if value.Type() == reflect.TypeFor[[]byte]() {
 			return append(fields, formField{
 				name: name, value: value.Bytes(), file: true, contentType: encoding.ContentType,
 			}), nil
 		}
-		if elem := value.Type().Elem(); elem.Kind() == reflect.Slice && elem.Elem().Kind() == reflect.Uint8 {
+		if elem := value.Type().Elem(); elem == reflect.TypeFor[[]byte]() {
 			for i := 0; i < value.Len(); i++ {
 				element := value.Index(i)
 				if element.IsNil() {
@@ -259,6 +266,9 @@ func appendFormValue(
 	if value.Kind() == reflect.Struct && value.Type() == reflect.TypeFor[time.Time]() {
 		return append(fields, formField{name: name, value: value.Interface()}), nil
 	}
+	if formTextValue(value) {
+		return append(fields, formField{name: name, value: value.Interface()}), nil
+	}
 	if value.Kind() == reflect.Struct || value.Kind() == reflect.Map {
 		encoded, err := json.Marshal(value.Interface())
 		if err != nil {
@@ -291,8 +301,17 @@ func appendFormElement(fields []formField, name string, value reflect.Value) ([]
 	if !value.IsValid() {
 		return fields, nil
 	}
+	if (value.Kind() == reflect.Map || value.Kind() == reflect.Slice) && value.IsNil() {
+		return fields, nil
+	}
 	if value.Kind() == reflect.Struct && value.Type() == reflect.TypeFor[time.Time]() {
 		return append(fields, formField{name: name, value: value.Interface()}), nil
+	}
+	if formTextValue(value) {
+		return append(fields, formField{name: name, value: value.Interface()}), nil
+	}
+	if value.Type() == reflect.TypeFor[[]byte]() {
+		return append(fields, formField{name: name, value: value.Bytes()}), nil
 	}
 	if value.Kind() == reflect.Struct || value.Kind() == reflect.Map ||
 		value.Kind() == reflect.Slice || value.Kind() == reflect.Array {
@@ -303,6 +322,17 @@ func appendFormElement(fields []formField, name string, value reflect.Value) ([]
 		return append(fields, formField{name: name, value: string(encoded)}), nil
 	}
 	return append(fields, formField{name: name, value: value.Interface()}), nil
+}
+
+func formTextValue(value reflect.Value) bool {
+	if value.Type().ConvertibleTo(reflect.TypeFor[time.Time]()) {
+		return true
+	}
+	if !value.CanInterface() {
+		return false
+	}
+	_, ok := value.Interface().(encoding.TextMarshaler)
+	return ok
 }
 
 func formFieldName(field reflect.StructField) (name string, omitEmpty, skip bool) {

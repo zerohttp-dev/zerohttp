@@ -48,9 +48,11 @@ type tsBuilder struct {
 	qualifier string
 	// dir is the field-filtering direction of the expression being built.
 	dir engine.Direction
-	// binaryForm types format binary strings as Uint8Array or Blob while
-	// building a multipart request body.
-	binaryForm bool
+	// binaryForm types top-level format binary strings as Uint8Array or Blob
+	// while building a multipart request body. Nested objects use base64
+	// strings so their JSON text matches the Go client.
+	binaryForm  bool
+	binaryDepth int
 }
 
 func newTSBuilder(components map[string]*openapi.Schema) *tsBuilder {
@@ -362,7 +364,9 @@ func (b *tsBuilder) objectFields(
 			continue
 		}
 		propPtr := ptr + "/properties/" + engine.EscapePointerToken(name)
+		b.binaryDepth++
 		typ, err := b.typeExpr(property, hint+engine.GoExported(name), propPtr)
+		b.binaryDepth--
 		if err != nil {
 			return nil, err
 		}
@@ -718,7 +722,7 @@ func tsEnumValues(schema *openapi.Schema, ptr string) ([]string, error) {
 // stringExpr returns the TypeScript type for a string schema. Multipart
 // binary members are raw byte payloads; byte strings are base64 text.
 func (b *tsBuilder) stringExpr(schema *openapi.Schema, nullable bool) string {
-	if b.binaryForm && schema.Format == "binary" {
+	if b.binaryForm && b.binaryDepth <= 1 && schema.Format == "binary" {
 		return tsNullable("Uint8Array | Blob", nullable)
 	}
 	return tsNullable("string", nullable)
