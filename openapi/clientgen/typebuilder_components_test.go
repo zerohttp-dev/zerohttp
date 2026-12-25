@@ -44,7 +44,7 @@ func TestTypeBuilderComponentKinds(t *testing.T) {
 		{name: "map object", component: "Record", wantKind: typeDefined, wantType: "map[string]string"},
 		{name: "alias", component: "Alias", wantKind: typeAlias, wantType: "Name"},
 		{name: "nullable", component: "Nullable", wantErr: "nullable component"},
-		{name: "union", component: "Union", wantErr: "union type"},
+		{name: "union", component: "Union", wantKind: typeUnion},
 		{name: "unsupported", component: "Odd", wantErr: "unsupported type"},
 		{name: "unconstrained", component: "Empty", wantErr: "unconstrained"},
 		{name: "unconstrained allow any", component: "Empty", allowAny: true, wantKind: typeAlias, wantType: "json.RawMessage"},
@@ -111,7 +111,7 @@ func TestTypeBuilderGoTypeBase(t *testing.T) {
 		{name: "array without items", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}}, want: "[]any"},
 		{name: "array", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}}, want: "[]string"},
 		{name: "primitive", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}, want: "string"},
-		{name: "union", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeInteger}}, wantErr: "union type"},
+		{name: "union", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeInteger}}, want: "Inline"},
 		{name: "unsupported", schema: &openapi.Schema{Type: openapi.Type{"weird"}}, wantErr: "unsupported type"},
 	}
 	for _, tt := range tests {

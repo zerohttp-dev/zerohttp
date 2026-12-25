@@ -329,8 +329,9 @@ type Responses map[string]*Response
 
 // Parameter describes a single operation parameter.
 type Parameter struct {
-	Name            string                `json:"name"`
-	In              string                `json:"in"`
+	Ref             string                `json:"$ref,omitempty"`
+	Name            string                `json:"name,omitempty"`
+	In              string                `json:"in,omitempty"`
 	Description     string                `json:"description,omitempty"`
 	Required        bool                  `json:"required,omitempty"`
 	Deprecated      bool                  `json:"deprecated,omitempty"`
@@ -346,8 +347,9 @@ type Parameter struct {
 
 // RequestBody describes a request body.
 type RequestBody struct {
+	Ref         string                `json:"$ref,omitempty"`
 	Description string                `json:"description,omitempty"`
-	Content     map[string]*MediaType `json:"content"`
+	Content     map[string]*MediaType `json:"content,omitempty"`
 	Required    bool                  `json:"required,omitempty"`
 }
 
@@ -378,6 +380,7 @@ type Response struct {
 
 // Header describes a response header.
 type Header struct {
+	Ref         string  `json:"$ref,omitempty"`
 	Description string  `json:"description,omitempty"`
 	Required    bool    `json:"required,omitempty"`
 	Deprecated  bool    `json:"deprecated,omitempty"`

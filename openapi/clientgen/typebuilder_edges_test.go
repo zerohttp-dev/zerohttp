@@ -27,14 +27,6 @@ func TestTypeBuilderGoTypeErrors(t *testing.T) {
 			t.Fatalf("goType() = %v", err)
 		}
 	})
-	t.Run("union", func(t *testing.T) {
-		_, err := newTypeBuilder(nil, false).goType(&openapi.Schema{
-			Type: openapi.Type{openapi.TypeString, openapi.TypeInteger},
-		}, "Hint", "ptr")
-		if err == nil || !strings.Contains(err.Error(), "union type") {
-			t.Fatalf("goType() = %v", err)
-		}
-	})
 	t.Run("additionalProperties", func(t *testing.T) {
 		_, err := newTypeBuilder(nil, false).goType(&openapi.Schema{
 			Type:                 openapi.Type{openapi.TypeObject},
@@ -72,9 +64,6 @@ func TestTypeBuilderEnsureRefError(t *testing.T) {
 }
 
 func TestTypeBuilderFillNamedErrors(t *testing.T) {
-	integer := func() *openapi.Schema { return &openapi.Schema{Type: openapi.Type{openapi.TypeInteger}} }
-	boolean := func() *openapi.Schema { return &openapi.Schema{Type: openapi.Type{openapi.TypeBoolean}} }
-
 	tests := []struct {
 		name   string
 		schema *openapi.Schema
@@ -84,11 +73,6 @@ func TestTypeBuilderFillNamedErrors(t *testing.T) {
 			name:   "bad ref",
 			schema: &openapi.Schema{Ref: "other.json#/components/schemas/Thing"},
 			want:   "external",
-		},
-		{
-			name:   "invalid anyOf",
-			schema: &openapi.Schema{AnyOf: []*openapi.Schema{stringSchema(), integer(), boolean()}},
-			want:   "anyOf",
 		},
 		{
 			name:   "nullable",

@@ -25,10 +25,18 @@ func mergeAllOf(schema *openapi.Schema, components map[string]*openapi.Schema, p
 	}
 
 	merged := &openapi.Schema{}
+	anyTrue := false
 	for _, part := range parts {
+		if part.IsTrue() {
+			anyTrue = true
+		}
 		if err := mergeSchemaInto(merged, part, components, ptr, 0); err != nil {
 			return nil, err
 		}
+	}
+	if anyTrue && isEmptySchema(merged) {
+		value := true
+		merged.Boolean = &value
 	}
 	return merged, nil
 }
@@ -107,6 +115,23 @@ func mergeSchemaInto(
 	}
 	if depth > maxSchemaDepth {
 		return fmt.Errorf("clientgen: %s: allOf is nested too deeply", ptr)
+	}
+	if dst.IsFalse() {
+		return nil
+	}
+	if src.Boolean != nil {
+		if *src.Boolean {
+			// True contributes no constraints.
+			return nil
+		}
+		// False makes the whole allOf unsatisfiable.
+		value := false
+		dst.Boolean = &value
+		return nil
+	}
+	if dst.IsTrue() {
+		// A true branch merged before this one adds nothing.
+		dst.Boolean = nil
 	}
 
 	if len(src.Type) > 0 {
@@ -276,7 +301,7 @@ func mergeSchemaInto(
 		if dst.AdditionalProperties == nil {
 			dst.AdditionalProperties = src.AdditionalProperties
 		} else {
-			merged, err := mergeSchemaPair(
+			merged, err := mergeAdditionalProperties(
 				dst.AdditionalProperties,
 				src.AdditionalProperties,
 				components,
@@ -309,6 +334,30 @@ func mergeSchemaInto(
 	return nil
 }
 
+// mergeAdditionalProperties combines two additionalProperties schemas. Closed
+// objects stay closed, and an unrestricted side is replaced by the other.
+func mergeAdditionalProperties(
+	first, second *openapi.Schema,
+	components map[string]*openapi.Schema,
+	ptr string,
+	depth int,
+) (*openapi.Schema, error) {
+	switch {
+	case first.IsFalse(), second.IsFalse():
+		value := false
+		return &openapi.Schema{Boolean: &value}, nil
+	case first.IsTrue():
+		return second, nil
+	case second.IsTrue():
+		return first, nil
+	case first == nil:
+		return second, nil
+	case second == nil:
+		return first, nil
+	}
+	return mergeSchemaPair(first, second, components, ptr, depth)
+}
+
 // mergeSchemaPair flattens and merges two schemas describing the same value.
 func mergeSchemaPair(
 	first, second *openapi.Schema,
@@ -331,10 +380,18 @@ func mergeSchemaPair(
 		return nil, err
 	}
 	merged := &openapi.Schema{}
+	anyTrue := false
 	for _, part := range append(firstParts, secondParts...) {
+		if part.IsTrue() {
+			anyTrue = true
+		}
 		if err := mergeSchemaInto(merged, part, components, ptr, depth+1); err != nil {
 			return nil, err
 		}
+	}
+	if anyTrue && isEmptySchema(merged) {
+		value := true
+		merged.Boolean = &value
 	}
 	return merged, nil
 }

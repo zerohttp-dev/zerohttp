@@ -70,6 +70,14 @@ func TestGeneratedSSE(t *testing.T) {
 			want:   []string{"*zhsse.Stream[*string]", "zhsse.Ptr(zhsse.String)"},
 		},
 		{
+			name: "union event",
+			schema: &openapi.Schema{AnyOf: []*openapi.Schema{
+				{Type: openapi.Type{openapi.TypeString}},
+				{Type: openapi.Type{openapi.TypeInteger}},
+			}},
+			want: []string{"*zhsse.Stream[WatchEventsEvent]", "zhsse.JSON[WatchEventsEvent]"},
+		},
+		{
 			name: "nullable ref string event",
 			schema: &openapi.Schema{AnyOf: []*openapi.Schema{
 				{Ref: openapi.Ref("Tick")},

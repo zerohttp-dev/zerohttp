@@ -331,3 +331,38 @@ func TestDocument_Handler_MarshalError(t *testing.T) {
 		t.Fatalf("status = %d, want 500", rec.Code)
 	}
 }
+
+func TestReferenceObjectJSON(t *testing.T) {
+	tests := []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{
+			name:  "parameter",
+			value: Parameter{Ref: "#/components/parameters/Limit"},
+			want:  `{"$ref":"#/components/parameters/Limit"}`,
+		},
+		{
+			name:  "request body",
+			value: RequestBody{Ref: "#/components/requestBodies/Create"},
+			want:  `{"$ref":"#/components/requestBodies/Create"}`,
+		},
+		{
+			name:  "header",
+			value: Header{Ref: "#/components/headers/Rate"},
+			want:  `{"$ref":"#/components/headers/Rate"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := json.Marshal(tt.value)
+			if err != nil {
+				t.Fatalf("Marshal() error = %v", err)
+			}
+			if string(data) != tt.want {
+				t.Fatalf("Marshal() = %s, want %s", data, tt.want)
+			}
+		})
+	}
+}

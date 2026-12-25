@@ -136,7 +136,6 @@ func TestGoTypeDirErrors(t *testing.T) {
 	}{
 		{name: "allOf", schema: &openapi.Schema{AllOf: []*openapi.Schema{{Ref: "#/components/schemas/Missing"}}}, want: "missing component"},
 		{name: "ref enum", schema: &openapi.Schema{Ref: "#/components/schemas/String", Enum: []any{"a"}}, want: "enums next to $ref"},
-		{name: "union type", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeInteger}}, want: "union type"},
 		{name: "unconstrained", schema: &openapi.Schema{}, want: "unconstrained"},
 	}
 	for _, tt := range tests {

@@ -322,6 +322,18 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string,
 	if len(schema.OneOf) > 0 {
 		return b.buildUnion(def, schema, ptr, dir)
 	}
+	if schema.Boolean != nil {
+		if !*schema.Boolean {
+			return fmt.Errorf("clientgen: %s: false schemas are not supported", ptr)
+		}
+		def.Kind = typeAlias
+		def.Underlying = "json.RawMessage"
+		return nil
+	}
+	if len(schema.AnyOf) > 0 && !nullableAnyOf(schema) {
+		b.setRawUnion(def)
+		return nil
+	}
 
 	base, nullable, err := b.unwrapNullable(schema, ptr)
 	if err != nil {
@@ -345,8 +357,9 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string,
 		def.Underlying = underlying
 		return nil
 	}
-	if len(types) != 1 {
-		return fmt.Errorf("clientgen: %s: union type %v is not supported", ptr, []string(types))
+	if len(types) > 1 {
+		b.setRawUnion(def)
+		return nil
 	}
 	if len(schema.Enum) > 0 && !enumKindSupported(types[0]) {
 		return fmt.Errorf("clientgen: %s: enums on %q are not supported", ptr, types[0])
@@ -354,7 +367,7 @@ func (b *typeBuilder) fillNamed(def *typeIR, schema *openapi.Schema, ptr string,
 
 	switch types[0] {
 	case openapi.TypeObject:
-		if len(schema.Properties) > 0 {
+		if len(schema.Properties) > 0 || schema.AdditionalProperties.IsFalse() {
 			return b.buildStruct(def, schema, ptr, dir)
 		}
 		if schema.AdditionalProperties != nil {
@@ -472,6 +485,9 @@ func (b *typeBuilder) goTypeDirNullable(
 		name, err := b.unionType(schema, hint, ptr, dir)
 		return name, false, err
 	}
+	if len(schema.AnyOf) > 0 && !nullableAnyOf(schema) {
+		return b.rawUnionType(hint, ptr), false, nil
+	}
 
 	base, nullable, err := b.unwrapNullable(schema, ptr)
 	if err != nil {
@@ -506,6 +522,22 @@ func (b *typeBuilder) goTypeBaseDir(
 	if len(schema.OneOf) > 0 {
 		return b.unionType(schema, hint, ptr, dir)
 	}
+	if len(schema.AnyOf) > 0 {
+		if !nullableAnyOf(schema) {
+			return b.rawUnionType(hint, ptr), nil
+		}
+		base, _, err := b.unwrapNullable(schema, ptr)
+		if err != nil {
+			return "", err
+		}
+		return b.goTypeBaseDir(base, hint, ptr, dir)
+	}
+	if schema.Boolean != nil {
+		if !*schema.Boolean {
+			return "", fmt.Errorf("clientgen: %s: false schemas are not supported", ptr)
+		}
+		return "json.RawMessage", nil
+	}
 
 	types := b.effectiveTypes(schema)
 	if len(types) == 0 {
@@ -514,8 +546,8 @@ func (b *typeBuilder) goTypeBaseDir(
 		}
 		return b.unconstrained(ptr)
 	}
-	if len(types) != 1 {
-		return "", fmt.Errorf("clientgen: %s: union type %v is not supported", ptr, []string(types))
+	if len(types) > 1 {
+		return b.rawUnionType(hint, ptr), nil
 	}
 	if len(schema.Enum) > 0 && !enumKindSupported(types[0]) {
 		return "", fmt.Errorf("clientgen: %s: enums on %q are not supported", ptr, types[0])
@@ -523,7 +555,7 @@ func (b *typeBuilder) goTypeBaseDir(
 
 	switch types[0] {
 	case openapi.TypeObject:
-		if len(schema.Properties) > 0 {
+		if len(schema.Properties) > 0 || schema.AdditionalProperties.IsFalse() {
 			return b.inlineStructType(schema, hint, ptr, dir)
 		}
 		if schema.AdditionalProperties != nil {
@@ -610,7 +642,7 @@ func (b *typeBuilder) buildStruct(
 	}
 	def.Kind = typeStruct
 	def.Fields = fields
-	if schema.AdditionalProperties == nil {
+	if schema.AdditionalProperties == nil || schema.AdditionalProperties.IsFalse() {
 		return nil
 	}
 
@@ -642,6 +674,12 @@ func (b *typeBuilder) additionalValueType(
 	hint, ptr string,
 	dir direction,
 ) (string, error) {
+	if schema != nil && schema.Boolean != nil {
+		if !*schema.Boolean {
+			return "", fmt.Errorf("clientgen: %s: false schemas are not supported", ptr)
+		}
+		return "json.RawMessage", nil
+	}
 	if isEmptySchema(schema) {
 		return "json.RawMessage", nil
 	}

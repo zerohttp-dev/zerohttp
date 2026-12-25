@@ -109,10 +109,39 @@ type Schema struct {
 
 	Discriminator *Discriminator `json:"discriminator,omitempty"`
 
+	// Boolean holds a JSON Schema boolean schema. True allows any value and
+	// false allows no value. It is nil for object schemas.
+	Boolean *bool `json:"-"`
+
 	// unrecognized holds JSON member names that Schema does not model. They are
 	// recorded during decoding so client generation can reject unsupported
 	// schema keywords instead of silently dropping them.
 	unrecognized []string
+}
+
+// IsBoolean reports whether the schema is a JSON Schema boolean schema.
+func (s *Schema) IsBoolean() bool {
+	return s != nil && s.Boolean != nil
+}
+
+// IsTrue reports whether the schema is the boolean schema true.
+func (s *Schema) IsTrue() bool {
+	return s != nil && s.Boolean != nil && *s.Boolean
+}
+
+// IsFalse reports whether the schema is the boolean schema false.
+func (s *Schema) IsFalse() bool {
+	return s != nil && s.Boolean != nil && !*s.Boolean
+}
+
+// MarshalJSON encodes a boolean schema as a JSON boolean and every other
+// schema as a JSON object.
+func (s Schema) MarshalJSON() ([]byte, error) {
+	if s.Boolean != nil {
+		return json.Marshal(*s.Boolean)
+	}
+	type schemaAlias Schema
+	return json.Marshal(schemaAlias(s))
 }
 
 // Discriminator selects a oneOf variant by the value of a property. Mapping
@@ -127,6 +156,16 @@ type Discriminator struct {
 // untyped fields such as Enum preserves integers that do not fit in a float64,
 // so generated constants do not silently change value.
 func (s *Schema) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && (trimmed[0] == 't' || trimmed[0] == 'f') {
+		var value bool
+		if err := json.Unmarshal(trimmed, &value); err != nil {
+			return err
+		}
+		*s = Schema{Boolean: &value}
+		return nil
+	}
+
 	type schemaAlias Schema
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()

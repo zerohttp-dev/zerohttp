@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -152,5 +153,46 @@ func TestSchema_FieldNameFallback(t *testing.T) {
 	component := set.Schemas()["withoutName"]
 	if component == nil || component.Properties["Value"] == nil {
 		t.Fatalf("component = %+v", component)
+	}
+}
+
+func TestSchemaBoolean(t *testing.T) {
+	var allowed Schema
+	if err := json.Unmarshal([]byte("true"), &allowed); err != nil {
+		t.Fatalf("Unmarshal(true) error = %v", err)
+	}
+	if !allowed.IsBoolean() || !allowed.IsTrue() {
+		t.Fatalf("true schema = %+v", allowed)
+	}
+
+	var denied Schema
+	if err := json.Unmarshal([]byte("false"), &denied); err != nil {
+		t.Fatalf("Unmarshal(false) error = %v", err)
+	}
+	if !denied.IsBoolean() || !denied.IsFalse() {
+		t.Fatalf("false schema = %+v", denied)
+	}
+
+	for _, tt := range []struct {
+		schema Schema
+		want   string
+	}{
+		{schema: allowed, want: "true"},
+		{schema: denied, want: "false"},
+	} {
+		data, err := json.Marshal(tt.schema)
+		if err != nil {
+			t.Fatalf("Marshal() error = %v", err)
+		}
+		if string(data) != tt.want {
+			t.Fatalf("Marshal() = %s, want %s", data, tt.want)
+		}
+	}
+
+	if err := json.Unmarshal([]byte(`{"type":"string"}`), &allowed); err != nil {
+		t.Fatalf("Unmarshal(object) error = %v", err)
+	}
+	if allowed.Boolean != nil || allowed.Type[0] != TypeString {
+		t.Fatalf("object schema = %+v", allowed)
 	}
 }
