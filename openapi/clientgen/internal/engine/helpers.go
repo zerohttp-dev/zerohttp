@@ -90,12 +90,3 @@ func UniqueResultField(base string, used map[string]bool, fallback string) strin
 	used[name] = true
 	return name
 }
-
-// ExportedOr returns value converted to an exported Go identifier, or fallback
-// when that conversion is empty.
-func ExportedOr(value, fallback string) string {
-	if exported := GoExported(value); exported != "" {
-		return exported
-	}
-	return fallback
-}

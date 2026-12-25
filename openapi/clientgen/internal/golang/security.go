@@ -68,7 +68,7 @@ func buildSecurityConstants(api *engine.API, names map[string]string) []engine.S
 
 	constants := make([]engine.SecurityConstant, 0, len(schemes))
 	for _, name := range schemeNames {
-		constName := uniqueSecurityName("Security"+engine.ExportedOr(name, "Scheme"), names)
+		constName := uniqueSecurityName("Security"+engine.GoExported(name), names)
 		constants = append(constants, engine.SecurityConstant{
 			Name:  constName,
 			Value: name,
@@ -89,7 +89,7 @@ func buildSecurityConstants(api *engine.API, names map[string]string) []engine.S
 		sort.Strings(scopeNames)
 		for _, scope := range scopeNames {
 			constName := uniqueSecurityName(
-				"Scope"+engine.ExportedOr(scheme, "Scheme")+engine.ExportedOr(scope, "Scope"),
+				"Scope"+engine.GoExported(scheme)+engine.GoExported(scope),
 				names,
 			)
 			constants = append(constants, engine.SecurityConstant{
