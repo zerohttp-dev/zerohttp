@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	zh "go.zerohttp.dev/zerohttp/v2"
@@ -161,4 +162,38 @@ func TestPagination(t *testing.T) {
 	compileGenerated(t, dir)
 	vetGenerated(t, dir)
 	testGenerated(t, dir)
+}
+
+func TestGeneratedConditionalPagination(t *testing.T) {
+	router := zh.NewRouter()
+	router.GET("/items", openapi.Handler[paginationTestRequest, []paginationTestItem](
+		openapi.Endpoint{OperationID: "listItems", Paginated: true, Conditional: true},
+		func(w http.ResponseWriter, r *http.Request, req *paginationTestRequest) (*[]paginationTestItem, error) {
+			return &[]paginationTestItem{}, nil
+		},
+	))
+	doc, err := openapi.Collect(router, openapi.Config{
+		Info: openapi.Info{Title: "Pagination API", Version: "1.0.0"},
+	})
+	if err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+
+	dir := t.TempDir()
+	if err := Generate(doc, Options{
+		Out:     dir,
+		Package: "paginationapi",
+		Module:  "example.com/sdk/paginationapi",
+	}); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "client.gen.go")) //nolint:gosec // test-controlled generated path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "func (c *Client) ListItemsPages") {
+		t.Fatal("conditional pagination lost the Pages iterator")
+	}
+	compileGenerated(t, dir)
+	vetGenerated(t, dir)
 }

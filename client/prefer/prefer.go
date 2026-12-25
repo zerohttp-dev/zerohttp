@@ -4,6 +4,7 @@ package prefer
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +48,10 @@ func (p Preferences) Header() (string, error) {
 		if p.Wait < 0 {
 			return "", fmt.Errorf("prefer: wait must not be negative")
 		}
-		seconds := int64((p.Wait + time.Second - 1) / time.Second)
+		seconds := int64(p.Wait / time.Second)
+		if p.Wait%time.Second != 0 {
+			seconds++
+		}
 		parts = append(parts, string(Wait)+"="+strconv.FormatInt(seconds, 10))
 	}
 	switch p.Handling {
@@ -85,8 +89,8 @@ func Parse(header string) Preferences {
 				p.RespondAsync = true
 			}
 		case Wait:
-			seconds, err := strconv.Atoi(value)
-			if err == nil && seconds >= 0 {
+			seconds, err := strconv.ParseInt(value, 10, 64)
+			if err == nil && seconds >= 0 && seconds <= math.MaxInt64/int64(time.Second) {
 				p.Wait = time.Duration(seconds) * time.Second
 				p.HasWait = true
 			}

@@ -27,8 +27,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"iter"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +47,13 @@ const LastEventIDHeader = "Last-Event-ID"
 
 // maxEventBytes bounds one event so a hostile server cannot exhaust memory.
 const maxEventBytes = 1 << 20
+
+// dataLineOverhead approximates the slice slot and string header for one data
+// line, so the event bound includes them instead of counting payload bytes
+// only.
+const dataLineOverhead = 16
+
+const minRetry = time.Millisecond
 
 // ErrClosed reports that the stream was closed by the caller.
 var ErrClosed = errors.New("sse: stream is closed")
@@ -70,6 +79,32 @@ func Bytes(data []byte) ([]byte, error) {
 // String returns event data as a string.
 func String(data []byte) (string, error) {
 	return string(data), nil
+}
+
+// Text returns event data as T, a string or defined string type.
+func Text[T ~string](data []byte) (T, error) {
+	return T(data), nil
+}
+
+// Raw returns event data as T, a byte slice or defined byte slice type.
+func Raw[T ~[]byte](data []byte) (T, error) {
+	return T(data), nil
+}
+
+// Time parses event data as an RFC 3339 timestamp.
+func Time(data []byte) (time.Time, error) {
+	return time.Parse(time.RFC3339, string(data))
+}
+
+// Ptr adapts decode for a nullable event schema.
+func Ptr[T any](decode DecodeFunc[T]) DecodeFunc[*T] {
+	return func(data []byte) (*T, error) {
+		value, err := decode(data)
+		if err != nil {
+			return nil, err
+		}
+		return &value, nil
+	}
 }
 
 // JSON decodes event data as JSON into T.
@@ -98,18 +133,25 @@ func (e *DecodeError) Unwrap() error {
 
 // Decoder reads Server-Sent Events from an event stream.
 type Decoder[T any] struct {
-	reader      *bufio.Reader
-	decode      DecodeFunc[T]
-	lastEventID string
-	retry       time.Duration
-	name        string
-	data        []string
-	started     bool
+	reader         *bufio.Reader
+	decode         DecodeFunc[T]
+	lastEventID    string
+	pendingEventID string
+	retry          time.Duration
+	hasRetry       bool
+	name           string
+	data           []string
+	dataSize       int
+	started        bool
 }
 
 // NewDecoder returns a decoder that reads from r and decodes event data with
 // decode. It panics when r or decode is nil.
 func NewDecoder[T any](r io.Reader, decode DecodeFunc[T]) *Decoder[T] {
+	return newDecoder(r, decode, "")
+}
+
+func newDecoder[T any](r io.Reader, decode DecodeFunc[T], lastEventID string) *Decoder[T] {
 	if r == nil {
 		panic("sse: NewDecoder called with a nil reader")
 	}
@@ -117,13 +159,16 @@ func NewDecoder[T any](r io.Reader, decode DecodeFunc[T]) *Decoder[T] {
 		panic("sse: NewDecoder called with a nil decode function")
 	}
 	return &Decoder[T]{
-		reader: bufio.NewReader(r),
-		decode: decode,
+		reader:         bufio.NewReader(r),
+		decode:         decode,
+		lastEventID:    lastEventID,
+		pendingEventID: lastEventID,
 	}
 }
 
-// LastEventID returns the most recent event ID received, including one that
-// arrived without data. It is the value sent in Last-Event-ID when resuming.
+// LastEventID returns the most recently dispatched event ID. An ID from a
+// truncated event is not committed. It is the value sent in Last-Event-ID when
+// resuming.
 func (d *Decoder[T]) LastEventID() string {
 	return d.lastEventID
 }
@@ -132,6 +177,11 @@ func (d *Decoder[T]) LastEventID() string {
 // server has not advertised one.
 func (d *Decoder[T]) Retry() time.Duration {
 	return d.retry
+}
+
+// HasRetry reports whether the server has advertised a reconnection delay.
+func (d *Decoder[T]) HasRetry() bool {
+	return d.hasRetry
 }
 
 // Next returns the next event. It returns io.EOF when the stream ends between
@@ -147,6 +197,9 @@ func (d *Decoder[T]) Next() (Event[T], error) {
 			line = strings.TrimPrefix(line, "\ufeff")
 		}
 		if line == "" {
+			// The last event ID is committed at dispatch, including for an
+			// empty data block. A truncated event must not advance it.
+			d.lastEventID = d.pendingEventID
 			if len(d.data) == 0 {
 				d.name = ""
 				continue
@@ -157,6 +210,7 @@ func (d *Decoder[T]) Next() (Event[T], error) {
 				name = "message"
 			}
 			d.data = nil
+			d.dataSize = 0
 			d.name = ""
 			value, decodeErr := d.decode([]byte(data))
 			if decodeErr != nil {
@@ -179,25 +233,18 @@ func (d *Decoder[T]) Next() (Event[T], error) {
 			d.name = value
 		case "data":
 			d.data = append(d.data, value)
-			if d.eventSize() > maxEventBytes {
+			d.dataSize += len(value) + 1 + dataLineOverhead
+			if d.dataSize > maxEventBytes {
 				return Event[T]{}, &DecodeError{Err: errors.New("event data is too large")}
 			}
 		case "id":
 			if !strings.ContainsRune(value, '\x00') {
-				d.lastEventID = value
+				d.pendingEventID = value
 			}
 		case "retry":
 			d.setRetry(value)
 		}
 	}
-}
-
-func (d *Decoder[T]) eventSize() int {
-	size := 0
-	for _, line := range d.data {
-		size += len(line) + 1
-	}
-	return size
 }
 
 func (d *Decoder[T]) setRetry(value string) {
@@ -210,6 +257,7 @@ func (d *Decoder[T]) setRetry(value string) {
 		milliseconds = maxMilliseconds
 	}
 	d.retry = time.Duration(milliseconds) * time.Millisecond
+	d.hasRetry = true
 }
 
 // readLine reads one line terminated by LF, CR, or CRLF. Overlong lines are
@@ -255,17 +303,23 @@ type StreamConfig[T any] struct {
 // Stream reads typed Server-Sent Events and reconnects when the connection
 // ends. A nil Reconnect function returns the underlying error to the caller.
 type Stream[T any] struct {
-	ctx       context.Context
-	stream    *zhclient.Stream
-	decoder   *Decoder[T]
-	decode    DecodeFunc[T]
-	reconnect ReconnectFunc
-	retry     time.Duration
-	closed    bool
+	ctx         context.Context
+	stream      *zhclient.Stream
+	decoder     *Decoder[T]
+	decode      DecodeFunc[T]
+	reconnect   ReconnectFunc
+	retry       time.Duration
+	closed      bool
+	done        bool
+	terminalErr error
 }
 
 // NewStream wraps stream and reads events from it. It panics when ctx is nil,
 // stream is nil, or cfg.Decode is nil.
+//
+// A 204 response ends the stream without reconnecting. A response with a
+// non-empty Content-Type other than text/event-stream returns an error from
+// the first Next call.
 func NewStream[T any](
 	ctx context.Context,
 	stream *zhclient.Stream,
@@ -281,17 +335,23 @@ func NewStream[T any](
 		panic("sse: NewStream called with a nil decode function")
 	}
 	retry := cfg.Retry
-	if retry < time.Millisecond {
+	if retry < minRetry {
 		retry = DefaultRetry
 	}
-	return &Stream[T]{
+	events := &Stream[T]{
 		ctx:       ctx,
 		stream:    stream,
-		decoder:   NewDecoder(stream.Body, cfg.Decode),
+		decoder:   newDecoder(stream.Body, cfg.Decode, ""),
 		decode:    cfg.Decode,
 		reconnect: cfg.Reconnect,
 		retry:     retry,
 	}
+	if stream.StatusCode == http.StatusNoContent {
+		events.done = true
+	} else if err := validateEventStream(stream); err != nil {
+		events.terminalErr = err
+	}
+	return events
 }
 
 // LastEventID returns the most recent event ID received. It is the value sent
@@ -311,11 +371,17 @@ func (s *Stream[T]) Next() (Event[T], error) {
 	if s.closed {
 		return Event[T]{}, ErrClosed
 	}
+	if s.terminalErr != nil {
+		return Event[T]{}, s.terminalErr
+	}
+	if s.done {
+		return Event[T]{}, io.EOF
+	}
 	for {
 		event, err := s.decoder.Next()
 		if err == nil {
-			if retry := s.decoder.Retry(); retry > 0 {
-				s.retry = retry
+			if s.decoder.HasRetry() {
+				s.retry = normalizeRetry(s.decoder.Retry())
 			}
 			return event, nil
 		}
@@ -326,10 +392,14 @@ func (s *Stream[T]) Next() (Event[T], error) {
 		if ctxErr := s.ctx.Err(); ctxErr != nil {
 			return Event[T]{}, ctxErr
 		}
+		if s.decoder.HasRetry() {
+			s.retry = normalizeRetry(s.decoder.Retry())
+		}
 		if err := wait(s.ctx, s.retry); err != nil {
 			return Event[T]{}, err
 		}
-		next, reconnectErr := s.reconnect(s.ctx, s.decoder.LastEventID())
+		lastEventID := s.decoder.LastEventID()
+		next, reconnectErr := s.reconnect(s.ctx, lastEventID)
 		if reconnectErr != nil {
 			return Event[T]{}, reconnectErr
 		}
@@ -338,8 +408,34 @@ func (s *Stream[T]) Next() (Event[T], error) {
 		}
 		_ = s.stream.Close()
 		s.stream = next
-		s.decoder = NewDecoder(next.Body, s.decode)
+		if next.StatusCode == http.StatusNoContent {
+			s.done = true
+			return Event[T]{}, io.EOF
+		}
+		if contentTypeErr := validateEventStream(next); contentTypeErr != nil {
+			s.terminalErr = contentTypeErr
+			return Event[T]{}, contentTypeErr
+		}
+		s.decoder = newDecoder(next.Body, s.decode, lastEventID)
 	}
+}
+
+func normalizeRetry(delay time.Duration) time.Duration {
+	if delay < minRetry {
+		return minRetry
+	}
+	return delay
+}
+
+func validateEventStream(stream *zhclient.Stream) error {
+	if stream == nil || stream.ContentType == "" {
+		return nil
+	}
+	mediaType, _, _ := strings.Cut(stream.ContentType, ";")
+	if strings.EqualFold(strings.TrimSpace(mediaType), "text/event-stream") {
+		return nil
+	}
+	return fmt.Errorf("sse: response content type %q is not text/event-stream", stream.ContentType)
 }
 
 // Close closes the current connection. It is safe to call more than once.

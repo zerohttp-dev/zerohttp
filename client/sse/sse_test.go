@@ -107,6 +107,37 @@ func TestDecoderJSON(t *testing.T) {
 	}
 }
 
+func TestDecoders(t *testing.T) {
+	type label string
+	type octets []byte
+
+	text, err := Text[label]([]byte("hello"))
+	if err != nil || text != "hello" {
+		t.Fatalf("Text() = %q, %v", text, err)
+	}
+	raw, err := Raw[octets]([]byte{1, 2})
+	if err != nil || len(raw) != 2 || raw[1] != 2 {
+		t.Fatalf("Raw() = %v, %v", raw, err)
+	}
+	timestamp := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	parsed, err := Time([]byte(timestamp.Format(time.RFC3339)))
+	if err != nil || !parsed.Equal(timestamp) {
+		t.Fatalf("Time() = %v, %v", parsed, err)
+	}
+	if _, err := Time([]byte("not-a-time")); err == nil {
+		t.Fatal("Time() error = nil")
+	}
+	pointer, err := Ptr(String)([]byte("hello"))
+	if err != nil || pointer == nil || *pointer != "hello" {
+		t.Fatalf("Ptr(String)() = %v, %v", pointer, err)
+	}
+	boom := errors.New("boom")
+	_, err = Ptr(func([]byte) (int, error) { return 0, boom })(nil)
+	if !errors.Is(err, boom) {
+		t.Fatalf("Ptr() error = %v", err)
+	}
+}
+
 func TestDecoderDecodeError(t *testing.T) {
 	decoder := NewDecoder[int](strings.NewReader("data: not-a-number\n\n"), func([]byte) (int, error) {
 		return 0, errors.New("bad number")
@@ -160,6 +191,199 @@ func TestDecoderPanics(t *testing.T) {
 			}()
 			fn()
 		})
+	}
+}
+
+func TestDecoderBoundedManyDataLines(t *testing.T) {
+	const lines = 50_000
+	var source strings.Builder
+	for range lines {
+		source.WriteString("data:\n")
+	}
+	source.WriteString("\n")
+	decoder := NewDecoder[string](strings.NewReader(source.String()), String)
+	event, err := decoder.Next()
+	if err != nil {
+		t.Fatalf("Next() error = %v", err)
+	}
+	if event.Name != "message" || len(event.Data) != lines-1 {
+		t.Fatalf("event = %+v", event)
+	}
+}
+
+func TestDecoderTruncatedEventKeepsLastID(t *testing.T) {
+	decoder := NewDecoder[string](strings.NewReader("id: 1\ndata: one\n\nid: 9\ndata: part"), String)
+	if _, err := decoder.Next(); err != nil {
+		t.Fatalf("Next() error = %v", err)
+	}
+	if decoder.LastEventID() != "1" {
+		t.Fatalf("LastEventID() = %q", decoder.LastEventID())
+	}
+	if _, err := decoder.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("Next() error = %v, want EOF", err)
+	}
+	if decoder.LastEventID() != "1" {
+		t.Fatalf("truncated id advanced LastEventID to %q", decoder.LastEventID())
+	}
+}
+
+func TestDecoderCommitOnEmptyBlock(t *testing.T) {
+	decoder := NewDecoder[string](strings.NewReader("id: 7\n\n"), String)
+	if _, err := decoder.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("Next() error = %v", err)
+	}
+	if decoder.LastEventID() != "7" {
+		t.Fatalf("LastEventID() = %q", decoder.LastEventID())
+	}
+}
+
+func TestStreamPreservesLastEventIDAcrossReconnect(t *testing.T) {
+	var requestedLeft []string
+	calls := 0
+	stream := NewStream(context.Background(), testStream("id: 5\ndata: one\n\n"), StreamConfig[string]{
+		Decode: String,
+		Retry:  time.Millisecond,
+		Reconnect: func(_ context.Context, lastEventID string) (*zhclient.Stream, error) {
+			calls++
+			requestedLeft = append(requestedLeft, lastEventID)
+			if calls == 1 {
+				return testStream("data: two\n\n"), nil
+			}
+			return nil, errors.New("stop")
+		},
+	})
+	defer func() { _ = stream.Close() }()
+
+	first, err := stream.Next()
+	if err != nil || first.ID != "5" {
+		t.Fatalf("first event = %+v, %v", first, err)
+	}
+	second, err := stream.Next()
+	if err != nil || second.ID != "5" || second.Data != "two" {
+		t.Fatalf("second event = %+v, %v", second, err)
+	}
+	if _, err := stream.Next(); err == nil || err.Error() != "stop" {
+		t.Fatalf("Next() error = %v", err)
+	}
+	if len(requestedLeft) != 2 || requestedLeft[0] != "5" || requestedLeft[1] != "5" {
+		t.Fatalf("Last-Event-ID values = %v", requestedLeft)
+	}
+}
+
+func TestStreamStopsOnNoContent(t *testing.T) {
+	reconnects := 0
+	stream := NewStream(context.Background(), &zhclient.Stream{
+		StatusCode: http.StatusNoContent,
+		Body:       io.NopCloser(strings.NewReader("")),
+	}, StreamConfig[string]{
+		Decode: String,
+		Reconnect: func(context.Context, string) (*zhclient.Stream, error) {
+			reconnects++
+			return testStream("data: never\n\n"), nil
+		},
+	})
+	defer func() { _ = stream.Close() }()
+	if _, err := stream.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("Next() error = %v, want EOF", err)
+	}
+	if _, err := stream.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("second Next() error = %v, want EOF", err)
+	}
+	if reconnects != 0 {
+		t.Fatalf("reconnected %d times after 204", reconnects)
+	}
+}
+
+func TestStreamRejectsWrongContentType(t *testing.T) {
+	reconnects := 0
+	stream := NewStream(context.Background(), &zhclient.Stream{
+		StatusCode:  http.StatusOK,
+		ContentType: "text/html",
+		Body:        io.NopCloser(strings.NewReader("<html>login</html>")),
+	}, StreamConfig[string]{
+		Decode: String,
+		Reconnect: func(context.Context, string) (*zhclient.Stream, error) {
+			reconnects++
+			return testStream("data: never\n\n"), nil
+		},
+	})
+	defer func() { _ = stream.Close() }()
+	for range 2 {
+		if _, err := stream.Next(); err == nil || !strings.Contains(err.Error(), "not text/event-stream") {
+			t.Fatalf("Next() error = %v", err)
+		}
+	}
+	if reconnects != 0 {
+		t.Fatalf("reconnected %d times after content type mismatch", reconnects)
+	}
+}
+
+func TestStreamReconnectNoContent(t *testing.T) {
+	reconnects := 0
+	stream := NewStream(context.Background(), testStream(""), StreamConfig[string]{
+		Decode: String,
+		Retry:  time.Millisecond,
+		Reconnect: func(context.Context, string) (*zhclient.Stream, error) {
+			reconnects++
+			return &zhclient.Stream{
+				StatusCode: http.StatusNoContent,
+				Body:       io.NopCloser(strings.NewReader("")),
+			}, nil
+		},
+	})
+	defer func() { _ = stream.Close() }()
+	if _, err := stream.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("Next() error = %v, want EOF", err)
+	}
+	if _, err := stream.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("second Next() error = %v, want EOF", err)
+	}
+	if reconnects != 1 {
+		t.Fatalf("reconnected %d times", reconnects)
+	}
+}
+
+func TestStreamUsesRetryFromIncompleteBlock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	reconnects := 0
+	stream := NewStream(ctx, testStream("retry: 60000\n\n"), StreamConfig[string]{
+		Decode: String,
+		Retry:  time.Millisecond,
+		Reconnect: func(context.Context, string) (*zhclient.Stream, error) {
+			reconnects++
+			return nil, errors.New("reconnect should not run")
+		},
+	})
+	defer func() { _ = stream.Close() }()
+	if _, err := stream.Next(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Next() error = %v", err)
+	}
+	if reconnects != 0 {
+		t.Fatalf("reconnected %d times before the server delay elapsed", reconnects)
+	}
+}
+
+func TestStreamHonorsZeroRetry(t *testing.T) {
+	reconnects := 0
+	stream := NewStream(context.Background(), testStream("retry: 0\n\n"), StreamConfig[string]{
+		Decode: String,
+		Retry:  time.Hour,
+		Reconnect: func(context.Context, string) (*zhclient.Stream, error) {
+			reconnects++
+			return nil, errors.New("stop")
+		},
+	})
+	defer func() { _ = stream.Close() }()
+	start := time.Now()
+	if _, err := stream.Next(); err == nil || err.Error() != "stop" {
+		t.Fatalf("Next() error = %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+		t.Fatalf("retry: 0 waited %v", elapsed)
+	}
+	if reconnects != 1 {
+		t.Fatalf("reconnected %d times", reconnects)
 	}
 }
 

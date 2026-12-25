@@ -257,13 +257,6 @@ func buildOperation(
 	if err != nil {
 		return nil, err
 	}
-	if slices.ContainsFunc(successes, func(response *responseIR) bool {
-		return response.Status == "304"
-	}) {
-		failures = slices.DeleteFunc(failures, func(response *responseIR) bool {
-			return response.Status == "304"
-		})
-	}
 	if method == http.MethodHead {
 		// HTTP HEAD responses never carry a body, even when the operation
 		// documents the representation a GET would return.
@@ -730,6 +723,9 @@ func buildFailures(method, path string, responses openapi.Responses, allowAny bo
 		switch {
 		case status == "default":
 			entries = append(entries, entry{status: status, resp: resp, rank: 2})
+		case status == "304":
+			// 304 Not Modified is a successful result, not a failure.
+			continue
 		case isStatusRange(status, '1'), isStatusRange(status, '3'),
 			isStatusRange(status, '4'), isStatusRange(status, '5'):
 			entries = append(entries, entry{status: status, resp: resp, rank: 1, code: int(status[0] - '0')})
@@ -772,7 +768,9 @@ func buildResponse(method, path, status string, resp *openapi.Response, allowAny
 		Description: resp.Description,
 		Headers:     resp.Headers,
 	}
-	if len(resp.Content) == 0 {
+	if status == "304" || len(resp.Content) == 0 {
+		// A 304 Not Modified never carries a body, even when the document
+		// reuses the representation schema.
 		response.Kind = responseNone
 		return response, nil
 	}

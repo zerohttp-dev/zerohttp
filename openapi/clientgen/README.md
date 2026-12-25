@@ -151,10 +151,14 @@ for event, err := range stream.Events() {
 }
 ```
 
-Event data uses `zhsse.String`, `zhsse.Bytes`, or `zhsse.JSON[T]` according to
-the declared schema. The generated reconnect function repeats the original
-request with `Last-Event-ID`, so missed events can be replayed by the server.
-Without a schema, the method keeps returning the raw `*zhclient.Stream`.
+Event data decoding follows the declared schema: string schemas decode raw
+data with `zhsse.String` (or `zhsse.Text` for a defined string type and
+`zhsse.Time` for date-time), byte schemas use `zhsse.Bytes`, and every other
+schema uses `zhsse.JSON[T]`. Nullable schemas wrap the decoder with
+`zhsse.Ptr`. The generated reconnect function repeats the original request
+with `Last-Event-ID` when an event ID was seen, so missed events can be
+replayed by the server. Without a schema, the method keeps returning the raw
+`*zhclient.Stream`.
 
 ## Idempotency and conditional requests
 
@@ -182,9 +186,11 @@ params.Prefer = &value
 ```
 
 `openapi.Endpoint.RateLimited` documents both standard and legacy rate limit
-response headers. Generated results with those headers expose `RateLimitInfo`,
-which parses the policy, limit, remaining quota, window, reset time, and
-`Retry-After` into `ratelimit.Info`.
+response headers on successful responses, plus the 429 rejection response with
+`Retry-After`. Generated results expose `RateLimitInfo`, which parses the
+policy, limit, remaining quota, window, reset time, and `Retry-After` into
+`ratelimit.Info`. Generated error types expose the same method so a throttled
+call can read the quota and retry delay.
 
 ## Versioning
 

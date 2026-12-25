@@ -1,6 +1,7 @@
 package prefer
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -15,6 +16,11 @@ func TestHeader(t *testing.T) {
 		{name: "respond async", pref: Preferences{RespondAsync: true}, want: "respond-async"},
 		{name: "wait", pref: Preferences{HasWait: true, Wait: 1500 * time.Millisecond}, want: "wait=2"},
 		{name: "zero wait", pref: Preferences{HasWait: true}, want: "wait=0"},
+		{
+			name: "max wait",
+			pref: Preferences{HasWait: true, Wait: time.Duration(math.MaxInt64)},
+			want: "wait=9223372037",
+		},
 		{
 			name: "all",
 			pref: Preferences{
@@ -67,5 +73,8 @@ func TestParse(t *testing.T) {
 	}
 	if got := Parse("respond-async=yes, wait=-1, handling=other"); got != (Preferences{}) {
 		t.Fatalf("Parse(invalid) = %+v", got)
+	}
+	if got := Parse("wait=9223372037"); got != (Preferences{}) {
+		t.Fatalf("Parse(overflow) = %+v", got)
 	}
 }

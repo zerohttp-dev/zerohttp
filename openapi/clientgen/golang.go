@@ -380,7 +380,11 @@ func buildGo(api *apiIR, opts Options) (*goBuilder, error) {
 					if err != nil {
 						return nil, err
 					}
-					sseInfo = &goSSE{EventType: eventType, Decode: sseDecodeFor(eventType)}
+					decode, err := g.sseDecodeFor(op.Success.Schema, ptr, eventType)
+					if err != nil {
+						return nil, err
+					}
+					sseInfo = &goSSE{EventType: eventType, Decode: decode}
 					responseType = "*zhsse.Stream[" + eventType + "]"
 					responseValue = "zhsse.Stream[" + eventType + "]"
 				}
@@ -735,7 +739,9 @@ func renderClientFile(api *apiIR, opts Options, g *goBuilder, header string) str
 			b.WriteString("\t\tnext := req\n")
 			b.WriteString("\t\tif req.Header != nil {\n\t\t\tnext.Header = req.Header.Clone()\n")
 			b.WriteString("\t\t} else {\n\t\t\tnext.Header = make(http.Header)\n\t\t}\n")
-			b.WriteString("\t\tnext.Header.Set(zhsse.LastEventIDHeader, lastEventID)\n")
+			b.WriteString("\t\tif lastEventID != \"\" {\n")
+			b.WriteString("\t\t\tnext.Header.Set(zhsse.LastEventIDHeader, lastEventID)\n")
+			b.WriteString("\t\t}\n")
 			b.WriteString("\t\treturn c.Client.DoStream(ctx, next)\n\t}\n")
 			fmt.Fprintf(
 				&b,

@@ -56,23 +56,32 @@ func hasPaginationHeaderNames(names []string) bool {
 }
 
 // buildPagination returns iterator metadata for a paginated list operation.
-// It returns nil when the operation is not a single, array-valued paginated
-// response with an integer page query parameter. The result type still exposes
-// pagination metadata whenever the headers are declared.
+// It returns nil when the operation does not have exactly one body-bearing
+// success, that success is not a JSON array, or the page query parameter is
+// not an integer. Bodyless successes such as 304 Not Modified are allowed. The
+// result type still exposes pagination metadata whenever the headers are
+// declared.
 func (g *goBuilder) buildPagination(
 	op *operationIR,
 	resultName string,
 	queryParams []goParam,
 ) (*goPagination, error) {
-	if len(op.Successes) != 1 || op.Success == nil || op.Success.Kind != responseJSON {
+	var bodies []*responseIR
+	for _, success := range op.Successes {
+		if success.HasContent {
+			bodies = append(bodies, success)
+		}
+	}
+	if len(bodies) != 1 || bodies[0].Kind != responseJSON {
 		return nil, nil
 	}
-	if !hasPaginationHeaders(op.Success.Headers) {
+	response := bodies[0]
+	if !hasPaginationHeaders(response.Headers) {
 		return nil, nil
 	}
 
-	ptr := jsonPointer("paths", op.Path, strings.ToLower(op.Method), "responses", op.Success.Status, "content", op.Success.MediaType, "schema")
-	array, err := g.tb.isArraySchema(op.Success.Schema, ptr)
+	ptr := jsonPointer("paths", op.Path, strings.ToLower(op.Method), "responses", response.Status, "content", response.MediaType, "schema")
+	array, err := g.tb.isArraySchema(response.Schema, ptr)
 	if err != nil {
 		return nil, err
 	}

@@ -20,18 +20,30 @@ func TestCollectRateLimited(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect() error = %v", err)
 	}
-	headers := doc.Paths["/items"].Get.Responses["200"].Headers
-	for _, name := range []string{
+	rateHeaders := []string{
 		httpx.HeaderRateLimitPolicy,
 		httpx.HeaderRateLimit,
 		httpx.HeaderXRateLimitLimit,
 		httpx.HeaderXRateLimitRemaining,
 		httpx.HeaderXRateLimitReset,
 		httpx.HeaderXRateLimitWindow,
-		httpx.HeaderRetryAfter,
-	} {
+	}
+	headers := doc.Paths["/items"].Get.Responses["200"].Headers
+	for _, name := range rateHeaders {
 		if headers[name] == nil {
 			t.Fatalf("missing rate limit header %s: %+v", name, headers)
+		}
+	}
+	if headers[httpx.HeaderRetryAfter] != nil {
+		t.Fatalf("Retry-After documented on success: %+v", headers)
+	}
+	limited := doc.Paths["/items"].Get.Responses["429"]
+	if limited == nil {
+		t.Fatal("missing 429 response")
+	}
+	for _, name := range append(rateHeaders, httpx.HeaderRetryAfter) {
+		if limited.Headers[name] == nil {
+			t.Fatalf("missing rejection header %s: %+v", name, limited.Headers)
 		}
 	}
 }

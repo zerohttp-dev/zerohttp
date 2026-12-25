@@ -40,6 +40,7 @@ func TestGeneratedRateLimitInfo(t *testing.T) {
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -71,6 +72,32 @@ func TestRateLimitInfo(t *testing.T) {
 	}
 	if info.Policy != "default" || info.Limit != 100 || info.Remaining != 42 || info.Window != time.Minute {
 		t.Fatalf("RateLimitInfo() = %+v", info)
+	}
+}
+
+func TestRateLimitInfoOnError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("RateLimit-Policy", ` + "`" + `"default";q=100;w=60` + "`" + `)
+		w.Header().Set("RateLimit", ` + "`" + `"default";a=0;w=60` + "`" + `)
+		w.Header().Set("Retry-After", "5")
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(` + "`" + `{"type":"about:blank","title":"Too Many Requests","status":429}` + "`" + `))
+	}))
+	defer server.Close()
+
+	c, err := NewClient(zhclient.WithBaseURL(server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.GetItem(context.Background())
+	var apiErr *GetItemError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("error = %v, want *GetItemError", err)
+	}
+	info, ok := apiErr.RateLimitInfo()
+	if !ok || info.Policy != "default" || info.Remaining != 0 || info.RetryAfter != 5*time.Second {
+		t.Fatalf("RateLimitInfo() = %+v, %v", info, ok)
 	}
 }
 `

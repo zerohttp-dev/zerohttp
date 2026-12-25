@@ -368,6 +368,15 @@ func (b *builder) operation(info operationInfo, method, pattern, operationID str
 			}
 		}
 	}
+	if info.Endpoint.RateLimited && statusCode != http.StatusTooManyRequests {
+		responses[strconv.Itoa(http.StatusTooManyRequests)] = &Response{
+			Description: statusText(http.StatusTooManyRequests),
+			Headers:     rateLimitRejectionHeaders(),
+			Content: map[string]*MediaType{
+				httpx.MIMEApplicationProblemJSON: {Schema: b.problemRef()},
+			},
+		}
+	}
 	op.Responses = responses
 
 	return op, nil
@@ -449,8 +458,9 @@ func preferParameter() *Parameter {
 }
 
 // rateLimitResponseHeaders returns the response headers written by the rate
-// limit middleware. The middleware sends either the standard or legacy style,
-// so both are documented as optional.
+// limit middleware on every response. Retry-After is documented on the 429
+// response only because the middleware sets it only when a request is
+// rejected.
 func rateLimitResponseHeaders() map[string]*Header {
 	integer := func(description string) *Header {
 		return &Header{
@@ -471,8 +481,17 @@ func rateLimitResponseHeaders() map[string]*Header {
 		httpx.HeaderXRateLimitRemaining: integer("Requests remaining in the window."),
 		httpx.HeaderXRateLimitReset:     integer("Unix time when the window resets."),
 		httpx.HeaderXRateLimitWindow:    stringHeader("Rate limit window duration."),
-		httpx.HeaderRetryAfter:          stringHeader("Delay before retrying a limited request."),
 	}
+}
+
+// rateLimitRejectionHeaders returns the headers of a rate-limited response.
+func rateLimitRejectionHeaders() map[string]*Header {
+	headers := rateLimitResponseHeaders()
+	headers[httpx.HeaderRetryAfter] = &Header{
+		Description: "Delay before retrying a limited request.",
+		Schema:      &Schema{Type: Type{TypeString}},
+	}
+	return headers
 }
 
 // clientResponseHeaders returns the success response headers implied by the

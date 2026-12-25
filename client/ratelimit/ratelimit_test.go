@@ -78,4 +78,14 @@ func TestFromHeaderEmptyAndInvalid(t *testing.T) {
 	if !ok || info.RetryAfter != 0 {
 		t.Fatalf("invalid Retry-After = %+v, %v", info, ok)
 	}
+	info, ok = FromHeader(headers(map[string]string{"Retry-After": "9223372037"}))
+	if !ok || info.RetryAfter != 0 {
+		t.Fatalf("overflowing Retry-After = %+v, %v", info, ok)
+	}
+	info, ok = FromHeader(headers(map[string]string{
+		HeaderRateLimitPolicy: `"default";q=1;w=9223372037`,
+	}))
+	if !ok || info.Window != 0 {
+		t.Fatalf("overflowing window = %+v, %v", info, ok)
+	}
 }

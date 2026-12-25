@@ -6,6 +6,7 @@
 package ratelimit
 
 import (
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -55,8 +56,10 @@ func FromHeader(h http.Header) (Info, bool) {
 			if limit, ok := fields["q"]; ok {
 				info.Limit = limit
 			}
-			if window, ok := fields["w"]; ok && window > 0 {
-				info.Window = time.Duration(window) * time.Second
+			if window, ok := fields["w"]; ok {
+				if duration, ok := secondsDuration(window); ok && duration > 0 {
+					info.Window = duration
+				}
 			}
 		}
 	}
@@ -69,8 +72,10 @@ func FromHeader(h http.Header) (Info, bool) {
 			if remaining, ok := fields["a"]; ok {
 				info.Remaining = remaining
 			}
-			if _, ok := fields["w"]; ok && info.Window == 0 {
-				info.Window = time.Duration(fields["w"]) * time.Second
+			if window, ok := fields["w"]; ok && info.Window == 0 {
+				if duration, ok := secondsDuration(window); ok {
+					info.Window = duration
+				}
 			}
 		}
 	}
@@ -134,10 +139,8 @@ func parseStructured(value string) (string, map[string]int) {
 
 func parseRetryAfter(value string) time.Duration {
 	if seconds, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
-		if seconds < 0 {
-			return 0
-		}
-		return time.Duration(seconds) * time.Second
+		duration, _ := secondsDuration(seconds)
+		return duration
 	}
 	if when, err := http.ParseTime(value); err == nil {
 		delay := time.Until(when)
@@ -147,4 +150,13 @@ func parseRetryAfter(value string) time.Duration {
 		return delay
 	}
 	return 0
+}
+
+// secondsDuration converts a non-negative seconds count to a duration. It
+// reports false when the count is negative or would overflow time.Duration.
+func secondsDuration(seconds int) (time.Duration, bool) {
+	if seconds < 0 || seconds > math.MaxInt64/int(time.Second) {
+		return 0, false
+	}
+	return time.Duration(seconds) * time.Second, true
 }
