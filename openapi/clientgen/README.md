@@ -32,13 +32,15 @@ deterministic:
 | `models.gen.go` | Models, enums, unions, typed results, and typed errors |
 | `params.gen.go` | Parameter structs for query, header, and cookie parameters |
 | `doc.gen.go` | Package documentation and the default base URL |
-| `openapi.json` | The input document, embedded for reference |
 | `go.mod` | Created once when `Module` is set and the file is missing |
 | `zhclient.lock` | Generator version, spec hash, and runtime version |
 
 Request bodies default to JSON, then form, multipart, text, and binary. Set
 `Options.RequestMediaType` to prefer a declared type; operations without it keep
-the default order.
+the default order. Set `Options.IncludeDocument` to copy the input document to
+`openapi.json`; it is off by default because `zhclient.lock` already records
+the spec hash. When upgrading an existing output directory, delete its old
+`openapi.json` if you leave the option off; `Check` ignores extra files.
 
 ## Use a generated client
 
@@ -82,10 +84,10 @@ err := clientgen.Generate(doc, clientgen.Options{
 | `results.gen.ts` | Result types for operations with typed response metadata |
 | `errors.gen.ts` | Typed `ApiError` subclasses for documented failure responses |
 | `index.gen.ts` | Re-exports of the generated modules |
-| `openapi.json` | The input document, embedded for reference |
 | `zhclient.lock` | Generator version, spec hash, and runtime version |
 
-The runtime is source-only and not published to npm. Build
+Set `Options.IncludeDocument` to keep a copy of the input `openapi.json`; it is
+off by default. The runtime is source-only and not published to npm. Build
 [`tsclient`](tsclient/) and install it with a file or workspace dependency, or
 set `Options.RuntimeImport` when it is packaged under another name. Then run
 `tsc --strict --noEmit` over the generated directory:
