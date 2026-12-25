@@ -196,7 +196,7 @@ func (b *tsBuilder) multipartFiles(schema *openapi.Schema, ptr string) ([]tsMult
 // binaryFormMember reports whether schema is a file member and, when it is,
 // whether string values use base64 byte encoding.
 func (b *tsBuilder) binaryFormMember(schema *openapi.Schema) (bool, bool, error) {
-	if schema == nil {
+	if schema == nil || len(schema.Enum) > 0 {
 		return false, false, nil
 	}
 	types := effectiveTypes(schema)

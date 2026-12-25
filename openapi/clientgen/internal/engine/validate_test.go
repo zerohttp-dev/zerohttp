@@ -283,6 +283,77 @@ func TestValidateDocumentSchemas(t *testing.T) {
 			}`,
 			want: "#/components/links: links are not supported",
 		},
+		{
+			name: "response encoding",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"paths": {"/x": {"get": {"operationId": "getX", "responses": {
+					"200": {"description": "ok", "content": {
+						"application/json": {"schema": {"type": "string"}, "encoding": {"x": {}}}
+					}}
+				}}}}
+			}`,
+			want: "encoding is not supported for responses",
+		},
+		{
+			name: "non-scalar text body",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"paths": {"/x": {"post": {"operationId": "postX",
+					"requestBody": {"content": {"text/csv": {
+						"schema": {"type": "array", "items": {"type": "string"}}
+					}}},
+					"responses": {"204": {"description": "none"}}
+				}}}
+			}`,
+			want: "text request body must have a scalar schema",
+		},
+		{
+			name: "webhooks",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"webhooks": {"onEvent": {"post": {"responses": {"204": {"description": "none"}}}}},
+				"paths": {}
+			}`,
+			want: "#/webhooks: webhooks are not supported",
+		},
+		{
+			name: "path item components",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"components": {"pathItems": {"Item": {"get": {"responses": {"204": {"description": "none"}}}}}},
+				"paths": {}
+			}`,
+			want: "#/components/pathItems: path item components are not supported",
+		},
+		{
+			name: "encoding on non-form body",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"paths": {"/x": {"post": {"operationId": "postX",
+					"requestBody": {"content": {"application/json": {
+						"schema": {"type": "string"},
+						"encoding": {"name": {}}
+					}}},
+					"responses": {"204": {"description": "none"}}
+				}}}
+			}`,
+			want: "encoding is only supported for form bodies",
+		},
+		{
+			name: "form encoding content type",
+			doc: `{
+				"openapi": "3.1.0", "info": {"title": "T", "version": "1"},
+				"paths": {"/x": {"post": {"operationId": "postX",
+					"requestBody": {"content": {"application/x-www-form-urlencoded": {
+						"schema": {"type": "object", "properties": {"meta": {"type": "object"}}},
+						"encoding": {"meta": {"contentType": "application/xml"}}
+					}}},
+					"responses": {"204": {"description": "none"}}
+				}}}
+			}`,
+			want: "contentType applies only to multipart bodies",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

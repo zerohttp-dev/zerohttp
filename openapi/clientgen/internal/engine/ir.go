@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"slices"
 	"sort"
@@ -64,10 +65,19 @@ const (
 )
 
 type RequestBody struct {
-	Required  bool
-	MediaType string
-	Schema    *openapi.Schema
-	Kind      BodyKind
+	Required      bool
+	MediaType     string
+	Schema        *openapi.Schema
+	Kind          BodyKind
+	FormEncodings []FormEncoding
+}
+
+// FormEncoding overrides how a form body member serializes an array.
+// Separator is empty when the member repeats, and otherwise joins elements.
+type FormEncoding struct {
+	Name        string
+	Separator   string
+	ContentType string
 }
 
 type BodyKind int
@@ -607,6 +617,10 @@ func buildRequestBody(
 		return nil, fmt.Errorf("clientgen: %s %s: request body has no supported content", method, path)
 	}
 	schema := content.Schema
+	var (
+		encodings []FormEncoding
+		err       error
+	)
 	switch kind {
 	case BodyJSON:
 		if schema == nil {
@@ -617,6 +631,14 @@ func buildRequestBody(
 				)
 			}
 			schema = &openapi.Schema{}
+		}
+	case BodyText:
+		if err := validateTextBodySchema(
+			schema,
+			components,
+			fmt.Sprintf("clientgen: %s %s: request body %s: ", method, path, mediaType),
+		); err != nil {
+			return nil, err
 		}
 	case BodyForm, BodyMultipart:
 		if schema == nil {
@@ -634,13 +656,24 @@ func buildRequestBody(
 		if err := validateFormBody(schema, components, method, path, mediaType); err != nil {
 			return nil, err
 		}
+		encodings, err = buildFormEncodings(
+			schema,
+			kind,
+			content.Encoding,
+			components,
+			fmt.Sprintf("clientgen: %s %s: request body %s: ", method, path, mediaType),
+		)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return &RequestBody{
-		Required:  body.Required,
-		MediaType: mediaType,
-		Schema:    schema,
-		Kind:      kind,
+		Required:      body.Required,
+		MediaType:     mediaType,
+		Schema:        schema,
+		Kind:          kind,
+		FormEncodings: encodings,
 	}, nil
 }
 
@@ -846,8 +879,8 @@ func buildResponse(method, path, status string, resp *openapi.Response, allowAny
 }
 
 // validateFormBody rejects schemas that FormBody and MultipartBody cannot
-// encode at runtime: a root other than an object, nested objects or maps, and
-// mixed fixed and additional properties.
+// encode at runtime: a root other than an object, nested arrays, and mixed
+// fixed and additional properties.
 func validateFormBody(
 	schema *openapi.Schema,
 	components map[string]*openapi.Schema,
@@ -904,6 +937,196 @@ func validateFormBody(
 	return nil
 }
 
+func validateTextBodySchema(
+	schema *openapi.Schema,
+	components map[string]*openapi.Schema,
+	prefix string,
+) error {
+	if schema == nil {
+		return nil
+	}
+	resolved, err := resolveFormSchema(schema, components, prefix, 0, map[string]bool{})
+	if err != nil {
+		return err
+	}
+	types := formTypes(resolved)
+	if len(types) != 1 {
+		return errors.New(prefix + "text request body must have a scalar schema")
+	}
+	switch types[0] {
+	case openapi.TypeString, openapi.TypeInteger, openapi.TypeNumber, openapi.TypeBoolean:
+		return nil
+	default:
+		return errors.New(prefix + "text request body must have a scalar schema")
+	}
+}
+
+// buildFormEncodings validates OpenAPI encoding metadata and returns the
+// non-default array separators used by the form runtimes.
+func buildFormEncodings(
+	schema *openapi.Schema,
+	kind BodyKind,
+	encoding map[string]*openapi.Encoding,
+	components map[string]*openapi.Schema,
+	prefix string,
+) ([]FormEncoding, error) {
+	if len(encoding) == 0 || schema == nil {
+		return nil, nil
+	}
+	resolved, err := resolveFormSchema(schema, components, prefix, 0, map[string]bool{})
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(encoding))
+	for name := range encoding {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var encodings []FormEncoding
+	for _, name := range names {
+		item := encoding[name]
+		if item == nil {
+			continue
+		}
+		property := resolved.Properties[name]
+		if property == nil {
+			return nil, fmt.Errorf("%sencoding for unknown property %q", prefix, name)
+		}
+		if len(item.Headers) > 0 {
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: headers are not supported",
+				prefix, name,
+			)
+		}
+		if item.AllowReserved {
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: allowReserved is not supported",
+				prefix, name,
+			)
+		}
+
+		member, err := resolveFormSchema(
+			property,
+			components,
+			prefix+"property "+strconv.Quote(name)+": ",
+			0,
+			map[string]bool{},
+		)
+		if err != nil {
+			return nil, err
+		}
+		types := formTypes(member)
+		isArray := len(types) == 1 && types[0] == openapi.TypeArray
+		if len(types) == 0 && member.Items != nil {
+			isArray = true
+		}
+		fileMember, err := formFileMember(member, components, prefix)
+		if err != nil {
+			return nil, err
+		}
+		switch item.Style {
+		case "", "form":
+		case "spaceDelimited", "pipeDelimited":
+			if !isArray {
+				return nil, fmt.Errorf(
+					"%sencoding for property %q: style %q applies only to arrays",
+					prefix, name, item.Style,
+				)
+			}
+		default:
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: style %q is not supported",
+				prefix, name, item.Style,
+			)
+		}
+
+		explode := true
+		if item.Explode != nil {
+			explode = *item.Explode
+		}
+		if !isArray && !explode {
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: explode false applies only to arrays",
+				prefix, name,
+			)
+		}
+
+		separator := ""
+		if isArray {
+			switch {
+			case item.Style == "spaceDelimited":
+				separator = " "
+			case item.Style == "pipeDelimited":
+				separator = "|"
+			case !explode:
+				separator = ","
+			}
+		}
+		if fileMember && separator != "" {
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: file arrays repeat and cannot be joined",
+				prefix, name,
+			)
+		}
+		contentType := item.ContentType
+		if contentType != "" && kind != BodyMultipart {
+			return nil, fmt.Errorf(
+				"%sencoding for property %q: contentType applies only to multipart bodies",
+				prefix, name,
+			)
+		}
+		if contentType != "" {
+			base := MediaBase(contentType)
+			if !fileMember && base != "application/json" && !strings.HasSuffix(base, "+json") {
+				return nil, fmt.Errorf(
+					"%sencoding for property %q: contentType must be JSON for non-file members",
+					prefix, name,
+				)
+			}
+			if _, _, err := mime.ParseMediaType(contentType); err != nil {
+				return nil, fmt.Errorf(
+					"%sencoding for property %q: invalid contentType: %w",
+					prefix, name, err,
+				)
+			}
+			if !fileMember {
+				contentType = ""
+			}
+		}
+		if separator != "" || (fileMember && contentType != "") {
+			encodings = append(encodings, FormEncoding{
+				Name:        name,
+				Separator:   separator,
+				ContentType: contentType,
+			})
+		}
+	}
+	return encodings, nil
+}
+
+func formFileMember(
+	schema *openapi.Schema,
+	components map[string]*openapi.Schema,
+	prefix string,
+) (bool, error) {
+	types := formTypes(schema)
+	if len(types) == 0 && schema.Items != nil {
+		types = openapi.Type{openapi.TypeArray}
+	}
+	if len(types) == 1 && types[0] == openapi.TypeArray && schema.Items != nil {
+		items, err := resolveFormSchema(schema.Items, components, prefix, 0, map[string]bool{})
+		if err != nil {
+			return false, err
+		}
+		schema = items
+		types = formTypes(schema)
+	}
+	return len(types) == 1 && types[0] == openapi.TypeString &&
+		len(schema.Enum) == 0 &&
+		(schema.Format == "binary" || schema.Format == "byte"), nil
+}
+
 func validateFormMember(
 	schema *openapi.Schema,
 	components map[string]*openapi.Schema,
@@ -928,7 +1151,7 @@ func validateFormMember(
 		if resolved.Items != nil {
 			types = openapi.Type{openapi.TypeArray}
 		} else if resolved.Properties != nil || resolved.AdditionalProperties != nil {
-			return errors.New(prefix + ": nested objects are not supported in form bodies")
+			return nil
 		} else {
 			return nil
 		}
@@ -941,9 +1164,27 @@ func validateFormMember(
 		if resolved.Items == nil {
 			return nil
 		}
-		return validateFormMember(resolved.Items, components, prefix+" items")
+		items, err := resolveFormSchema(
+			resolved.Items,
+			components,
+			prefix+" items: ",
+			0,
+			map[string]bool{},
+		)
+		if err != nil {
+			return err
+		}
+		itemTypes := formTypes(items)
+		if len(itemTypes) == 0 && items.Items != nil {
+			itemTypes = openapi.Type{openapi.TypeArray}
+		}
+		if len(itemTypes) == 1 && itemTypes[0] == openapi.TypeArray {
+			return errors.New(prefix + ": nested arrays are not supported in form bodies")
+		}
+		return nil
 	case openapi.TypeObject:
-		return errors.New(prefix + ": nested objects are not supported in form bodies")
+		// Nested objects are encoded as JSON text values.
+		return nil
 	case openapi.TypeString, openapi.TypeInteger, openapi.TypeNumber, openapi.TypeBoolean:
 		return nil
 	default:
@@ -967,6 +1208,13 @@ func resolveFormSchema(
 			return nil, err
 		}
 		schema = merged
+	}
+	if NullableAnyOf(schema) {
+		branch := schema.AnyOf[0]
+		if IsNullSchema(branch) {
+			branch = schema.AnyOf[1]
+		}
+		return resolveFormSchema(branch, components, prefix, depth+1, refs)
 	}
 	if schema.Ref == "" {
 		return schema, nil
@@ -1014,8 +1262,7 @@ func pickRequestBodyContent(
 	}
 	sort.Strings(keys)
 
-	if preferred != "" {
-		base := MediaBase(preferred)
+	if base := MediaBase(preferred); base != "" {
 		for _, key := range keys {
 			mediaType := content[key]
 			if mediaType == nil || MediaBase(key) != base {

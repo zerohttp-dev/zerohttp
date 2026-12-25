@@ -771,3 +771,128 @@ func TestBuildRequestBodyPrefersDeclaredMediaType(t *testing.T) {
 		t.Fatalf("fallback body = %+v", got)
 	}
 }
+
+func TestBuildFormEncodings(t *testing.T) {
+	schema := &openapi.Schema{
+		Type: openapi.Type{openapi.TypeObject},
+		Properties: map[string]*openapi.Schema{
+			"tags": {Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}},
+			"meta": {Type: openapi.Type{openapi.TypeObject}},
+			"file": {Type: openapi.Type{openapi.TypeString}, Format: "binary"},
+			"files": {Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{
+				Type: openapi.Type{openapi.TypeString}, Format: "binary",
+			}},
+			"digest": {Type: openapi.Type{openapi.TypeString}, Format: "byte", Enum: []any{"AAAA"}},
+			"maybeFile": {AnyOf: []*openapi.Schema{
+				{Type: openapi.Type{openapi.TypeString}, Format: "binary"},
+				{Type: openapi.Type{openapi.TypeNull}},
+			}},
+			"maybeTags": {AnyOf: []*openapi.Schema{
+				{Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}},
+				{Type: openapi.Type{openapi.TypeNull}},
+			}},
+			"itemFiles": {Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "binary"}},
+		},
+	}
+	tests := []struct {
+		name     string
+		encoding map[string]*openapi.Encoding
+		want     []FormEncoding
+		wantErr  string
+	}{
+		{name: "empty"},
+		{name: "explode", encoding: map[string]*openapi.Encoding{
+			"tags": {Explode: new(true)},
+		}},
+		{name: "comma", encoding: map[string]*openapi.Encoding{
+			"tags": {Explode: new(false)},
+		}, want: []FormEncoding{{Name: "tags", Separator: ","}}},
+		{name: "space", encoding: map[string]*openapi.Encoding{
+			"tags": {Style: "spaceDelimited"},
+		}, want: []FormEncoding{{Name: "tags", Separator: " "}}},
+		{name: "pipe", encoding: map[string]*openapi.Encoding{
+			"tags": {Style: "pipeDelimited"},
+		}, want: []FormEncoding{{Name: "tags", Separator: "|"}}},
+		{name: "nil entry", encoding: map[string]*openapi.Encoding{"tags": nil}},
+		{name: "unknown property", encoding: map[string]*openapi.Encoding{
+			"missing": {},
+		}, wantErr: "unknown property"},
+		{name: "json content type on value", encoding: map[string]*openapi.Encoding{
+			"meta": {ContentType: "application/json"},
+		}},
+		{name: "non-json content type on value", encoding: map[string]*openapi.Encoding{
+			"meta": {ContentType: "application/xml"},
+		}, wantErr: "must be JSON"},
+		{name: "file content type", encoding: map[string]*openapi.Encoding{
+			"file": {ContentType: "application/pdf"},
+		}, want: []FormEncoding{{Name: "file", ContentType: "application/pdf"}}},
+		{name: "file array content type", encoding: map[string]*openapi.Encoding{
+			"files": {ContentType: "image/png"},
+		}, want: []FormEncoding{{Name: "files", ContentType: "image/png"}}},
+		{name: "joined file array", encoding: map[string]*openapi.Encoding{
+			"files": {Explode: new(false)},
+		}, wantErr: "cannot be joined"},
+		{name: "nullable file content type", encoding: map[string]*openapi.Encoding{
+			"maybeFile": {ContentType: "application/pdf"},
+		}, want: []FormEncoding{{Name: "maybeFile", ContentType: "application/pdf"}}},
+		{name: "items-only file array", encoding: map[string]*openapi.Encoding{
+			"itemFiles": {ContentType: "image/png"},
+		}, want: []FormEncoding{{Name: "itemFiles", ContentType: "image/png"}}},
+		{name: "nullable array explode", encoding: map[string]*openapi.Encoding{
+			"maybeTags": {Explode: new(false)},
+		}, want: []FormEncoding{{Name: "maybeTags", Separator: ","}}},
+		{name: "enum content type", encoding: map[string]*openapi.Encoding{
+			"digest": {ContentType: "application/octet-stream"},
+		}, wantErr: "must be JSON"},
+		{name: "invalid file content type", encoding: map[string]*openapi.Encoding{
+			"file": {ContentType: "application/pdf\r\nX-Injected: yes"},
+		}, wantErr: "invalid contentType"},
+		{name: "headers", encoding: map[string]*openapi.Encoding{
+			"meta": {Headers: map[string]*openapi.Header{"X-Test": {}}},
+		}, wantErr: "headers"},
+		{name: "allow reserved", encoding: map[string]*openapi.Encoding{
+			"tags": {AllowReserved: true},
+		}, wantErr: "allowReserved"},
+		{name: "style on arrays", encoding: map[string]*openapi.Encoding{
+			"tags": {Style: "deepObject"},
+		}, wantErr: `style "deepObject"`},
+		{name: "array style on object", encoding: map[string]*openapi.Encoding{
+			"meta": {Style: "spaceDelimited"},
+		}, wantErr: "applies only to arrays"},
+		{name: "explode on object", encoding: map[string]*openapi.Encoding{
+			"meta": {Explode: new(false)},
+		}, wantErr: "applies only to arrays"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := buildFormEncodings(schema, BodyMultipart, tt.encoding, nil, "clientgen: test: ")
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("buildFormEncodings() = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("buildFormEncodings() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBuildFormEncodingsRejectsContentTypeForURLEncoded(t *testing.T) {
+	schema := &openapi.Schema{
+		Type: openapi.Type{openapi.TypeObject},
+		Properties: map[string]*openapi.Schema{
+			"file": {Type: openapi.Type{openapi.TypeString}, Format: "binary"},
+		},
+	}
+	_, err := buildFormEncodings(schema, BodyForm, map[string]*openapi.Encoding{
+		"file": {ContentType: "application/pdf"},
+	}, nil, "clientgen: test: ")
+	if err == nil || !strings.Contains(err.Error(), "only to multipart bodies") {
+		t.Fatalf("buildFormEncodings() = %v, want a multipart-only error", err)
+	}
+}

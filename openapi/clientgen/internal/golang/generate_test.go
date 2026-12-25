@@ -209,3 +209,75 @@ func TestGenerateValidation(t *testing.T) {
 		t.Fatalf("clientgen.Generate(bad document) = %v", err)
 	}
 }
+
+func TestGenerateNestedFormBodies(t *testing.T) {
+	metadata := &openapi.Schema{
+		Type: openapi.Type{openapi.TypeObject},
+		Properties: map[string]*openapi.Schema{
+			"role": {Type: openapi.Type{openapi.TypeString}},
+		},
+	}
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Form API", Version: "1.0.0"},
+		Paths: openapi.Paths{
+			"/form": &openapi.PathItem{Post: &openapi.Operation{
+				OperationID: "submitForm",
+				RequestBody: &openapi.RequestBody{Content: map[string]*openapi.MediaType{
+					"application/x-www-form-urlencoded": {
+						Schema: &openapi.Schema{
+							Type: openapi.Type{openapi.TypeObject},
+							Properties: map[string]*openapi.Schema{
+								"metadata": metadata,
+								"tags":     {Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}},
+							},
+						},
+						Encoding: map[string]*openapi.Encoding{
+							"tags": {Explode: new(false)},
+						},
+					},
+				}},
+				Responses: openapi.Responses{"204": {Description: "none"}},
+			}},
+			"/upload": &openapi.PathItem{Post: &openapi.Operation{
+				OperationID: "upload",
+				RequestBody: &openapi.RequestBody{Content: map[string]*openapi.MediaType{
+					"multipart/form-data": {
+						Schema: &openapi.Schema{
+							Type: openapi.Type{openapi.TypeObject},
+							Properties: map[string]*openapi.Schema{
+								"metadata": metadata,
+								"file":     {Type: openapi.Type{openapi.TypeString}, Format: "binary"},
+								"tags":     {Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}},
+							},
+						},
+						Encoding: map[string]*openapi.Encoding{
+							"file": {ContentType: "application/pdf"},
+							"tags": {Style: "pipeDelimited"},
+						},
+					},
+				}},
+				Responses: openapi.Responses{"204": {Description: "none"}},
+			}},
+		},
+	}
+
+	dir := t.TempDir()
+	if err := clientgen.Generate(doc, clientgen.Options{Out: dir, Package: "formapi", Module: "example.com/sdk/formapi"}); err != nil {
+		t.Fatalf("clientgen.Generate() error = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "client.gen.go")) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(data)
+	for _, want := range []string{
+		`zhclient.FormBody(body, zhclient.FormEncoding{Name: "tags", Separator: ","})`,
+		`zhclient.MultipartBody(body, zhclient.FormEncoding{Name: "file", Separator: "", ContentType: "application/pdf"}, zhclient.FormEncoding{Name: "tags", Separator: "|"})`,
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("generated client is missing %q:\n%s", want, source)
+		}
+	}
+	clienttest.CompileGenerated(t, dir)
+}

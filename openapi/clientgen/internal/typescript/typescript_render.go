@@ -62,13 +62,15 @@ type tsBody struct {
 	Required       bool
 	ContentType    string
 	MultipartFiles []tsMultipartFile
+	FormEncodings  []engine.FormEncoding
 }
 
 // tsMultipartFile describes one multipart member written as a file part.
 // Base64 reports that string values use OpenAPI's byte encoding.
 type tsMultipartFile struct {
-	Name   string
-	Base64 bool
+	Name        string
+	Base64      bool
+	ContentType string
 }
 
 type tsResponse struct {
@@ -473,9 +475,10 @@ func buildTSBody(b *tsBuilder, op *engine.Operation, methodName string) (*tsBody
 		"content", body.MediaType, "schema",
 	)
 	out := &tsBody{
-		Kind:        body.Kind,
-		Required:    body.Required,
-		ContentType: body.MediaType,
+		Kind:          body.Kind,
+		Required:      body.Required,
+		ContentType:   body.MediaType,
+		FormEncodings: body.FormEncodings,
 	}
 	switch body.Kind {
 	case engine.BodyJSON, engine.BodyForm, engine.BodyMultipart:
@@ -484,9 +487,12 @@ func buildTSBody(b *tsBuilder, op *engine.Operation, methodName string) (*tsBody
 			break
 		}
 		savedBinaryForm := b.binaryForm
+		savedBinaryDepth := b.binaryDepth
 		b.binaryForm = body.Kind == engine.BodyMultipart
+		b.binaryDepth = 0
 		typ, err := b.methodTypeExpr(body.Schema, methodName+"Request", ptr, engine.DirInput)
 		b.binaryForm = savedBinaryForm
+		b.binaryDepth = savedBinaryDepth
 		if err != nil {
 			return nil, err
 		}
@@ -507,6 +513,15 @@ func buildTSBody(b *tsBuilder, op *engine.Operation, methodName string) (*tsBody
 		files, err := b.multipartFiles(body.Schema, ptr)
 		if err != nil {
 			return nil, err
+		}
+		contentTypes := make(map[string]string, len(body.FormEncodings))
+		for _, encoding := range body.FormEncodings {
+			if encoding.ContentType != "" {
+				contentTypes[encoding.Name] = encoding.ContentType
+			}
+		}
+		for i := range files {
+			files[i].ContentType = contentTypes[files[i].Name]
 		}
 		out.MultipartFiles = files
 		out.ContentType = ""
@@ -1814,24 +1829,47 @@ func tsBodyExpression(body *tsBody) string {
 	case engine.BodyJSON:
 		return "JSON.stringify(body)"
 	case engine.BodyForm:
-		return "formBody(body)"
+		return "formBody(body" + tsFormEncodings(body.FormEncodings) + ")"
 	case engine.BodyMultipart:
 		files := make([]string, 0, len(body.MultipartFiles))
 		for _, file := range body.MultipartFiles {
-			if file.Base64 {
-				files = append(files, fmt.Sprintf(
-					"{ name: %s, base64: true }", tsQuote(file.Name),
-				))
+			if !file.Base64 && file.ContentType == "" {
+				files = append(files, tsQuote(file.Name))
 				continue
 			}
-			files = append(files, tsQuote(file.Name))
+			fields := []string{"name: " + tsQuote(file.Name)}
+			if file.Base64 {
+				fields = append(fields, "base64: true")
+			}
+			if file.ContentType != "" {
+				fields = append(fields, "contentType: "+tsQuote(file.ContentType))
+			}
+			files = append(files, "{ "+strings.Join(fields, ", ")+" }")
 		}
-		return "multipartBody(body, [" + strings.Join(files, ", ") + "])"
+		return "multipartBody(body, [" + strings.Join(files, ", ") + "]" +
+			tsFormEncodings(body.FormEncodings) + ")"
 	case engine.BodyText, engine.BodyBinary, engine.BodyStream:
 		return "body"
 	default:
 		return "body"
 	}
+}
+
+func tsFormEncodings(encodings []engine.FormEncoding) string {
+	if len(encodings) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(encodings))
+	for _, encoding := range encodings {
+		if encoding.Separator == "" {
+			continue
+		}
+		parts = append(parts, tsQuote(encoding.Name)+": { separator: "+tsQuote(encoding.Separator)+" }")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return ", {" + strings.Join(parts, ", ") + "}"
 }
 
 func tsSecurityLiteral(security [][]tsSecurityScheme) string {

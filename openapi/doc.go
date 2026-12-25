@@ -418,6 +418,7 @@ type Components struct {
 	SecuritySchemes map[string]*SecurityScheme `json:"securitySchemes,omitempty"`
 	Links           map[string]Link            `json:"links,omitempty"`
 	Callbacks       map[string]Callback        `json:"callbacks,omitempty"`
+	PathItems       map[string]*PathItem       `json:"pathItems,omitempty"`
 }
 
 // SecurityScheme describes a security scheme that can be used by operations.

@@ -177,7 +177,7 @@ func TestGenerateWritesGoMod(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "module example.com/api\n\ngo 1.27.0\n\nrequire go.zerohttp.dev/client/v2 v2.3.0\n"
+	want := "module example.com/api\n\ngo 1.27.0\n\nrequire go.zerohttp.dev/client/v2 v2.4.0\n"
 	if string(data) != want {
 		t.Fatalf("go.mod = %q, want %q", data, want)
 	}
@@ -299,9 +299,8 @@ func TestGenerateEncodeDocumentError(t *testing.T) {
 }
 
 func TestGenerateRendererError(t *testing.T) {
-	falseValue := false
 	doc := clienttest.TestDoc("getItem", clienttest.JSONResponse(&openapi.Schema{
-		Boolean: &falseValue,
+		Boolean: new(false),
 	}))
 
 	err := Generate(doc, Options{Out: t.TempDir(), Package: "api"})

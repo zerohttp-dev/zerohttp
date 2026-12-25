@@ -2,8 +2,13 @@ package client
 
 import (
 	"bytes"
+	"encoding"
+	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
 	"mime/multipart"
+	"net/textproto"
 	"net/url"
 	"reflect"
 	"sort"
@@ -17,11 +22,20 @@ type FormValue interface {
 	FormValue() (any, bool)
 }
 
+// FormEncoding overrides how a form member serializes an array. Separator is
+// empty when values repeat, and otherwise joins values with the separator.
+type FormEncoding struct {
+	Name        string
+	Separator   string
+	ContentType string
+}
+
 // FormBody encodes value as application/x-www-form-urlencoded data. Struct
 // fields use their form or json tag for the member name. Slices repeat the
-// member, and absent or null optional values are omitted.
-func FormBody(value any) ([]byte, error) {
-	fields, err := formFields(value)
+// member, nested objects and arrays become JSON text values, and absent or
+// null optional values are omitted.
+func FormBody(value any, encodings ...FormEncoding) ([]byte, error) {
+	fields, err := formFields(value, encodings...)
 	if err != nil {
 		return nil, err
 	}
@@ -33,10 +47,11 @@ func FormBody(value any) ([]byte, error) {
 }
 
 // MultipartBody encodes value as multipart/form-data. Byte slices are written
-// as file parts; other values are written as form fields. It returns the
-// encoded body and the Content-Type header value.
-func MultipartBody(value any) ([]byte, string, error) {
-	fields, err := formFields(value)
+// as file parts; other values are written as form fields, with nested objects
+// and arrays encoded as JSON text. It returns the encoded body and the
+// Content-Type header value.
+func MultipartBody(value any, encodings ...FormEncoding) ([]byte, string, error) {
+	fields, err := formFields(value, encodings...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -45,9 +60,29 @@ func MultipartBody(value any) ([]byte, string, error) {
 	writer := multipart.NewWriter(&body)
 	for _, field := range fields {
 		if field.file {
-			part, err := writer.CreateFormFile(field.name, field.name)
-			if err != nil {
-				return nil, "", fmt.Errorf("client: create multipart file %q: %w", field.name, err)
+			var part io.Writer
+			if field.contentType == "" {
+				created, err := writer.CreateFormFile(field.name, field.name)
+				if err != nil {
+					return nil, "", fmt.Errorf("client: create multipart file %q: %w", field.name, err)
+				}
+				part = created
+			} else {
+				if _, _, err := mime.ParseMediaType(field.contentType); err != nil {
+					return nil, "", fmt.Errorf(
+						"client: multipart file %q content type: %w", field.name, err,
+					)
+				}
+				header := make(textproto.MIMEHeader)
+				header.Set("Content-Disposition", fmt.Sprintf(
+					"form-data; name=%q; filename=%q", field.name, field.name,
+				))
+				header.Set("Content-Type", field.contentType)
+				created, err := writer.CreatePart(header)
+				if err != nil {
+					return nil, "", fmt.Errorf("client: create multipart file %q: %w", field.name, err)
+				}
+				part = created
 			}
 			if _, err := part.Write(field.value.([]byte)); err != nil {
 				return nil, "", fmt.Errorf("client: write multipart file %q: %w", field.name, err)
@@ -65,12 +100,18 @@ func MultipartBody(value any) ([]byte, string, error) {
 }
 
 type formField struct {
-	name  string
-	value any
-	file  bool
+	name        string
+	value       any
+	file        bool
+	contentType string
 }
 
-func formFields(value any) ([]formField, error) {
+func formFields(value any, encodings ...FormEncoding) ([]formField, error) {
+	byName := make(map[string]FormEncoding, len(encodings))
+	for _, encoding := range encodings {
+		byName[encoding.Name] = encoding
+	}
+
 	rv := reflect.ValueOf(value)
 	for rv.IsValid() && (rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface) {
 		if rv.IsNil() {
@@ -82,7 +123,7 @@ func formFields(value any) ([]formField, error) {
 		return nil, nil
 	}
 	if rv.Kind() == reflect.Map {
-		return mapFormFields(rv)
+		return mapFormFields(rv, byName)
 	}
 	if rv.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("client: form body must be a struct or map, got %s", rv.Type())
@@ -103,11 +144,11 @@ func formFields(value any) ([]formField, error) {
 		if omitEmpty && field.IsZero() {
 			continue
 		}
-		additional, err := appendFormValue(fields, name, field)
+		var err error
+		fields, err = appendFormValue(fields, name, field, byName[name])
 		if err != nil {
 			return nil, err
 		}
-		fields = additional
 	}
 	return fields, nil
 }
@@ -122,7 +163,7 @@ func nilInterfaceOrPointer(value reflect.Value) bool {
 	return false
 }
 
-func mapFormFields(rv reflect.Value) ([]formField, error) {
+func mapFormFields(rv reflect.Value, encodings map[string]FormEncoding) ([]formField, error) {
 	if rv.Type().Key().Kind() != reflect.String {
 		return nil, fmt.Errorf("client: form map keys must be strings, got %s", rv.Type().Key())
 	}
@@ -131,16 +172,22 @@ func mapFormFields(rv reflect.Value) ([]formField, error) {
 
 	var fields []formField
 	for _, key := range keys {
-		additional, err := appendFormValue(fields, key.String(), rv.MapIndex(key))
+		name := key.String()
+		var err error
+		fields, err = appendFormValue(fields, name, rv.MapIndex(key), encodings[name])
 		if err != nil {
 			return nil, err
 		}
-		fields = additional
 	}
 	return fields, nil
 }
 
-func appendFormValue(fields []formField, name string, value reflect.Value) ([]formField, error) {
+func appendFormValue(
+	fields []formField,
+	name string,
+	value reflect.Value,
+	encoding FormEncoding,
+) ([]formField, error) {
 	if nilInterfaceOrPointer(value) {
 		return fields, nil
 	}
@@ -150,7 +197,7 @@ func appendFormValue(fields []formField, name string, value reflect.Value) ([]fo
 			if !present {
 				return fields, nil
 			}
-			return appendFormValue(fields, name, reflect.ValueOf(inner))
+			return appendFormValue(fields, name, reflect.ValueOf(inner), encoding)
 		}
 	}
 	for value.IsValid() && (value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface) {
@@ -164,21 +211,51 @@ func appendFormValue(fields []formField, name string, value reflect.Value) ([]fo
 				if !present {
 					return fields, nil
 				}
-				return appendFormValue(fields, name, reflect.ValueOf(inner))
+				return appendFormValue(fields, name, reflect.ValueOf(inner), encoding)
 			}
 		}
 	}
 	if !value.IsValid() {
 		return fields, nil
 	}
+	if (value.Kind() == reflect.Map || value.Kind() == reflect.Slice) && value.IsNil() {
+		return fields, nil
+	}
 
 	if value.Kind() == reflect.Slice || value.Kind() == reflect.Array {
-		if value.Kind() == reflect.Slice && value.Type().Elem().Kind() == reflect.Uint8 {
-			return append(fields, formField{name: name, value: value.Bytes(), file: true}), nil
+		if value.Type() == reflect.TypeFor[[]byte]() {
+			return append(fields, formField{
+				name: name, value: value.Bytes(), file: true, contentType: encoding.ContentType,
+			}), nil
+		}
+		if elem := value.Type().Elem(); elem == reflect.TypeFor[[]byte]() {
+			for i := 0; i < value.Len(); i++ {
+				element := value.Index(i)
+				if element.IsNil() {
+					continue
+				}
+				fields = append(fields, formField{
+					name: name, value: element.Bytes(), file: true, contentType: encoding.ContentType,
+				})
+			}
+			return fields, nil
+		}
+		if encoding.Separator != "" {
+			parts := make([]string, 0, value.Len())
+			for i := 0; i < value.Len(); i++ {
+				element, err := appendFormElement(nil, name, value.Index(i))
+				if err != nil {
+					return nil, err
+				}
+				for _, field := range element {
+					parts = append(parts, Value(field.value))
+				}
+			}
+			return append(fields, formField{name: name, value: strings.Join(parts, encoding.Separator)}), nil
 		}
 		for i := 0; i < value.Len(); i++ {
 			var err error
-			fields, err = appendFormValue(fields, name, value.Index(i))
+			fields, err = appendFormElement(fields, name, value.Index(i))
 			if err != nil {
 				return nil, err
 			}
@@ -186,16 +263,76 @@ func appendFormValue(fields []formField, name string, value reflect.Value) ([]fo
 		return fields, nil
 	}
 
-	if value.Kind() == reflect.Struct {
-		if value.Type() == reflect.TypeFor[time.Time]() {
-			return append(fields, formField{name: name, value: value.Interface()}), nil
-		}
-		return nil, fmt.Errorf("client: nested form object %q is not supported", name)
+	if value.Kind() == reflect.Struct && value.Type() == reflect.TypeFor[time.Time]() {
+		return append(fields, formField{name: name, value: value.Interface()}), nil
 	}
-	if value.Kind() == reflect.Map {
-		return nil, fmt.Errorf("client: nested form map %q is not supported", name)
+	if formTextValue(value) {
+		return append(fields, formField{name: name, value: value.Interface()}), nil
+	}
+	if value.Kind() == reflect.Struct || value.Kind() == reflect.Map {
+		encoded, err := json.Marshal(value.Interface())
+		if err != nil {
+			return nil, fmt.Errorf("client: encode form value %q: %w", name, err)
+		}
+		return append(fields, formField{name: name, value: string(encoded)}), nil
 	}
 	return append(fields, formField{name: name, value: value.Interface()}), nil
+}
+
+func appendFormElement(fields []formField, name string, value reflect.Value) ([]formField, error) {
+	if nilInterfaceOrPointer(value) {
+		return fields, nil
+	}
+	if value.IsValid() && value.CanInterface() {
+		if option, ok := reflect.TypeAssert[FormValue](value); ok {
+			inner, present := option.FormValue()
+			if !present {
+				return fields, nil
+			}
+			return appendFormElement(fields, name, reflect.ValueOf(inner))
+		}
+	}
+	for value.IsValid() && (value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface) {
+		if value.IsNil() {
+			return fields, nil
+		}
+		value = value.Elem()
+	}
+	if !value.IsValid() {
+		return fields, nil
+	}
+	if (value.Kind() == reflect.Map || value.Kind() == reflect.Slice) && value.IsNil() {
+		return fields, nil
+	}
+	if value.Kind() == reflect.Struct && value.Type() == reflect.TypeFor[time.Time]() {
+		return append(fields, formField{name: name, value: value.Interface()}), nil
+	}
+	if formTextValue(value) {
+		return append(fields, formField{name: name, value: value.Interface()}), nil
+	}
+	if value.Type() == reflect.TypeFor[[]byte]() {
+		return append(fields, formField{name: name, value: value.Bytes()}), nil
+	}
+	if value.Kind() == reflect.Struct || value.Kind() == reflect.Map ||
+		value.Kind() == reflect.Slice || value.Kind() == reflect.Array {
+		encoded, err := json.Marshal(value.Interface())
+		if err != nil {
+			return nil, fmt.Errorf("client: encode form value %q: %w", name, err)
+		}
+		return append(fields, formField{name: name, value: string(encoded)}), nil
+	}
+	return append(fields, formField{name: name, value: value.Interface()}), nil
+}
+
+func formTextValue(value reflect.Value) bool {
+	if value.Type().ConvertibleTo(reflect.TypeFor[time.Time]()) {
+		return true
+	}
+	if !value.CanInterface() {
+		return false
+	}
+	_, ok := value.Interface().(encoding.TextMarshaler)
+	return ok
 }
 
 func formFieldName(field reflect.StructField) (name string, omitEmpty, skip bool) {

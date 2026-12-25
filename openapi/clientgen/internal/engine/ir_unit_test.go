@@ -272,6 +272,15 @@ func TestBuildRequestBodyFormValidation(t *testing.T) {
 			Type:                 openapi.Type{openapi.TypeObject},
 			AdditionalProperties: booleanSchema(false),
 		},
+		"NestedArrays": {
+			Type: openapi.Type{openapi.TypeObject},
+			Properties: map[string]*openapi.Schema{
+				"matrix": {Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{
+					Type:  openapi.Type{openapi.TypeArray},
+					Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}},
+				}},
+			},
+		},
 	}
 	tests := []struct {
 		name string
@@ -279,12 +288,13 @@ func TestBuildRequestBodyFormValidation(t *testing.T) {
 		err  string
 	}{
 		{name: "array", ref: "Array", err: "must be an object"},
-		{name: "nested", ref: "Nested", err: "nested objects"},
+		{name: "nested", ref: "Nested"},
 		{name: "mixed", ref: "Mixed", err: "additionalProperties"},
 		{name: "object", ref: "Object"},
 		{name: "map", ref: "Map"},
 		{name: "closed", ref: "Closed"},
 		{name: "closed empty", ref: "ClosedEmpty"},
+		{name: "nested arrays", ref: "NestedArrays", err: "nested arrays"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -432,6 +442,13 @@ func TestPickRequestBodyContentPreference(t *testing.T) {
 			"nil preferred",
 			map[string]*openapi.MediaType{"application/json": {}, "text/plain": nil},
 			"text/plain",
+			"application/json",
+			BodyJSON,
+		},
+		{
+			"blank preferred",
+			map[string]*openapi.MediaType{"": {}, "application/json": {}},
+			" ",
 			"application/json",
 			BodyJSON,
 		},
