@@ -237,7 +237,6 @@ func TestMultipartFiles(t *testing.T) {
 	want := []tsMultipartFile{
 		{Name: "avatar"},
 		{Name: "blob"},
-		{Name: "digest", Base64: true},
 		{Name: "files"},
 		{Name: "nested"},
 	}
@@ -264,42 +263,41 @@ func TestMultipartFiles(t *testing.T) {
 func TestBinaryFormMember(t *testing.T) {
 	b := newTSBuilder(nil)
 	tests := []struct {
-		name       string
-		schema     *openapi.Schema
-		file       bool
-		base64Form bool
+		name   string
+		schema *openapi.Schema
+		file   bool
 	}{
-		{"nil", nil, false, false},
-		{"byte", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "byte"}, true, true},
-		{"binary", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "binary"}, true, false},
+		{"nil", nil, false},
+		{"byte", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "byte"}, false},
+		{"binary", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "binary"}, true},
 		{"nullable binary", &openapi.Schema{
 			Type: openapi.Type{openapi.TypeString, openapi.TypeNull}, Format: "binary",
-		}, true, false},
+		}, true},
 		{"unresolved anyOf", &openapi.Schema{AnyOf: []*openapi.Schema{
 			{Type: openapi.Type{openapi.TypeString}, Format: "binary"},
 			{Type: openapi.Type{openapi.TypeNull}},
-		}}, false, false},
-		{"plain string", &openapi.Schema{Type: openapi.Type{openapi.TypeString}}, false, false},
-		{"union", &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeBoolean}}, false, false},
+		}}, false},
+		{"plain string", &openapi.Schema{Type: openapi.Type{openapi.TypeString}}, false},
+		{"union", &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeBoolean}}, false},
 		{"array binary", &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{
 			Type: openapi.Type{openapi.TypeString}, Format: "binary",
-		}}, true, false},
-		{"array no items", &openapi.Schema{Type: openapi.Type{openapi.TypeArray}}, false, false},
-		{"object", &openapi.Schema{Type: openapi.Type{openapi.TypeObject}}, false, false},
-		{"number", &openapi.Schema{Type: openapi.Type{openapi.TypeNumber}}, false, false},
+		}}, true},
+		{"array no items", &openapi.Schema{Type: openapi.Type{openapi.TypeArray}}, false},
+		{"object", &openapi.Schema{Type: openapi.Type{openapi.TypeObject}}, false},
+		{"number", &openapi.Schema{Type: openapi.Type{openapi.TypeNumber}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			file, base64Form, err := b.binaryFormMember(tt.schema)
+			file, err := b.binaryFormMember(tt.schema)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if file != tt.file || base64Form != tt.base64Form {
-				t.Fatalf("binaryFormMember() = %v, %v; want %v, %v", file, base64Form, tt.file, tt.base64Form)
+			if file != tt.file {
+				t.Fatalf("binaryFormMember() = %v, want %v", file, tt.file)
 			}
 		})
 	}
-	if _, _, err := b.binaryFormMember(&openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{
+	if _, err := b.binaryFormMember(&openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{
 		Ref: "#/components/schemas/Missing",
 	}}); err == nil {
 		t.Fatal("binaryFormMember(array missing ref) error = nil")
@@ -313,28 +311,28 @@ func TestEventSchemaAndDecoder(t *testing.T) {
 		"Object": {Type: openapi.Type{openapi.TypeObject}},
 		"Maybe":  {AnyOf: []*openapi.Schema{{Type: openapi.Type{openapi.TypeNull}}, {Ref: "#/components/schemas/Plain"}}},
 	})
-	if got, err := b.eventSchema(nil, "ptr", 0); err != nil || got != nil {
-		t.Fatalf("eventSchema(nil) = %+v, %v", got, err)
+	if got, nullable, err := b.eventSchema(nil, "ptr", 0); err != nil || got != nil || nullable {
+		t.Fatalf("eventSchema(nil) = %+v, %v, %v", got, nullable, err)
 	}
-	if got, err := b.eventSchema(&openapi.Schema{}, "ptr", engine.MaxSchemaDepth+1); err != nil || got == nil {
+	if got, _, err := b.eventSchema(&openapi.Schema{}, "ptr", engine.MaxSchemaDepth+1); err != nil || got == nil {
 		t.Fatalf("eventSchema(too deep) = %+v, %v", got, err)
 	}
-	if got, err := b.eventSchema(&openapi.Schema{Ref: "#/components/schemas/Plain"}, "ptr", 0); err != nil || got != b.components["Plain"] {
-		t.Fatalf("eventSchema(ref) = %+v, %v", got, err)
+	if got, nullable, err := b.eventSchema(&openapi.Schema{Ref: "#/components/schemas/Plain"}, "ptr", 0); err != nil || got != b.components["Plain"] || nullable {
+		t.Fatalf("eventSchema(ref) = %+v, %v, %v", got, nullable, err)
 	}
-	if _, err := b.eventSchema(&openapi.Schema{Ref: "#/components/schemas/Missing"}, "ptr", 0); err == nil {
+	if _, _, err := b.eventSchema(&openapi.Schema{Ref: "#/components/schemas/Missing"}, "ptr", 0); err == nil {
 		t.Fatal("eventSchema(missing ref) error = nil")
 	}
-	if _, err := b.eventSchema(&openapi.Schema{Ref: "bad"}, "ptr", 0); err == nil {
+	if _, _, err := b.eventSchema(&openapi.Schema{Ref: "bad"}, "ptr", 0); err == nil {
 		t.Fatal("eventSchema(bad ref) error = nil")
 	}
-	if _, err := b.eventSchema(&openapi.Schema{AllOf: []*openapi.Schema{
+	if _, _, err := b.eventSchema(&openapi.Schema{AllOf: []*openapi.Schema{
 		{Type: openapi.Type{openapi.TypeString}},
 		{Type: openapi.Type{openapi.TypeBoolean}},
 	}}, "ptr", 0); err == nil {
 		t.Fatal("eventSchema(conflicting allOf) error = nil")
 	}
-	if _, err := b.eventSchema(&openapi.Schema{
+	if _, _, err := b.eventSchema(&openapi.Schema{
 		AnyOf: []*openapi.Schema{
 			{Type: openapi.Type{openapi.TypeNull}},
 			{Type: openapi.Type{openapi.TypeString}, Enum: []any{"a"}},
@@ -343,45 +341,54 @@ func TestEventSchemaAndDecoder(t *testing.T) {
 	}, "ptr", 0); err == nil {
 		t.Fatal("eventSchema(conflicting enums) error = nil")
 	}
-	if got, err := b.eventSchema(&openapi.Schema{AnyOf: []*openapi.Schema{
+	if got, nullable, err := b.eventSchema(&openapi.Schema{AnyOf: []*openapi.Schema{
 		{Type: openapi.Type{openapi.TypeNull}}, {Ref: "#/components/schemas/Plain"},
-	}}, "ptr", 0); err != nil || got != b.components["Plain"] {
-		t.Fatalf("eventSchema(nullable anyOf) = %+v, %v", got, err)
+	}}, "ptr", 0); err != nil || got != b.components["Plain"] || !nullable {
+		t.Fatalf("eventSchema(nullable anyOf) = %+v, %v, %v", got, nullable, err)
 	}
-	if got, err := b.eventSchema(&openapi.Schema{
+	if got, nullable, err := b.eventSchema(&openapi.Schema{
 		Type: openapi.Type{openapi.TypeString, openapi.TypeNull},
-	}, "ptr", 0); err != nil || got == nil || len(got.Type) != 1 || got.Type[0] != openapi.TypeString {
-		t.Fatalf("eventSchema(nullable type) = %+v, %v", got, err)
+	}, "ptr", 0); err != nil || got == nil || len(got.Type) != 1 || got.Type[0] != openapi.TypeString || !nullable {
+		t.Fatalf("eventSchema(nullable type) = %+v, %v, %v", got, nullable, err)
 	}
-	if got, err := b.eventSchema(&openapi.Schema{OneOf: []*openapi.Schema{
+	if got, nullable, err := b.eventSchema(&openapi.Schema{OneOf: []*openapi.Schema{
 		{Type: openapi.Type{openapi.TypeString}},
-	}}, "ptr", 0); err != nil || len(got.OneOf) != 1 {
-		t.Fatalf("eventSchema(oneOf) = %+v, %v", got, err)
+	}}, "ptr", 0); err != nil || len(got.OneOf) != 1 || nullable {
+		t.Fatalf("eventSchema(oneOf) = %+v, %v, %v", got, nullable, err)
 	}
 
 	tests := []struct {
 		name         string
 		schema       *openapi.Schema
+		eventType    string
 		decodeImport string
 		decodeExpr   string
 		wantErr      bool
 	}{
-		{"json object", &openapi.Schema{Type: openapi.Type{openapi.TypeObject}}, "sseJson", "sseJson<Event>", false},
-		{"string", &openapi.Schema{Type: openapi.Type{openapi.TypeString}}, "sseString", "sseString", false},
-		{"string enum", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Enum: []any{"a"}}, "sseString", "(data: Uint8Array) => sseString(data) as Event", false},
-		{"ref enum", &openapi.Schema{Ref: "#/components/schemas/Text"}, "sseString", "(data: Uint8Array) => sseString(data) as Event", false},
+		{"json object", &openapi.Schema{Type: openapi.Type{openapi.TypeObject}}, "Event", "sseJson", "sseJson<Event>", false},
+		{"string", &openapi.Schema{Type: openapi.Type{openapi.TypeString}}, "Event", "sseString", "sseString", false},
+		{"string enum", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Enum: []any{"a"}}, "Event", "sseString", "(data: Uint8Array) => sseString(data) as Event", false},
+		{"ref enum", &openapi.Schema{Ref: "#/components/schemas/Text"}, "Event", "sseString", "(data: Uint8Array) => sseString(data) as Event", false},
 		{"nullable string", &openapi.Schema{AnyOf: []*openapi.Schema{
 			{Type: openapi.Type{openapi.TypeNull}},
 			{Type: openapi.Type{openapi.TypeString}},
-		}}, "sseString", "sseString", false},
+		}}, "Event", "sseString", "sseString", false},
+		{"byte string", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "byte"},
+			"Uint8Array", "sseBytes", "(data: Uint8Array) => sseBytes(data) as Uint8Array", false},
+		{"binary string", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "binary"},
+			"Uint8Array", "sseBytes", "(data: Uint8Array) => sseBytes(data) as Uint8Array", false},
+		{"nullable bytes", &openapi.Schema{AnyOf: []*openapi.Schema{
+			{Type: openapi.Type{openapi.TypeNull}},
+			{Type: openapi.Type{openapi.TypeString}, Format: "byte"},
+		}}, "Uint8Array | null", "sseBytes", "(data: Uint8Array) => sseBytes(data) as Uint8Array | null", false},
 		{"oneOf", &openapi.Schema{OneOf: []*openapi.Schema{
 			{Type: openapi.Type{openapi.TypeString}},
-		}}, "sseJson", "sseJson<Event>", false},
-		{"missing ref", &openapi.Schema{Ref: "#/components/schemas/Missing"}, "", "", true},
+		}}, "Event", "sseJson", "sseJson<Event>", false},
+		{"missing ref", &openapi.Schema{Ref: "#/components/schemas/Missing"}, "", "", "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			decodeImport, decodeExpr, err := b.sseDecoder(tt.schema, "ptr", "Event")
+			eventType, decodeImport, decodeExpr, err := b.sseDecoder(tt.schema, "ptr", "Event")
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("sseDecoder() error = nil")
@@ -391,8 +398,12 @@ func TestEventSchemaAndDecoder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if decodeImport != tt.decodeImport || decodeExpr != tt.decodeExpr {
-				t.Fatalf("sseDecoder() = %q, %q; want %q, %q", decodeImport, decodeExpr, tt.decodeImport, tt.decodeExpr)
+			if eventType != tt.eventType ||
+				decodeImport != tt.decodeImport ||
+				decodeExpr != tt.decodeExpr {
+				t.Fatalf("sseDecoder() = %q, %q, %q; want %q, %q, %q",
+					eventType, decodeImport, decodeExpr,
+					tt.eventType, tt.decodeImport, tt.decodeExpr)
 			}
 		})
 	}

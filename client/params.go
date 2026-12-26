@@ -110,7 +110,13 @@ func appendObjectValue(fields []ObjectField, name string, value reflect.Value) (
 		return fields, nil
 	}
 	switch value.Kind() {
-	case reflect.Slice, reflect.Array, reflect.Map:
+	case reflect.Slice, reflect.Array:
+		if data, ok := byteSequence(value); ok {
+			// OpenAPI format byte is a base64 scalar, not a slice of values.
+			return append(fields, ObjectField{Name: name, Value: data}), nil
+		}
+		return nil, fmt.Errorf("client: object parameter member %q must be scalar", name)
+	case reflect.Map:
 		return nil, fmt.Errorf("client: object parameter member %q must be scalar", name)
 	case reflect.Struct:
 		if value.Type() != reflect.TypeFor[time.Time]() {

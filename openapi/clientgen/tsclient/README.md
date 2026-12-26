@@ -157,9 +157,15 @@ and one retry; concurrent requests share the refresh. Managed session behavior
 is scoped to the request's effective base URL, so operation-level servers on
 other hosts never receive the CSRF token or trigger a local refresh. Without a
 client base URL, each per-request base URL gets its own token and refresh state.
-Session requests that send or fetch a CSRF token do not follow redirects and
-throw `RedirectError`, so a token cannot be forwarded to or accepted from
-another origin. The browser coordinator serializes refreshes across tabs with
+Session requests that send or fetch a CSRF token follow same-origin redirects
+when the runtime can read the `Location` header. Browsers expose
+`redirect: "manual"` responses as opaque, so browser session requests refuse
+every redirect with `RedirectError` instead of forwarding a token; avoid
+trailing-slash redirects on CSRF and refresh endpoints. The runtime has no
+cookie jar of its own: browsers store and resend cookies, but Node `fetch`
+does not persist `Set-Cookie`, so cookie sessions and CSRF double-submit need a
+fetch implementation that manages cookies. The browser coordinator serializes
+refreshes across tabs with
 Web Locks and records the last successful refresh in localStorage, so a tab
 skips a refresh another tab already completed. Default lock and storage names
 include the session origin and refresh path; pass explicit names to coordinate

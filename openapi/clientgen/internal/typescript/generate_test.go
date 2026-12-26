@@ -118,7 +118,7 @@ func TestGenerateTypeScriptParityFeatures(t *testing.T) {
 		`security: [[{ name: "oauth", scopes: ["write"] }]]`,
 		`baseUrl: "https://alt.example.com/v2"`,
 		"body: formBody(body)",
-		`body: multipartBody(body, [{ name: "attachments", base64: true }, { name: "avatar", base64: true }])`,
+		"body: multipartBody(body)",
 		"async submitBlob(body: Uint8Array, options?: CallOptions): Promise<void>",
 		"path: \"/conditional/\" + encodePathParam(id)",
 		"return this.http.requestText(request)",
@@ -587,7 +587,7 @@ func TestGenerateTypeScriptMultipartBinary(t *testing.T) {
 	}
 	client := readGenerated(t, dir, "client.gen.ts")
 	for _, want := range []string{
-		`multipartBody(body, ["binaryFile", { name: "byteFile", base64: true }])`,
+		`multipartBody(body, ["binaryFile"])`,
 	} {
 		if !bytes.Contains([]byte(client), []byte(want)) {
 			t.Errorf("client.gen.ts does not contain %q:\n%s", want, client)
@@ -768,6 +768,201 @@ func TestGenerateTypeScriptSSEStringEnum(t *testing.T) {
 	} {
 		if !bytes.Contains([]byte(client), []byte(want)) {
 			t.Errorf("client.gen.ts does not contain %q:\n%s", want, client)
+		}
+	}
+	compileTypeScript(t, dir)
+}
+
+func TestGenerateTypeScriptSSEBinaryEvents(t *testing.T) {
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Events", Version: "1.0.0"},
+		Paths: openapi.Paths{
+			"/bytes": {Get: &openapi.Operation{
+				OperationID: "streamBytes",
+				Responses: openapi.Responses{"200": {
+					Description: "OK",
+					Content: map[string]*openapi.MediaType{
+						"text/event-stream": {Schema: &openapi.Schema{
+							Type:   openapi.Type{openapi.TypeString},
+							Format: "byte",
+						}},
+					},
+				}},
+			}},
+			"/binary": {Get: &openapi.Operation{
+				OperationID: "streamBinary",
+				Responses: openapi.Responses{"200": {
+					Description: "OK",
+					Content: map[string]*openapi.MediaType{
+						"text/event-stream": {Schema: &openapi.Schema{
+							Type:   openapi.Type{openapi.TypeString},
+							Format: "binary",
+						}},
+					},
+				}},
+			}},
+		},
+	}
+
+	dir := t.TempDir()
+	if err := clientgen.Generate(doc, clientgen.Options{Language: "ts", Out: dir}); err != nil {
+		t.Fatalf("clientgen.Generate() error = %v", err)
+	}
+	client := readGenerated(t, dir, "client.gen.ts")
+	for _, want := range []string{
+		"SseStream<Uint8Array>",
+		"decode: (data: Uint8Array) => sseBytes(data) as Uint8Array",
+		"sseBytes,",
+	} {
+		if !bytes.Contains([]byte(client), []byte(want)) {
+			t.Errorf("client.gen.ts does not contain %q:\n%s", want, client)
+		}
+	}
+	compileTypeScript(t, dir)
+}
+
+func TestGenerateTypeScriptRejectsGETBody(t *testing.T) {
+	body := &openapi.RequestBody{
+		Content: map[string]*openapi.MediaType{
+			"application/json": {Schema: &openapi.Schema{Type: openapi.Type{openapi.TypeObject}}},
+		},
+	}
+	methods := []struct {
+		name string
+		set  func(*openapi.PathItem, *openapi.Operation)
+	}{
+		{"GET", func(path *openapi.PathItem, op *openapi.Operation) { path.Get = op }},
+		{"HEAD", func(path *openapi.PathItem, op *openapi.Operation) { path.Head = op }},
+	}
+	for _, method := range methods {
+		t.Run(method.name, func(t *testing.T) {
+			op := &openapi.Operation{
+				OperationID: "withBody",
+				RequestBody: body,
+				Responses: openapi.Responses{"204": {
+					Description: "No Content",
+				}},
+			}
+			path := &openapi.PathItem{}
+			method.set(path, op)
+			doc := &openapi.Document{
+				OpenAPI: "3.1.0",
+				Info:    openapi.Info{Title: "Bodies", Version: "1.0.0"},
+				Paths:   openapi.Paths{"/with-body": path},
+			}
+
+			err := clientgen.Generate(doc, clientgen.Options{Language: "ts", Out: t.TempDir()})
+			if err == nil {
+				t.Fatal("clientgen.Generate() error = nil")
+			}
+			if want := "cannot send a request body with " + method.name; !strings.Contains(err.Error(), want) {
+				t.Fatalf("clientgen.Generate() error = %v; want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestGenerateTypeScriptFilteredEmptyInput(t *testing.T) {
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Locked", Version: "1.0.0"},
+		Components: openapi.Components{Schemas: map[string]*openapi.Schema{
+			"Locked": {
+				Type: openapi.Type{openapi.TypeObject},
+				Properties: map[string]*openapi.Schema{
+					"id": {Type: openapi.Type{openapi.TypeString}, ReadOnly: true},
+				},
+				Required:             []string{"id"},
+				AdditionalProperties: &openapi.Schema{Boolean: new(bool)},
+			},
+		}},
+		Paths: openapi.Paths{"/locked": {Post: &openapi.Operation{
+			OperationID: "createLocked",
+			RequestBody: &openapi.RequestBody{
+				Required: true,
+				Content: map[string]*openapi.MediaType{
+					"application/json": {Schema: &openapi.Schema{Ref: "#/components/schemas/Locked"}},
+				},
+			},
+			Responses: openapi.Responses{"200": {
+				Description: "OK",
+				Content: map[string]*openapi.MediaType{
+					"application/json": {Schema: &openapi.Schema{Ref: "#/components/schemas/Locked"}},
+				},
+			}},
+		}}},
+	}
+
+	dir := t.TempDir()
+	if err := clientgen.Generate(doc, clientgen.Options{Language: "ts", Out: dir}); err != nil {
+		t.Fatalf("clientgen.Generate() error = %v", err)
+	}
+	models := readGenerated(t, dir, "models.gen.ts")
+	for _, want := range []string{
+		"export type LockedInput = Record<string, never>",
+		"export interface LockedOutput",
+		"id: string",
+	} {
+		if !bytes.Contains([]byte(models), []byte(want)) {
+			t.Errorf("models.gen.ts does not contain %q:\n%s", want, models)
+		}
+	}
+	compileTypeScript(t, dir)
+}
+
+func TestGenerateTypeScriptReservedGlobalNames(t *testing.T) {
+	ref := func(name string) *openapi.Schema {
+		return &openapi.Schema{Ref: "#/components/schemas/" + name}
+	}
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Globals", Version: "1.0.0"},
+		Components: openapi.Components{Schemas: map[string]*openapi.Schema{
+			"Array":      {Type: openapi.Type{openapi.TypeObject}},
+			"Record":     {Type: openapi.Type{openapi.TypeObject}},
+			"Blob":       {Type: openapi.Type{openapi.TypeObject}},
+			"Uint8Array": {Type: openapi.Type{openapi.TypeObject}},
+			"Envelope": {
+				Type: openapi.Type{openapi.TypeObject},
+				Properties: map[string]*openapi.Schema{
+					"array":  ref("Array"),
+					"record": ref("Record"),
+					"blob":   ref("Blob"),
+					"bytes":  ref("Uint8Array"),
+					"tags":   {Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}},
+				},
+			},
+		}},
+		Paths: openapi.Paths{"/envelope": {Get: &openapi.Operation{
+			OperationID: "getEnvelope",
+			Responses: openapi.Responses{"200": {
+				Description: "OK",
+				Content: map[string]*openapi.MediaType{
+					"application/json": {Schema: ref("Envelope")},
+				},
+			}},
+		}}},
+	}
+
+	dir := t.TempDir()
+	if err := clientgen.Generate(doc, clientgen.Options{Language: "ts", Out: dir}); err != nil {
+		t.Fatalf("clientgen.Generate() error = %v", err)
+	}
+	models := readGenerated(t, dir, "models.gen.ts")
+	for _, want := range []string{
+		"export type Array2 = Record<string, unknown>",
+		"export type Record2 = Record<string, unknown>",
+		"export type Blob2 = Record<string, unknown>",
+		"export type Uint8Array2 = Record<string, unknown>",
+		"array?: Array2",
+		"record?: Record2",
+		"blob?: Blob2",
+		"bytes?: Uint8Array2",
+		"tags?: Array<string>",
+	} {
+		if !bytes.Contains([]byte(models), []byte(want)) {
+			t.Errorf("models.gen.ts does not contain %q:\n%s", want, models)
 		}
 	}
 	compileTypeScript(t, dir)

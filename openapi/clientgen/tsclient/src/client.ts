@@ -526,7 +526,7 @@ export class HttpClient {
 
     const response = await this.fetchImpl(finalURL, fetchInit)
     if (noRedirect && isRedirectResponse(response)) {
-      throw new RedirectError()
+      return this.followSameOrigin(finalURL, fetchInit, response)
     }
     if (csrf !== undefined && this.isSessionResponse(response, session)) {
       csrf.observe(response.headers)
@@ -535,6 +535,52 @@ export class HttpClient {
       await interceptor(response)
     }
     return response
+  }
+
+  // followSameOrigin follows a redirect for a sensitive request only when the
+  // target has the same origin. Browsers expose manual redirects as an opaque
+  // response without Location, so every redirect is refused there.
+  private async followSameOrigin(
+    url: string,
+    init: RequestInit,
+    response: Response,
+  ): Promise<Response> {
+    let currentURL: URL
+    try {
+      currentURL = new URL(url)
+    } catch {
+      throw new RedirectError()
+    }
+    let currentInit = init
+    for (let redirects = 0; ; redirects++) {
+      if (redirects >= maxSessionRedirects) {
+        throw new RedirectError()
+      }
+      const location = response.headers.get("Location")
+      if (location === null) {
+        throw new RedirectError()
+      }
+      let target: URL
+      try {
+        target = new URL(location, currentURL)
+      } catch {
+        throw new RedirectError()
+      }
+      if (target.origin !== currentURL.origin) {
+        throw new RedirectError()
+      }
+      currentInit = redirectInit(response.status, currentInit)
+      currentURL = target
+      try {
+        await response.body?.cancel()
+      } catch {
+        // The redirect response has no meaningful body to drain.
+      }
+      response = await this.fetchImpl(currentURL.toString(), currentInit)
+      if (!isRedirectResponse(response)) {
+        return response
+      }
+    }
   }
 
   private async refreshRequest(baseUrl: string): Promise<void> {
@@ -723,6 +769,7 @@ function isReadableStream(body: unknown): boolean {
 }
 
 const redirectStatuses = new Set([301, 302, 303, 307, 308])
+const maxSessionRedirects = 10
 
 function isRedirectResponse(response: Response): boolean {
   return (
@@ -730,6 +777,30 @@ function isRedirectResponse(response: Response): boolean {
     response.type === "opaqueredirect" ||
     redirectStatuses.has(response.status)
   )
+}
+
+// redirectInit applies the fetch method rules for one redirect hop.
+function redirectInit(status: number, init: RequestInit): RequestInit {
+  const method = (init.method ?? "GET").toUpperCase()
+  let switchToGet = false
+  if (status === 301 || status === 302) {
+    switchToGet = method === "POST"
+  } else if (status === 303) {
+    switchToGet = method !== "GET" && method !== "HEAD"
+  }
+  if (!switchToGet) {
+    if (isReadableStream(init.body)) {
+      // A stream body cannot be replayed to the redirect target.
+      throw new RedirectError()
+    }
+    return init
+  }
+  const headers = new Headers(init.headers)
+  headers.delete("content-type")
+  headers.delete("content-length")
+  const next: RequestInit = { ...init, method: "GET", headers }
+  delete next.body
+  return next
 }
 
 function abortable<T>(

@@ -161,6 +161,93 @@ func TestGenerateCheckDetectsDrift(t *testing.T) {
 	}
 }
 
+func TestGenerateRemovesStaleFiles(t *testing.T) {
+	withModel := clienttest.TestDoc("getItem", clienttest.JSONResponse(
+		&openapi.Schema{Ref: "#/components/schemas/Item"},
+	))
+	withModel.Components.Schemas = map[string]*openapi.Schema{
+		"Item": {
+			Type: openapi.Type{openapi.TypeObject},
+			Properties: map[string]*openapi.Schema{
+				"id": clienttest.StringSchema(),
+			},
+		},
+	}
+	plain := clienttest.TestDoc("getItem", clienttest.JSONResponse(clienttest.StringSchema()))
+
+	t.Run("conditional file", func(t *testing.T) {
+		dir := t.TempDir()
+		opts := Options{Out: dir, Package: "api"}
+		if err := Generate(withModel, opts); err != nil {
+			t.Fatalf("Generate() error = %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "models.gen.go")); err != nil {
+			t.Fatalf("models.gen.go: %v", err)
+		}
+
+		if err := Generate(plain, opts); err != nil {
+			t.Fatalf("Generate() error = %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "models.gen.go")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("models.gen.go error = %v, want not exist", err)
+		}
+	})
+
+	t.Run("language switch", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := Generate(withModel, Options{Out: dir, Package: "api"}); err != nil {
+			t.Fatalf("Generate(go) error = %v", err)
+		}
+		if err := Generate(withModel, Options{Language: "ts", Out: dir}); err != nil {
+			t.Fatalf("Generate(ts) error = %v", err)
+		}
+		for _, name := range []string{"client.gen.go", "models.gen.go"} {
+			if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s error = %v, want not exist", name, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, "models.gen.ts")); err != nil {
+			t.Fatalf("models.gen.ts: %v", err)
+		}
+	})
+}
+
+func TestGenerateCheckDetectsStaleFiles(t *testing.T) {
+	withModel := clienttest.TestDoc("getItem", clienttest.JSONResponse(
+		&openapi.Schema{Ref: "#/components/schemas/Item"},
+	))
+	withModel.Components.Schemas = map[string]*openapi.Schema{
+		"Item": {
+			Type: openapi.Type{openapi.TypeObject},
+			Properties: map[string]*openapi.Schema{
+				"id": clienttest.StringSchema(),
+			},
+		},
+	}
+	plain := clienttest.TestDoc("getItem", clienttest.JSONResponse(clienttest.StringSchema()))
+
+	source := t.TempDir()
+	if err := Generate(withModel, Options{Out: source, Package: "api"}); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	dir := t.TempDir()
+	if err := Generate(plain, Options{Out: dir, Package: "api"}); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(source, "models.gen.go")) //nolint:gosec // test-controlled path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "models.gen.go"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = Generate(plain, Options{Out: dir, Package: "api", Check: true})
+	if err == nil || !strings.Contains(err.Error(), "models.gen.go (stale)") {
+		t.Fatalf("Generate(Check) = %v, want a stale file error", err)
+	}
+}
+
 func TestValidModulePath(t *testing.T) {
 	tests := []struct {
 		path string
@@ -312,10 +399,10 @@ func TestWriteGeneratedFiles(t *testing.T) {
 		OnlyIfAbsent: true,
 	}}
 
-	if err := writeGeneratedFiles(dir, files, true); err != nil {
+	if err := writeGeneratedFiles(dir, "go", files, true); err != nil {
 		t.Fatalf("writeGeneratedFiles(Check) error = %v", err)
 	}
-	if err := writeGeneratedFiles(dir, files, false); err != nil {
+	if err := writeGeneratedFiles(dir, "go", files, false); err != nil {
 		t.Fatalf("writeGeneratedFiles() error = %v", err)
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // test-controlled path
@@ -331,11 +418,11 @@ func TestWriteGeneratedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := engine.File{Path: "go.mod", Data: []byte("x"), OnlyIfAbsent: true}
-	if err := writeGeneratedFiles(outFile, []engine.File{file}, false); err == nil ||
+	if err := writeGeneratedFiles(outFile, "go", []engine.File{file}, false); err == nil ||
 		!strings.Contains(err.Error(), "stat") {
 		t.Fatalf("writeGeneratedFiles() stat error = %v", err)
 	}
-	if err := writeGeneratedFiles(outFile, []engine.File{{Path: "client.gen.go", Data: []byte("x")}}, false); err == nil ||
+	if err := writeGeneratedFiles(outFile, "go", []engine.File{{Path: "client.gen.go", Data: []byte("x")}}, false); err == nil ||
 		!strings.Contains(err.Error(), "create directory") {
 		t.Fatalf("writeGeneratedFiles() mkdir error = %v", err)
 	}
@@ -344,7 +431,7 @@ func TestWriteGeneratedFiles(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(blocked, "client.gen.go"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeGeneratedFiles(blocked, []engine.File{{Path: "client.gen.go", Data: []byte("x")}}, false); err == nil ||
+	if err := writeGeneratedFiles(blocked, "go", []engine.File{{Path: "client.gen.go", Data: []byte("x")}}, false); err == nil ||
 		!strings.Contains(err.Error(), "write") {
 		t.Fatalf("writeGeneratedFiles() write error = %v", err)
 	}

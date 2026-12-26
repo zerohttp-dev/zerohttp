@@ -23,7 +23,9 @@ func (g *goBuilder) buildResult(methodName, ptr string, successes []*engine.Resp
 	}
 	g.tb.types[name] = def
 
-	used := map[string]bool{"StatusCode": true, "Header": true}
+	used := map[string]bool{
+		"StatusCode": true, "Header": true, "DecodeResponse": true,
+	}
 	headers := make(map[string][]*openapi.Header)
 	for _, success := range successes {
 		names := make([]string, 0, len(success.Headers))

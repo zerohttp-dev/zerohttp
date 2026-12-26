@@ -73,6 +73,13 @@ func newTSBuilder(components map[string]*openapi.Schema) *tsBuilder {
 	// collide with them when index.gen.ts re-exports every module.
 	b.usedNames["Client"] = true
 	b.usedNames["ClientOptions"] = true
+	// Reserve the globals model declarations use unqualified inside the
+	// Models namespace. A component with one of these names would shadow the
+	// global for every declaration in the namespace.
+	b.usedNames["Array"] = true
+	b.usedNames["Blob"] = true
+	b.usedNames["Record"] = true
+	b.usedNames["Uint8Array"] = true
 	return b
 }
 
@@ -189,11 +196,11 @@ func (b *tsBuilder) multipartKey(component string) (bool, error) {
 	if schema == nil {
 		return false, nil
 	}
-	file, base64Form, err := b.binaryFormMember(schema)
+	file, err := b.binaryFormMember(schema)
 	if err != nil {
 		return false, err
 	}
-	return file && !base64Form, nil
+	return file, nil
 }
 
 func (b *tsBuilder) buildDirection(component string) engine.Direction {
@@ -377,6 +384,14 @@ func (b *tsBuilder) fillObjectDecl(
 	if err != nil {
 		return err
 	}
+	if len(fields) == 0 &&
+		(schema.AdditionalProperties == nil || schema.AdditionalProperties.IsFalse()) {
+		// Every property was removed by direction filtering. An empty
+		// interface would accept any non-nullish value, so use a strict
+		// object type instead.
+		decl.Alias = filteredObjectExpr(schema)
+		return nil
+	}
 	decl.Fields = fields
 	if schema.AdditionalProperties != nil && !schema.AdditionalProperties.IsFalse() {
 		decl.IndexType = "unknown"
@@ -527,6 +542,16 @@ func (b *tsBuilder) typeBaseExpr(schema *openapi.Schema, hint, ptr string) (stri
 	}
 }
 
+// filteredObjectExpr is the type of an object whose declared properties were
+// all removed by direction filtering. Unlike an empty interface or literal,
+// it rejects primitive values.
+func filteredObjectExpr(schema *openapi.Schema) string {
+	if schema.AdditionalProperties.IsFalse() {
+		return "Record<string, never>"
+	}
+	return "Record<string, unknown>"
+}
+
 func (b *tsBuilder) objectExpr(schema *openapi.Schema, hint, ptr string) (string, error) {
 	if len(schema.Properties) == 0 {
 		// Maps and empty objects stay inline, so model references in their
@@ -588,6 +613,13 @@ func (b *tsBuilder) objectLiteral(schema *openapi.Schema, hint, ptr string) (str
 	fields, err := b.objectFields(schema, hint, ptr)
 	if err != nil {
 		return "", err
+	}
+	if len(fields) == 0 &&
+		(schema.AdditionalProperties == nil || schema.AdditionalProperties.IsFalse()) {
+		// Every property was removed by direction filtering. An empty
+		// literal would accept any non-nullish value, so use a strict
+		// object type instead.
+		return filteredObjectExpr(schema), nil
 	}
 	var out strings.Builder
 	out.WriteString("{\n")

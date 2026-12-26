@@ -120,11 +120,15 @@ Path parameters are positional, other parameters form
 `HttpClientOptions`; `client.http` exposes the runtime directly.
 
 TypeScript covers the same features as Go. Differences: `date-time` is
-`string`, `byte` is base64 `string`, `binary` is `Uint8Array | Blob`, and
-unconstrained schemas are `unknown`. CSRF management and session refresh are
+`string`, `byte` is base64 `string`, `binary` is `Uint8Array | Blob`,
+unconstrained schemas are `unknown`, and integers are `number`, so `int64`
+values beyond 2^53 lose precision. CSRF management and session refresh are
 available through `HttpClientOptions`. Cookie jars are browser-native in
-TypeScript, and automatic retries beyond CSRF and session refresh remain
-Go-only. Go output remains the default.
+TypeScript; Node `fetch` does not persist cookies, so cookie sessions and CSRF
+double-submit need a cookie-managing fetch there. Session requests follow
+same-origin redirects when the runtime can read the redirect target, while
+browser manual redirects are opaque and refused. Automatic retries beyond CSRF
+and session refresh remain Go-only. Go output remains the default.
 
 ## Package layout
 
@@ -165,7 +169,8 @@ Request bodies support JSON, form, multipart, text, binary, and streaming. Form
 and multipart bodies are structs serialized by `zhclient.FormBody` and
 `zhclient.MultipartBody`. Nested objects and arrays become JSON text values
 using JSON field names; arrays repeat by default and `encoding` style or explode can join them with
-commas, spaces, or pipes. File members honor an encoding content type, and
+commas, spaces, or pipes. `format: binary` members are file parts and honor an
+encoding content type; `format: byte` members are base64 text fields, and
 nested values accept JSON content types. Encoding headers, `allowReserved`, and
 non-JSON value content types fail generation.
 

@@ -356,6 +356,52 @@ func TestFormBodyNamedByteTypes(t *testing.T) {
 	}
 }
 
+func TestMultipartBodyBase64Encoding(t *testing.T) {
+	type payload struct {
+		Digest  formNamedBytes   `json:"digest"`
+		Digests []formNamedBytes `json:"digests"`
+	}
+	body, contentType, err := MultipartBody(payload{
+		Digest:  formNamedBytes("hello"),
+		Digests: []formNamedBytes{formNamedBytes("a"), formNamedBytes("b")},
+	},
+		FormEncoding{Name: "digest", Base64: true},
+		FormEncoding{Name: "digests", Base64: true},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	fields := make(map[string][]string)
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if part.FileName() != "" {
+			t.Fatalf("base64 member %q was written as a file part", part.FormName())
+		}
+		data, err := io.ReadAll(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields[part.FormName()] = append(fields[part.FormName()], string(data))
+	}
+	if got := fields["digest"]; len(got) != 1 || got[0] != "aGVsbG8=" {
+		t.Fatalf("digest = %v", got)
+	}
+	if got := fields["digests"]; len(got) != 2 || got[0] != "YQ==" || got[1] != "Yg==" {
+		t.Fatalf("digests = %v", got)
+	}
+}
+
 func TestMultipartBodyNamedByteTypes(t *testing.T) {
 	type payload struct {
 		Blob  formNamedBytes   `json:"blob"`

@@ -66,10 +66,8 @@ type tsBody struct {
 }
 
 // tsMultipartFile describes one multipart member written as a file part.
-// Base64 reports that string values use OpenAPI's byte encoding.
 type tsMultipartFile struct {
 	Name        string
-	Base64      bool
 	ContentType string
 }
 
@@ -341,6 +339,12 @@ func buildTSMethod(
 	}
 
 	if op.RequestBody != nil {
+		if op.Method == "GET" || op.Method == "HEAD" {
+			return tsMethod{}, fmt.Errorf(
+				"clientgen: %s %s: the TypeScript backend cannot send a request body with %s",
+				op.Method, op.Path, op.Method,
+			)
+		}
 		body, err := buildTSBody(b, op, methodName)
 		if err != nil {
 			return tsMethod{}, err
@@ -572,7 +576,7 @@ func buildTSResponse(
 		if err != nil {
 			return nil, nil, "", false, err
 		}
-		decode, decodeExpr, err := b.sseDecoder(success.Schema, ptr, eventType)
+		eventType, decode, decodeExpr, err := b.sseDecoder(success.Schema, ptr, eventType)
 		if err != nil {
 			return nil, nil, "", false, err
 		}
@@ -592,65 +596,80 @@ func buildTSResponse(
 	}
 }
 
-// sseDecoder returns the runtime decoder expression for an event schema.
-// String schemas read raw event text; every other schema decodes JSON.
+// sseDecoder returns the runtime event type and decoder expression for an
+// event schema. Byte and binary string schemas decode the raw event data;
+// other string schemas read the event data as text; everything else decodes
+// JSON.
 func (b *tsBuilder) sseDecoder(
 	schema *openapi.Schema,
 	ptr, eventType string,
-) (string, string, error) {
-	resolved, err := b.eventSchema(schema, ptr, 0)
+) (string, string, string, error) {
+	resolved, nullable, err := b.eventSchema(schema, ptr, 0)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if resolved != nil && len(resolved.OneOf) == 0 && len(resolved.AnyOf) == 0 {
 		types := effectiveTypes(resolved)
 		if len(types) == 1 && types[0] == openapi.TypeString {
+			if resolved.Format == "byte" || resolved.Format == "binary" {
+				bytesType := tsNullable("Uint8Array", nullable)
+				return bytesType, "sseBytes",
+					"(data: Uint8Array) => sseBytes(data) as " + bytesType,
+					nil
+			}
 			if len(resolved.Enum) > 0 {
-				return "sseString",
+				return eventType, "sseString",
 					"(data: Uint8Array) => sseString(data) as " + eventType,
 					nil
 			}
-			return "sseString", "sseString", nil
+			return eventType, "sseString", "sseString", nil
 		}
 	}
-	return "sseJson", "sseJson<" + eventType + ">", nil
+	return eventType, "sseJson", "sseJson<" + eventType + ">", nil
 }
 
+// eventSchema resolves references, allOf merges, and nullable wrappers so the
+// decoder follows the declared wire type. It also reports whether the original
+// schema allowed null.
 func (b *tsBuilder) eventSchema(
 	schema *openapi.Schema,
 	ptr string,
 	depth int,
-) (*openapi.Schema, error) {
+) (*openapi.Schema, bool, error) {
 	if schema == nil || depth > engine.MaxSchemaDepth {
-		return schema, nil
+		return schema, false, nil
 	}
+	nullable := engine.NullableAnyOf(schema) || engine.HasNullType(schema.Type)
 	if len(schema.AllOf) > 0 {
 		merged, err := engine.MergeAllOf(schema, b.components, ptr)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		schema = merged
+		nullable = nullable || engine.HasNullType(schema.Type)
 	}
 	if schema.Ref != "" {
 		name, err := engine.ComponentNameFromRef(schema.Ref)
 		if err != nil {
-			return nil, fmt.Errorf("clientgen: %s: %w", ptr, err)
+			return nil, false, fmt.Errorf("clientgen: %s: %w", ptr, err)
 		}
 		target := b.components[name]
 		if target == nil {
-			return nil, fmt.Errorf("clientgen: %s: reference to missing component %q", ptr, name)
+			return nil, false, fmt.Errorf("clientgen: %s: reference to missing component %q", ptr, name)
 		}
-		return b.eventSchema(target, ptr, depth+1)
+		resolved, targetNullable, err := b.eventSchema(target, ptr, depth+1)
+		return resolved, nullable || targetNullable, err
 	}
 	if len(schema.OneOf) == 0 &&
 		(engine.NullableAnyOf(schema) || (len(schema.AnyOf) == 0 && engine.HasNullType(schema.Type))) {
-		base, _, err := tsUnwrapNullable(schema, ptr)
+		base, wrapped, err := tsUnwrapNullable(schema, ptr)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return b.eventSchema(base, ptr, depth+1)
+		resolved, baseNullable, err := b.eventSchema(base, ptr, depth+1)
+		return resolved, nullable || wrapped || baseNullable, err
 	}
-	return schema, nil
+	return schema, nullable, nil
 }
 
 func buildTSResult(b *tsBuilder, op *engine.Operation, name string) (*tsResultDecl, error) {
@@ -1545,6 +1564,7 @@ func tsClientImports(methods []tsMethod) tsClientImportSet {
 		"type StreamResponse",
 		"SseStream",
 		"sseJson",
+		"sseBytes",
 		"sseString",
 		"formBody",
 		"multipartBody",
@@ -1863,21 +1883,21 @@ func tsBodyExpression(body *tsBody) string {
 	case engine.BodyMultipart:
 		files := make([]string, 0, len(body.MultipartFiles))
 		for _, file := range body.MultipartFiles {
-			if !file.Base64 && file.ContentType == "" {
+			if file.ContentType == "" {
 				files = append(files, tsQuote(file.Name))
 				continue
 			}
-			fields := []string{"name: " + tsQuote(file.Name)}
-			if file.Base64 {
-				fields = append(fields, "base64: true")
-			}
-			if file.ContentType != "" {
-				fields = append(fields, "contentType: "+tsQuote(file.ContentType))
+			fields := []string{
+				"name: " + tsQuote(file.Name),
+				"contentType: " + tsQuote(file.ContentType),
 			}
 			files = append(files, "{ "+strings.Join(fields, ", ")+" }")
 		}
-		return "multipartBody(body, [" + strings.Join(files, ", ") + "]" +
-			tsFormEncodings(body.FormEncodings) + ")"
+		encodings := tsFormEncodings(body.FormEncodings)
+		if len(files) == 0 && encodings == "" {
+			return "multipartBody(body)"
+		}
+		return "multipartBody(body, [" + strings.Join(files, ", ") + "]" + encodings + ")"
 	case engine.BodyText, engine.BodyBinary, engine.BodyStream:
 		return "body"
 	default:

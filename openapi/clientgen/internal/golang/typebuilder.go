@@ -770,6 +770,13 @@ func (b *typeBuilder) directionalFlags(schema *openapi.Schema, ptr string, depth
 	return readOnly, writeOnly, nil
 }
 
+// generatedModelMethods names methods emitted on generated model structs.
+// Property names that map to one get a Field suffix so the struct compiles.
+var generatedModelMethods = map[string]bool{
+	"MarshalJSON":   true,
+	"UnmarshalJSON": true,
+}
+
 func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr string) ([]fieldIR, error) {
 	return b.buildStructFieldsDir(schema, typeName, ptr, engine.DirNone)
 }
@@ -809,6 +816,10 @@ func (b *typeBuilder) buildStructFieldsDir(
 		}
 
 		fieldName := engine.GoExported(propName)
+		if generatedModelMethods[fieldName] {
+			// A field cannot share the name of a method emitted for the type.
+			fieldName += "Field"
+		}
 		if previous, exists := used[fieldName]; exists {
 			return nil, fmt.Errorf(
 				"clientgen: %s: property names %q and %q both map to field %s",

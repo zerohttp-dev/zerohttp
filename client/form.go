@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"encoding"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,12 +23,15 @@ type FormValue interface {
 	FormValue() (any, bool)
 }
 
-// FormEncoding overrides how a form member serializes an array. Separator is
-// empty when values repeat, and otherwise joins values with the separator.
+// FormEncoding overrides how a form member serializes an array or byte
+// value. Separator is empty when values repeat, and otherwise joins values
+// with the separator. Base64 writes byte values as text instead of a file
+// part, matching OpenAPI format byte.
 type FormEncoding struct {
 	Name        string
 	Separator   string
 	ContentType string
+	Base64      bool
 }
 
 // FormBody encodes value as application/x-www-form-urlencoded data. Struct
@@ -225,6 +229,11 @@ func appendFormValue(
 		return append(fields, formField{name: name, value: string(value.Bytes())}), nil
 	}
 	if data, ok := byteSequence(value); ok {
+		if encoding.Base64 {
+			return append(fields, formField{
+				name: name, value: base64.StdEncoding.EncodeToString(data),
+			}), nil
+		}
 		return append(fields, formField{
 			name: name, value: data, file: true, contentType: encoding.ContentType,
 		}), nil
@@ -239,6 +248,12 @@ func appendFormValue(
 				}
 				data, ok := byteSequence(element)
 				if !ok {
+					continue
+				}
+				if encoding.Base64 {
+					fields = append(fields, formField{
+						name: name, value: base64.StdEncoding.EncodeToString(data),
+					})
 					continue
 				}
 				fields = append(fields, formField{

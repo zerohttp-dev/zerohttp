@@ -57,6 +57,7 @@ type goParam struct {
 	Field              string
 	Type               string
 	Pointer            bool
+	GuardNil           bool
 	Slice              bool
 	Kind               engine.ParameterKind
 	Style              string
@@ -259,6 +260,7 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 					Field:         "params." + fieldName,
 					Type:          fieldType,
 					Pointer:       strings.HasPrefix(fieldType, "*"),
+					GuardNil:      !param.Required && !strings.HasPrefix(fieldType, "*") && isNilable(fieldType),
 					Slice:         param.Kind == engine.ParameterArray,
 					Kind:          param.Kind,
 					Style:         param.Style,
@@ -804,6 +806,9 @@ func formEncodingArgs(encodings []engine.FormEncoding) string {
 			args.WriteString(", ContentType: ")
 			args.WriteString(strconv.Quote(encoding.ContentType))
 		}
+		if encoding.Base64 {
+			args.WriteString(", Base64: true")
+		}
 		args.WriteString("}")
 	}
 	return args.String()
@@ -892,6 +897,12 @@ func writeQueryScalar(b *strings.Builder, param goParam) {
 	if param.Pointer {
 		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
 		write("\t\t\t", "*"+param.Field)
+		b.WriteString("\t\t}\n")
+		return
+	}
+	if param.GuardNil {
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		write("\t\t\t", param.Field)
 		b.WriteString("\t\t}\n")
 		return
 	}
@@ -1004,6 +1015,12 @@ func writeHeaderParam(b *strings.Builder, param goParam, returnOnError string) {
 		b.WriteString("\t\t}\n")
 		return
 	}
+	if param.GuardNil {
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		fmt.Fprintf(b, "\t\t\theader.Set(%q, zhclient.Value(%s))\n", param.Name, param.Field)
+		b.WriteString("\t\t}\n")
+		return
+	}
 	fmt.Fprintf(b, "\t\theader.Set(%q, zhclient.Value(%s))\n", param.Name, param.Field)
 }
 
@@ -1037,6 +1054,16 @@ func writeCookieParam(b *strings.Builder, param goParam) {
 		fmt.Fprintf(
 			b,
 			"\t\t\tcookies = append(cookies, &http.Cookie{Name: %q, Value: zhclient.Value(*%s)})\n",
+			param.Name, param.Field,
+		)
+		b.WriteString("\t\t}\n")
+		return
+	}
+	if param.GuardNil {
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		fmt.Fprintf(
+			b,
+			"\t\t\tcookies = append(cookies, &http.Cookie{Name: %q, Value: zhclient.Value(%s)})\n",
 			param.Name, param.Field,
 		)
 		b.WriteString("\t\t}\n")

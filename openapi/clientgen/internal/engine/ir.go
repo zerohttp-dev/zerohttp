@@ -78,6 +78,7 @@ type FormEncoding struct {
 	Name        string
 	Separator   string
 	ContentType string
+	Base64      bool
 }
 
 type BodyKind int
@@ -968,7 +969,8 @@ func validateTextBodySchema(
 }
 
 // buildFormEncodings validates OpenAPI encoding metadata and returns the
-// non-default array separators used by the form runtimes.
+// non-default encodings used by the form runtimes. Byte-format members are
+// always listed so the Go runtime writes base64 text instead of a file part.
 func buildFormEncodings(
 	schema *openapi.Schema,
 	kind BodyKind,
@@ -976,26 +978,49 @@ func buildFormEncodings(
 	components map[string]*openapi.Schema,
 	prefix string,
 ) ([]FormEncoding, error) {
-	if len(encoding) == 0 || schema == nil {
+	if schema == nil {
 		return nil, nil
 	}
 	resolved, err := resolveFormSchema(schema, components, prefix, 0, map[string]bool{})
 	if err != nil {
 		return nil, err
 	}
-	names := make([]string, 0, len(encoding))
+	names := make([]string, 0, len(encoding)+len(resolved.Properties))
 	for name := range encoding {
 		names = append(names, name)
+	}
+	for name := range resolved.Properties {
+		if _, ok := encoding[name]; !ok {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 
 	var encodings []FormEncoding
 	for _, name := range names {
 		item := encoding[name]
+		property := resolved.Properties[name]
 		if item == nil {
+			// No explicit encoding: only byte members need a runtime hint.
+			member, err := resolveFormSchema(
+				property,
+				components,
+				prefix+"property "+strconv.Quote(name)+": ",
+				0,
+				map[string]bool{},
+			)
+			if err != nil {
+				return nil, err
+			}
+			base64Member, err := formBase64Member(member, components, prefix)
+			if err != nil {
+				return nil, err
+			}
+			if base64Member {
+				encodings = append(encodings, FormEncoding{Name: name, Base64: true})
+			}
 			continue
 		}
-		property := resolved.Properties[name]
 		if property == nil {
 			return nil, fmt.Errorf("%sencoding for unknown property %q", prefix, name)
 		}
@@ -1028,6 +1053,10 @@ func buildFormEncodings(
 			isArray = true
 		}
 		fileMember, err := formFileMember(member, components, prefix)
+		if err != nil {
+			return nil, err
+		}
+		base64Member, err := formBase64Member(member, components, prefix)
 		if err != nil {
 			return nil, err
 		}
@@ -1099,16 +1128,45 @@ func buildFormEncodings(
 			if !fileMember {
 				contentType = ""
 			}
+			if base64Member {
+				// Byte members are base64 text parts; content type applies to
+				// file parts only.
+				contentType = ""
+			}
 		}
-		if separator != "" || (fileMember && contentType != "") {
+		if separator != "" || (fileMember && contentType != "") || base64Member {
 			encodings = append(encodings, FormEncoding{
 				Name:        name,
 				Separator:   separator,
 				ContentType: contentType,
+				Base64:      base64Member,
 			})
 		}
 	}
 	return encodings, nil
+}
+
+// formBase64Member reports whether schema is a byte-format string, or an
+// array of them, written as base64 text rather than a file part.
+func formBase64Member(
+	schema *openapi.Schema,
+	components map[string]*openapi.Schema,
+	prefix string,
+) (bool, error) {
+	types := formTypes(schema)
+	if len(types) == 0 && schema.Items != nil {
+		types = openapi.Type{openapi.TypeArray}
+	}
+	if len(types) == 1 && types[0] == openapi.TypeArray && schema.Items != nil {
+		items, err := resolveFormSchema(schema.Items, components, prefix, 0, map[string]bool{})
+		if err != nil {
+			return false, err
+		}
+		schema = items
+		types = formTypes(schema)
+	}
+	return len(types) == 1 && types[0] == openapi.TypeString &&
+		len(schema.Enum) == 0 && schema.Format == "byte", nil
 }
 
 func formFileMember(

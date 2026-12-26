@@ -592,6 +592,60 @@ test("a session redirect becomes a RedirectError", async () => {
   assert.equal(calls.length, 2)
 })
 
+test("a same-origin session redirect is followed", async () => {
+  const { calls, fetch } = scripted([
+    json({ token: "managed" }, 200, { "X-CSRF-Token": "managed" }),
+    new Response(null, {
+      status: 302,
+      headers: { Location: "/api/notes/" },
+    }),
+    json({ ok: true }),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+  })
+
+  const result = await client.requestJSON({
+    method: "POST",
+    path: "/api/notes",
+    body: "{}",
+  })
+  assert.deepEqual(result, { ok: true })
+  assert.equal(calls.length, 3)
+  assert.equal(urlPath(calls[2].url), "/api/notes/")
+  assert.equal(calls[2].init.method, "GET")
+  assert.equal(calls[2].init.body, undefined)
+  assert.equal(header(calls[2].init, "content-type"), null)
+})
+
+test("a same-origin 307 session redirect replays the body", async () => {
+  const { calls, fetch } = scripted([
+    json({ token: "managed" }, 200, { "X-CSRF-Token": "managed" }),
+    new Response(null, {
+      status: 307,
+      headers: { Location: "/v2/api/notes" },
+    }),
+    json({ ok: true }),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+  })
+
+  await client.requestJSON({
+    method: "POST",
+    path: "/api/notes",
+    body: "{}",
+  })
+  assert.equal(calls.length, 3)
+  assert.equal(urlPath(calls[2].url), "/v2/api/notes")
+  assert.equal(calls[2].init.method, "POST")
+  assert.equal(calls[2].init.body, "{}")
+})
+
 test("a redirected refresh does not count as a refresh", async () => {
   const { calls, fetch } = scripted([
     problem({ title: "Unauthorized" }, 401),
