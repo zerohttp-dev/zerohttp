@@ -187,7 +187,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 						if auditLogger != nil {
 							auditLogger("", time.Time{}, false, "invalid_presigned_url")
 						}
-						reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+						metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 						handleHMACError(w, r, errInvalidFormat, errorHandler)
 						return
 					}
@@ -195,7 +195,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					if auditLogger != nil {
 						auditLogger("", time.Time{}, false, "missing_auth")
 					}
-					reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("missing").Inc()
+					metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("missing"))
 					handleHMACError(w, r, errMissingAuth, errorHandler)
 					return
 				}
@@ -206,7 +206,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				if auditLogger != nil {
 					auditLogger("", time.Time{}, false, "invalid_format")
 				}
-				reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleHMACError(w, r, errInvalidFormat, errorHandler)
 				return
 			}
@@ -216,7 +216,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				if auditLogger != nil {
 					auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "algorithm_mismatch")
 				}
-				reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleHMACError(w, r, errInvalidFormat, errorHandler)
 				return
 			}
@@ -225,7 +225,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				if auditLogger != nil {
 					auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "missing_header")
 				}
-				reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleHMACError(w, r, hmacErr, errorHandler)
 				return
 			}
@@ -234,7 +234,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				if auditLogger != nil {
 					auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "unsigned_header")
 				}
-				reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleHMACError(w, r, hmacErr, errorHandler)
 				return
 			}
@@ -244,7 +244,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					if auditLogger != nil {
 						auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "request_expired")
 					}
-					reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+					metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 					handleHMACError(w, r, errRequestExpired, errorHandler)
 					return
 				}
@@ -253,7 +253,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					if auditLogger != nil {
 						auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "request_expired")
 					}
-					reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+					metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 					handleHMACError(w, r, errRequestExpired, errorHandler)
 					return
 				}
@@ -279,7 +279,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				if auditLogger != nil {
 					auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "invalid_credentials")
 				}
-				reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleHMACError(w, r, errInvalidCredentials, errorHandler)
 				return
 			}
@@ -294,7 +294,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					if auditLogger != nil {
 						auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "body_too_large")
 					}
-					reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+					metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 					handleHMACError(w, r, &AuthError{
 						Title:  "Request Body Too Large",
 						Status: http.StatusRequestEntityTooLarge,
@@ -312,7 +312,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				if auditLogger != nil {
 					auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "invalid_query")
 				}
-				reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleHMACError(w, r, &AuthError{
 					Title:  "Invalid Query String",
 					Status: http.StatusBadRequest,
@@ -337,7 +337,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					if auditLogger != nil {
 						auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "unsigned_version_header")
 					}
-					reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+					metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 					handleHMACError(w, r, errUnsignedHeader, errorHandler)
 					return
 				}
@@ -364,7 +364,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				if auditLogger != nil {
 					auditLogger(parsed.AccessKeyID, parsed.Timestamp, false, "signature_mismatch")
 				}
-				reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleHMACError(w, r, errSignatureMismatch, errorHandler)
 				return
 			}
@@ -372,7 +372,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			if auditLogger != nil {
 				auditLogger(parsed.AccessKeyID, parsed.Timestamp, true, "")
 			}
-			reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("valid").Inc()
+			metrics.CounterInc(r.Context(), reg.Counter("hmac_auth_requests_total", "result").WithLabelValues("valid"))
 
 			// Do not leak the presigned credentials and signature to handlers.
 			if parsed.IsPresigned {

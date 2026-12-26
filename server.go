@@ -1943,8 +1943,13 @@ func createMetricsRegistry(c Config) metrics.Registry {
 	if c.Metrics.Enabled == nil || !*c.Metrics.Enabled {
 		return nil
 	}
-	if c.Metrics.Registry != nil {
-		return c.Metrics.Registry
+	cfg := c.Metrics.WithDefaults()
+	if cfg.Registry != nil {
+		return cfg.Registry
+	}
+	// Observer-only mode: do not create a default registry or metrics server.
+	if cfg.Observer != nil {
+		return nil
 	}
 	return metrics.NewRegistry()
 }
@@ -1986,30 +1991,10 @@ func createMetricsServer(c Config, registry metrics.Registry, logger *slog.Logge
 func setupMiddleware(s *Server, c Config, registry metrics.Registry) {
 	var middlewares []MiddlewareFunc
 
-	// The first entry is the outermost. Metrics stays outermost so it can
-	// capture status codes written by all other middleware.
-	if registry != nil {
-		metricsCfg := c.Metrics
-		if metricsCfg.RoutePattern == nil {
-			// Label requests by their registered route pattern so dynamic
-			// paths (e.g. /users/42) do not create high-cardinality labels.
-			metricsCfg.RoutePattern = s.RoutePattern
-		}
-		// When the endpoint is served on the main server, do not measure
-		// requests to it. IncludedPaths takes precedence when configured.
-		if len(metricsCfg.IncludedPaths) == 0 &&
-			len(metricsCfg.ExcludedPaths) == 0 &&
-			zconfig.OrDefault(c.Metrics.ServerAddr, "") == "" {
-			metricsCfg.ExcludedPaths = []string{metricsCfg.Endpoint}
-		}
-		metricsCfg.Registry = registry
-		middlewares = append(middlewares, metrics.NewMiddleware(metricsCfg))
-	}
-
-	// Tracing is opt-in through Config.Tracer. Installing it here, instead
-	// of requiring a manual app.Use(tracer.New(...)), makes the configured
-	// tracer authoritative and keeps it in the built-in chain. It sits inside
-	// metrics, which stays outermost to measure every response.
+	// The first entry is the outermost. Tracing is installed outermost so the
+	// metrics middleware and its observer see the active span in the request
+	// context. Metrics sits immediately inside it and still wraps every
+	// middleware that writes a response, so it captures every final status.
 	if c.Tracer.TracerField != nil {
 		tracerCfg := c.Tracer
 		if tracerCfg.RoutePattern == nil {
@@ -2018,6 +2003,27 @@ func setupMiddleware(s *Server, c Config, registry metrics.Registry) {
 			tracerCfg.RoutePattern = s.RoutePattern
 		}
 		middlewares = append(middlewares, tracer.New(tracerCfg))
+	}
+
+	metricsCfg := c.Metrics.WithDefaults()
+	observerActive := metricsCfg.Enabled != nil && *metricsCfg.Enabled && metricsCfg.Observer != nil
+	if registry != nil || observerActive {
+		if metricsCfg.RoutePattern == nil {
+			// Label requests by their registered route pattern so dynamic
+			// paths (e.g. /users/42) do not create high-cardinality labels.
+			metricsCfg.RoutePattern = s.RoutePattern
+		}
+		// When the endpoint is served on the main server by zerohttp, do not
+		// measure requests to it. IncludedPaths takes precedence when
+		// configured, and observer-only mode serves no endpoint.
+		if registry != nil &&
+			len(metricsCfg.IncludedPaths) == 0 &&
+			len(metricsCfg.ExcludedPaths) == 0 &&
+			c.Metrics.ServerAddr != nil && *c.Metrics.ServerAddr == "" {
+			metricsCfg.ExcludedPaths = []string{metricsCfg.Endpoint}
+		}
+		metricsCfg.Registry = registry
+		middlewares = append(middlewares, metrics.NewMiddleware(metricsCfg))
 	}
 
 	if !c.DisableBuiltinMiddlewares {

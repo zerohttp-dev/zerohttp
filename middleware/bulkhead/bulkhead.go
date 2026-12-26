@@ -64,7 +64,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			admitted, waited := l.acquire(r.Context(), c.WaitTimeout)
 			reg.unpin(entry)
 			if !admitted {
-				mreg.Counter("bulkhead_rejected_total").Inc()
+				metrics.CounterInc(r.Context(), mreg.Counter("bulkhead_rejected_total"))
 				if c.RetryAfter != nil && *c.RetryAfter > 0 {
 					seconds := max(int(math.Ceil(c.RetryAfter.Seconds())), 1)
 					w.Header().Set(httpx.HeaderRetryAfter, strconv.Itoa(seconds))
@@ -73,14 +73,14 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			mreg.Counter("bulkhead_admitted_total").Inc()
+			metrics.CounterInc(r.Context(), mreg.Counter("bulkhead_admitted_total"))
 			if waited {
-				mreg.Counter("bulkhead_queued_total").Inc()
+				metrics.CounterInc(r.Context(), mreg.Counter("bulkhead_queued_total"))
 			}
 			snap := l.snapshot()
-			mreg.Gauge("bulkhead_limit").Set(float64(snap.limit))
-			mreg.Gauge("bulkhead_in_flight").Set(float64(snap.inFlight))
-			mreg.Gauge("bulkhead_waiting").Set(float64(snap.waiting))
+			metrics.GaugeSet(r.Context(), mreg.Gauge("bulkhead_limit"), float64(snap.limit))
+			metrics.GaugeSet(r.Context(), mreg.Gauge("bulkhead_in_flight"), float64(snap.inFlight))
+			metrics.GaugeSet(r.Context(), mreg.Gauge("bulkhead_waiting"), float64(snap.waiting))
 
 			defer l.release()
 			next.ServeHTTP(w, r)

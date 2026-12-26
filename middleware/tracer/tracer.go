@@ -39,13 +39,16 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			// Let the router report the pattern ServeMux matched so the span
-			// can be renamed after routing.
-			patternState := &mwutil.RoutePatternState{}
-			r = r.WithContext(mwutil.WithRoutePatternState(r.Context(), patternState))
+			// can be renamed after routing. Reuse an existing state so nested
+			// middleware such as metrics shares the same update.
+			patternState, ctx, added := mwutil.RoutePatternStateFor(r.Context())
+			if added {
+				r = r.WithContext(ctx)
+			}
+			ctx = r.Context()
 
 			spanName := wrapper.GetSpanName(r)
 
-			ctx := r.Context()
 			tc, hasTraceContext := trace.Extract(r.Header)
 			hasTraceContext = hasTraceContext && trustIncoming
 			if hasTraceContext {
@@ -61,6 +64,12 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				),
 			)
 			defer span.End()
+
+			if provider, ok := span.(trace.SpanContextProvider); ok {
+				if sc := provider.SpanContext(); sc.Valid() {
+					ctx = trace.ContextWithSpanContext(ctx, sc)
+				}
+			}
 
 			if hasTraceContext {
 				// Keep the trace context available even if the tracer replaced

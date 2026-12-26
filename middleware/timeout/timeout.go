@@ -88,7 +88,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 							// caller left to re-panic to. Report the panic
 							// instead of silently swallowing it.
 							if p != http.ErrAbortHandler { //nolint:errorlint // panic sentinel, not a wrapped error
-								log.FromContext(r.Context()).Error("timeout: handler panicked after the timeout response",
+								log.FromContext(r.Context()).ErrorContext(r.Context(), "timeout: handler panicked after the timeout response",
 									"panic", p,
 									"method", r.Method,
 									"path", r.URL.Path,
@@ -116,7 +116,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				// producing a response must not turn into an empty 200.
 				if timedOut.Load() && !tw.hasResponseLocked() {
 					tw.err = ErrTimeoutWrite
-					reg.Counter("timeout_requests_total").Inc()
+					metrics.CounterInc(r.Context(), reg.Counter("timeout_requests_total"))
 					renderTimeout(w, r, c)
 					return
 				}
@@ -149,7 +149,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					return
 				}
 
-				reg.Counter("timeout_requests_total").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("timeout_requests_total"))
 
 				// A response that already reached the client cannot be
 				// replaced, and appending a 504 would corrupt the stream.

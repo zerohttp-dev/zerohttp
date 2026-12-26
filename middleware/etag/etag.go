@@ -65,7 +65,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					if applyPrecomputed(w, r, tag, reg) {
 						return
 					}
-					reg.Counter("etag_requests_total", "result").WithLabelValues("miss").Inc()
+					metrics.CounterInc(r.Context(), reg.Counter("etag_requests_total", "result").WithLabelValues("miss"))
 					next.ServeHTTP(w, r)
 					return
 				}
@@ -90,13 +90,13 @@ func applyPrecomputed(w http.ResponseWriter, r *http.Request, tag string, reg me
 	// never satisfies it. If-Match: * matches any existing representation.
 	if ifMatch := r.Header.Get(httpx.HeaderIfMatch); ifMatch != "" && ifMatch != "*" &&
 		!conditional.StrongMatch(ifMatch, tag) {
-		reg.Counter("etag_requests_total", "result").WithLabelValues("miss").Inc()
+		metrics.CounterInc(r.Context(), reg.Counter("etag_requests_total", "result").WithLabelValues("miss"))
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return true
 	}
 
 	if conditional.ETagMatches(r.Header.Get(httpx.HeaderIfNoneMatch), tag) {
-		reg.Counter("etag_requests_total", "result").WithLabelValues("hit").Inc()
+		metrics.CounterInc(r.Context(), reg.Counter("etag_requests_total", "result").WithLabelValues("hit"))
 		w.WriteHeader(http.StatusNotModified)
 		return true
 	}

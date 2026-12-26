@@ -121,16 +121,48 @@ func requestPattern(r *http.Request) string {
 	return stripMethodPrefix(r.Pattern, r.Method)
 }
 
-// stripMethodPrefix removes a leading method from a ServeMux pattern when it
-// matches the request method.
+// stripMethodPrefix removes a leading method from a ServeMux pattern. The
+// pattern reported by the router may carry a different method than the request:
+// implicit HEAD and generated OPTIONS/405 responses resolve to the registered
+// route's method (for example "GET /users/{id}"). Matching on the request
+// method would leave that prefix in the span name.
 func stripMethodPrefix(pattern, method string) string {
 	if pattern == "" {
 		return ""
 	}
-	if prefix, rest, ok := strings.Cut(pattern, " "); ok && strings.EqualFold(prefix, method) {
-		return strings.TrimSpace(rest)
+	if prefix, rest, ok := strings.Cut(pattern, " "); ok {
+		if strings.EqualFold(prefix, method) || isMethodToken(prefix) {
+			return strings.TrimSpace(rest)
+		}
 	}
 	return pattern
+}
+
+// isMethodToken reports whether s is a valid HTTP method token as accepted
+// by net/http (RFC 9110 token characters).
+func isMethodToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isHTTPTokenChar(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isHTTPTokenChar(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	}
+	switch c {
+	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+		return true
+	default:
+		return false
+	}
 }
 
 // ConfigWrapper wraps Config to provide helper methods.

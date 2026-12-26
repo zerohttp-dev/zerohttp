@@ -28,6 +28,18 @@ func RoutePatternStateFromContext(ctx context.Context) *RoutePatternState {
 	return state
 }
 
+// RoutePatternStateFor returns the route pattern state already stored in ctx,
+// or stores a new one. added reports whether the returned context is a new
+// context carrying the state; callers should only replace the request context
+// when added is true.
+func RoutePatternStateFor(ctx context.Context) (state *RoutePatternState, out context.Context, added bool) {
+	if existing := RoutePatternStateFromContext(ctx); existing != nil {
+		return existing, ctx, false
+	}
+	state = &RoutePatternState{}
+	return state, WithRoutePatternState(ctx, state), true
+}
+
 // Set records the pattern that matched the request.
 func (s *RoutePatternState) Set(pattern string) {
 	if s == nil {

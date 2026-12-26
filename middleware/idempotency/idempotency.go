@@ -88,7 +88,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					_ = detail.RenderAuto(w, r)
 					return
 				}
-				log.FromContext(r.Context()).Error("Failed to read request body for idempotency", "error", err)
+				log.FromContext(r.Context()).ErrorContext(r.Context(), "Failed to read request body for idempotency", "error", err)
 				detail := problem.NewDetail(http.StatusInternalServerError, "Failed to read request body")
 				_ = detail.RenderAuto(w, r)
 				return
@@ -112,7 +112,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			record, found, err := store.Get(r.Context(), cacheKey)
 			if err != nil {
 				// Log error and continue (fail open)
-				log.FromContext(r.Context()).Error("Idempotency store get failed", "error", err)
+				log.FromContext(r.Context()).ErrorContext(r.Context(), "Idempotency store get failed", "error", err)
 				found = false
 			}
 			if found && !validStoredStatus(record.StatusCode) {
@@ -136,7 +136,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			lockToken, locked, err := store.Lock(r.Context(), cacheKey)
 			if err != nil {
-				log.FromContext(r.Context()).Error("Idempotency store lock failed", "error", err)
+				log.FromContext(r.Context()).ErrorContext(r.Context(), "Idempotency store lock failed", "error", err)
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -161,7 +161,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 					record, found, err = store.Get(r.Context(), cacheKey)
 					if err != nil {
-						log.FromContext(r.Context()).Error("Idempotency store get failed while waiting", "error", err)
+						log.FromContext(r.Context()).ErrorContext(r.Context(), "Idempotency store get failed while waiting", "error", err)
 						next.ServeHTTP(w, r)
 						return
 					}
@@ -184,7 +184,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					// that will never arrive.
 					lockToken, locked, err = store.Lock(r.Context(), cacheKey)
 					if err != nil {
-						log.FromContext(r.Context()).Error("Idempotency store lock failed while waiting", "error", err)
+						log.FromContext(r.Context()).ErrorContext(r.Context(), "Idempotency store lock failed while waiting", "error", err)
 						next.ServeHTTP(w, r)
 						return
 					}
@@ -209,7 +209,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			// Ensure unlock happens even if handler panics
 			defer func() {
 				if err := store.Unlock(storeCtx, cacheKey, lockToken); err != nil {
-					log.FromContext(storeCtx).Error("Idempotency store unlock failed", "error", err)
+					log.FromContext(storeCtx).ErrorContext(storeCtx, "Idempotency store unlock failed", "error", err)
 				}
 			}()
 
@@ -218,7 +218,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			// concurrent response is replayed instead of overwritten.
 			record, found, err = store.Get(r.Context(), cacheKey)
 			if err != nil {
-				log.FromContext(r.Context()).Error("Idempotency store get after lock failed", "error", err)
+				log.FromContext(r.Context()).ErrorContext(r.Context(), "Idempotency store get after lock failed", "error", err)
 				found = false
 			}
 			if found && validStoredStatus(record.StatusCode) {
@@ -264,7 +264,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				}
 
 				if err := store.Set(storeCtx, cacheKey, record, c.TTL); err != nil {
-					log.FromContext(storeCtx).Error("Idempotency store set failed", "error", err)
+					log.FromContext(storeCtx).ErrorContext(storeCtx, "Idempotency store set failed", "error", err)
 				}
 			}
 

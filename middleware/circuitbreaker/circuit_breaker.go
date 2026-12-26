@@ -136,12 +136,12 @@ func (b *Breaker) Handler(next http.Handler) http.Handler {
 		if circ == nil {
 			// The table is full of open, half-open, or in-use circuits. Do not
 			// evict live state; reject the new key instead.
-			reg.Gauge("circuit_breaker_state", "key").WithLabelValues(label).Set(float64(StateOpen))
+			metrics.GaugeSet(r.Context(), reg.Gauge("circuit_breaker_state", "key").WithLabelValues(label), float64(StateOpen))
 			b.reject(w, r, reg, label, 0)
 			return
 		}
 
-		reg.Gauge("circuit_breaker_state", "key").WithLabelValues(label).Set(float64(circ.getState()))
+		metrics.GaugeSet(r.Context(), reg.Gauge("circuit_breaker_state", "key").WithLabelValues(label), float64(circ.getState()))
 
 		if !adm.allowed {
 			b.reject(w, r, reg, label, adm.retryAfter)
@@ -181,7 +181,7 @@ func (b *Breaker) Handler(next http.Handler) http.Handler {
 }
 
 func (b *Breaker) reject(w http.ResponseWriter, r *http.Request, reg metrics.Registry, label string, retryAfter time.Duration) {
-	reg.Counter("circuit_breaker_requests_total", "key", "result").WithLabelValues(label, "rejected").Inc()
+	metrics.CounterInc(r.Context(), reg.Counter("circuit_breaker_requests_total", "key", "result").WithLabelValues(label, "rejected"))
 	if retryAfter > 0 {
 		seconds := max(int(math.Ceil(retryAfter.Seconds())), 1)
 		w.Header().Set(httpx.HeaderRetryAfter, strconv.Itoa(seconds))
@@ -405,17 +405,17 @@ func (c *circuit) recordResult(r *http.Request, statusCode int, reg metrics.Regi
 	case StateClosed:
 		if isFailure {
 			c.failureCount++
-			reg.Counter("circuit_breaker_failures_total", "key").WithLabelValues(label).Inc()
+			metrics.CounterInc(r.Context(), reg.Counter("circuit_breaker_failures_total", "key").WithLabelValues(label))
 			if c.failureCount >= c.config.FailureThreshold {
 				c.state = StateOpen
 				c.stateGeneration++
 				c.lastFailureTime = time.Now()
-				reg.Counter("circuit_breaker_trips_total", "key").WithLabelValues(label).Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("circuit_breaker_trips_total", "key").WithLabelValues(label))
 			}
 		} else {
 			c.failureCount = 0
 		}
-		reg.Counter("circuit_breaker_requests_total", "key", "result").WithLabelValues(label, "allowed").Inc()
+		metrics.CounterInc(r.Context(), reg.Counter("circuit_breaker_requests_total", "key", "result").WithLabelValues(label, "allowed"))
 
 	case StateHalfOpen:
 		// Decrement in-flight counter when request completes.
@@ -430,9 +430,9 @@ func (c *circuit) recordResult(r *http.Request, statusCode int, reg metrics.Regi
 			c.failureCount++
 			c.successCount = 0
 			c.halfOpenInFlight = 0
-			reg.Counter("circuit_breaker_failures_total", "key").WithLabelValues(label).Inc()
-			reg.Counter("circuit_breaker_trips_total", "key").WithLabelValues(label).Inc()
-			reg.Counter("circuit_breaker_requests_total", "key", "result").WithLabelValues(label, "rejected").Inc()
+			metrics.CounterInc(r.Context(), reg.Counter("circuit_breaker_failures_total", "key").WithLabelValues(label))
+			metrics.CounterInc(r.Context(), reg.Counter("circuit_breaker_trips_total", "key").WithLabelValues(label))
+			metrics.CounterInc(r.Context(), reg.Counter("circuit_breaker_requests_total", "key", "result").WithLabelValues(label, "rejected"))
 		} else {
 			c.successCount++
 			if c.successCount >= c.config.SuccessThreshold {
@@ -442,7 +442,7 @@ func (c *circuit) recordResult(r *http.Request, statusCode int, reg metrics.Regi
 				c.successCount = 0
 				c.halfOpenInFlight = 0
 			}
-			reg.Counter("circuit_breaker_requests_total", "key", "result").WithLabelValues(label, "allowed").Inc()
+			metrics.CounterInc(r.Context(), reg.Counter("circuit_breaker_requests_total", "key", "result").WithLabelValues(label, "allowed"))
 		}
 	}
 }

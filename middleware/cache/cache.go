@@ -225,7 +225,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Without a readable epoch the cache cannot tell which entries are
 		// current, so fail open and skip the cache for this request.
-		log.FromContext(r.Context()).Error("Cache epoch read failed", "error", err, "method", r.Method, "path", r.URL.Path)
+		log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache epoch read failed", "error", err, "method", r.Method, "path", r.URL.Path)
 		m.setCacheStatus(w, CacheStatus{Fwd: "bypass"})
 		m.next.ServeHTTP(w, r)
 		return
@@ -236,7 +236,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Log error and continue to handler on cache fetch failure
 		// (fail open - better to serve fresh content than error)
-		log.FromContext(r.Context()).Error("Cache store get failed", "error", err, "method", r.Method, "path", r.URL.Path)
+		log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache store get failed", "error", err, "method", r.Method, "path", r.URL.Path)
 		metaFound = false
 	}
 
@@ -263,7 +263,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		key = m.variantKey(keyBase, namespace, vary, r)
 		record, found, err = m.store.Get(r.Context(), key)
 		if err != nil {
-			log.FromContext(r.Context()).Error("Cache store get failed", "error", err, "method", r.Method, "path", r.URL.Path)
+			log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache store get failed", "error", err, "method", r.Method, "path", r.URL.Path)
 			found = false
 		}
 		if found && !validStoredStatus(record.StatusCode) {
@@ -305,7 +305,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			fresh = true
 		}
 		if fresh && !forceRefresh {
-			reg.Counter("cache_requests_total", "result").WithLabelValues("hit").Inc()
+			metrics.CounterInc(r.Context(), reg.Counter("cache_requests_total", "result").WithLabelValues("hit"))
 			ttl := max(freshness-age, 0)
 			m.writeRecord(w, r, record, CacheStatus{Hit: true, TTL: &ttl}, age)
 			return
@@ -313,7 +313,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 		if !forceRefresh {
 			if window, ok := m.staleWindow(d); ok && staleWithin(&window, age, freshness) {
-				reg.Counter("cache_requests_total", "result").WithLabelValues("stale").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("cache_requests_total", "result").WithLabelValues("stale"))
 				ttl := StaleTTL(age - freshness)
 				m.writeRecord(w, r, record, CacheStatus{
 					Hit:    true,
@@ -324,7 +324,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if m.respectOrigin && requestAllowsStale(reqCC, d, age, freshness) {
-				reg.Counter("cache_requests_total", "result").WithLabelValues("stale").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("cache_requests_total", "result").WithLabelValues("stale"))
 				ttl := StaleTTL(age - freshness)
 				m.writeRecord(w, r, record, CacheStatus{
 					Hit:    true,
@@ -363,7 +363,7 @@ func (m *cacheMiddleware) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reg.Counter("cache_requests_total", "result").WithLabelValues("miss").Inc()
+	metrics.CounterInc(r.Context(), reg.Counter("cache_requests_total", "result").WithLabelValues("miss"))
 	m.serveMiss(w, r, keyBase, key, staleRecord)
 }
 
@@ -385,11 +385,11 @@ func (m *cacheMiddleware) invalidate(r *http.Request) {
 	base := getBaseCacheKey(r)
 	ctx := context.WithoutCancel(r.Context())
 	if _, err := rotateEpoch(ctx, m.store, base, max(m.cfg.DefaultTTL, time.Hour), m.now()); err != nil {
-		log.FromContext(r.Context()).Error("Cache invalidate failed", "error", err, "method", r.Method, "path", r.URL.Path)
+		log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache invalidate failed", "error", err, "method", r.Method, "path", r.URL.Path)
 		return
 	}
-	metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
-		Counter("cache_invalidations_total").Inc()
+	metrics.CounterInc(r.Context(), metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
+		Counter("cache_invalidations_total"))
 }
 
 // now returns the configured clock, or the wall clock when none is set.
@@ -446,8 +446,8 @@ func requestAllowsStale(cc, d Directives, age, freshness time.Duration) bool {
 }
 
 func (m *cacheMiddleware) gatewayTimeout(w http.ResponseWriter, r *http.Request) {
-	metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
-		Counter("cache_requests_total", "result").WithLabelValues("miss").Inc()
+	metrics.CounterInc(r.Context(), metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
+		Counter("cache_requests_total", "result").WithLabelValues("miss"))
 	w.WriteHeader(http.StatusGatewayTimeout)
 }
 
@@ -884,7 +884,7 @@ func (m *cacheMiddleware) refresh(r *http.Request, keyBase, key string, record R
 		defer m.refreshing.Delete(sfKey)
 		defer func() {
 			if rec := recover(); rec != nil {
-				log.FromContext(r.Context()).Error("Cache background refresh panicked",
+				log.FromContext(req.Context()).ErrorContext(req.Context(), "Cache background refresh panicked",
 					"panic", rec,
 					"method", req.Method,
 					"path", req.URL.Path)

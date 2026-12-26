@@ -1,6 +1,7 @@
 package etag
 
 import (
+	"context"
 	"crypto/md5" //nolint:gosec // MD5 ETags are an explicit opt-in algorithm
 	"encoding/hex"
 	"fmt"
@@ -46,6 +47,7 @@ type etagResponseWriter struct {
 	rangeHeader     string
 	contentEncoding string
 	reg             metrics.Registry
+	ctx             context.Context
 	etagGenerated   bool
 	finalized       bool
 	mu              sync.Mutex // protects buffer and state fields
@@ -62,6 +64,7 @@ func newETagResponseWriter(w http.ResponseWriter, cfg Config, r *http.Request, r
 		ifRange:        r.Header.Get(httpx.HeaderIfRange),
 		rangeHeader:    r.Header.Get(httpx.HeaderRange),
 		reg:            reg,
+		ctx:            r.Context(),
 	}
 }
 
@@ -376,14 +379,14 @@ func (ew *etagResponseWriter) recordMetrics(status int) {
 	}
 
 	if ew.etagGenerated {
-		ew.reg.Counter("etag_generated_total").Inc()
+		metrics.CounterInc(ew.ctx, ew.reg.Counter("etag_generated_total"))
 	}
 
 	result := "miss"
 	if status == http.StatusNotModified {
 		result = "hit"
 	}
-	ew.reg.Counter("etag_requests_total", "result").WithLabelValues(result).Inc()
+	metrics.CounterInc(ew.ctx, ew.reg.Counter("etag_requests_total", "result").WithLabelValues(result))
 }
 
 // applyRange serves a single byte range when one was requested and If-Range

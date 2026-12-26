@@ -223,7 +223,7 @@ func (c *Compressor) Handler(next http.Handler) http.Handler {
 			if enc == "" {
 				enc = "none"
 			}
-			reg.Counter("compress_requests_total", "encoding").WithLabelValues(enc).Inc()
+			metrics.CounterInc(r.Context(), reg.Counter("compress_requests_total", "encoding").WithLabelValues(enc))
 		}()
 
 		next.ServeHTTP(cw, r)

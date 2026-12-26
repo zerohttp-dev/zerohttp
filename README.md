@@ -36,7 +36,8 @@ A lightweight, secure-by-default HTTP framework for Go. Built on `net/http` with
 - **Route introspection** - List routes and label requests by route pattern
 - **OpenAPI 3.1** - Generate a spec from typed handlers and your bind/validate structs
 - **Generated clients** - Typed Go and TypeScript clients generated from the same handlers and document
-- **Metrics** - Optional Prometheus-compatible metrics on a dedicated server
+- **Metrics** - Optional Prometheus-compatible metrics on a dedicated server, plus OpenTelemetry RED metrics and OTLP export through contrib
+- **Tracing and logging** - W3C Trace Context, trace-correlated `log/slog` handlers, and OpenTelemetry adapters through contrib
 - **Lifecycle hooks** - Pre/post startup and shutdown hooks
 - **Pluggable** - Bring your own validator, tracer, HTTP/3, WebSocket, SSE
 
@@ -267,6 +268,77 @@ app.GET("/docs", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) err
 }))
 ```
 
+## Observability
+
+The core framework stays dependency-free and exposes extension points for
+metrics, logs, and traces. The
+[`contrib`](https://github.com/zerohttp-dev/contrib) modules connect those
+hooks to OpenTelemetry over OTLP gRPC or HTTP.
+
+### Metrics
+
+Built-in HTTP metrics remain Prometheus-compatible. Set
+`metrics.Config.Observer` to record standard OpenTelemetry HTTP server RED
+metrics (`http.server.request.duration`, request and response body sizes, and
+active requests) with `contrib/metrics/otel`:
+
+```go
+observer, err := otelmetrics.NewObserver(otelmetrics.Config{
+    MeterProvider:        provider.MeterProvider,
+    RecordBodySize:       true,
+    RecordActiveRequests: true,
+})
+if err != nil {
+    log.Fatal(err)
+}
+
+app := zh.New(zh.Config{
+    Metrics: zhmetrics.Config{
+        Enabled:  new(true),
+        Observer: observer,
+    },
+})
+```
+
+`contrib/metrics/otel/registry` implements `metrics.Registry` over an
+OpenTelemetry meter for custom metrics, collectors, `Gather`, and `/metrics`.
+Its handles accept the request context, so the core `metrics.CounterInc`,
+`metrics.GaugeSet`, `metrics.HistogramObserve`, and `metrics.BindContext`
+helpers attach OpenTelemetry exemplars. `contrib/metrics/otel/otlp` builds the
+`MeterProvider` and reader. When the observer is also enabled, pass
+`metrics.BuiltinHTTPMetricNames()` to the adapter's `Ignore` list so the
+built-in HTTP metrics are not exported under both naming schemes.
+
+### Logs
+
+`log.NewTraceHandler` wraps any `slog.Handler` and adds `trace_id` and
+`span_id` from the active span context. `log.NewFanoutHandler` forwards records
+to multiple handlers, such as an OTLP log exporter and a JSON stdout handler:
+
+```go
+logger := slog.New(log.NewFanoutHandler(
+    otlpHandler,
+    log.NewTraceHandler(slog.NewJSONHandler(os.Stdout, nil)),
+))
+app := zh.New(zh.Config{Logger: logger})
+```
+
+`contrib/log/otel/otlp` exports logs over OTLP and populates log record trace
+IDs from active spans. For custom tracers, pass an extractor with
+`log.WithTraceContextExtractor`.
+
+### Traces
+
+`middleware/tracer` propagates W3C Trace Context. `trace.SpanContextFromContext`
+reads the active span context for log correlation and metric exemplars, and
+tracers can implement `trace.SpanContextProvider` to expose it.
+`contrib/middleware/tracer/otel` adapts an OpenTelemetry tracer, with OTLP
+export in its `otlp` submodule.
+
+See the [contrib documentation](https://zerohttp.dev/docs/contrib/) and the
+runnable [`observability` example](https://github.com/zerohttp-dev/contrib/tree/master/examples/observability)
+for a complete server wiring traces, metrics, and logs together.
+
 ## Configuration
 
 zerohttp uses struct-based configuration:
@@ -341,7 +413,7 @@ app.Use(idempotency.New(idempotency.Config{
 ```
 
 A ready-made Redis implementation is available in
-[`contrib/storage/redis`](https://github.com/zerohttp-dev/contrib/tree/v2/storage/redis).
+[`contrib/storage/redis`](https://github.com/zerohttp-dev/contrib/tree/master/storage/redis).
 
 ## Benchmarks
 

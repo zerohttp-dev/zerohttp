@@ -104,7 +104,7 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, keyBase string, recorde
 	if persist && ttl > 0 {
 		namespace, writeMeta, err := m.namespaceForStore(r, vary)
 		if err != nil {
-			log.FromContext(r.Context()).Error("Cache namespace generation failed", "error", err, "method", r.Method, "path", r.URL.Path)
+			log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache namespace generation failed", "error", err, "method", r.Method, "path", r.URL.Path)
 		} else {
 			variantKey = m.variantKey(keyBase, namespace, vary, r)
 			ctx := context.WithoutCancel(r.Context())
@@ -115,10 +115,10 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, keyBase string, recorde
 			}
 			varErr := m.store.Set(ctx, variantKey, record, ttl)
 			if metaErr != nil {
-				log.FromContext(r.Context()).Error("Cache meta store set failed", "error", metaErr, "method", r.Method, "path", r.URL.Path)
+				log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache meta store set failed", "error", metaErr, "method", r.Method, "path", r.URL.Path)
 			}
 			if varErr != nil {
-				log.FromContext(r.Context()).Error("Cache store set failed", "error", varErr, "method", r.Method, "path", r.URL.Path)
+				log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache store set failed", "error", varErr, "method", r.Method, "path", r.URL.Path)
 			}
 			stored = varErr == nil && (!writeMeta || metaErr == nil)
 
@@ -129,15 +129,15 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, keyBase string, recorde
 				if state, ok := requestCacheEpoch(r); ok {
 					current, epochErr := readEpoch(ctx, m.store, state.base)
 					if epochErr != nil {
-						log.FromContext(r.Context()).Error("Cache epoch recheck failed", "error", epochErr, "method", r.Method, "path", r.URL.Path)
+						log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache epoch recheck failed", "error", epochErr, "method", r.Method, "path", r.URL.Path)
 					}
 					if epochErr != nil || current != state.token {
 						if delErr := m.store.Delete(ctx, variantKey); delErr != nil {
-							log.FromContext(r.Context()).Error("Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+							log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
 						}
 						if writeMeta {
 							if delErr := m.store.Delete(ctx, metaCacheKey(keyBase)); delErr != nil {
-								log.FromContext(r.Context()).Error("Cache meta store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+								log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache meta store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
 							}
 						}
 						stored = false

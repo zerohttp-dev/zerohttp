@@ -164,11 +164,11 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			// Handle preflight requests
 			if r.Method == http.MethodOptions {
-				reg.Counter("cors_preflight_requests_total").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("cors_preflight_requests_total"))
 
 				if allowedOrigin == "" {
 					// Origin not allowed, don't set preflight headers
-					reg.Counter("cors_requests_total", "origin").WithLabelValues("rejected").Inc()
+					metrics.CounterInc(r.Context(), reg.Counter("cors_requests_total", "origin").WithLabelValues("rejected"))
 					if c.OptionsPassthrough {
 						next.ServeHTTP(w, r)
 						return
@@ -231,7 +231,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				if allowedOrigin == "" {
 					result = "rejected"
 				}
-				reg.Counter("cors_requests_total", "origin").WithLabelValues(result).Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("cors_requests_total", "origin").WithLabelValues(result))
 			}
 
 			next.ServeHTTP(w, r)

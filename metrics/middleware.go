@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
 	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
+	zlog "go.zerohttp.dev/zerohttp/v2/log"
 )
 
 // UnmatchedPathLabel is the path label used when a request does not match a
@@ -23,6 +25,30 @@ const UnmatchedPathLabel = "unmatched"
 // standard set. net/http accepts arbitrary method tokens, so collapsing unknown
 // methods into one label keeps them from creating unbounded cardinality.
 const MethodOtherLabel = "other"
+
+// Names of the built-in HTTP metrics recorded by Middleware.
+const (
+	HTTPRequestsTotalName    = "http_requests_total"
+	HTTPRequestDurationName  = "http_request_duration_seconds"
+	HTTPRequestSizeName      = "http_request_size_bytes"
+	HTTPResponseSizeName     = "http_response_size_bytes"
+	HTTPRequestsInFlightName = "http_requests_in_flight"
+)
+
+// BuiltinHTTPMetricNames returns the names of the built-in HTTP metrics
+// recorded by Middleware. It returns a new slice on each call, so callers may
+// modify it. Pass the result to an OpenTelemetry registry adapter's Ignore
+// list to suppress the built-in metrics when the standard OpenTelemetry
+// observer records HTTP metrics instead.
+func BuiltinHTTPMetricNames() []string {
+	return []string{
+		HTTPRequestsTotalName,
+		HTTPRequestDurationName,
+		HTTPRequestSizeName,
+		HTTPResponseSizeName,
+		HTTPRequestsInFlightName,
+	}
+}
 
 // methodLabel normalizes the request method to a standard method or
 // MethodOtherLabel.
@@ -54,9 +80,10 @@ func (w *responseWriter) WriteHeader(code int) {
 		w.ResponseWriter.WriteHeader(code)
 		return
 	}
-	if w.statusCode == 0 {
-		w.statusCode = code
+	if w.Committed() {
+		return
 	}
+	w.statusCode = code
 	w.ResponseWriter.WriteHeader(code)
 }
 
@@ -80,8 +107,12 @@ func (w *responseWriter) ReadFrom(r io.Reader) (int64, error) {
 }
 
 // Flush implements http.Flusher to support streaming responses like SSE.
+// A flush commits an implicit 200 response when no status has been recorded.
 func (w *responseWriter) Flush() {
 	w.ResponseWriter.Flush()
+	if w.statusCode == 0 && w.Committed() {
+		w.statusCode = http.StatusOK
+	}
 }
 
 var (
@@ -103,6 +134,8 @@ type labelSet struct {
 // Middleware collects HTTP request metrics.
 type Middleware struct {
 	reg          Registry
+	observer     RequestObserver
+	lifecycle    RequestLifecycleObserver
 	Requests     Counter
 	RequestDur   Histogram
 	RequestSize  Histogram
@@ -122,6 +155,10 @@ type Middleware struct {
 
 // NewMiddleware creates a new metrics middleware.
 // Uses default config if none provided, or merges user config with defaults.
+//
+// The middleware is active when Config.Registry or Config.Observer is non-nil.
+// Config.Enabled is applied by Server; direct callers control activation by
+// setting Registry or Observer.
 func NewMiddleware(cfg ...Config) func(http.Handler) http.Handler {
 	c := DefaultConfig()
 	if user, ok := zconfig.SingleConfig("metrics.NewMiddleware", cfg); ok {
@@ -129,7 +166,14 @@ func NewMiddleware(cfg ...Config) func(http.Handler) http.Handler {
 	}
 
 	reg := c.Registry
-	if reg == nil {
+	if isNilInterface(reg) {
+		reg = nil
+	}
+	observer := c.Observer
+	if isNilObserver(observer) {
+		observer = nil
+	}
+	if reg == nil && observer == nil {
 		return func(next http.Handler) http.Handler {
 			return next
 		}
@@ -139,6 +183,7 @@ func NewMiddleware(cfg ...Config) func(http.Handler) http.Handler {
 
 	mm := &Middleware{
 		reg:             reg,
+		observer:        observer,
 		DurationBuckets: c.DurationBuckets,
 		SizeBuckets:     c.SizeBuckets,
 		includedPaths:   c.IncludedPaths,
@@ -147,11 +192,14 @@ func NewMiddleware(cfg ...Config) func(http.Handler) http.Handler {
 		RoutePattern:    c.RoutePattern,
 		CustomLabels:    c.CustomLabels,
 	}
+	if lifecycle, ok := observer.(RequestLifecycleObserver); ok {
+		mm.lifecycle = lifecycle
+	}
 
 	// Only initialize metrics immediately if CustomLabels is not set.
 	// If CustomLabels is set, initialize on first request when the label keys
 	// are known.
-	if c.CustomLabels == nil {
+	if reg != nil && c.CustomLabels == nil {
 		mm.initOnce.Do(func() {
 			mm.initMetrics(reg, nil)
 		})
@@ -159,14 +207,21 @@ func NewMiddleware(cfg ...Config) func(http.Handler) http.Handler {
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Add registry to context so other middleware can access it
-			r = r.WithContext(WithRegistry(r.Context(), reg))
+			ctx := r.Context()
+			if reg != nil {
+				ctx = WithRegistry(ctx, reg)
+			}
 
 			// Let the router report the pattern ServeMux matched. The request
 			// copies that middleware create with WithContext do not share the
 			// Pattern field, so the state is carried by the context instead.
-			patternState := &mwutil.RoutePatternState{}
-			r = r.WithContext(mwutil.WithRoutePatternState(r.Context(), patternState))
+			patternState, ctx, addedPattern := mwutil.RoutePatternStateFor(ctx)
+			if observer != nil {
+				ctx = mwutil.WithPanicState(ctx, &mwutil.PanicState{})
+			}
+			if addedPattern || reg != nil || observer != nil {
+				r = r.WithContext(ctx)
+			}
 
 			requestPath := mwutil.OriginalPath(r)
 			if !mwutil.ShouldProcessRequest(r, mm.includedPaths, mm.excludedPaths) {
@@ -174,20 +229,26 @@ func NewMiddleware(cfg ...Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			path := mm.pathLabel(r, requestPath)
-			method := methodLabel(r.Method)
+			requestSnapshot := r.Clone(r.Context())
 
+			var customLabels map[string]string
 			var customLabelValues []string
 			if mm.CustomLabels != nil {
-				customLabels := mm.CustomLabels(r)
-				mm.ensureInitialized(reg, customLabels)
-				customLabelValues = mm.getCustomLabelValues(customLabels)
+				customLabels = mm.CustomLabels(r)
+				if reg != nil {
+					mm.ensureInitialized(reg, customLabels)
+					customLabelValues = mm.getCustomLabelValues(customLabels)
+				}
 			}
 
-			labels := mm.buildLabels(method, path, customLabelValues)
-
-			mm.InFlight.WithLabelValues(labels.inFlight...).Inc()
-			defer mm.InFlight.WithLabelValues(labels.inFlight...).Dec()
+			var labels labelSet
+			if reg != nil {
+				path := mm.pathLabel(r, requestPath)
+				method := methodLabel(r.Method)
+				labels = mm.buildLabels(method, path, customLabelValues)
+				GaugeInc(ctx, mm.InFlight.WithLabelValues(labels.inFlight...))
+				defer GaugeDec(ctx, mm.InFlight.WithLabelValues(labels.inFlight...))
+			}
 
 			// Wrap writer to capture status and size
 			wrapped := &responseWriter{
@@ -196,71 +257,158 @@ func NewMiddleware(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			start := time.Now()
+			var session RequestSession
 
-			// Record metrics in defer to ensure they are captured even on panic.
-			// We catch the panic here to record the 500 status, then re-panic
-			// so the actual Recover middleware (which is outside us in the chain)
-			// can handle logging and response.
+			// Record metrics and notify the observer in defer to ensure they are
+			// captured even on panic. Any panic that escapes inner middleware is
+			// recorded as 500 unless a response was already committed, in which
+			// case the committed status is preserved, then re-panicked so the
+			// recover middleware or net/http can handle it. Panics absorbed by
+			// recover are reported through the shared PanicState.
 			defer func() {
-				// ServeMux sets r.Pattern while handling the request. Prefer the
-				// authoritative pattern for the final labels; the in-flight
-				// gauge keeps the label it was incremented with.
-				if pattern := mm.requestPathLabel(r, patternState); pattern != "" {
-					labels.request[2] = pattern
-					labels.requestSz[1] = pattern
+				rvr := recover()
+				ctx := r.Context()
+
+				// Prefer the original panic recorded by recover; fall back to a
+				// panic that escaped it.
+				panicked := rvr != nil
+				panicValue := rvr
+				if observer != nil {
+					if state := mwutil.PanicStateFromContext(ctx); state != nil {
+						if v, ok := state.Value(); ok {
+							panicked = true
+							panicValue = v
+						}
+					}
 				}
 
-				// Check if a panic occurred (inner middleware like Recover didn't catch it,
-				// or we're catching it before Recover does)
-				if rvr := recover(); rvr != nil {
-					// A handler can write a response and then panic. Keep the
-					// committed status; only an unwritten response becomes 500.
-					if wrapped.statusCode == 0 {
-						wrapped.statusCode = http.StatusInternalServerError
-					}
-
-					duration := time.Since(start).Seconds()
-					labels.request[1] = strconv.Itoa(wrapped.statusCode)
-
-					// Record metrics for the panic request
-					mm.Requests.WithLabelValues(labels.request...).Inc()
-					mm.RequestDur.WithLabelValues(labels.request...).Observe(duration)
-
-					if r.ContentLength > 0 {
-						mm.RequestSize.WithLabelValues(labels.requestSz...).Observe(float64(r.ContentLength))
-					}
-					if wrapped.size > 0 {
-						mm.ResponseSize.WithLabelValues(labels.request...).Observe(float64(wrapped.size))
-					}
-
-					// Re-panic so Recover middleware can handle it properly
-					panic(rvr)
+				if rvr != nil && wrapped.statusCode == 0 && !wrapped.Committed() {
+					wrapped.statusCode = http.StatusInternalServerError
 				}
 
-				// No panic - record normal metrics
-				duration := time.Since(start).Seconds()
-
+				duration := time.Since(start)
 				status := wrapped.statusCode
 				if status == 0 {
 					status = http.StatusOK
 				}
 
-				labels.request[1] = strconv.Itoa(status)
-
-				mm.Requests.WithLabelValues(labels.request...).Inc()
-				mm.RequestDur.WithLabelValues(labels.request...).Observe(duration)
-
-				if r.ContentLength > 0 {
-					mm.RequestSize.WithLabelValues(labels.requestSz...).Observe(float64(r.ContentLength))
+				// ServeMux sets r.Pattern while handling the request. Prefer the
+				// authoritative pattern for the final labels; the in-flight
+				// gauge keeps the label it was incremented with.
+				patternLabel := mm.safeRequestPathLabel(ctx, r, patternState)
+				routePattern := patternLabel
+				if routePattern == UnmatchedPathLabel {
+					routePattern = ""
 				}
-				if wrapped.size > 0 {
-					mm.ResponseSize.WithLabelValues(labels.request...).Observe(float64(wrapped.size))
+
+				if reg != nil {
+					safeRecordMetrics(ctx, func() {
+						if patternLabel != "" {
+							labels.request[2] = patternLabel
+							labels.requestSz[1] = patternLabel
+						}
+						labels.request[1] = strconv.Itoa(status)
+
+						CounterInc(ctx, mm.Requests.WithLabelValues(labels.request...))
+						HistogramObserve(ctx, mm.RequestDur.WithLabelValues(labels.request...), duration.Seconds())
+
+						if r.ContentLength > 0 {
+							HistogramObserve(ctx, mm.RequestSize.WithLabelValues(labels.requestSz...), float64(r.ContentLength))
+						}
+						if wrapped.size > 0 {
+							HistogramObserve(ctx, mm.ResponseSize.WithLabelValues(labels.request...), float64(wrapped.size))
+						}
+					})
+				}
+
+				if observer != nil {
+					obs := RequestObservation{
+						Request:      requestSnapshot,
+						RoutePattern: routePattern,
+						StatusCode:   status,
+						StartTime:    start,
+						Duration:     duration,
+						RequestSize:  requestSnapshot.ContentLength,
+						ResponseSize: wrapped.size,
+						Panicked:     panicked,
+						PanicValue:   panicValue,
+						CustomLabels: customLabels,
+					}
+					if session != nil {
+						safeSessionEnd(ctx, session, obs)
+					} else {
+						safeObserve(ctx, observer, obs)
+					}
+				}
+
+				if rvr != nil {
+					panic(rvr)
 				}
 			}()
 
+			if mm.lifecycle != nil {
+				session = safeStartRequest(ctx, mm.lifecycle, requestSnapshot)
+				if isNilInterface(session) {
+					session = nil
+				}
+			}
 			next.ServeHTTP(wrapped, r)
 		})
 	}
+}
+
+// safeStartRequest isolates observer panics during request start.
+func safeStartRequest(ctx context.Context, observer RequestLifecycleObserver, r *http.Request) (session RequestSession) {
+	defer func() {
+		if rvr := recover(); rvr != nil {
+			zlog.FromContext(ctx).ErrorContext(ctx, "metrics observer panicked", "stage", "start", "panic", rvr)
+			session = nil
+		}
+	}()
+	return observer.StartRequest(ctx, r)
+}
+
+// safeRequestPathLabel resolves the final path label and isolates panics from
+// user supplied RoutePattern callbacks.
+func (mm *Middleware) safeRequestPathLabel(ctx context.Context, r *http.Request, state *mwutil.RoutePatternState) (label string) {
+	defer func() {
+		if rvr := recover(); rvr != nil {
+			zlog.FromContext(ctx).ErrorContext(ctx, "metrics middleware panicked", "stage", "route_pattern", "panic", rvr)
+			label = ""
+		}
+	}()
+	return mm.requestPathLabel(r, state)
+}
+
+// safeRecordMetrics isolates registry panics during completion so observer
+// callbacks still run and any handler panic is preserved.
+func safeRecordMetrics(ctx context.Context, fn func()) {
+	defer func() {
+		if rvr := recover(); rvr != nil {
+			zlog.FromContext(ctx).ErrorContext(ctx, "metrics middleware panicked", "stage", "record", "panic", rvr)
+		}
+	}()
+	fn()
+}
+
+// safeObserve isolates observer panics during request completion.
+func safeObserve(ctx context.Context, observer RequestObserver, obs RequestObservation) {
+	defer func() {
+		if rvr := recover(); rvr != nil {
+			zlog.FromContext(ctx).ErrorContext(ctx, "metrics observer panicked", "stage", "observe", "panic", rvr)
+		}
+	}()
+	observer.ObserveRequest(ctx, obs)
+}
+
+// safeSessionEnd isolates observer panics during session completion.
+func safeSessionEnd(ctx context.Context, session RequestSession, obs RequestObservation) {
+	defer func() {
+		if rvr := recover(); rvr != nil {
+			zlog.FromContext(ctx).ErrorContext(ctx, "metrics observer panicked", "stage", "end", "panic", rvr)
+		}
+	}()
+	session.End(ctx, obs)
 }
 
 // pathLabel resolves the path label before dispatch. ServeMux has not set
@@ -372,11 +520,11 @@ func (mm *Middleware) initMetrics(reg Registry, customLabelKeys []string) {
 		inFlightLabels = append(inFlightLabels, customLabelKeys...)
 	}
 
-	mm.Requests = reg.Counter("http_requests_total", requestLabels...)
-	mm.RequestDur = reg.Histogram("http_request_duration_seconds", mm.DurationBuckets, requestLabels...)
-	mm.RequestSize = reg.Histogram("http_request_size_bytes", mm.SizeBuckets, sizeLabels...)
-	mm.ResponseSize = reg.Histogram("http_response_size_bytes", mm.SizeBuckets, requestLabels...)
-	mm.InFlight = reg.Gauge("http_requests_in_flight", inFlightLabels...)
+	mm.Requests = reg.Counter(HTTPRequestsTotalName, requestLabels...)
+	mm.RequestDur = reg.Histogram(HTTPRequestDurationName, mm.DurationBuckets, requestLabels...)
+	mm.RequestSize = reg.Histogram(HTTPRequestSizeName, mm.SizeBuckets, sizeLabels...)
+	mm.ResponseSize = reg.Histogram(HTTPResponseSizeName, mm.SizeBuckets, requestLabels...)
+	mm.InFlight = reg.Gauge(HTTPRequestsInFlightName, inFlightLabels...)
 }
 
 // ensureInitialized ensures metrics are initialized with custom label keys.

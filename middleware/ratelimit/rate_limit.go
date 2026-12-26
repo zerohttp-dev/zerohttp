@@ -99,7 +99,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				Limit: limit,
 			})
 			if err != nil {
-				reg.Counter("ratelimit_store_errors_total").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("ratelimit_store_errors_total"))
 				if zconfig.OrDefault(c.FailOpen, false) {
 					next.ServeHTTP(w, r)
 					return
@@ -126,17 +126,17 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			label := metricLabels.label(key)
-			reg.Gauge("ratelimit_remaining", "key").WithLabelValues(label).Set(float64(result.Remaining))
+			metrics.GaugeSet(r.Context(), reg.Gauge("ratelimit_remaining", "key").WithLabelValues(label), float64(result.Remaining))
 
 			if !result.Allowed {
-				reg.Counter("ratelimit_rejected_total", "key").WithLabelValues(label).Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("ratelimit_rejected_total", "key").WithLabelValues(label))
 				w.Header().Set(httpx.HeaderRetryAfter, strconv.Itoa(retryAfterSeconds(result.Reset, now)))
 				detail := problem.NewDetail(c.StatusCode, c.Message)
 				_ = detail.RenderAuto(w, r)
 				return
 			}
 
-			reg.Counter("ratelimit_allowed_total", "key").WithLabelValues(label).Inc()
+			metrics.CounterInc(r.Context(), reg.Counter("ratelimit_allowed_total", "key").WithLabelValues(label))
 			next.ServeHTTP(w, r)
 		})
 	}

@@ -51,7 +51,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				if err != nil {
 					// Fail closed: emitting a CSP with a predictable nonce would
 					// let an attacker's inline script run, so deny the request.
-					log.FromContext(r.Context()).Error("Failed to generate CSP nonce", "error", err)
+					log.FromContext(r.Context()).ErrorContext(r.Context(), "Failed to generate CSP nonce", "error", err)
 					_ = problem.NewDetail(http.StatusInternalServerError, "Failed to generate security nonce").RenderAuto(w, r)
 					return
 				}

@@ -88,3 +88,25 @@ func TestDefaultTracerConfig(t *testing.T) {
 	zhtest.AssertEqual(t, 0, len(DefaultConfig().IncludedPaths))
 	zhtest.AssertNil(t, DefaultConfig().SpanNameFormatter)
 }
+
+func TestSpanNameCustomMethodTokens(t *testing.T) {
+	cases := []struct {
+		method  string
+		pattern string
+		want    string
+	}{
+		{method: http.MethodOptions, pattern: "M-SEARCH /search", want: "OPTIONS /search"},
+		{method: http.MethodPut, pattern: "M-SEARCH /search", want: "PUT /search"},
+		{method: http.MethodGet, pattern: "PROPFIND /dav", want: "GET /dav"},
+		{method: http.MethodGet, pattern: "X-CUSTOM! /x", want: "GET /x"},
+		{method: http.MethodGet, pattern: "get /lower", want: "GET /lower"},
+		{method: http.MethodGet, pattern: "BAD(PATTERN /x", want: "GET BAD(PATTERN /x"},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(tc.method, "/", nil)
+		req.Pattern = tc.pattern
+		if got := DefaultSpanNameFormatter(req); got != tc.want {
+			t.Errorf("method=%s pattern=%q: got %q, want %q", tc.method, tc.pattern, got, tc.want)
+		}
+	}
+}

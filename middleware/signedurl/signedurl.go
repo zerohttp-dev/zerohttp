@@ -127,10 +127,9 @@ func (s *Signer) Middleware() func(http.Handler) http.Handler {
 				err = s.verifyParams(params, s.requestScheme(r), r.URL.EscapedPath(), r.Method, r.Host, s.now())
 			}
 			if err != nil {
-				metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
+				metrics.CounterInc(r.Context(), metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
 					Counter("signedurl_rejected_total", "reason").
-					WithLabelValues(rejectReason(err)).
-					Inc()
+					WithLabelValues(rejectReason(err)))
 				s.handleError(w, r, err)
 				return
 			}

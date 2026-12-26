@@ -254,8 +254,8 @@ func (m *cacheMiddleware) revalidate(w http.ResponseWriter, r *http.Request, key
 	case result.notModified:
 		m.serveRevalidated(w, r, result.record, reason)
 	default:
-		metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
-			Counter("cache_requests_total", "result").WithLabelValues("miss").Inc()
+		metrics.CounterInc(r.Context(), metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
+			Counter("cache_requests_total", "result").WithLabelValues("miss"))
 		age := CurrentAge(result.record, m.now())
 		m.writeRecord(w, r, result.record, CacheStatus{
 			Fwd:       reason,
@@ -281,8 +281,8 @@ func (m *cacheMiddleware) writeRevalidateOutcome(w http.ResponseWriter, r *http.
 		return
 	}
 
-	metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
-		Counter("cache_requests_total", "result").WithLabelValues("miss").Inc()
+	metrics.CounterInc(r.Context(), metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
+		Counter("cache_requests_total", "result").WithLabelValues("miss"))
 	m.setCacheStatus(outcome.recorder, CacheStatus{
 		Fwd:       outcome.reason,
 		FwdStatus: outcome.fwdStatus,
@@ -488,7 +488,7 @@ func (m *cacheMiddleware) mergeRevalidated(r *http.Request, keyBase, key string,
 	if storable && ttl > 0 {
 		namespace, writeMeta, nsErr := m.namespaceForStore(r, vary)
 		if nsErr != nil {
-			log.FromContext(r.Context()).Error("Cache namespace generation failed", "error", nsErr, "method", r.Method, "path", r.URL.Path)
+			log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache namespace generation failed", "error", nsErr, "method", r.Method, "path", r.URL.Path)
 		} else {
 			newKey := m.variantKey(keyBase, namespace, vary, r)
 			ctx := context.WithoutCancel(r.Context())
@@ -499,10 +499,10 @@ func (m *cacheMiddleware) mergeRevalidated(r *http.Request, keyBase, key string,
 			}
 			varErr := m.store.Set(ctx, newKey, record, ttl)
 			if metaErr != nil {
-				log.FromContext(r.Context()).Error("Cache meta store set failed", "error", metaErr, "method", r.Method, "path", r.URL.Path)
+				log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache meta store set failed", "error", metaErr, "method", r.Method, "path", r.URL.Path)
 			}
 			if varErr != nil {
-				log.FromContext(r.Context()).Error("Cache store set failed", "error", varErr, "method", r.Method, "path", r.URL.Path)
+				log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache store set failed", "error", varErr, "method", r.Method, "path", r.URL.Path)
 			}
 			stored = varErr == nil && (!writeMeta || metaErr == nil)
 
@@ -513,15 +513,15 @@ func (m *cacheMiddleware) mergeRevalidated(r *http.Request, keyBase, key string,
 				if state, ok := requestCacheEpoch(r); ok {
 					current, epochErr := readEpoch(ctx, m.store, state.base)
 					if epochErr != nil {
-						log.FromContext(r.Context()).Error("Cache epoch recheck failed", "error", epochErr, "method", r.Method, "path", r.URL.Path)
+						log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache epoch recheck failed", "error", epochErr, "method", r.Method, "path", r.URL.Path)
 					}
 					if epochErr != nil || current != state.token {
 						if delErr := m.store.Delete(ctx, newKey); delErr != nil {
-							log.FromContext(r.Context()).Error("Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+							log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
 						}
 						if writeMeta {
 							if delErr := m.store.Delete(ctx, metaCacheKey(keyBase)); delErr != nil {
-								log.FromContext(r.Context()).Error("Cache meta store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
+								log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache meta store delete failed", "error", delErr, "method", r.Method, "path", r.URL.Path)
 							}
 						}
 						stored = false
@@ -578,8 +578,8 @@ func (m *cacheMiddleware) serveRevalidated(w http.ResponseWriter, r *http.Reques
 	freshness := m.freshnessLifetime(record, d)
 	ttl := max(freshness-age, 0)
 
-	metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
-		Counter("cache_requests_total", "result").WithLabelValues("revalidated").Inc()
+	metrics.CounterInc(r.Context(), metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
+		Counter("cache_requests_total", "result").WithLabelValues("revalidated"))
 	m.writeRecord(w, r, record, CacheStatus{
 		Fwd:       reason,
 		FwdStatus: http.StatusNotModified,
@@ -595,8 +595,8 @@ func (m *cacheMiddleware) serveStaleOnError(w http.ResponseWriter, r *http.Reque
 	freshness := m.freshnessLifetime(record, d)
 	ttl := StaleTTL(age - freshness)
 
-	metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
-		Counter("cache_requests_total", "result").WithLabelValues("stale").Inc()
+	metrics.CounterInc(r.Context(), metrics.SafeRegistry(metrics.GetRegistry(r.Context())).
+		Counter("cache_requests_total", "result").WithLabelValues("stale"))
 	m.writeRecord(w, r, record, CacheStatus{
 		Fwd:       reason,
 		FwdStatus: fwdStatus,
@@ -611,6 +611,6 @@ func (m *cacheMiddleware) deleteVariant(r *http.Request, key string) {
 	}
 	ctx := context.WithoutCancel(r.Context())
 	if err := m.store.Delete(ctx, key); err != nil {
-		log.FromContext(r.Context()).Error("Cache store delete failed", "error", err, "method", r.Method, "path", r.URL.Path)
+		log.FromContext(r.Context()).ErrorContext(r.Context(), "Cache store delete failed", "error", err, "method", r.Method, "path", r.URL.Path)
 	}
 }

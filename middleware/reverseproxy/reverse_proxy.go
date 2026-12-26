@@ -202,8 +202,8 @@ func (p *Proxy) Handler(next http.Handler) http.Handler {
 		b.proxy.ServeHTTP(rec, r)
 
 		duration := time.Since(start).Seconds()
-		reg.Counter("proxy_requests_total", "target", "status").WithLabelValues(b.metricTarget, strconv.Itoa(rec.statusCode)).Inc()
-		reg.Histogram("proxy_request_duration_seconds", []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}, "target").WithLabelValues(b.metricTarget).Observe(duration)
+		metrics.CounterInc(r.Context(), reg.Counter("proxy_requests_total", "target", "status").WithLabelValues(b.metricTarget, strconv.Itoa(rec.statusCode)))
+		metrics.HistogramObserve(r.Context(), reg.Histogram("proxy_request_duration_seconds", []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}, "target").WithLabelValues(b.metricTarget), duration)
 	})
 }
 

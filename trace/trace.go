@@ -24,6 +24,12 @@ type Tracer interface {
 }
 
 // Span represents a single operation within a trace.
+//
+// TODO(v3): Add SpanContext() TraceContext to this interface once a major
+// release can extend it. v2 keeps Span unchanged and lets implementations
+// expose their span context through the optional SpanContextProvider
+// interface, which the tracer middleware records for log and metric
+// correlation.
 type Span interface {
 	// End completes the span. No further operations should be performed on the span
 	// after End is called. End is safe to call multiple times; subsequent calls
@@ -43,6 +49,15 @@ type Span interface {
 	// RecordError records an error as an exception on the span.
 	// This indicates that the operation represented by the span encountered an error.
 	RecordError(err error, opts ...ErrorOption)
+}
+
+// SpanContextProvider is an optional interface implemented by Span
+// implementations that can report the trace context of the span itself.
+// The tracer middleware records the returned context so loggers, metric
+// observers, and outer middleware can correlate with the active span.
+type SpanContextProvider interface {
+	// SpanContext returns the trace context of this span. It must be valid.
+	SpanContext() TraceContext
 }
 
 // Code represents the status code of a span.
