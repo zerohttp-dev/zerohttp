@@ -74,7 +74,18 @@ func TestParse(t *testing.T) {
 	if got := Parse("respond-async=yes, wait=-1, handling=other"); got != (Preferences{}) {
 		t.Fatalf("Parse(invalid) = %+v", got)
 	}
-	if got := Parse("wait=9223372037"); got != (Preferences{}) {
+	if got := Parse("wait=9223372038"); got != (Preferences{}) {
 		t.Fatalf("Parse(overflow) = %+v", got)
+	}
+	if got := Parse(`wait="10", respond-async; foo="a,b"`); !got.HasWait ||
+		got.Wait != 10*time.Second || !got.RespondAsync {
+		t.Fatalf("Parse(quoted) = %+v", got)
+	}
+	max, err := (Preferences{HasWait: true, Wait: time.Duration(math.MaxInt64)}).Header()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Parse(max); !got.HasWait || got.Wait != time.Duration(math.MaxInt64) {
+		t.Fatalf("Parse(max wait) = %+v", got)
 	}
 }

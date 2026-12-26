@@ -568,11 +568,19 @@ func (b *typeBuilder) goTypeBaseDir(
 			}
 			return "map[string]" + valueType, nil
 		}
-		return "map[string]any", nil
+		valueType, err := b.unconstrained(ptr)
+		if err != nil {
+			return "", err
+		}
+		return "map[string]" + valueType, nil
 
 	case openapi.TypeArray:
 		if schema.Items == nil {
-			return "[]any", nil
+			itemType, err := b.unconstrained(ptr + "/items")
+			if err != nil {
+				return "", err
+			}
+			return "[]" + itemType, nil
 		}
 		itemType, err := b.goTypeDir(schema.Items, hint+"Item", ptr+"/items", dir)
 		if err != nil {
@@ -770,6 +778,13 @@ func (b *typeBuilder) directionalFlags(schema *openapi.Schema, ptr string, depth
 	return readOnly, writeOnly, nil
 }
 
+// generatedModelMethods names methods emitted on generated model structs.
+// Property names that map to one get a Field suffix so the struct compiles.
+var generatedModelMethods = map[string]bool{
+	"MarshalJSON":   true,
+	"UnmarshalJSON": true,
+}
+
 func (b *typeBuilder) buildStructFields(schema *openapi.Schema, typeName, ptr string) ([]fieldIR, error) {
 	return b.buildStructFieldsDir(schema, typeName, ptr, engine.DirNone)
 }
@@ -809,6 +824,10 @@ func (b *typeBuilder) buildStructFieldsDir(
 		}
 
 		fieldName := engine.GoExported(propName)
+		if generatedModelMethods[fieldName] {
+			// A field cannot share the name of a method emitted for the type.
+			fieldName += "Field"
+		}
 		if previous, exists := used[fieldName]; exists {
 			return nil, fmt.Errorf(
 				"clientgen: %s: property names %q and %q both map to field %s",
@@ -832,7 +851,11 @@ func (b *typeBuilder) buildStructFieldsDir(
 		isRequired := required[propName]
 		optional := false
 		if !isRequired {
-			if schemaIsNullable(prop) {
+			nullable, err := b.isNullableSchema(prop, propPtr, 0)
+			if err != nil {
+				return nil, err
+			}
+			if nullable {
 				// Absent, null, and value are three distinct states for an
 				// optional nullable member. The Optional wrapper owns the null
 				// state, but a pointer from a recursive reference stays so the
@@ -870,7 +893,7 @@ func (b *typeBuilder) buildStructFieldsDir(
 			Name:     fieldName,
 			Type:     fieldType,
 			Tag:      tag,
-			Doc:      prop.Description,
+			Doc:      docWithExamples(prop.Description, prop.Examples...),
 			JSONName: propName,
 			Optional: optional,
 		})
@@ -1028,7 +1051,7 @@ func (b *typeBuilder) primitiveType(schema *openapi.Schema, ptr string) (string,
 func (b *typeBuilder) unconstrained(ptr string) (string, error) {
 	if !b.allowAny {
 		return "", fmt.Errorf(
-			"clientgen: %s: schema is unconstrained (use -allow-any to emit json.RawMessage)",
+			"clientgen: %s: schema is unconstrained (set Options.AllowAny to emit json.RawMessage)",
 			ptr,
 		)
 	}
@@ -1241,6 +1264,36 @@ func schemaIsNullable(schema *openapi.Schema) bool {
 	}
 	return len(schema.AnyOf) == 2 &&
 		(engine.IsNullSchema(schema.AnyOf[0]) || engine.IsNullSchema(schema.AnyOf[1]))
+}
+
+// isNullableSchema reports whether a schema accepts JSON null through
+// references or allOf as well as the direct type and anyOf forms.
+func (b *typeBuilder) isNullableSchema(schema *openapi.Schema, ptr string, depth int) (bool, error) {
+	if schema == nil || depth > engine.MaxSchemaDepth {
+		return false, nil
+	}
+	if len(schema.AllOf) > 0 {
+		merged, err := engine.MergeAllOf(schema, b.components, ptr)
+		if err != nil {
+			return false, err
+		}
+		schema = merged
+	}
+	if schema.Ref != "" {
+		name, err := engine.ComponentNameFromRef(schema.Ref)
+		if err != nil {
+			return false, fmt.Errorf("clientgen: %s: %w", ptr, err)
+		}
+		target := b.components[name]
+		if target == nil {
+			return false, fmt.Errorf(
+				"clientgen: %s: reference to missing component %q",
+				ptr, name,
+			)
+		}
+		return b.isNullableSchema(target, ptr, depth+1)
+	}
+	return schemaIsNullable(schema), nil
 }
 
 func applyNullable(goType string) string {

@@ -84,7 +84,7 @@ func TestUnionDiscriminatorValues(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			components := map[string]*openapi.Schema{"Dog": tt.schema}
-			value, err := discriminatorValue(
+			value, err := engine.DiscriminatorValue(
 				tt.schema,
 				"#/components/schemas/Dog",
 				"Dog",
@@ -237,13 +237,5 @@ func TestUnionErrors(t *testing.T) {
 				t.Fatalf("buildUnion() = %v, want %q", err, tt.want)
 			}
 		})
-	}
-}
-
-func TestMappingRefMatches(t *testing.T) {
-	if !mappingRefMatches("Dog", "", "Dog") ||
-		!mappingRefMatches("#/components/schemas/Dog", "", "Dog") ||
-		mappingRefMatches("other", "", "Dog") {
-		t.Fatal("mappingRefMatches returned the wrong result")
 	}
 }

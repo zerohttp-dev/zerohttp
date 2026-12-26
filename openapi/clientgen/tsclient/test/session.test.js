@@ -524,7 +524,7 @@ test("a JSON message still triggers CSRF recovery", async () => {
   assert.equal(header(calls[3].init, "X-CSRF-Token"), "fresh")
 })
 
-test("fieldErrors ignores a non-array errors member", async () => {
+test("fieldErrors reads map-shaped errors", async () => {
   const { fetch } = scripted([
     json({ errors: { email: ["is invalid"] } }, 422),
   ])
@@ -534,7 +534,7 @@ test("fieldErrors ignores a non-array errors member", async () => {
     client.requestJSON({ method: "GET", path: "/api/me" }),
     (error) => {
       assert.ok(error instanceof ApiError)
-      assert.deepEqual(error.fieldErrors, {})
+      assert.deepEqual({ ...error.fieldErrors }, { email: ["is invalid"] })
       return true
     },
   )
@@ -590,6 +590,60 @@ test("a session redirect becomes a RedirectError", async () => {
     },
   )
   assert.equal(calls.length, 2)
+})
+
+test("a same-origin session redirect is followed", async () => {
+  const { calls, fetch } = scripted([
+    json({ token: "managed" }, 200, { "X-CSRF-Token": "managed" }),
+    new Response(null, {
+      status: 302,
+      headers: { Location: "/api/notes/" },
+    }),
+    json({ ok: true }),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+  })
+
+  const result = await client.requestJSON({
+    method: "POST",
+    path: "/api/notes",
+    body: "{}",
+  })
+  assert.deepEqual(result, { ok: true })
+  assert.equal(calls.length, 3)
+  assert.equal(urlPath(calls[2].url), "/api/notes/")
+  assert.equal(calls[2].init.method, "GET")
+  assert.equal(calls[2].init.body, undefined)
+  assert.equal(header(calls[2].init, "content-type"), null)
+})
+
+test("a same-origin 307 session redirect replays the body", async () => {
+  const { calls, fetch } = scripted([
+    json({ token: "managed" }, 200, { "X-CSRF-Token": "managed" }),
+    new Response(null, {
+      status: 307,
+      headers: { Location: "/v2/api/notes" },
+    }),
+    json({ ok: true }),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+  })
+
+  await client.requestJSON({
+    method: "POST",
+    path: "/api/notes",
+    body: "{}",
+  })
+  assert.equal(calls.length, 3)
+  assert.equal(urlPath(calls[2].url), "/v2/api/notes")
+  assert.equal(calls[2].init.method, "POST")
+  assert.equal(calls[2].init.body, "{}")
 })
 
 test("a redirected refresh does not count as a refresh", async () => {
@@ -790,6 +844,60 @@ test("concurrent requests share one CSRF fetch", async () => {
   ])
 
   assert.equal(tokenFetches, 1)
+})
+
+test("a CSRF token from another origin is refused", async () => {
+  const fetch = async () => {
+    const response = json({ token: "foreign" })
+    Object.defineProperty(response, "url", {
+      value: "https://evil.example/api/csrf",
+    })
+    return response
+  }
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+  })
+
+  await assert.rejects(
+    client.requestJSON({
+      method: "POST",
+      path: "/api/notes",
+      body: "{}",
+    }),
+    (error) => error instanceof RedirectError,
+  )
+  assert.equal(client.csrfToken(), "")
+})
+
+test("an abort during fetch settles even when fetch ignores the signal", async () => {
+  const controller = new AbortController()
+  let respond
+  let started
+  const startedFetch = new Promise((resolve) => {
+    started = resolve
+  })
+  const fetch = () => {
+    started()
+    return new Promise((resolve) => {
+      respond = resolve
+    })
+  }
+  const client = new HttpClient({ baseUrl, fetch })
+  const pending = client.requestJSON({
+    method: "GET",
+    path: "/items",
+    signal: controller.signal,
+  })
+  await startedFetch
+  controller.abort()
+  respond(json({ ok: true }))
+
+  await assert.rejects(pending, (error) => {
+    assert.equal(error.name, "AbortError")
+    return true
+  })
 })
 
 test("aborting one request does not fail a shared CSRF fetch", async () => {
@@ -1762,6 +1870,40 @@ test("browserRefreshCoordinator uses Web Locks and localStorage", async () => {
   })
 })
 
+test("browserRefreshCoordinator times out waiting for a Web Lock", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      locks: {
+        request(_name, options) {
+          return new Promise((_resolve, reject) => {
+            options.signal.addEventListener(
+              "abort",
+              () => reject(options.signal.reason),
+              { once: true },
+            )
+          })
+        },
+      },
+    },
+  })
+  try {
+    const coordinator = browserRefreshCoordinator({
+      lockTimeoutMs: 5,
+      storageKey: "test-lock-timeout",
+    })
+    await assert.rejects(
+      coordinator.run(async () => {
+        throw new Error("refresh must not run without the lock")
+      }),
+      /timed out waiting for the session refresh lock/,
+    )
+  } finally {
+    restoreProperty("navigator", descriptor)
+  }
+})
+
 test("browserRefreshCoordinator scopes defaults by refresh path", async () => {
   await withFakeBrowser({ locks: true }, async ({ store, lockNames }) => {
     const coordinator = browserRefreshCoordinator({ graceMs: 1_000 })
@@ -1812,5 +1954,127 @@ test("browserRefreshCoordinator falls back without browser storage", async () =>
     }, 0)
     assert.equal(refreshes, 1)
     assert.equal(coordinator.recentlyRefreshed(), false)
+  })
+})
+
+test("auth paths match the base-relative request path", async () => {
+  const { calls, fetch } = scripted([problem({ title: "Unauthorized" }, 401)])
+  let unauthorized = 0
+  const client = new HttpClient({
+    baseUrl: "https://api.example.com/v1",
+    fetch,
+    refresh: { path: "/auth/refresh", authPaths: ["/auth"] },
+    onUnauthorized: () => {
+      unauthorized++
+    },
+  })
+
+  await assert.rejects(
+    client.requestJSON({
+      method: "POST",
+      path: "/auth/login",
+      body: "{}",
+    }),
+    (error) => {
+      assert.equal(error.status, 401)
+      return true
+    },
+  )
+  assert.equal(calls.length, 1)
+  assert.equal(unauthorized, 0)
+})
+
+test("a CSRF rejection reuses a rotated token", async () => {
+  const { calls, fetch } = scripted([
+    json({ token: "t1" }, 200, { "X-CSRF-Token": "t1" }),
+    problem(
+      { title: "Forbidden", detail: "CSRF token is invalid" },
+      403,
+      { "X-CSRF-Token": "t2" },
+    ),
+    empty(201),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+  })
+
+  await client.requestNoContent({
+    method: "POST",
+    path: "/api/notes",
+    body: "{}",
+  })
+  assert.equal(client.csrfToken(), "t2")
+  assert.equal(calls.length, 3)
+  assert.equal(header(calls[2].init, "X-CSRF-Token"), "t2")
+})
+
+test("refresh recovers when the CSRF endpoint returns 401", async () => {
+  const { calls, fetch } = scripted([
+    problem({ title: "Unauthorized" }, 401),
+    problem({ title: "Unauthorized" }, 401),
+    empty(204),
+    json({ name: "Ada" }),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+    refresh: { path: "/api/auth/refresh" },
+  })
+
+  const result = await client.requestJSON({
+    method: "GET",
+    path: "/api/me",
+  })
+  assert.deepEqual(result, { name: "Ada" })
+  assert.equal(calls.length, 4)
+  assert.equal(header(calls[2].init, "X-CSRF-Token"), null)
+})
+
+test("a followed redirect observes rotation and interceptors", async () => {
+  const seen = []
+  const { fetch } = scripted([
+    json({ token: "t1" }, 200, { "X-CSRF-Token": "t1" }),
+    new Response(null, {
+      status: 307,
+      headers: { Location: "/api/notes-2" },
+    }),
+    empty(201, { "X-CSRF-Token": "t2" }),
+  ])
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+    responseInterceptors: [
+      async (response) => {
+        seen.push(response.status)
+      },
+    ],
+  })
+
+  await client.requestNoContent({
+    method: "POST",
+    path: "/api/notes",
+    body: "{}",
+  })
+  assert.equal(client.csrfToken(), "t2")
+  assert.deepEqual(seen, [200, 201])
+})
+
+test("a slow refresh is not reported as a lock timeout", async () => {
+  await withFakeBrowser({ locks: true }, async () => {
+    const coordinator = browserRefreshCoordinator({
+      lockTimeoutMs: 5,
+      storageKey: "test-slow-lock",
+    })
+    await assert.rejects(
+      coordinator.run(async () => {
+        await delay(25)
+        throw new Error("refresh failed")
+      }),
+      /refresh failed/,
+    )
   })
 })

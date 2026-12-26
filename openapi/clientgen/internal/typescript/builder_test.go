@@ -58,6 +58,13 @@ func TestBaseExpr(t *testing.T) {
 	if got, err := b.baseExpr(&openapi.Schema{Type: openapi.Type{openapi.TypeString}}, "Text", "ptr"); err != nil || got != "string" {
 		t.Fatalf("baseExpr(string) = %q, %v", got, err)
 	}
+	if _, err := b.baseExpr(&openapi.Schema{
+		Type:  openapi.Type{openapi.TypeArray},
+		Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}},
+		Enum:  []any{"a"},
+	}, "Tags", "ptr"); err == nil {
+		t.Fatal("baseExpr(array enum) = nil error")
+	}
 }
 
 func TestTSUnwrapNullable(t *testing.T) {
@@ -110,6 +117,7 @@ func TestTSUnwrapNullable(t *testing.T) {
 func TestFillDeclBareBranches(t *testing.T) {
 	b := newTSBuilder(map[string]*openapi.Schema{
 		"Text": {Type: openapi.Type{openapi.TypeString}},
+		"Kind": {Type: openapi.Type{openapi.TypeString}, Enum: []any{"a", "b"}},
 	})
 	tests := []struct {
 		name    string
@@ -132,6 +140,13 @@ func TestFillDeclBareBranches(t *testing.T) {
 			{Ref: "#/components/schemas/Text"},
 			{Type: openapi.Type{openapi.TypeNull}},
 		}}, want: "Text | null"},
+		{name: "nullable ref enum", schema: &openapi.Schema{
+			AnyOf: []*openapi.Schema{
+				{Ref: "#/components/schemas/Kind"},
+				{Type: openapi.Type{openapi.TypeNull}},
+			},
+			Enum: []any{"a"},
+		}, want: `"a" | null`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -153,6 +168,60 @@ func TestFillDeclBareBranches(t *testing.T) {
 	}
 }
 
+func TestOneOfDiscriminatorNarrowsVariants(t *testing.T) {
+	b := newTSBuilder(map[string]*openapi.Schema{
+		"Cat": {
+			Type: openapi.Type{openapi.TypeObject},
+			Properties: map[string]*openapi.Schema{
+				"kind": {Type: openapi.Type{openapi.TypeString}, Enum: []any{"cat"}},
+				"name": {Type: openapi.Type{openapi.TypeString}},
+			},
+		},
+		"Dog": {
+			Type: openapi.Type{openapi.TypeObject},
+			Properties: map[string]*openapi.Schema{
+				"kind": {Type: openapi.Type{openapi.TypeString}, Const: "dog"},
+			},
+		},
+	})
+	decl := &tsDecl{Name: "Pet"}
+	schema := &openapi.Schema{
+		OneOf: []*openapi.Schema{
+			{Ref: "#/components/schemas/Cat"},
+			{Ref: "#/components/schemas/Dog"},
+		},
+		Discriminator: &openapi.Discriminator{PropertyName: "kind"},
+	}
+	if err := b.fillDeclBare(decl, schema, "ptr"); err != nil {
+		t.Fatal(err)
+	}
+	want := `((Cat) & { kind: "cat" }) | ((Dog) & { kind: "dog" })`
+	if decl.Alias != want {
+		t.Fatalf("fillDeclBare() = %q, want %q", decl.Alias, want)
+	}
+}
+
+func TestOneOfDiscriminatorParenthesizesUnionVariant(t *testing.T) {
+	b := newTSBuilder(nil)
+	schema := &openapi.Schema{
+		OneOf: []*openapi.Schema{{
+			Type: openapi.Type{openapi.TypeObject, openapi.TypeNull},
+			Properties: map[string]*openapi.Schema{
+				"kind": {Type: openapi.Type{openapi.TypeString}, Const: "ghost"},
+			},
+		}},
+		Discriminator: &openapi.Discriminator{PropertyName: "kind"},
+	}
+	decl := &tsDecl{Name: "Pet"}
+	if err := b.fillDeclBare(decl, schema, "ptr"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(decl.Alias, "| null) & { kind: \"ghost\" }") ||
+		!strings.HasPrefix(decl.Alias, "((") {
+		t.Fatalf("fillDeclBare() = %q, want a parenthesized union variant", decl.Alias)
+	}
+}
+
 func TestFillDeclTypeBranches(t *testing.T) {
 	b := newTSBuilder(nil)
 	tests := []struct {
@@ -163,6 +232,7 @@ func TestFillDeclTypeBranches(t *testing.T) {
 		wantErr  bool
 	}{
 		{"enum", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Enum: []any{"a"}}, false, `"a"`, false},
+		{"uint enum", &openapi.Schema{Type: openapi.Type{openapi.TypeInteger}, Enum: []any{uint64(1), uint64(2)}}, false, "1 | 2", false},
 		{"unknown", &openapi.Schema{}, false, "unknown", false},
 		{"multi", &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeInteger}}, false, "number | string", false},
 		{"object", &openapi.Schema{Type: openapi.Type{openapi.TypeObject}}, false, "Record<string, unknown>", false},
@@ -193,6 +263,16 @@ func TestFillDeclTypeBranches(t *testing.T) {
 	}
 	if err := b.fillDeclType(&tsDecl{Name: "X"}, &openapi.Schema{Type: openapi.Type{"date"}}, false, "ptr"); err == nil {
 		t.Fatal("fillDeclType(unsupported) = nil error")
+	}
+	for _, schema := range []*openapi.Schema{
+		{Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}, Enum: []any{"a"}},
+		{Type: openapi.Type{openapi.TypeObject}, Enum: []any{"a"}},
+		{Type: openapi.Type{openapi.TypeInteger}, Enum: []any{"a"}},
+		{Type: openapi.Type{openapi.TypeString}, Enum: []any{uint64(1)}},
+	} {
+		if err := b.fillDeclType(&tsDecl{Name: "X"}, schema, false, "ptr"); err == nil {
+			t.Errorf("fillDeclType(%v, enum %v) = nil, want an enum type error", schema.Type, schema.Enum)
+		}
 	}
 }
 
@@ -250,11 +330,11 @@ func TestArrayExprAndEnums(t *testing.T) {
 		t.Fatalf("arrayExpr(items) = %q, %v", got, err)
 	}
 
-	values, err := tsEnumValues(&openapi.Schema{Enum: []any{"a", true, nil, json.Number("2"), 3, int64(4), 1.5}}, "ptr")
+	values, err := tsEnumValues(&openapi.Schema{Enum: []any{"a", true, nil, json.Number("2"), 3, int64(4), uint64(5), 1.5}}, "ptr")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(values, ",") != `"a",true,null,2,3,4,1.5` {
+	if strings.Join(values, ",") != `"a",true,null,2,3,4,5,1.5` {
 		t.Fatalf("tsEnumValues() = %v", values)
 	}
 	if _, err := tsEnumValues(&openapi.Schema{Enum: []any{}}, "ptr"); err == nil {

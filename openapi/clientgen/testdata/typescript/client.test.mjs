@@ -135,7 +135,7 @@ test("listUsers sends parameters, security, cookies, and decodes the result", as
   })
 
   const headers = assertWire(calls[0], wire.listUsers)
-  assert.equal(headers.get("Accept"), null)
+  assert.equal(headers.get("Accept"), "application/json")
 
   assert.equal(result.statusCode, 200)
   assert.equal(result.notModified, false)
@@ -320,16 +320,8 @@ test("form, multipart, text, binary, and stream bodies use the right encoding", 
   const form = calls[1].init.body
   assert.ok(form instanceof FormData)
   assert.equal(form.get("name"), wire.upload.multipart.name)
-  for (const [name, encoded] of Object.entries(wire.upload.multipart.files)) {
-    const values = Array.isArray(encoded) ? encoded : [encoded]
-    const parts = form.getAll(name)
-    assert.equal(parts.length, values.length)
-    for (let i = 0; i < values.length; i++) {
-      assert.equal(
-        Buffer.from(await parts[i].arrayBuffer()).toString("base64"),
-        values[i],
-      )
-    }
+  for (const [name, values] of Object.entries(wire.upload.multipart.fields)) {
+    assert.deepEqual(form.getAll(name), values)
   }
 
   await client.submitBlob(new Uint8Array([1, 2, 3]))

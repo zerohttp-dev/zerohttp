@@ -75,6 +75,41 @@ func TestObjectFieldsErrors(t *testing.T) {
 	}
 }
 
+func TestObjectByteMembers(t *testing.T) {
+	type octet uint8
+	type paramBytes []byte
+	type payload struct {
+		Digest paramBytes `json:"digest"`
+		Array  [3]byte    `json:"array"`
+		Named  [4]octet   `json:"named"`
+	}
+	value := payload{
+		Digest: paramBytes("hello"),
+		Array:  [3]byte{1, 2, 3},
+		Named:  [4]octet{1, 2, 3, 4},
+	}
+	values, err := ObjectValues(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := values.Get("digest"); got != "aGVsbG8=" {
+		t.Fatalf("ObjectValues() digest = %q", got)
+	}
+	if got := values.Get("array"); got != "AQID" {
+		t.Fatalf("ObjectValues() array = %q", got)
+	}
+	if got := values.Get("named"); got != "AQIDBA==" {
+		t.Fatalf("ObjectValues() named array = %q", got)
+	}
+	deep, err := DeepObject("filter", value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := deep.Get("filter[digest]"); got != "aGVsbG8=" {
+		t.Fatalf("DeepObject() digest = %q", got)
+	}
+}
+
 func TestObjectSerialization(t *testing.T) {
 	payload := objectPayload{Role: "admin", Note: Some("hello")}
 	got, err := JoinObject(payload, true, ",")

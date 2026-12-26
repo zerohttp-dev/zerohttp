@@ -10,14 +10,20 @@ export interface UsersListResponse {
 export interface UserResponse {
   /**
    * Age in years
+   *
+   * @example 30
    */
   age?: number
   /**
    * User identifier
+   *
+   * @example 1
    */
   id?: number
   /**
    * Display name
+   *
+   * @example "Alice"
    */
   name?: string
 }
@@ -41,10 +47,14 @@ export interface Item {
 export interface UserCreateRequest {
   /**
    * Age in years
+   *
+   * @example 30
    */
   age?: number
   /**
    * Display name
+   *
+   * @example "Alice"
    */
   name: string
 }

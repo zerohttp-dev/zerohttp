@@ -146,7 +146,9 @@ func (b *tsBuilder) headerTypeDepth(
 				return "Date", "date", nil
 			}
 			return "string", "string", nil
-		case openapi.TypeInteger, openapi.TypeNumber:
+		case openapi.TypeInteger:
+			return "number", "integer", nil
+		case openapi.TypeNumber:
 			return "number", "number", nil
 		case openapi.TypeBoolean:
 			return "boolean", "boolean", nil
@@ -156,8 +158,8 @@ func (b *tsBuilder) headerTypeDepth(
 }
 
 // multipartFiles returns the wire names of multipart body members that hold
-// byte data and must be written as file parts. Base64 is true for members
-// declared with format byte.
+// binary data and must be written as file parts. Byte-format members are
+// base64 text fields and are not included.
 func (b *tsBuilder) multipartFiles(schema *openapi.Schema, ptr string) ([]tsMultipartFile, error) {
 	resolved, err := b.resolveFormRoot(schema, ptr, 0)
 	if err != nil {
@@ -182,22 +184,22 @@ func (b *tsBuilder) multipartFiles(schema *openapi.Schema, ptr string) ([]tsMult
 		if err != nil {
 			return nil, err
 		}
-		file, base64, err := b.binaryFormMember(member)
+		file, err := b.binaryFormMember(member)
 		if err != nil {
 			return nil, err
 		}
 		if file {
-			files = append(files, tsMultipartFile{Name: name, Base64: base64})
+			files = append(files, tsMultipartFile{Name: name})
 		}
 	}
 	return files, nil
 }
 
-// binaryFormMember reports whether schema is a file member and, when it is,
-// whether string values use base64 byte encoding.
-func (b *tsBuilder) binaryFormMember(schema *openapi.Schema) (bool, bool, error) {
+// binaryFormMember reports whether schema is a file member written as a file
+// part.
+func (b *tsBuilder) binaryFormMember(schema *openapi.Schema) (bool, error) {
 	if schema == nil || len(schema.Enum) > 0 {
-		return false, false, nil
+		return false, nil
 	}
 	types := effectiveTypes(schema)
 	var only string
@@ -206,31 +208,24 @@ func (b *tsBuilder) binaryFormMember(schema *openapi.Schema) (bool, bool, error)
 			continue
 		}
 		if only != "" {
-			return false, false, nil
+			return false, nil
 		}
 		only = typ
 	}
 	switch only {
 	case openapi.TypeString:
-		switch schema.Format {
-		case "byte":
-			return true, true, nil
-		case "binary":
-			return true, false, nil
-		default:
-			return false, false, nil
-		}
+		return schema.Format == "binary", nil
 	case openapi.TypeArray:
 		if schema.Items == nil {
-			return false, false, nil
+			return false, nil
 		}
 		items, err := b.resolveFormRoot(schema.Items, "multipart items", 0)
 		if err != nil {
-			return false, false, err
+			return false, err
 		}
 		return b.binaryFormMember(items)
 	default:
-		return false, false, nil
+		return false, nil
 	}
 }
 

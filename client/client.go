@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"reflect"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -320,6 +321,7 @@ type Client struct {
 	csrfManagers     map[string]*csrfManager
 	refreshManagers  map[string]*refreshManager
 	managersMu       sync.Mutex
+	redirectGuard    bool
 	unauthorized     func()
 	userAgent        string
 	maxErrorBytes    int64
@@ -378,9 +380,13 @@ func New(opts ...Option) (*Client, error) {
 		}
 		httpClient.Jar = jar
 	}
-	if cfg.csrf != nil || cfg.refresh != nil {
-		httpClient.CheckRedirect = sessionRedirectGuard(httpClient.CheckRedirect)
-	}
+	redirectGuard := cfg.csrf != nil || cfg.refresh != nil ||
+		cfg.tokenSource != nil || cfg.basic != nil || cfg.apiKey != nil ||
+		cfg.cookieAuth || cfg.jar != nil || len(cfg.security) > 0 ||
+		httpClient.Jar != nil
+	// The guard only blocks redirects for requests that carry credentials,
+	// which send marks by attaching the session origin to the request.
+	httpClient.CheckRedirect = sessionRedirectGuard(httpClient.CheckRedirect)
 
 	c := &Client{
 		baseURL:          baseURL,
@@ -399,6 +405,7 @@ func New(opts ...Option) (*Client, error) {
 		defaultAccept:    cfg.defaultAccept,
 		csrfManagers:     make(map[string]*csrfManager),
 		refreshManagers:  make(map[string]*refreshManager),
+		redirectGuard:    redirectGuard,
 	}
 	if cfg.csrf != nil {
 		copied := *cfg.csrf
@@ -586,17 +593,41 @@ func prepareRequest(req Request) ([]byte, string, bool, error) {
 }
 
 type doOptions struct {
-	allowCSRF     bool
-	allowRefresh  bool
-	skipRetry     bool
-	skipCSRF      bool
-	guardRedirect bool
-	stream        bool
+	allowCSRF      bool
+	allowRefresh   bool
+	skipRetry      bool
+	skipCSRF       bool
+	refreshRequest bool
+	stream         bool
+	// maxBodyBytes caps a successful response body. Zero leaves it unbounded.
+	maxBodyBytes int64
 }
 
 type attemptState struct {
 	refreshed    bool
 	csrfAttempts int
+}
+
+// DoText sends req and returns a successful response body as text. Response
+// editors run before the body is returned.
+func (c *Client) DoText(ctx context.Context, req Request) (string, error) {
+	if err := validateRequest(req); err != nil {
+		return "", err
+	}
+	body, contentType, replayable, err := prepareRequest(req)
+	if err != nil {
+		return "", err
+	}
+
+	resp, err := c.do(ctx, req, body, contentType, doOptions{
+		allowCSRF:    replayable,
+		allowRefresh: replayable,
+		skipRetry:    !replayable,
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(resp.body), nil
 }
 
 func (c *Client) do(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
@@ -614,6 +645,10 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 		var revision uint64
 		if refresh != nil {
 			revision = refresh.revision()
+		}
+		csrfToken := ""
+		if csrf != nil {
+			csrfToken = csrf.tokenValue()
 		}
 
 		resp, err := c.send(ctx, req, body, contentType, opts)
@@ -637,7 +672,12 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 		if csrf != nil && resp.session && apiErr.StatusCode == http.StatusForbidden &&
 			state.csrfAttempts < csrf.maxRetries && isCSRFProblem(apiErr.Problem) {
 			state.csrfAttempts++
-			if err := csrf.fetch(ctx, true, sessionBase); err != nil {
+			if rotated := resp.header.Get(csrf.headerName); rotated != "" && rotated != csrfToken {
+				// The failed response supplied a new token; retry with it
+				// instead of asking the token endpoint again.
+				continue
+			}
+			if err := c.refetchCSRF(ctx, csrf, sessionBase, opts); err != nil {
 				return nil, err
 			}
 			continue
@@ -673,11 +713,26 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 	}
 }
 
+// isNilValue reports whether value is nil, including a typed nil pointer
+// stored in a non-nil interface.
+func isNilValue(value any) bool {
+	if value == nil {
+		return true
+	}
+	rv := reflect.ValueOf(value)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
 // decodeError returns the typed error requested by req, or the base error when
 // the request does not carry an error decoder.
 func decodeError(req Request, apiErr *Error) error {
 	decoder := req.ErrorDecoder
-	if decoder == nil {
+	if isNilValue(decoder) {
 		return apiErr
 	}
 	if err := decoder.DecodeError(apiErr); err != nil {
@@ -701,6 +756,67 @@ type response struct {
 	session     bool
 }
 
+// csrfRefreshContext returns the refresh manager that can recover a CSRF
+// bootstrap failure and the generation captured before the bootstrap starts.
+// Requests that are themselves refreshes do not recurse.
+func (c *Client) csrfRefreshContext(
+	sessionBase string,
+	opts doOptions,
+) (*refreshManager, uint64) {
+	if opts.refreshRequest {
+		return nil, 0
+	}
+	refresh := c.refreshManager(sessionBase)
+	if refresh == nil {
+		return nil, 0
+	}
+	return refresh, refresh.revision()
+}
+
+// ensureCSRF ensures a token is available. When the token endpoint rejects an
+// expired session, it refreshes once without a CSRF token so the two bootstrap
+// paths cannot deadlock. Bootstrap failures are not retried by the transport.
+func (c *Client) ensureCSRF(
+	ctx context.Context,
+	csrf *csrfManager,
+	sessionBase string,
+	opts doOptions,
+) error {
+	refresh, revision := c.csrfRefreshContext(sessionBase, opts)
+	err := csrf.ensure(ctx, sessionBase)
+	if err != nil && refresh != nil && isUnauthorizedProblem(err) {
+		if refreshErr := refresh.refreshWithoutCSRF(ctx, revision, false, sessionBase); refreshErr == nil {
+			err = csrf.ensure(ctx, sessionBase)
+		} else if isUnauthorizedProblem(refreshErr) {
+			c.notifyUnauthorized()
+		}
+	}
+	if err != nil {
+		return nonRetryable(&csrfBootstrapError{err: err})
+	}
+	return nil
+}
+
+// refetchCSRF fetches a fresh token after a CSRF rejection. It applies the
+// same expired-session recovery as the pre-send bootstrap.
+func (c *Client) refetchCSRF(
+	ctx context.Context,
+	csrf *csrfManager,
+	sessionBase string,
+	opts doOptions,
+) error {
+	refresh, revision := c.csrfRefreshContext(sessionBase, opts)
+	err := csrf.fetch(ctx, true, sessionBase)
+	if err != nil && refresh != nil && isUnauthorizedProblem(err) {
+		if refreshErr := refresh.refreshWithoutCSRF(ctx, revision, false, sessionBase); refreshErr == nil {
+			err = csrf.fetch(ctx, true, sessionBase)
+		} else if isUnauthorizedProblem(refreshErr) {
+			c.notifyUnauthorized()
+		}
+	}
+	return err
+}
+
 func (c *Client) send(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
 	u, err := c.resolveURL(req.Path, req.BaseURL)
 	if err != nil {
@@ -712,7 +828,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 		csrf = c.csrfManager(sessionBase)
 	}
 	if csrf != nil && !opts.skipCSRF && !csrf.isSafe(req.Method) {
-		if err := csrf.ensure(ctx, sessionBase); err != nil {
+		if err := c.ensureCSRF(ctx, csrf, sessionBase, opts); err != nil {
 			return nil, err
 		}
 	}
@@ -757,7 +873,9 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	}
 	csrfSensitive := csrf != nil &&
 		(opts.skipCSRF || (!csrf.isSafe(req.Method) && header.Get(csrf.headerName) != ""))
-	redirectSensitive := csrfSensitive || (opts.guardRedirect && session)
+	redirectSensitive := csrfSensitive || c.redirectGuard ||
+		len(req.Security) > 0 || len(req.Cookies) > 0 ||
+		header.Get("Authorization") != "" || header.Get("Cookie") != ""
 	if len(query) > 0 {
 		merged, err := url.ParseQuery(u.RawQuery)
 		if err != nil {
@@ -843,9 +961,12 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	}()
 
 	var data []byte
-	if httpResp.StatusCode >= 300 {
+	switch {
+	case httpResp.StatusCode >= 300:
 		data, err = io.ReadAll(io.LimitReader(httpResp.Body, c.maxErrorBytes))
-	} else {
+	case opts.maxBodyBytes > 0:
+		data, err = io.ReadAll(io.LimitReader(httpResp.Body, opts.maxBodyBytes))
+	default:
 		data, err = io.ReadAll(httpResp.Body)
 	}
 	if err != nil {
@@ -1087,6 +1208,14 @@ type ResponseDecoder interface {
 func decodeResponse(resp *response, out any) error {
 	if out == nil {
 		return nil
+	}
+	if isNilValue(out) {
+		return &DecodeError{
+			StatusCode:  resp.status,
+			ContentType: resp.contentType,
+			Body:        resp.body,
+			Err:         errors.New("nil response target"),
+		}
 	}
 	if decoder, ok := out.(ResponseDecoder); ok {
 		if err := decoder.DecodeResponse(resp.status, resp.header.Clone(), resp.body); err != nil {

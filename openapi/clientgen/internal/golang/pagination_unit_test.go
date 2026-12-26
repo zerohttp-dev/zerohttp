@@ -143,22 +143,22 @@ func TestWritePaginationPageAssignment(t *testing.T) {
 		{
 			name:   "pointer",
 			goType: "*int64",
-			want:   []string{"pageValue := int64(page)", "nextParams.Page = &pageValue"},
+			want:   []string{"pageValue := int64(pageNumber)", "nextParams.Page = &pageValue"},
 		},
 		{
 			name:   "optional",
 			goType: "zhclient.Optional[int64]",
-			want:   []string{"nextParams.Page = zhclient.Some(int64(page))"},
+			want:   []string{"nextParams.Page = zhclient.Some(int64(pageNumber))"},
 		},
 		{
 			name:   "optional pointer",
 			goType: "zhclient.Optional[*int64]",
-			want:   []string{"pageValue := int64(page)", "nextParams.Page = zhclient.Some(&pageValue)"},
+			want:   []string{"pageValue := int64(pageNumber)", "nextParams.Page = zhclient.Some(&pageValue)"},
 		},
 		{
 			name:   "value",
 			goType: "int64",
-			want:   []string{"nextParams.Page = int64(page)"},
+			want:   []string{"nextParams.Page = int64(pageNumber)"},
 		},
 	}
 	for _, tt := range tests {

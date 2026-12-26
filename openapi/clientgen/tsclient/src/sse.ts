@@ -2,6 +2,7 @@ import type { StreamResponse } from "./types.js"
 
 const defaultRetryMs = 3000
 const minRetryMs = 1
+const maxRetryMs = 2_147_483_647
 const maxEventBytes = 1 << 20
 const dataLineOverhead = 16
 
@@ -10,7 +11,7 @@ export interface SseEvent<T> {
   name: string
   id: string
   /** Reconnection delay most recently advertised by the server. */
-  retryMs?: number
+  retryMs?: number | undefined
   data: T
 }
 
@@ -35,10 +36,10 @@ export type SseReconnect = (
 
 export interface SseStreamOptions<T> {
   decode: SseDecoder<T>
-  reconnect?: SseReconnect
+  reconnect?: SseReconnect | undefined
   /** Initial reconnection delay in milliseconds. Defaults to 3000. */
-  retryMs?: number
-  signal?: AbortSignal
+  retryMs?: number | undefined
+  signal?: AbortSignal | undefined
 }
 
 const eof = Symbol("eof")
@@ -50,7 +51,7 @@ const eof = Symbol("eof")
  */
 export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
   private current: StreamResponse
-  private reader?: ReadableStreamDefaultReader<Uint8Array>
+  private reader?: ReadableStreamDefaultReader<Uint8Array> | undefined
   private text = new TextDecoder()
   private buffer = ""
   private skipLF = false
@@ -67,8 +68,9 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
   private retryMs: number
   private hasRetry = false
   private readonly decode: SseDecoder<T>
-  private readonly reconnect?: SseReconnect
-  private readonly signal?: AbortSignal
+  private readonly reconnect?: SseReconnect | undefined
+  private readonly signal?: AbortSignal | undefined
+  private readonly closeController = new AbortController()
   constructor(stream: StreamResponse, options: SseStreamOptions<T>) {
     this.current = stream
     this.decode = options.decode
@@ -110,7 +112,7 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
       const result = await this.readEvent()
       if (result !== eof) {
         if (this.hasRetry) {
-          this.retryMs = normalizeRetry(this.retryMs)
+          this.retryMs = normalizeRetry(this.retryMs, minRetryMs)
         }
         return result
       }
@@ -129,13 +131,17 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
         throw abortReason(this.signal)
       }
       if (this.hasRetry) {
-        this.retryMs = normalizeRetry(this.retryMs)
+        this.retryMs = normalizeRetry(this.retryMs, minRetryMs)
       }
-      await wait(this.retryMs, this.signal)
+      await wait(this.retryMs, this.signal, this.closeController.signal)
       if (this.closed) {
         return undefined
       }
       const next = await this.reconnect(this.lastID)
+      if (this.closed) {
+        await cancelBody(next)
+        return undefined
+      }
       if (next.status === 204) {
         await this.cancelReader()
         this.current = next
@@ -147,6 +153,7 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
       }
       const contentTypeError = validateEventStream(next)
       if (contentTypeError !== undefined) {
+        await cancelBody(next)
         this.terminal = contentTypeError
         throw contentTypeError
       }
@@ -162,6 +169,10 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
       this.data = []
       this.dataSize = 0
       this.pendingID = this.lastID
+      // The reconnection delay persists for the life of the stream, matching
+      // EventSource and the Go runtime. The retry hint no longer belongs to
+      // the new connection, so new events do not report it.
+      this.hasRetry = false
     }
   }
 
@@ -190,7 +201,12 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
       return
     }
     this.closed = true
-    await this.cancelReader()
+    this.closeController.abort()
+    if (this.reader !== undefined) {
+      await this.cancelReader()
+      return
+    }
+    await cancelBody(this.current)
   }
 
   private async readEvent(): Promise<SseEvent<T> | typeof eof> {
@@ -324,7 +340,7 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
     }
     let result: ReadableStreamReadResult<Uint8Array>
     try {
-      result = await this.reader.read()
+      result = await this.readWithAbort(this.reader)
     } catch (error) {
       if (this.signal?.aborted === true) {
         throw abortReason(this.signal)
@@ -348,8 +364,52 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
     if (!Number.isSafeInteger(milliseconds)) {
       return
     }
-    this.retryMs = milliseconds
+    this.retryMs = Math.min(milliseconds, maxRetryMs)
     this.hasRetry = true
+  }
+
+  private readWithAbort(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+  ): Promise<ReadableStreamReadResult<Uint8Array>> {
+    const signal = this.signal
+    if (signal === undefined) {
+      return reader.read()
+    }
+    if (signal.aborted) {
+      void reader.cancel().catch(() => {})
+      return Promise.reject(abortReason(signal))
+    }
+    return new Promise((resolve, reject) => {
+      let settled = false
+      const onAbort = (): void => {
+        if (settled) {
+          return
+        }
+        settled = true
+        signal.removeEventListener("abort", onAbort)
+        void reader.cancel().catch(() => {})
+        reject(abortReason(signal))
+      }
+      signal.addEventListener("abort", onAbort, { once: true })
+      reader.read().then(
+        (result) => {
+          if (settled) {
+            return
+          }
+          settled = true
+          signal.removeEventListener("abort", onAbort)
+          resolve(result)
+        },
+        (error: unknown) => {
+          if (settled) {
+            return
+          }
+          settled = true
+          signal.removeEventListener("abort", onAbort)
+          reject(error)
+        },
+      )
+    })
   }
 
   private async cancelReader(): Promise<void> {
@@ -395,14 +455,17 @@ function validateEventStream(stream: StreamResponse): Error | undefined {
 }
 
 function normalizeInitialRetry(retryMs: number | undefined): number {
-  if (retryMs === undefined || retryMs < minRetryMs) {
+  if (retryMs === undefined) {
     return defaultRetryMs
   }
-  return retryMs
+  return normalizeRetry(retryMs, defaultRetryMs)
 }
 
-function normalizeRetry(retryMs: number): number {
-  return retryMs < minRetryMs ? minRetryMs : retryMs
+function normalizeRetry(retryMs: number, fallback: number): number {
+  if (!Number.isFinite(retryMs) || retryMs < minRetryMs) {
+    return fallback
+  }
+  return Math.min(Math.trunc(retryMs), maxRetryMs)
 }
 
 function utf8Length(value: string): number {
@@ -413,20 +476,52 @@ function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? new DOMException("The operation was aborted.", "AbortError")
 }
 
-function wait(milliseconds: number, signal?: AbortSignal): Promise<void> {
+function wait(
+  milliseconds: number,
+  signal?: AbortSignal,
+  closed?: AbortSignal,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted === true) {
       reject(abortReason(signal))
       return
     }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort)
+    if (closed?.aborted === true) {
       resolve()
-    }, milliseconds)
+      return
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cleanup = (): void => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+      }
+      signal?.removeEventListener("abort", onAbort)
+      closed?.removeEventListener("abort", onClose)
+    }
     const onAbort = (): void => {
-      clearTimeout(timer)
+      cleanup()
       reject(abortReason(signal as AbortSignal))
     }
+    const onClose = (): void => {
+      cleanup()
+      resolve()
+    }
+    timer = setTimeout(() => {
+      cleanup()
+      resolve()
+    }, milliseconds)
     signal?.addEventListener("abort", onAbort, { once: true })
+    closed?.addEventListener("abort", onClose, { once: true })
   })
+}
+
+async function cancelBody(stream: StreamResponse): Promise<void> {
+  if (stream.body === null) {
+    return
+  }
+  try {
+    await stream.body.cancel()
+  } catch {
+    // The body is already closed or locked by a reader.
+  }
 }

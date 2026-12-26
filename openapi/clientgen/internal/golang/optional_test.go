@@ -47,6 +47,13 @@ func TestGenerateOptionalFields(t *testing.T) {
 						AdditionalProperties: &openapi.Schema{Type: openapi.Type{openapi.TypeString}},
 					},
 					"optionalRefTags": {Ref: "#/components/schemas/Tags"},
+					"optionalAllOfNull": {AllOf: []*openapi.Schema{{
+						Type: openapi.Type{openapi.TypeString, openapi.TypeNull},
+					}}},
+					"optionalAllOfArray": {AllOf: []*openapi.Schema{{
+						Type:  openapi.Type{openapi.TypeArray, openapi.TypeNull},
+						Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}},
+					}}},
 				},
 			},
 		}},
@@ -83,9 +90,13 @@ func TestGenerateOptionalFields(t *testing.T) {
 		"OptionalTags zhclient.Optional[[]string]",
 		"OptionalMeta zhclient.Optional[map[string]string]",
 		"OptionalRefTags zhclient.Optional[Tags]",
+		"OptionalAllOfNull zhclient.Optional[string]",
+		"OptionalAllOfArray zhclient.Optional[[]string]",
 		"func (m Item) MarshalJSON()",
 		`delete(members, "optionalNull")`,
 		`delete(members, "optionalArray")`,
+		`delete(members, "optionalAllOfNull")`,
+		`delete(members, "optionalAllOfArray")`,
 	} {
 		if !strings.Contains(normalized, want) {
 			t.Errorf("models are missing %q:\n%s", want, models)

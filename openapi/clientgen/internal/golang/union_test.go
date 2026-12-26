@@ -144,12 +144,36 @@ func TestPetUnion(t *testing.T) {
 		t.Fatalf("null union = %#v", pet.Value)
 	}
 
+	var nilDog *PetDog
+	data, err = json.Marshal(Pet{Value: nilDog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "null" {
+		t.Fatalf("typed nil Marshal() = %s, want null", data)
+	}
+
 	if err := json.Unmarshal([]byte(` + "`" + `{"kind":"unknown"}` + "`" + `), &pet); err == nil {
 		t.Fatal("Unmarshal() accepted an unknown discriminator")
+	}
+
+	direct, err := json.Marshal(Pet{Value: PetDog{Name: "Rex"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte(` + "`" + `{"kind":"VALUE","name":"Rex"}` + "`" + `)
+	if string(direct) != string(want) {
+		t.Fatalf("direct Marshal() = %s, want %s", direct, want)
+	}
+
+	mismatch := Pet{Value: PetDog{Kind: "WRONG", Name: "Rex"}}
+	if _, err := json.Marshal(mismatch); err == nil {
+		t.Fatal("Marshal() accepted a mismatched discriminator")
 	}
 }
 `
 		source = strings.ReplaceAll(source, "VALUE", dogValue)
+		source = strings.ReplaceAll(source, "WRONG", catValue)
 		if err := os.WriteFile(filepath.Join(dir, "union_test.go"), []byte(source), 0o600); err != nil {
 			t.Fatal(err)
 		}

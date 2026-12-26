@@ -1,3 +1,4 @@
+import { jsonBody } from "./body.js"
 import { decodeBase64, encodeBase64, formatValue } from "./encoding.js"
 
 /** FormEncoding overrides how a form member serializes an array.
@@ -16,19 +17,33 @@ export type FormEncodings = Record<string, FormEncoding>
  */
 export function formBody(value: object, encodings: FormEncodings = {}): string {
   const record = value as Record<string, unknown>
-  const params = new URLSearchParams()
+  const parts: string[] = []
+  const append = (name: string, field: string): void => {
+    parts.push(`${formEncode(name)}=${formEncode(field)}`)
+  }
   for (const name of Object.keys(record).sort()) {
     const field = record[name]
     if (field === undefined || field === null) {
       continue
     }
     if (Array.isArray(field)) {
-      appendArray(field, encodings[name]?.separator, (value) => params.append(name, value))
+      appendArray(field, encodings[name]?.separator, (value) => append(name, value))
       continue
     }
-    params.append(name, formValue(field))
+    append(name, formValue(field))
   }
-  return params.toString()
+  return parts.join("&")
+}
+
+// formEncode matches Go's url.QueryEscape: spaces use "+" and !'()* are
+// escaped, while -_.~ stay literal.
+function formEncode(value: string): string {
+  return encodeURIComponent(value)
+    .replace(/%20/g, "+")
+    .replace(
+      /[!'()*]/g,
+      (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+    )
 }
 
 /** A multipart file member. A string name writes raw bytes; an object with
@@ -36,7 +51,7 @@ export function formBody(value: object, encodings: FormEncodings = {}): string {
  */
 export type MultipartFile =
   | string
-  | { name: string; base64?: boolean; contentType?: string }
+  | { name: string; base64?: boolean; contentType?: string | undefined }
 
 /**
  * Encodes an object as multipart/form-data. Members named in files are
@@ -51,7 +66,10 @@ export function multipartBody(
   encodings: FormEncodings = {},
 ): FormData {
   const record = value as Record<string, unknown>
-  const fileFields = new Map<string, { base64: boolean; contentType?: string }>()
+  const fileFields = new Map<
+    string,
+    { base64: boolean; contentType?: string | undefined }
+  >()
   for (const file of files) {
     if (typeof file === "string") {
       fileFields.set(file, { base64: false })
@@ -135,7 +153,7 @@ function formValue(value: unknown): string {
     throw new Error("client: Blob values are only supported in file members")
   }
   if (typeof value === "object" && !(value instanceof Date)) {
-    return JSON.stringify(value)
+    return jsonBody(value)
   }
   return formatValue(value)
 }

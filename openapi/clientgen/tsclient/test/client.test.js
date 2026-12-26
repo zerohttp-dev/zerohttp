@@ -4,6 +4,7 @@ import test from "node:test"
 
 import {
   ApiError,
+  DecodeError,
   HttpClient,
   apiKeyAuth,
   basicAuth,
@@ -103,7 +104,10 @@ test("ApiError exposes Problem Details and field errors", async () => {
       assert.ok(error instanceof ApiError)
       assert.equal(error.status, 422)
       assert.equal(error.message, "name is required")
-      assert.deepEqual(error.fieldErrors, { name: ["required"] })
+      assert.deepEqual({ ...error.fieldErrors }, {
+        name: ["required"],
+        "/age": ["too small"],
+      })
       return true
     },
   )
@@ -180,6 +184,62 @@ test("jsonResponse decodes and noContentResponse ignores the body", async () => 
     }),
     { ok: true },
   )
+})
+
+test("jsonResponse rejects empty and non-JSON success bodies", () => {
+  const decoder = jsonResponse()
+  assert.throws(
+    () =>
+      decoder({
+        status: 200,
+        headers: new Headers({ "Content-Type": "application/json" }),
+        body: new Uint8Array(),
+      }),
+    DecodeError,
+  )
+  assert.throws(
+    () =>
+      decoder({
+        status: 200,
+        headers: new Headers({ "Content-Type": "text/plain" }),
+        body: new TextEncoder().encode('{"ok":true}'),
+      }),
+    DecodeError,
+  )
+  assert.deepEqual(
+    decoder({
+      status: 200,
+      headers: new Headers({ "Content-Type": "application/problem+json" }),
+      body: new TextEncoder().encode('{"ok":true}'),
+    }),
+    { ok: true },
+  )
+})
+
+test("fieldErrors handles pointer, map, prototype, and null entries", () => {
+  const headers = new Headers({ "Content-Type": "application/problem+json" })
+  const arrayError = new ApiError(422, headers, new Uint8Array(), {
+    errors: [
+      { pointer: "#/age", detail: "must be positive" },
+      { field: "__proto__", detail: "reserved" },
+      { field: "constructor", detail: "reserved" },
+      null,
+    ],
+  })
+  const arrayFields = arrayError.fieldErrors
+  assert.equal(Object.getPrototypeOf(arrayFields), Object.prototype)
+  assert.equal(Object.hasOwn(arrayFields, "__proto__"), true)
+  assert.deepEqual(arrayFields["#/age"], ["must be positive"])
+  assert.deepEqual(arrayFields["__proto__"], ["reserved"])
+  assert.deepEqual(arrayFields.constructor, ["reserved"])
+
+  const mapError = new ApiError(422, headers, new Uint8Array(), {
+    errors: { name: ["required"], email: ["invalid"] },
+  })
+  assert.deepEqual(Object.entries(mapError.fieldErrors), [
+    ["email", ["invalid"]],
+    ["name", ["required"]],
+  ])
 })
 
 test("stream returns the response body", async () => {

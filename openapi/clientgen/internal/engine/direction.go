@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.zerohttp.dev/zerohttp/v2/openapi"
 )
@@ -47,25 +48,39 @@ func AnalyzeDirections(api *API) (map[string]ComponentUsage, map[string]bool, er
 		if op.RequestBody != nil {
 			switch op.RequestBody.Kind {
 			case BodyJSON, BodyForm, BodyMultipart, BodyText:
-				if err := analysis.visit(op.RequestBody.Schema, DirInput, 0); err != nil {
+				ptr := JSONPointer(
+					"paths", op.Path, strings.ToLower(op.Method), "requestBody",
+					"content", op.RequestBody.MediaType, "schema",
+				)
+				if err := analysis.visit(op.RequestBody.Schema, DirInput, 0, ptr); err != nil {
 					return nil, nil, err
 				}
 			}
 		}
 		for _, param := range op.Parameters {
-			if err := analysis.visit(param.Schema, DirInput, 0); err != nil {
+			ptr := OperationParameterPointer(op, param.Name) + "/schema"
+			if err := analysis.visit(param.Schema, DirInput, 0, ptr); err != nil {
 				return nil, nil, err
 			}
 		}
 		for _, response := range slices.Concat(op.Successes, op.Failures) {
-			if response.Kind == ResponseJSON {
-				if err := analysis.visit(response.Schema, DirOutput, 0); err != nil {
+			switch response.Kind {
+			case ResponseJSON, ResponseStream:
+				ptr := JSONPointer(
+					"paths", op.Path, strings.ToLower(op.Method), "responses",
+					response.Status, "content", response.MediaType, "schema",
+				)
+				if err := analysis.visit(response.Schema, DirOutput, 0, ptr); err != nil {
 					return nil, nil, err
 				}
 			}
-			for _, header := range response.Headers {
+			for name, header := range response.Headers {
 				if header != nil {
-					if err := analysis.visit(header.Schema, DirOutput, 0); err != nil {
+					ptr := JSONPointer(
+						"paths", op.Path, strings.ToLower(op.Method), "responses",
+						response.Status, "headers", name, "schema",
+					)
+					if err := analysis.visit(header.Schema, DirOutput, 0, ptr); err != nil {
 						return nil, nil, err
 					}
 				}
@@ -83,21 +98,21 @@ func AnalyzeDirections(api *API) (map[string]ComponentUsage, map[string]bool, er
 	return analysis.usage, variants, nil
 }
 
-func (a *directionAnalysis) visit(schema *openapi.Schema, dir Direction, depth int) error {
+func (a *directionAnalysis) visit(schema *openapi.Schema, dir Direction, depth int, ptr string) error {
 	if schema == nil {
 		return nil
 	}
 	if depth > MaxSchemaDepth {
-		return fmt.Errorf("clientgen: schema reference is too deep or cyclic")
+		return fmt.Errorf("clientgen: %s: schema reference is too deep or cyclic", ptr)
 	}
 	if schema.Ref != "" {
 		name, err := ComponentNameFromRef(schema.Ref)
 		if err != nil {
-			return err
+			return fmt.Errorf("clientgen: %s: %w", ptr, err)
 		}
 		target := a.components[name]
 		if target == nil {
-			return fmt.Errorf("clientgen: reference to missing component %q", name)
+			return fmt.Errorf("clientgen: %s: reference to missing component %q", ptr, name)
 		}
 		usage := a.usage[name]
 		switch dir {
@@ -109,40 +124,47 @@ func (a *directionAnalysis) visit(schema *openapi.Schema, dir Direction, depth i
 		a.usage[name] = usage
 
 		key := usageKey{component: name, dir: dir}
-		if a.visited[key] {
-			return nil
+		if !a.visited[key] {
+			a.visited[key] = true
+			if err := a.visit(target, dir, depth+1, ptr); err != nil {
+				return err
+			}
 		}
-		a.visited[key] = true
-		return a.visit(target, dir, depth+1)
+		for _, branch := range schema.AllOf {
+			if err := a.visit(branch, dir, depth+1, ptr); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	for _, property := range schema.Properties {
-		if err := a.visit(property, dir, depth+1); err != nil {
+		if err := a.visit(property, dir, depth+1, ptr); err != nil {
 			return err
 		}
 	}
-	if err := a.visit(schema.Items, dir, depth+1); err != nil {
+	if err := a.visit(schema.Items, dir, depth+1, ptr); err != nil {
 		return err
 	}
-	if err := a.visit(schema.AdditionalProperties, dir, depth+1); err != nil {
+	if err := a.visit(schema.AdditionalProperties, dir, depth+1, ptr); err != nil {
 		return err
 	}
 	for _, branch := range schema.AllOf {
-		if err := a.visit(branch, dir, depth+1); err != nil {
+		if err := a.visit(branch, dir, depth+1, ptr); err != nil {
 			return err
 		}
 	}
 	for _, branch := range schema.AnyOf {
-		if err := a.visit(branch, dir, depth+1); err != nil {
+		if err := a.visit(branch, dir, depth+1, ptr); err != nil {
 			return err
 		}
 	}
 	for _, branch := range schema.OneOf {
-		if err := a.visit(branch, dir, depth+1); err != nil {
+		if err := a.visit(branch, dir, depth+1, ptr); err != nil {
 			return err
 		}
 	}
-	return a.visit(schema.Not, dir, depth+1)
+	return a.visit(schema.Not, dir, depth+1, ptr)
 }
 
 // computeDirectional reports components whose schema tree applies readOnly or
@@ -214,7 +236,15 @@ func schemaReferencesDirectional(
 	}
 	if schema.Ref != "" {
 		name, err := ComponentNameFromRef(schema.Ref)
-		return err == nil && directional[name]
+		if err == nil && directional[name] {
+			return true
+		}
+		for _, branch := range schema.AllOf {
+			if schemaReferencesDirectional(branch, directional, depth+1) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, property := range schema.Properties {
 		if schemaReferencesDirectional(property, directional, depth+1) {

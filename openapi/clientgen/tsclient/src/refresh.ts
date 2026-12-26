@@ -41,11 +41,17 @@ export interface BrowserRefreshCoordinatorOptions {
   storageKey?: string
   /** How long a successful refresh counts as recent. Default: 10 seconds. */
   graceMs?: number
+  /**
+   * How long to wait for another tab's refresh lock. Default: 30 seconds;
+   * zero waits indefinitely.
+   */
+  lockTimeoutMs?: number
 }
 
 const defaultRefreshLock = "zerohttp:refresh"
 const defaultRefreshStorage = "zerohttp:last-refresh"
 const defaultRefreshGraceMs = 10_000
+const defaultLockTimeoutMs = 30_000
 const maxFutureSkewMs = 5_000
 
 type RefreshRequestSender = () => Promise<void>
@@ -73,7 +79,7 @@ export function validateRefreshConfig(config: RefreshConfig): void {
 export class RefreshManager {
   readonly path: string
   private readonly authPaths: readonly string[]
-  private readonly coordinator?: RefreshCoordinator
+  private readonly coordinator?: RefreshCoordinator | undefined
   private readonly scope: string
   private generation = 0
   private refreshing: Promise<void> | null = null
@@ -177,6 +183,12 @@ export function browserRefreshCoordinator(
   options: BrowserRefreshCoordinatorOptions = {},
 ): RefreshCoordinator {
   const graceMs = options.graceMs ?? defaultRefreshGraceMs
+  const lockTimeoutMs = options.lockTimeoutMs ?? defaultLockTimeoutMs
+  if (!Number.isFinite(lockTimeoutMs) || lockTimeoutMs < 0) {
+    throw new Error(
+      "client: refresh lock timeout must be a non-negative finite number",
+    )
+  }
 
   return {
     async run(refresh, since, scope) {
@@ -196,7 +208,37 @@ export function browserRefreshCoordinator(
         typeof navigator !== "undefined" &&
         navigator.locks !== undefined
       ) {
-        await navigator.locks.request(lockName, { mode: "exclusive" }, execute)
+        if (lockTimeoutMs === 0) {
+          await navigator.locks.request(lockName, { mode: "exclusive" }, execute)
+          return
+        }
+        const controller = new AbortController()
+        let timedOut = false
+        const timer = setTimeout(() => {
+          timedOut = true
+          controller.abort()
+        }, lockTimeoutMs)
+        try {
+          await navigator.locks.request(
+            lockName,
+            { mode: "exclusive", signal: controller.signal },
+            async () => {
+              // The lock is held now. A slow refresh is not a lock timeout,
+              // and its error must reach the caller unchanged.
+              clearTimeout(timer)
+              return execute()
+            },
+          )
+        } catch (error) {
+          if (timedOut) {
+            throw new Error(
+              "client: timed out waiting for the session refresh lock",
+            )
+          }
+          throw error
+        } finally {
+          clearTimeout(timer)
+        }
         return
       }
       await execute()

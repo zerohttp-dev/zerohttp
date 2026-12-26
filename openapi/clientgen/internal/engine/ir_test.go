@@ -158,6 +158,11 @@ func TestBuildParameter(t *testing.T) {
 			}},
 			wantErr: "array path parameters are not supported",
 		},
+		{
+			name:    "invalid header name",
+			param:   &openapi.Parameter{Name: "Bad Header", In: "header", Schema: stringSchema},
+			wantErr: "not a valid HTTP header name",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,7 +208,7 @@ func TestBuildRequestBody(t *testing.T) {
 			body: &openapi.RequestBody{Content: map[string]*openapi.MediaType{
 				"application/json": {},
 			}},
-			wantErr: "use -allow-any",
+			wantErr: "set Options.AllowAny",
 		},
 		{
 			name: "missing schema allow any",
@@ -377,7 +382,7 @@ func TestBuildSuccess(t *testing.T) {
 			responses: openapi.Responses{
 				"200": {Description: "OK", Content: map[string]*openapi.MediaType{"application/json": {}}},
 			},
-			wantErr: "use -allow-any",
+			wantErr: "set Options.AllowAny",
 		},
 		{
 			name: "missing schema allow any",
@@ -393,10 +398,22 @@ func TestBuildSuccess(t *testing.T) {
 			},
 		},
 		{
+			name: "invalid response header name",
+			responses: openapi.Responses{
+				"200": {
+					Description: "OK",
+					Headers: map[string]*openapi.Header{
+						"X-Name":     {Schema: stringSchema},
+						"Bad Header": {Schema: stringSchema},
+					},
+				},
+			},
+			wantErr: "not a valid HTTP header name",
+		},
+		{
 			name: "non 2xx ignored",
 			responses: openapi.Responses{
-				"3xx": jsonResponse(stringSchema),
-				"abc": jsonResponse(stringSchema),
+				"3XX": jsonResponse(stringSchema),
 				"200": jsonResponse(stringSchema),
 			},
 			check: func(t *testing.T, got *Response) {
@@ -447,6 +464,15 @@ func TestPathParameterNames(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("pathParameterNames() = %v, want %v", got, want)
 	}
+	if got, want := pathParameterNames("/files/{id}.json"), []string{"id"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("partial segment = %v, want %v", got, want)
+	}
+	if got, want := pathParameterNames("/files/{name}-{version}"), []string{"name", "version"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("multiple segment parameters = %v, want %v", got, want)
+	}
+	if got, want := pathParameterNames("/a/{id}/b/{id}"), []string{"id"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("duplicate parameter = %v, want %v", got, want)
+	}
 }
 
 func TestCloneSecurity(t *testing.T) {
@@ -484,6 +510,20 @@ func TestBuildIRValidation(t *testing.T) {
 			wantErr: "unsupported OpenAPI version",
 		},
 		{
+			name:    "future minor version",
+			doc:     &openapi.Document{OpenAPI: "3.10.0"},
+			wantErr: "unsupported OpenAPI version",
+		},
+		{
+			name:    "version suffix",
+			doc:     &openapi.Document{OpenAPI: "3.1x"},
+			wantErr: "unsupported OpenAPI version",
+		},
+		{
+			name: "patch version",
+			doc:  &openapi.Document{OpenAPI: "3.1.1"},
+		},
+		{
 			name: "path item ref",
 			doc: &openapi.Document{
 				OpenAPI: "3.1.0",
@@ -512,6 +552,38 @@ func TestBuildIRValidation(t *testing.T) {
 				t.Fatalf("operations = %+v", got.Operations)
 			}
 		})
+	}
+}
+
+func TestBuildIRSkipsResponseExtensions(t *testing.T) {
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Extensions", Version: "1.0.0"},
+		Paths: openapi.Paths{
+			"/items": {
+				Get: &openapi.Operation{
+					OperationID: "getItems",
+					Responses: openapi.Responses{
+						"200": {
+							Description: "OK",
+							Content: map[string]*openapi.MediaType{
+								"application/json": {Schema: &openapi.Schema{
+									Type: openapi.Type{openapi.TypeString},
+								}},
+							},
+						},
+						"x-vendor": {Description: "extension"},
+					},
+				},
+			},
+		},
+	}
+	api, err := BuildIR(doc, BuildOptions{})
+	if err != nil {
+		t.Fatalf("BuildIR() error = %v", err)
+	}
+	if len(api.Operations) != 1 || api.Operations[0].Success.Status != "200" {
+		t.Fatalf("operations = %+v", api.Operations)
 	}
 }
 

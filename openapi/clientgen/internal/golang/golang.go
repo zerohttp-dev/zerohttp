@@ -30,6 +30,7 @@ type goMethod struct {
 	Cookies            []goParam
 	BodyArg            string
 	BodyRequired       bool
+	BodyPresence       string
 	BodyKind           engine.BodyKind
 	FormEncodings      []engine.FormEncoding
 	ContentType        string
@@ -52,11 +53,25 @@ type goSSE struct {
 	Decode    string
 }
 
+// reservedGoMethods names runtime Client methods that an operation must not
+// shadow through the embedded client.
+var reservedGoMethods = map[string]bool{
+	"BaseURL":        true,
+	"CSRFToken":      true,
+	"Do":             true,
+	"DoStream":       true,
+	"DoText":         true,
+	"FetchCSRFToken": true,
+	"HTTPClient":     true,
+	"Refresh":        true,
+}
+
 type goParam struct {
 	Name               string
 	Field              string
 	Type               string
 	Pointer            bool
+	GuardNil           bool
 	Slice              bool
 	Kind               engine.ParameterKind
 	Style              string
@@ -142,6 +157,12 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 				op.ID,
 			)
 		}
+		if reservedGoMethods[methodName] {
+			return nil, fmt.Errorf(
+				"clientgen: operationId %q maps to method %s, which shadows the embedded runtime Client method",
+				op.ID, methodName,
+			)
+		}
 		if previous, exists := methodNames[methodName]; exists {
 			return nil, fmt.Errorf(
 				"clientgen: operationIds %q and %q both map to Go method %s",
@@ -183,9 +204,12 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 			"path": true, "query": true, "header": true, "cookies": true,
 			"req": true, "out": true,
 			"context": true, "http": true, "url": true, "zhclient": true,
-			"json": true, "time": true, "io": true, "rawQuery": true,
+			"json": true, "time": true, "io": true, "zhsse": true, "rawQuery": true,
 			"data": true, "stream": true, "err": true,
 			"reconnect": true, "lastEventID": true,
+			"next": true, "yield": true, "nextParams": true,
+			"pageResult": true, "pageInfo": true, "pageNumber": true,
+			"pageOK": true, "pageValue": true,
 		}
 		args := []goArg{{Name: "ctx", Type: "context.Context"}}
 
@@ -248,7 +272,7 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 					Name: fieldName,
 					Type: fieldType,
 					Tag:  tag,
-					Doc:  param.Description,
+					Doc:  docWithExamples(param.Description, engine.ParameterExamples(param)...),
 				})
 
 				goParam := goParam{
@@ -256,6 +280,7 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 					Field:         "params." + fieldName,
 					Type:          fieldType,
 					Pointer:       strings.HasPrefix(fieldType, "*"),
+					GuardNil:      !param.Required && !strings.HasPrefix(fieldType, "*") && isNilable(fieldType),
 					Slice:         param.Kind == engine.ParameterArray,
 					Kind:          param.Kind,
 					Style:         param.Style,
@@ -280,6 +305,7 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 
 		bodyArg := ""
 		bodyRequired := false
+		bodyPresence := "body != nil"
 		bodyKind := engine.BodyJSON
 		var formEncodings []engine.FormEncoding
 		contentType := ""
@@ -302,10 +328,20 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 					if err != nil {
 						return nil, err
 					}
+					if bodyKind == engine.BodyJSON && !op.RequestBody.Required {
+						nullable, err := g.tb.isNullableSchema(op.RequestBody.Schema, ptr, 0)
+						if err != nil {
+							return nil, err
+						}
+						if nullable {
+							bodyType = "zhclient.Optional[" + bodyType + "]"
+							bodyPresence = "body.IsSet()"
+						}
+					}
 				} else {
 					bodyType = "string"
 				}
-				if !isNilable(bodyType) {
+				if !strings.HasPrefix(bodyType, "zhclient.Optional[") && !isNilable(bodyType) {
 					bodyType = "*" + bodyType
 				}
 			}
@@ -446,6 +482,7 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 			Cookies:       cookieParams,
 			BodyArg:       bodyArg,
 			BodyRequired:  bodyRequired,
+			BodyPresence:  bodyPresence,
 			BodyKind:      bodyKind,
 			FormEncodings: formEncodings,
 			ContentType:   contentType,
@@ -537,7 +574,7 @@ func methodDoc(op *engine.Operation, methodName string) string {
 }
 
 func renderDocFile(api *engine.API, opts Options, header string) string {
-	title := api.Info.Title
+	title := commentLine(api.Info.Title)
 	if title == "" {
 		title = "the API"
 	}
@@ -549,9 +586,9 @@ func renderDocFile(api *engine.API, opts Options, header string) string {
 		b.WriteString("//\n")
 		writeComment(&b, api.Info.Description)
 	}
-	if api.Info.Version != "" {
+	if version := commentLine(api.Info.Version); version != "" {
 		b.WriteString("//\n")
-		fmt.Fprintf(&b, "// API version: %s.\n", api.Info.Version)
+		fmt.Fprintf(&b, "// API version: %s.\n", version)
 	}
 	b.WriteString("//\n")
 	b.WriteString("// Configure authentication, cookie sessions, CSRF, and session refresh\n")
@@ -560,17 +597,7 @@ func renderDocFile(api *engine.API, opts Options, header string) string {
 	return b.String()
 }
 
-func renderClientFile(api *engine.API, opts Options, g *goBuilder, header string) string {
-	title := api.Info.Title
-	if title == "" {
-		title = "the API"
-	}
-	defaultBaseURL := engine.DefaultServerURL(api)
-
-	var b strings.Builder
-	b.WriteString(header)
-	fmt.Fprintf(&b, "package %s\n\n", opts.Package)
-
+func clientImports(g *goBuilder) []string {
 	imports := []string{`zhclient "go.zerohttp.dev/client/v2"`}
 	if len(g.methods) > 0 {
 		imports = append(imports, `"context"`, `"net/http"`)
@@ -579,11 +606,12 @@ func renderClientFile(api *engine.API, opts Options, g *goBuilder, header string
 		if len(method.Query) > 0 {
 			imports = append(imports, `"net/url"`)
 		}
-		if method.BodyKind == engine.BodyStream || method.ResponseKind == engine.ResponseText {
+		if method.BodyKind == engine.BodyStream {
 			imports = append(imports, `"io"`)
 		}
 		if method.Pagination != nil {
 			imports = append(imports, `"iter"`)
+			imports = append(imports, typeImportPathsForString(method.Pagination.PageType)...)
 		}
 		if method.SSE != nil {
 			imports = append(imports, `zhsse "go.zerohttp.dev/client/v2/sse"`)
@@ -594,7 +622,22 @@ func renderClientFile(api *engine.API, opts Options, g *goBuilder, header string
 		}
 		imports = append(imports, typeImportPathsForString(method.Response)...)
 	}
-	b.WriteString(importBlock(uniqueStrings(imports)))
+	return uniqueStrings(imports)
+}
+
+func renderClientFile(api *engine.API, opts Options, g *goBuilder, header string) string {
+	title := commentLine(api.Info.Title)
+	if title == "" {
+		title = "the API"
+	}
+	defaultBaseURL := engine.DefaultServerURL(api)
+
+	var b strings.Builder
+	b.WriteString(header)
+	fmt.Fprintf(&b, "package %s\n\n", opts.Package)
+
+	imports := clientImports(g)
+	b.WriteString(importBlock(imports))
 
 	if defaultBaseURL != "" {
 		b.WriteString("// DefaultBaseURL is the first server URL from the OpenAPI document.\n")
@@ -701,13 +744,19 @@ func renderClientFile(api *engine.API, opts Options, g *goBuilder, header string
 		if len(method.Cookies) > 0 {
 			b.WriteString("\t\tCookies: cookies,\n")
 		}
-		if method.ContentType != "" {
+		if method.ContentType != "" &&
+			(method.BodyArg == "" || method.BodyRequired) {
 			fmt.Fprintf(&b, "\t\tContentType: %q,\n", method.ContentType)
 		}
 		if method.Accept != "" {
 			fmt.Fprintf(&b, "\t\tAccept: %q,\n", method.Accept)
 		}
 		b.WriteString("\t}\n")
+		if method.ContentType != "" && method.BodyArg != "" && !method.BodyRequired {
+			fmt.Fprintf(&b, "\tif %s {\n", method.BodyPresence)
+			fmt.Fprintf(&b, "\t\treq.ContentType = %q\n", method.ContentType)
+			b.WriteString("\t}\n")
+		}
 		if method.ErrorDecoder != "" {
 			fmt.Fprintf(&b, "\treq.ErrorDecoder = &%s{}\n", method.ErrorDecoder)
 		}
@@ -739,12 +788,7 @@ func renderClientFile(api *engine.API, opts Options, g *goBuilder, header string
 				method.SSE.EventType, method.SSE.Decode,
 			)
 		case engine.ResponseText:
-			b.WriteString("\tstream, err := c.Client.DoStream(ctx, req)\n")
-			b.WriteString("\tif err != nil {\n\t\treturn \"\", err\n\t}\n")
-			b.WriteString("\tdefer stream.Close()\n")
-			b.WriteString("\tdata, err := io.ReadAll(stream.Body)\n")
-			b.WriteString("\tif err != nil {\n\t\treturn \"\", err\n\t}\n")
-			b.WriteString("\treturn string(data), nil\n")
+			b.WriteString("\treturn c.Client.DoText(ctx, req)\n")
 		default:
 			if method.Response != "" {
 				fmt.Fprintf(&b, "\tvar out %s\n", method.ResponseValue)
@@ -795,6 +839,9 @@ func formEncodingArgs(encodings []engine.FormEncoding) string {
 			args.WriteString(", ContentType: ")
 			args.WriteString(strconv.Quote(encoding.ContentType))
 		}
+		if encoding.Base64 {
+			args.WriteString(", Base64: true")
+		}
 		args.WriteString("}")
 	}
 	return args.String()
@@ -807,26 +854,46 @@ func writeRequestBody(b *strings.Builder, method goMethod) {
 	errReturn := methodErrorReturn(method)
 	switch method.BodyKind {
 	case engine.BodyStream:
-		b.WriteString("\tif body != nil {\n\t\treq.BodyReader = body\n\t}\n")
+		if method.BodyRequired {
+			b.WriteString("\treq.BodyReader = body\n")
+		} else {
+			b.WriteString("\tif body != nil {\n\t\treq.BodyReader = body\n\t}\n")
+		}
 	case engine.BodyBinary:
 		b.WriteString("\treq.Body = body\n")
 	case engine.BodyText:
-		b.WriteString("\treq.Body = []byte(zhclient.Value(body))\n")
+		if method.BodyRequired {
+			b.WriteString("\treq.Body = []byte(zhclient.Value(body))\n")
+		} else {
+			b.WriteString("\tif body != nil {\n\t\treq.Body = []byte(zhclient.Value(body))\n\t}\n")
+		}
 	case engine.BodyForm:
-		b.WriteString("\tif body != nil {\n")
-		b.WriteString("\t\tdata, err := zhclient.FormBody(body" + formEncodingArgs(method.FormEncodings) + ")\n")
-		b.WriteString("\t\tif err != nil {\n\t\t\t" + errReturn + "\n\t\t}\n")
-		b.WriteString("\t\treq.Body = data\n\t}\n")
+		if method.BodyRequired {
+			b.WriteString("\tdata, err := zhclient.FormBody(body" + formEncodingArgs(method.FormEncodings) + ")\n")
+			b.WriteString("\tif err != nil {\n\t\t" + errReturn + "\n\t}\n")
+			b.WriteString("\treq.Body = data\n")
+		} else {
+			b.WriteString("\tif body != nil {\n")
+			b.WriteString("\t\tdata, err := zhclient.FormBody(body" + formEncodingArgs(method.FormEncodings) + ")\n")
+			b.WriteString("\t\tif err != nil {\n\t\t\t" + errReturn + "\n\t\t}\n")
+			b.WriteString("\t\treq.Body = data\n\t}\n")
+		}
 	case engine.BodyMultipart:
-		b.WriteString("\tif body != nil {\n")
-		b.WriteString("\t\tdata, contentType, err := zhclient.MultipartBody(body" + formEncodingArgs(method.FormEncodings) + ")\n")
-		b.WriteString("\t\tif err != nil {\n\t\t\t" + errReturn + "\n\t\t}\n")
-		b.WriteString("\t\treq.Body = data\n\t\treq.ContentType = contentType\n\t}\n")
+		if method.BodyRequired {
+			b.WriteString("\tdata, contentType, err := zhclient.MultipartBody(body" + formEncodingArgs(method.FormEncodings) + ")\n")
+			b.WriteString("\tif err != nil {\n\t\t" + errReturn + "\n\t}\n")
+			b.WriteString("\treq.Body = data\n\treq.ContentType = contentType\n")
+		} else {
+			b.WriteString("\tif body != nil {\n")
+			b.WriteString("\t\tdata, contentType, err := zhclient.MultipartBody(body" + formEncodingArgs(method.FormEncodings) + ")\n")
+			b.WriteString("\t\tif err != nil {\n\t\t\t" + errReturn + "\n\t\t}\n")
+			b.WriteString("\t\treq.Body = data\n\t\treq.ContentType = contentType\n\t}\n")
+		}
 	default:
 		if method.BodyRequired {
 			b.WriteString("\treq.JSON = body\n")
 		} else {
-			b.WriteString("\tif body != nil {\n\t\treq.JSON = body\n\t}\n")
+			fmt.Fprintf(b, "\tif %s {\n\t\treq.JSON = body\n\t}\n", method.BodyPresence)
 		}
 	}
 }
@@ -883,6 +950,12 @@ func writeQueryScalar(b *strings.Builder, param goParam) {
 	if param.Pointer {
 		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
 		write("\t\t\t", "*"+param.Field)
+		b.WriteString("\t\t}\n")
+		return
+	}
+	if param.GuardNil {
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		write("\t\t\t", param.Field)
 		b.WriteString("\t\t}\n")
 		return
 	}
@@ -995,6 +1068,12 @@ func writeHeaderParam(b *strings.Builder, param goParam, returnOnError string) {
 		b.WriteString("\t\t}\n")
 		return
 	}
+	if param.GuardNil {
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		fmt.Fprintf(b, "\t\t\theader.Set(%q, zhclient.Value(%s))\n", param.Name, param.Field)
+		b.WriteString("\t\t}\n")
+		return
+	}
 	fmt.Fprintf(b, "\t\theader.Set(%q, zhclient.Value(%s))\n", param.Name, param.Field)
 }
 
@@ -1028,6 +1107,16 @@ func writeCookieParam(b *strings.Builder, param goParam) {
 		fmt.Fprintf(
 			b,
 			"\t\t\tcookies = append(cookies, &http.Cookie{Name: %q, Value: zhclient.Value(*%s)})\n",
+			param.Name, param.Field,
+		)
+		b.WriteString("\t\t}\n")
+		return
+	}
+	if param.GuardNil {
+		fmt.Fprintf(b, "\t\tif %s != nil {\n", param.Field)
+		fmt.Fprintf(
+			b,
+			"\t\t\tcookies = append(cookies, &http.Cookie{Name: %q, Value: zhclient.Value(%s)})\n",
 			param.Name, param.Field,
 		)
 		b.WriteString("\t\t}\n")
@@ -1174,7 +1263,38 @@ func writeUnion(b *strings.Builder, def *typeIR) {
 	b.WriteString("\n")
 	fmt.Fprintf(b, "func (u %s) MarshalJSON() ([]byte, error) {\n", def.Name)
 	b.WriteString("\tif u.Value == nil {\n\t\treturn []byte(\"null\"), nil\n\t}\n")
-	b.WriteString("\treturn json.Marshal(u.Value)\n}\n")
+	b.WriteString("\tvar discriminator string\n")
+	b.WriteString("\tswitch u.Value.(type) {\n")
+	for _, variant := range union.Variants {
+		fmt.Fprintf(
+			b,
+			"\tcase %s, *%s:\n\t\tdiscriminator = %q\n",
+			variant.Type,
+			variant.Type,
+			variant.Value,
+		)
+	}
+	b.WriteString("\tdefault:\n")
+	fmt.Fprintf(b, "\t\treturn nil, fmt.Errorf(\"%s: unsupported variant %%T\", u.Value)\n", def.Name)
+	b.WriteString("\t}\n")
+	b.WriteString("\tdata, err := json.Marshal(u.Value)\n")
+	b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+	b.WriteString("\tif bytes.Equal(bytes.TrimSpace(data), []byte(\"null\")) {\n\t\treturn data, nil\n\t}\n")
+	b.WriteString("\tmembers := make(map[string]json.RawMessage)\n")
+	b.WriteString("\tif err := json.Unmarshal(data, &members); err != nil {\n\t\treturn nil, err\n\t}\n")
+	fmt.Fprintf(b, "\tif current, ok := members[%q]; ok {\n", union.Discriminator)
+	b.WriteString("\t\tvar value string\n")
+	b.WriteString("\t\tif err := json.Unmarshal(current, &value); err == nil && value != \"\" && value != discriminator {\n")
+	fmt.Fprintf(
+		b,
+		"\t\t\treturn nil, fmt.Errorf(\"%s: discriminator %%q does not match variant %%q\", value, discriminator)\n",
+		def.Name,
+	)
+	b.WriteString("\t\t}\n\t}\n")
+	b.WriteString("\tencoded, err := json.Marshal(discriminator)\n")
+	b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+	fmt.Fprintf(b, "\tmembers[%q] = encoded\n", union.Discriminator)
+	b.WriteString("\treturn json.Marshal(members)\n}\n")
 	b.WriteString("\n")
 	fmt.Fprintf(b, "func (u *%s) UnmarshalJSON(data []byte) error {\n", def.Name)
 	b.WriteString("\tif bytes.Equal(bytes.TrimSpace(data), []byte(\"null\")) {\n")
@@ -1378,6 +1498,33 @@ func importBlock(imports []string) string {
 	}
 	b.WriteString(")\n\n")
 	return b.String()
+}
+
+// commentLine renders text as one safe comment line. It collapses all
+// whitespace and control characters so spec metadata cannot inject directives
+// or additional source lines.
+func commentLine(text string) string {
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, text)
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// docWithExamples appends example values to generated documentation.
+func docWithExamples(doc string, examples ...any) string {
+	parts := make([]string, 0, len(examples)+1)
+	if doc = strings.TrimSpace(doc); doc != "" {
+		parts = append(parts, doc)
+	}
+	for _, example := range examples {
+		if text, ok := engine.ExampleJSON(example); ok {
+			parts = append(parts, "Example: "+text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func writeComment(b *strings.Builder, text string) {

@@ -1010,6 +1010,172 @@ func TestSessionRejectsCrossOriginRedirect(t *testing.T) {
 	}
 }
 
+func TestCredentialedClientRejectsCrossOriginRedirect(t *testing.T) {
+	var foreignCalls atomic.Int32
+	var foreignAuth atomic.Bool
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		foreignCalls.Add(1)
+		if r.Header.Get("Authorization") != "" {
+			foreignAuth.Store(true)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(foreign.Close)
+
+	main := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, foreign.URL+"/next", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(main.Close)
+
+	c, err := New(WithBaseURL(main.URL), WithBearerToken("secret"))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	err = c.Do(context.Background(), Request{Method: http.MethodGet, Path: "/start"}, nil)
+	if !errors.Is(err, errCrossOriginRedirect) {
+		t.Fatalf("Do() error = %v, want cross-origin redirect rejection", err)
+	}
+	if got := foreignCalls.Load(); got != 0 {
+		t.Errorf("foreign server calls = %d, want 0", got)
+	}
+	if foreignAuth.Load() {
+		t.Error("foreign redirect target received the bearer token")
+	}
+
+	anonymous, err := New(WithBaseURL(main.URL))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if err := anonymous.Do(context.Background(), Request{Method: http.MethodGet, Path: "/start"}, nil); err != nil {
+		t.Fatalf("anonymous Do() error = %v", err)
+	}
+	if got := foreignCalls.Load(); got != 1 {
+		t.Errorf("anonymous foreign server calls = %d, want 1", got)
+	}
+}
+
+func TestCSRFBootstrapRefreshesBeforeRetry(t *testing.T) {
+	const token = "csrf-token"
+	var csrfCalls, refreshCalls, noteCalls atomic.Int32
+	authorized := func(r *http.Request) bool {
+		cookie, err := r.Cookie("session")
+		return err == nil && cookie.Value == "valid"
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/csrf":
+			csrfCalls.Add(1)
+			if !authorized(r) {
+				writeProblem(w, http.StatusUnauthorized, "Unauthorized", "session expired")
+				return
+			}
+			w.Header().Set("X-CSRF-Token", token)
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/auth/refresh":
+			refreshCalls.Add(1)
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "valid", Path: "/"})
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/notes":
+			noteCalls.Add(1)
+			if !authorized(r) || r.Header.Get("X-CSRF-Token") != token {
+				writeProblem(w, http.StatusForbidden, "Forbidden", "CSRF token invalid")
+				return
+			}
+			writeJSON(w, http.StatusCreated, map[string]any{"id": 1})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithCookieAuth(),
+		WithCSRF(CSRFConfig{TokenPath: "/api/csrf"}),
+		WithSessionRefresh(RefreshConfig{Path: "/api/auth/refresh"}),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	var out map[string]any
+	if err := c.Do(context.Background(), Request{
+		Method: http.MethodPost,
+		Path:   "/api/notes",
+		JSON:   map[string]string{"title": "note"},
+	}, &out); err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if got := noteCalls.Load(); got != 1 {
+		t.Errorf("note calls = %d, want 1", got)
+	}
+	if got := refreshCalls.Load(); got != 1 {
+		t.Errorf("refresh calls = %d, want 1", got)
+	}
+	if got := csrfCalls.Load(); got != 2 {
+		t.Errorf("CSRF calls = %d, want 2", got)
+	}
+}
+
+func TestRefreshRetriesWithoutCSRFWhenBootstrapUnauthorized(t *testing.T) {
+	var csrfCalls, refreshCalls, meCalls atomic.Int32
+	authorized := func(r *http.Request) bool {
+		cookie, err := r.Cookie("session")
+		return err == nil && cookie.Value == "valid"
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/csrf":
+			csrfCalls.Add(1)
+			if !authorized(r) {
+				writeProblem(w, http.StatusUnauthorized, "Unauthorized", "session expired")
+				return
+			}
+			w.Header().Set("X-CSRF-Token", "csrf-token")
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/auth/refresh":
+			refreshCalls.Add(1)
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "valid", Path: "/"})
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/me":
+			meCalls.Add(1)
+			if !authorized(r) {
+				writeProblem(w, http.StatusUnauthorized, "Unauthorized", "session expired")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"id": 1})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithCookieAuth(),
+		WithCSRF(CSRFConfig{TokenPath: "/api/csrf"}),
+		WithSessionRefresh(RefreshConfig{Path: "/api/auth/refresh"}),
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	var out map[string]any
+	if err := c.Do(context.Background(), Request{
+		Method: http.MethodGet,
+		Path:   "/api/me",
+	}, &out); err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	if got := meCalls.Load(); got != 2 {
+		t.Errorf("me calls = %d, want 2", got)
+	}
+	if got := refreshCalls.Load(); got != 1 {
+		t.Errorf("refresh calls = %d, want 1", got)
+	}
+	if got := csrfCalls.Load(); got != 1 {
+		t.Errorf("CSRF calls = %d, want 1", got)
+	}
+}
+
 func TestSessionAllowsSameOriginRedirect(t *testing.T) {
 	const token = "csrf-token"
 	var redirected atomic.Int32
@@ -1372,5 +1538,238 @@ func TestSessionRedirectRejectsRewrittenOrigin(t *testing.T) {
 	}
 	if foreignCSRF.Load() {
 		t.Error("foreign redirect target received the CSRF token")
+	}
+}
+
+func TestCSRFBootstrapRefreshCoalesces(t *testing.T) {
+	var mu sync.Mutex
+	refreshed := false
+	refreshCalls, tokenCalls := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			mu.Lock()
+			tokenCalls++
+			ready := refreshed
+			mu.Unlock()
+			if !ready {
+				writeProblem(w, http.StatusUnauthorized, "Unauthorized", "session expired")
+				return
+			}
+			w.Header().Set("X-CSRF-Token", "token")
+			w.WriteHeader(http.StatusOK)
+		case "/refresh":
+			mu.Lock()
+			refreshCalls++
+			refreshed = true
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case "/notes":
+			if r.Header.Get("X-CSRF-Token") != "token" {
+				writeProblem(w, http.StatusForbidden, "Forbidden", "CSRF token is missing or invalid")
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithCookieAuth(),
+		WithCSRF(CSRFConfig{TokenPath: "/token"}),
+		WithSessionRefresh(RefreshConfig{Path: "/refresh"}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Go(func() {
+			errs <- c.Do(context.Background(), Request{
+				Method: http.MethodPost,
+				Path:   "/notes",
+			}, nil)
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("Do() error = %v", err)
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if refreshCalls != 1 {
+		t.Fatalf("refresh calls = %d, want 1", refreshCalls)
+	}
+	if tokenCalls == 0 {
+		t.Fatal("token endpoint was not called")
+	}
+}
+
+func TestCSRFBootstrapFailureIsNotRetried(t *testing.T) {
+	var mu sync.Mutex
+	tokenCalls, refreshCalls, noteCalls := 0, 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			mu.Lock()
+			tokenCalls++
+			mu.Unlock()
+			writeProblem(w, http.StatusUnauthorized, "Unauthorized", "session expired")
+		case "/refresh":
+			mu.Lock()
+			refreshCalls++
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case "/notes":
+			mu.Lock()
+			noteCalls++
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithCookieAuth(),
+		WithCSRF(CSRFConfig{TokenPath: "/token"}),
+		WithSessionRefresh(RefreshConfig{Path: "/refresh"}),
+		WithRetry(RetryConfig{MaxAttempts: 3, BaseDelay: time.Millisecond}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.Do(context.Background(), Request{Method: http.MethodPut, Path: "/notes"}, nil)
+	if err == nil {
+		t.Fatal("Do() error = nil, want a CSRF bootstrap error")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if tokenCalls != 2 {
+		t.Fatalf("token calls = %d, want 2", tokenCalls)
+	}
+	if refreshCalls != 1 {
+		t.Fatalf("refresh calls = %d, want 1", refreshCalls)
+	}
+	if noteCalls != 0 {
+		t.Fatalf("note calls = %d, want 0", noteCalls)
+	}
+}
+
+func TestCSRFRefetchRecoversExpiredSession(t *testing.T) {
+	var mu sync.Mutex
+	tokenCalls, refreshCalls, noteCalls := 0, 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			mu.Lock()
+			tokenCalls++
+			call := tokenCalls
+			mu.Unlock()
+			if call == 2 {
+				writeProblem(w, http.StatusUnauthorized, "Unauthorized", "session expired")
+				return
+			}
+			token := "token-1"
+			if call > 2 {
+				token = "token-2"
+			}
+			w.Header().Set("X-CSRF-Token", token)
+			w.WriteHeader(http.StatusOK)
+		case "/refresh":
+			mu.Lock()
+			refreshCalls++
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case "/notes":
+			mu.Lock()
+			noteCalls++
+			mu.Unlock()
+			if r.Header.Get("X-CSRF-Token") != "token-2" {
+				writeProblem(w, http.StatusForbidden, "Forbidden", "CSRF token is missing or invalid")
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithCookieAuth(),
+		WithCSRF(CSRFConfig{TokenPath: "/token"}),
+		WithSessionRefresh(RefreshConfig{Path: "/refresh"}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.FetchCSRFToken(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Do(context.Background(), Request{
+		Method: http.MethodPost,
+		Path:   "/notes",
+	}, nil); err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if refreshCalls != 1 {
+		t.Fatalf("refresh calls = %d, want 1", refreshCalls)
+	}
+	if tokenCalls != 3 {
+		t.Fatalf("token calls = %d, want 3", tokenCalls)
+	}
+	if noteCalls != 2 {
+		t.Fatalf("note calls = %d, want 2", noteCalls)
+	}
+}
+
+func TestCSRFTokenBodyIgnoresMaxErrorBytes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"token":"body-token-abcdefgh"}`))
+		case "/notes":
+			if r.Header.Get("X-CSRF-Token") != "body-token-abcdefgh" {
+				writeProblem(w, http.StatusForbidden, "Forbidden", "CSRF token is missing or invalid")
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := New(
+		WithBaseURL(srv.URL),
+		WithCSRF(CSRFConfig{TokenPath: "/token"}),
+		WithMaxErrorBytes(16),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Do(context.Background(), Request{
+		Method: http.MethodPost,
+		Path:   "/notes",
+	}, nil); err != nil {
+		t.Fatalf("Do() error = %v", err)
 	}
 }

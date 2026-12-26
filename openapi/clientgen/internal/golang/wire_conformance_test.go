@@ -71,8 +71,8 @@ type wireCase struct {
 }
 
 type wireMultipart struct {
-	Name  string                     ` + "`json:\"name\"`" + `
-	Files map[string]json.RawMessage ` + "`json:\"files\"`" + `
+	Name   string                     ` + "`json:\"name\"`" + `
+	Fields map[string]json.RawMessage ` + "`json:\"fields\"`" + `
 }
 
 type captured struct {
@@ -248,8 +248,7 @@ func assertMultipart(t *testing.T, got captured, want *wireMultipart) {
 		t.Fatalf("parse multipart content type: %v", err)
 	}
 	reader := multipart.NewReader(bytes.NewReader(got.body), params["boundary"])
-	fields := make(map[string]string)
-	files := make(map[string][][]byte)
+	fields := make(map[string][]string)
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
@@ -262,38 +261,24 @@ func assertMultipart(t *testing.T, got captured, want *wireMultipart) {
 		if err != nil {
 			t.Fatalf("read multipart data: %v", err)
 		}
-		if part.FileName() == "" {
-			fields[part.FormName()] = string(data)
-			continue
-		}
-		files[part.FormName()] = append(files[part.FormName()], data)
+		fields[part.FormName()] = append(fields[part.FormName()], string(data))
 	}
-	if fields["name"] != want.Name {
-		t.Errorf("multipart name = %q, want %q", fields["name"], want.Name)
+	if len(fields["name"]) != 1 || fields["name"][0] != want.Name {
+		t.Errorf("multipart name = %v, want %q", fields["name"], want.Name)
 	}
-	for name, raw := range want.Files {
-		values, err := fixtureFiles(raw)
+	for name, raw := range want.Fields {
+		values, err := fixtureValues(raw)
 		if err != nil {
-			t.Fatalf("decode fixture file %s: %v", name, err)
+			t.Fatalf("decode fixture field %s: %v", name, err)
 		}
-		gotFiles := files[name]
-		if len(gotFiles) != len(values) {
-			t.Errorf("multipart file %s count = %d, want %d", name, len(gotFiles), len(values))
-			continue
-		}
-		for i, value := range values {
-			decoded, err := base64.StdEncoding.DecodeString(value)
-			if err != nil {
-				t.Fatalf("decode fixture file %s: %v", name, err)
-			}
-			if !bytes.Equal(gotFiles[i], decoded) {
-				t.Errorf("multipart file %s[%d] = %q, want %q", name, i, gotFiles[i], decoded)
-			}
+		gotValues := fields[name]
+		if !reflect.DeepEqual(gotValues, values) {
+			t.Errorf("multipart field %s = %q, want %q", name, gotValues, values)
 		}
 	}
 }
 
-func fixtureFiles(raw json.RawMessage) ([]string, error) {
+func fixtureValues(raw json.RawMessage) ([]string, error) {
 	var one string
 	if err := json.Unmarshal(raw, &one); err == nil {
 		return []string{one}, nil

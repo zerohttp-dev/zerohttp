@@ -15,7 +15,8 @@ export {
   type RefreshConfig,
   type RefreshCoordinator,
 } from "./refresh.js"
-export { decodeBase64, encodeBase64, encodePathParam, formatCookieValue, formatDate, formatValue, parseHeaderBoolean, parseHeaderDate, parseHeaderNumber } from "./encoding.js"
+export { jsonBody, readLimited } from "./body.js"
+export { decodeBase64, encodeBase64, encodePathParam, formatCookieValue, formatDate, formatValue, parseHeaderBoolean, parseHeaderDate, parseHeaderInteger, parseHeaderNumber } from "./encoding.js"
 export {
   ApiError,
   DecodeError,
@@ -28,6 +29,7 @@ export { formBody, multipartBody } from "./form.js"
 export type { FormEncoding, FormEncodings, MultipartFile } from "./form.js"
 export { newIdempotencyKey } from "./idempotency.js"
 export {
+  CollectPagesError,
   PaginationError,
   PaginationInfo,
   collectPages,
@@ -36,7 +38,12 @@ export {
 } from "./pagination.js"
 export type { Preferences } from "./prefer.js"
 export { parsePrefer, preferHeader } from "./prefer.js"
-export { appendQuery, appendRawQuery, encodeQueryValueReserved } from "./query.js"
+export {
+  addQueryValue,
+  appendQuery,
+  appendRawQuery,
+  encodeQueryValueReserved,
+} from "./query.js"
 export { deepObject, joinObject, joinValues, objectValues } from "./params.js"
 export type { RateLimitInfo } from "./ratelimit.js"
 export { rateLimitFromHeaders } from "./ratelimit.js"

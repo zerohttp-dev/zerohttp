@@ -40,14 +40,15 @@ export function preferHeader(preferences: Preferences): string {
 /** Parses a Prefer or Preference-Applied header value. */
 export function parsePrefer(value: string): Preferences {
   const preferences: Preferences = {}
-  for (const rawItem of value.split(",")) {
-    const item = rawItem.trim()
+  for (const rawItem of splitOutsideQuotes(value, ",")) {
+    const item = (splitOutsideQuotes(rawItem, ";")[0] ?? "").trim()
     if (item === "") {
       continue
     }
     const equals = item.indexOf("=")
     const name = (equals < 0 ? item : item.slice(0, equals)).trim().toLowerCase()
-    const rawValue = equals < 0 ? "" : item.slice(equals + 1).trim().toLowerCase()
+    let rawValue = equals < 0 ? "" : item.slice(equals + 1).trim()
+    rawValue = unquote(rawValue).trim().toLowerCase()
     switch (name) {
       case "respond-async":
         if (rawValue === "") {
@@ -55,8 +56,11 @@ export function parsePrefer(value: string): Preferences {
         }
         break
       case "wait": {
+        if (!/^[+-]?\d+$/.test(rawValue)) {
+          break
+        }
         const seconds = Number(rawValue)
-        if (rawValue !== "" && Number.isInteger(seconds) && seconds >= 0) {
+        if (Number.isSafeInteger(seconds) && seconds >= 0) {
           preferences.waitSeconds = seconds
         }
         break
@@ -74,4 +78,43 @@ export function parsePrefer(value: string): Preferences {
     }
   }
   return preferences
+}
+
+function splitOutsideQuotes(value: string, separator: string): string[] {
+  const parts: string[] = []
+  let start = 0
+  let quoted = false
+  let escaped = false
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (quoted && char === "\\") {
+      escaped = true
+      continue
+    }
+    if (char === '"') {
+      quoted = !quoted
+      continue
+    }
+    if (char === separator && !quoted) {
+      parts.push(value.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(value.slice(start))
+  return parts
+}
+
+function unquote(value: string): string {
+  if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) {
+    return value
+  }
+  try {
+    return JSON.parse(value) as string
+  } catch {
+    return value.slice(1, -1)
+  }
 }

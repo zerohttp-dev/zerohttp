@@ -106,9 +106,9 @@ func TestTypeBuilderGoTypeBase(t *testing.T) {
 		wantErr string
 	}{
 		{name: "object", schema: objectWith(map[string]*openapi.Schema{"name": {Type: openapi.Type{openapi.TypeString}}}), want: "Inline"},
-		{name: "empty object", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeObject}}, want: "map[string]any"},
+		{name: "empty object", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeObject}}, wantErr: "unconstrained"},
 		{name: "map", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeObject}, AdditionalProperties: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}}, want: "map[string]string"},
-		{name: "array without items", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}}, want: "[]any"},
+		{name: "array without items", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}}, wantErr: "unconstrained"},
 		{name: "array", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}}, want: "[]string"},
 		{name: "primitive", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}, want: "string"},
 		{name: "union", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeInteger}}, want: "Inline"},

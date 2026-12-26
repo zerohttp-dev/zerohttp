@@ -1,5 +1,5 @@
 import { formatValue } from "./encoding.js"
-import type { QueryValues } from "./types.js"
+import type { QueryScalar, QueryValues } from "./types.js"
 
 /**
  * Appends query values to url. Names are written in sorted order and arrays
@@ -21,8 +21,27 @@ export function appendQuery(url: URL, query?: QueryValues): void {
       }
       continue
     }
-    url.searchParams.set(name, formatValue(value))
+    url.searchParams.append(name, formatValue(value))
   }
+}
+
+/**
+ * Adds one query value, keeping values already stored under the same name so
+ * object members and scalar parameters can share a wire name like Go.
+ */
+export function addQueryValue(
+  values: QueryValues,
+  name: string,
+  value: QueryScalar | readonly QueryScalar[],
+): void {
+  const existing = values[name]
+  if (existing === undefined || existing === null) {
+    values[name] = value
+    return
+  }
+  const previous = Array.isArray(existing) ? existing : [existing as QueryScalar]
+  const added = Array.isArray(value) ? value : [value]
+  values[name] = [...previous, ...added]
 }
 
 /** Appends raw query text using URL serialization. */

@@ -166,6 +166,98 @@ func TestPagination(t *testing.T) {
 	clienttest.TestGenerated(t, dir)
 }
 
+func TestGeneratedPaginationArguments(t *testing.T) {
+	pageHeaders := func() map[string]*openapi.Header {
+		integer := func() *openapi.Schema {
+			return &openapi.Schema{Type: openapi.Type{openapi.TypeInteger}}
+		}
+		return map[string]*openapi.Header{
+			"X-Total":       {Schema: integer()},
+			"X-Total-Pages": {Schema: integer()},
+			"X-Page":        {Schema: integer()},
+			"X-Per-Page":    {Schema: integer()},
+		}
+	}
+	pageBody := func() *openapi.MediaType {
+		return &openapi.MediaType{Schema: &openapi.Schema{
+			Type: openapi.Type{openapi.TypeArray},
+			Items: &openapi.Schema{
+				Type:   openapi.Type{openapi.TypeString},
+				Format: "date-time",
+			},
+		}}
+	}
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Pagination API", Version: "1.0.0"},
+		Paths: openapi.Paths{
+			"/orgs/{orgID}/items": {Get: &openapi.Operation{
+				OperationID: "listOrgItems",
+				Parameters: []*openapi.Parameter{
+					{Name: "orgID", In: "path", Required: true, Schema: &openapi.Schema{
+						Type: openapi.Type{openapi.TypeString},
+					}},
+					{Name: "page", In: "query", Schema: &openapi.Schema{
+						Type: openapi.Type{openapi.TypeInteger},
+					}},
+				},
+				Responses: openapi.Responses{"200": {
+					Description: "OK",
+					Headers:     pageHeaders(),
+					Content:     map[string]*openapi.MediaType{"application/json": pageBody()},
+				}},
+			}},
+			"/search": {Post: &openapi.Operation{
+				OperationID: "searchItems",
+				Parameters: []*openapi.Parameter{
+					{Name: "page", In: "query", Schema: &openapi.Schema{
+						Type: openapi.Type{openapi.TypeInteger},
+					}},
+				},
+				RequestBody: &openapi.RequestBody{
+					Required: true,
+					Content: map[string]*openapi.MediaType{"application/json": {Schema: &openapi.Schema{
+						Type: openapi.Type{openapi.TypeObject},
+						Properties: map[string]*openapi.Schema{
+							"query": {Type: openapi.Type{openapi.TypeString}},
+						},
+					}}},
+				},
+				Responses: openapi.Responses{"200": {
+					Description: "OK",
+					Headers:     pageHeaders(),
+					Content:     map[string]*openapi.MediaType{"application/json": pageBody()},
+				}},
+			}},
+		},
+	}
+
+	dir := t.TempDir()
+	if err := clientgen.Generate(doc, clientgen.Options{
+		Out:     dir,
+		Package: "paginationapi",
+		Module:  "example.com/sdk/paginationapi",
+	}); err != nil {
+		t.Fatalf("clientgen.Generate() error = %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "client.gen.go")) //nolint:gosec // test-controlled generated path
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := string(data)
+	for _, want := range []string{
+		"func (c *Client) ListOrgItemsPages(ctx context.Context, orgID string, params *ListOrgItemsParams) iter.Seq2[[]time.Time, error]",
+		"func (c *Client) SearchItemsPages(ctx context.Context, params *SearchItemsParams, body *SearchItemsRequest) iter.Seq2[[]time.Time, error]",
+		"c.ListOrgItems(ctx, orgID, next)",
+		"c.SearchItems(ctx, next, body)",
+	} {
+		if !strings.Contains(client, want) {
+			t.Errorf("client.gen.go does not contain %q:\n%s", want, client)
+		}
+	}
+	clienttest.CompileGenerated(t, dir)
+}
+
 func TestGeneratedConditionalPagination(t *testing.T) {
 	router := zh.NewRouter()
 	router.GET("/items", openapi.Handler[paginationTestRequest, []paginationTestItem](

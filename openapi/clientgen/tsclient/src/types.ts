@@ -14,11 +14,13 @@ export interface ProblemDetails {
   status?: number
   detail?: string
   instance?: string
-  errors?: Array<{
-    detail?: string
-    field?: string
-    pointer?: string
-  }>
+  errors?:
+    | Array<{
+        detail?: string
+        field?: string
+        pointer?: string
+      } | null>
+    | Record<string, string[]>
   [key: string]: unknown
 }
 
@@ -53,7 +55,7 @@ export interface ErrorDecoder {
 /** Per-call options shared by generated methods. */
 export interface CallOptions {
   /** Aborts the request when the signal fires. */
-  signal?: AbortSignal
+  signal?: AbortSignal | undefined
   /** Extra request headers for this call. */
   headers?: HeadersInit
 }
@@ -77,7 +79,7 @@ export interface RequestOptions {
   cookies?: readonly string[]
   headers?: HeadersInit
   body?: BodyInit | Uint8Array | null
-  signal?: AbortSignal
+  signal?: AbortSignal | undefined
   allowNotModified?: boolean
   errorDecoder?: ErrorDecoder
   /** Overrides the client base URL for this request. */

@@ -121,7 +121,7 @@ func TestGenerateMediaTypes(t *testing.T) {
 		"req.BodyReader = body",
 		"req.Body = []byte(zhclient.Value(body))",
 		"c.Client.DoStream(ctx, req)",
-		"io.ReadAll(stream.Body)",
+		"c.Client.DoText(ctx, req)",
 	} {
 		if !strings.Contains(normalized, want) {
 			t.Errorf("client is missing %q:\n%s", want, client)

@@ -156,6 +156,7 @@ func Generate(doc *openapi.Document, opts Options) error {
 		}, header)
 		lock.Runtime = TSRuntimePackage
 		lock.RuntimeVersion = TSRuntimeVersion
+		lock.RuntimeImport = opts.RuntimeImport
 	}
 	if err != nil {
 		return err
@@ -164,7 +165,7 @@ func Generate(doc *openapi.Document, opts Options) error {
 	if opts.IncludeDocument {
 		files = append(files, engine.File{
 			Path: "openapi.json",
-			Data: append(append([]byte(nil), specJSON...), '\n'),
+			Data: specJSON,
 		})
 	}
 	lockData, err := lockFileData(lock)
@@ -186,7 +187,7 @@ func Generate(doc *openapi.Document, opts Options) error {
 		})
 	}
 
-	return writeGeneratedFiles(opts.Out, files, opts.Check)
+	return writeGeneratedFiles(opts.Out, language, files, opts.Check)
 }
 
 type lockFile struct {
@@ -199,6 +200,8 @@ type lockFile struct {
 	SpecSHA256     string `json:"specSha256"`
 	Runtime        string `json:"runtime"`
 	RuntimeVersion string `json:"runtimeVersion"`
+	// RuntimeImport records a custom TypeScript runtime module specifier.
+	RuntimeImport string `json:"runtimeImport,omitempty"`
 }
 
 func lockFileData(lock lockFile) ([]byte, error) {
@@ -228,11 +231,81 @@ func validModulePath(path string) bool {
 		if part == "." || part == ".." {
 			return false
 		}
+		if !validModulePathElement(part) {
+			return false
+		}
 	}
 	return true
 }
 
-func writeGeneratedFiles(out string, files []engine.File, check bool) error {
+// validModulePathElement rejects elements Go refuses, including trailing
+// dots and Windows reserved device names.
+func validModulePathElement(part string) bool {
+	if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".") {
+		return false
+	}
+	base, _, _ := strings.Cut(part, ".")
+	switch strings.ToLower(base) {
+	case "con", "prn", "aux", "nul",
+		"com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+		"lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9":
+		return false
+	}
+	return true
+}
+
+// renderedFiles lists the renderer-owned files of each language. Generation
+// removes files of the current and previous language that the current run no
+// longer emits, and Check reports them as stale.
+var renderedFiles = map[string][]string{
+	"go": {"client.gen.go", "doc.gen.go", "models.gen.go", "params.gen.go"},
+	"ts": {
+		"client.gen.ts", "errors.gen.ts", "index.gen.ts",
+		"models.gen.ts", "params.gen.ts", "results.gen.ts",
+	},
+}
+
+func previousLanguage(out string) string {
+	data, err := os.ReadFile(filepath.Join(out, "zhclient.lock")) //nolint:gosec // path is under the caller-configured output directory
+	if err != nil {
+		return ""
+	}
+	var lock lockFile
+	if err := json.Unmarshal(data, &lock); err != nil {
+		return ""
+	}
+	return lock.Language
+}
+
+// staleFiles returns renderer files left in out by an earlier run that the
+// current run does not emit.
+func staleFiles(out, language string, files []engine.File) []string {
+	emitted := make(map[string]bool, len(files))
+	for _, file := range files {
+		emitted[file.Path] = true
+	}
+	languages := []string{language}
+	if previous := previousLanguage(out); previous != "" && previous != language {
+		languages = append(languages, previous)
+	}
+	var stale []string
+	seen := make(map[string]bool)
+	for _, lang := range languages {
+		for _, name := range renderedFiles[lang] {
+			if emitted[name] || seen[name] {
+				continue
+			}
+			seen[name] = true
+			if _, err := os.Stat(filepath.Join(out, filepath.FromSlash(name))); err == nil {
+				stale = append(stale, name)
+			}
+		}
+	}
+	sort.Strings(stale)
+	return stale
+}
+
+func writeGeneratedFiles(out, language string, files []engine.File, check bool) error {
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].Path < files[j].Path
 	})
@@ -253,6 +326,9 @@ func writeGeneratedFiles(out string, files []engine.File, check bool) error {
 				problems = append(problems, file.Path+" (out of date)")
 			}
 		}
+		for _, name := range staleFiles(out, language, files) {
+			problems = append(problems, name+" (stale)")
+		}
 		if len(problems) > 0 {
 			return fmt.Errorf(
 				"clientgen: generated output is out of date:\n  %s\nrun generation to update it",
@@ -260,6 +336,13 @@ func writeGeneratedFiles(out string, files []engine.File, check bool) error {
 			)
 		}
 		return nil
+	}
+
+	for _, name := range staleFiles(out, language, files) {
+		path := filepath.Join(out, filepath.FromSlash(name))
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("clientgen: remove stale file %s: %w", path, err)
+		}
 	}
 
 	for _, file := range files {

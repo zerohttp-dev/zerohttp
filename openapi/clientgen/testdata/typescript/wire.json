@@ -40,8 +40,8 @@
     },
     "multipart": {
       "name": "Ada",
-      "files": {
-        "avatar": "aGVsbG8=",
+      "fields": {
+        "avatar": ["aGVsbG8="],
         "attachments": ["d29ybGQ="]
       }
     }

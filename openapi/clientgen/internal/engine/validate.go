@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -145,6 +146,9 @@ func validatePathSchemas(item *openapi.PathItem, path string, components map[str
 		}
 		statuses := make([]string, 0, len(op.Responses))
 		for status := range op.Responses {
+			if isExtensionKey(status) {
+				continue
+			}
 			statuses = append(statuses, status)
 		}
 		sort.Strings(statuses)
@@ -158,7 +162,8 @@ func validatePathSchemas(item *openapi.PathItem, path string, components map[str
 }
 
 func validateParameterSchemas(parameter *openapi.Parameter, ptr string) error {
-	if parameter == nil {
+	if parameter == nil || parameter.Ref != "" {
+		// Reference Object siblings are ignored.
 		return nil
 	}
 	if len(parameter.Content) > 0 {
@@ -175,7 +180,8 @@ func validateRequestBodySchemas(
 	ptr string,
 	components map[string]*openapi.Schema,
 ) error {
-	if body == nil {
+	if body == nil || body.Ref != "" {
+		// Reference Object siblings are ignored.
 		return nil
 	}
 	if err := validateContentSchemas(body.Content, ptr+"/content"); err != nil {
@@ -224,7 +230,8 @@ func validateRequestBodySchemas(
 }
 
 func validateResponseSchemas(response *openapi.Response, ptr string) error {
-	if response == nil {
+	if response == nil || response.Ref != "" {
+		// Reference Object siblings are ignored.
 		return nil
 	}
 	if len(response.Links) > 0 {
@@ -269,7 +276,8 @@ func validateResponseSchemas(response *openapi.Response, ptr string) error {
 }
 
 func validateHeaderSchema(header *openapi.Header, ptr string) error {
-	if header == nil {
+	if header == nil || header.Ref != "" {
+		// Reference Object siblings are ignored.
 		return nil
 	}
 	if len(header.Content) > 0 {
@@ -361,6 +369,22 @@ func validateSchemaAt(schema *openapi.Schema, ptr string, depth int) error {
 			return err
 		}
 	}
+	if schema.Discriminator != nil && len(schema.AllOf) > 0 {
+		return fmt.Errorf(
+			"clientgen: %s: discriminator on allOf is not supported; move it to a oneOf schema",
+			ptr,
+		)
+	}
+	if len(schema.OneOf) > 0 && len(schema.AnyOf) > 0 {
+		return fmt.Errorf("clientgen: %s: oneOf and anyOf cannot be combined", ptr)
+	}
+	if (len(schema.OneOf) > 0 || len(schema.AnyOf) > 0) &&
+		slices.Contains(schema.Type, openapi.TypeNull) {
+		return fmt.Errorf(
+			"clientgen: %s: nullable oneOf or anyOf is not supported; add a null variant",
+			ptr,
+		)
+	}
 
 	names := make([]string, 0, len(schema.Properties))
 	for name := range schema.Properties {
@@ -439,6 +463,51 @@ func validateRefSiblings(schema *openapi.Schema, ptr string) error {
 	if schema.Discriminator != nil {
 		unsupported = append(unsupported, "discriminator")
 	}
+	if schema.MinLength != nil {
+		unsupported = append(unsupported, "minLength")
+	}
+	if schema.MaxLength != nil {
+		unsupported = append(unsupported, "maxLength")
+	}
+	if schema.Pattern != "" {
+		unsupported = append(unsupported, "pattern")
+	}
+	if schema.Minimum != nil {
+		unsupported = append(unsupported, "minimum")
+	}
+	if schema.Maximum != nil {
+		unsupported = append(unsupported, "maximum")
+	}
+	if schema.ExclusiveMinimum != nil {
+		unsupported = append(unsupported, "exclusiveMinimum")
+	}
+	if schema.ExclusiveMaximum != nil {
+		unsupported = append(unsupported, "exclusiveMaximum")
+	}
+	if schema.MultipleOf != nil {
+		unsupported = append(unsupported, "multipleOf")
+	}
+	if schema.MinItems != nil {
+		unsupported = append(unsupported, "minItems")
+	}
+	if schema.MaxItems != nil {
+		unsupported = append(unsupported, "maxItems")
+	}
+	if schema.UniqueItems {
+		unsupported = append(unsupported, "uniqueItems")
+	}
+	if schema.MinProperties != nil {
+		unsupported = append(unsupported, "minProperties")
+	}
+	if schema.MaxProperties != nil {
+		unsupported = append(unsupported, "maxProperties")
+	}
+	if schema.Const != nil {
+		unsupported = append(unsupported, "const")
+	}
+	// default, examples, contentEncoding, and contentMediaType are annotations
+	// that are also accepted, and ignored where the generator does not use
+	// them, on inline schemas. Keep them available on a $ref for parity.
 	if len(unsupported) > 0 {
 		return fmt.Errorf(
 			"clientgen: %s: $ref has unsupported sibling keywords: %s",

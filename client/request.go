@@ -59,9 +59,15 @@ type RequestEditor func(context.Context, *http.Request) error
 // error to abort the operation.
 type ResponseEditor func(context.Context, *http.Response) error
 
-// PathParam renders v as one escaped URL path segment.
+// PathParam renders v as one escaped URL path segment. Dot-only values are
+// percent-encoded so URL normalization cannot consume them.
 func PathParam(v any) string {
-	return url.PathEscape(Value(v))
+	value := Value(v)
+	switch value {
+	case ".", "..":
+		return strings.ReplaceAll(value, ".", "%2E")
+	}
+	return url.PathEscape(value)
 }
 
 // Value renders v for use in a path, query, header, or cookie parameter.

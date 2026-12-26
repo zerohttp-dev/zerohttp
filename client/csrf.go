@@ -31,6 +31,10 @@ type CSRFConfig struct {
 
 const defaultCSRFHeader = "X-CSRF-Token"
 
+// maxCSRFTokenBodyBytes bounds a token response body. It is independent of
+// WithMaxErrorBytes, which only limits error bodies.
+const maxCSRFTokenBodyBytes = 1 << 16
+
 type csrfManager struct {
 	client      *Client
 	tokenPath   string
@@ -194,9 +198,13 @@ func (m *csrfManager) fetchOnce(ctx context.Context, force bool, baseURL string)
 		allowRefresh: false,
 		skipRetry:    true,
 		skipCSRF:     true,
+		maxBodyBytes: maxCSRFTokenBodyBytes,
 	})
 	if err != nil {
 		return false, fmt.Errorf("client: fetch CSRF token: %w", err)
+	}
+	if !resp.session {
+		return false, errors.New("client: CSRF token response was redirected to another origin")
 	}
 
 	token := resp.header.Get(m.headerName)
@@ -217,11 +225,27 @@ func (m *csrfManager) fetchOnce(ctx context.Context, force bool, baseURL string)
 	return true, nil
 }
 
+// csrfBootstrapError marks a failure raised while fetching a CSRF token, so
+// refresh can retry without CSRF without mistaking a refresh-endpoint 401 for
+// a bootstrap failure.
+type csrfBootstrapError struct {
+	err error
+}
+
+func (e *csrfBootstrapError) Error() string { return e.err.Error() }
+
+func (e *csrfBootstrapError) Unwrap() error { return e.err }
+
 func isCSRFProblem(p *Problem) bool {
 	if p == nil {
 		return false
 	}
-	text := strings.ToLower(p.Title + " " + p.Detail)
+	parts := []string{p.Title, p.Detail}
+	for _, name := range []string{"message", "error"} {
+		if value, ok := p.Extensions[name].(string); ok {
+			parts = append(parts, value)
+		}
+	}
 
-	return strings.Contains(text, "csrf")
+	return strings.Contains(strings.ToLower(strings.Join(parts, " ")), "csrf")
 }

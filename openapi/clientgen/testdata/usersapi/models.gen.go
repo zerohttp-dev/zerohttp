@@ -309,18 +309,28 @@ type ProblemDetailErrorsItem struct {
 // UserCreateRequest is generated from the OpenAPI document.
 type UserCreateRequest struct {
 	// Age in years
+	//
+	// Example: 30
 	Age *int64 `json:"age,omitempty"`
 	// Display name
+	//
+	// Example: "Alice"
 	Name string `json:"name"`
 }
 
 // UserResponse is generated from the OpenAPI document.
 type UserResponse struct {
 	// Age in years
+	//
+	// Example: 30
 	Age *int64 `json:"age,omitempty"`
 	// User identifier
+	//
+	// Example: 1
 	ID *int64 `json:"id,omitempty"`
 	// Display name
+	//
+	// Example: "Alice"
 	Name *string `json:"name,omitempty"`
 }
 

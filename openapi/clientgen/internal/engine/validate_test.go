@@ -191,6 +191,27 @@ func TestValidateDocumentSchemas(t *testing.T) {
 			want: "not is not supported",
 		},
 		{
+			name: "discriminator on allOf",
+			doc: schemaDocument(
+				`{"type": "object", "allOf": [{"type": "object"}], "discriminator": {"propertyName": "kind"}}`,
+			),
+			want: "discriminator on allOf is not supported",
+		},
+		{
+			name: "oneOf and anyOf",
+			doc: schemaDocument(
+				`{"oneOf": [{"type": "string"}], "anyOf": [{"type": "integer"}]}`,
+			),
+			want: "oneOf and anyOf cannot be combined",
+		},
+		{
+			name: "nullable oneOf",
+			doc: schemaDocument(
+				`{"type": ["object", "null"], "oneOf": [{"type": "object"}]}`,
+			),
+			want: "nullable oneOf or anyOf is not supported",
+		},
+		{
 			name: "unknown type in union",
 			doc:  schemaDocument(`{"type": ["string", "bogus"]}`),
 			want: `unsupported type "bogus"`,
@@ -373,6 +394,9 @@ func TestValidateDocumentSchemasAllowsAnnotationsAndRefDirections(t *testing.T) 
 				"Base": {"type": "string", "$comment": "annotation", "x-internal": true},
 				"Good": {"type": "object", "properties": {
 					"value": {"$ref": "#/components/schemas/Base", "readOnly": true, "writeOnly": true},
+					"annotated": {"$ref": "#/components/schemas/Base", "default": "x",
+						"examples": ["x"], "contentEncoding": "base64",
+						"contentMediaType": "text/plain"},
 					"optional": {"anyOf": [{"type": "string"}, {"type": "null"}]},
 					"optionalFirst": {"anyOf": [{"type": "null"}, {"type": "string"}]},
 					"list": {"type": "array", "items": {"type": "string"}},

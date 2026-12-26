@@ -72,17 +72,25 @@ func (p Preferences) Header() (string, error) {
 }
 
 // Parse parses a Prefer or Preference-Applied header value. Unknown and
-// invalid preferences are ignored.
+// invalid preferences are ignored. Parameters after a semicolon and quoted
+// values are accepted.
 func Parse(header string) Preferences {
 	var p Preferences
-	for item := range strings.SplitSeq(header, ",") {
+	for _, item := range splitOutsideQuotes(header, ',') {
+		if parts := splitOutsideQuotes(item, ';'); len(parts) > 0 {
+			item = parts[0]
+		}
 		item = strings.TrimSpace(item)
 		if item == "" {
 			continue
 		}
-		name, value, _ := strings.Cut(item, "=")
+		name, value, hasValue := strings.Cut(item, "=")
 		name = strings.ToLower(strings.TrimSpace(name))
-		value = strings.ToLower(strings.TrimSpace(value))
+		value = strings.TrimSpace(value)
+		if hasValue {
+			value = unquote(value)
+		}
+		value = strings.ToLower(value)
 		switch Preference(name) {
 		case RespondAsync:
 			if value == "" {
@@ -90,8 +98,12 @@ func Parse(header string) Preferences {
 			}
 		case Wait:
 			seconds, err := strconv.ParseInt(value, 10, 64)
-			if err == nil && seconds >= 0 && seconds <= math.MaxInt64/int64(time.Second) {
-				p.Wait = time.Duration(seconds) * time.Second
+			if err == nil && seconds >= 0 && seconds <= maxWholeWaitSeconds+1 {
+				if seconds > maxWholeWaitSeconds {
+					p.Wait = time.Duration(math.MaxInt64)
+				} else {
+					p.Wait = time.Duration(seconds) * time.Second
+				}
 				p.HasWait = true
 			}
 		case Handling:
@@ -105,4 +117,40 @@ func Parse(header string) Preferences {
 		}
 	}
 	return p
+}
+
+const maxWholeWaitSeconds = int64(math.MaxInt64 / time.Second)
+
+// splitOutsideQuotes splits value on separator bytes that are not inside a
+// quoted string.
+func splitOutsideQuotes(value string, separator byte) []string {
+	var parts []string
+	start := 0
+	quoted := false
+	escaped := false
+	for i := 0; i < len(value); i++ {
+		switch c := value[i]; {
+		case escaped:
+			escaped = false
+		case quoted && c == '\\':
+			escaped = true
+		case c == '"':
+			quoted = !quoted
+		case c == separator && !quoted:
+			parts = append(parts, value[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, value[start:])
+}
+
+// unquote removes double quotes and backslash escapes from a quoted value.
+func unquote(value string) string {
+	if len(value) < 2 || value[0] != '"' || value[len(value)-1] != '"' {
+		return value
+	}
+	if unquoted, err := strconv.Unquote(value); err == nil {
+		return unquoted
+	}
+	return value[1 : len(value)-1]
 }

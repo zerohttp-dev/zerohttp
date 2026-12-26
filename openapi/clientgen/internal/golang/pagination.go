@@ -123,29 +123,40 @@ func writePaginationMethods(b *strings.Builder, methods []goMethod) {
 		if page == nil {
 			continue
 		}
+		signature := make([]string, 0, len(method.Args))
+		callArgs := make([]string, 0, len(method.Args))
+		for _, arg := range method.Args {
+			signature = append(signature, arg.Name+" "+arg.Type)
+			if arg.Name == "params" {
+				callArgs = append(callArgs, "next")
+				continue
+			}
+			callArgs = append(callArgs, arg.Name)
+		}
 		b.WriteString("\n")
 		fmt.Fprintf(b, "// %sPages iterates over the pages returned by %s.\n", method.Name, method.Name)
 		b.WriteString("//\n")
 		b.WriteString("// It starts with params and requests the next page while the response reports\n")
-		b.WriteString("// one. The caller's params are not modified. Request and response errors are\n")
-		b.WriteString("// yielded as they occur. A response without a page body, such as 304 Not\n")
-		b.WriteString("// Modified, stops iteration without yielding a page.\n")
+		b.WriteString("// one. Path and body arguments are sent with every request. The caller's\n")
+		b.WriteString("// params are not modified. Request and response errors are yielded as they\n")
+		b.WriteString("// occur. A response without a page body, such as 304 Not Modified, stops\n")
+		b.WriteString("// iteration without yielding a page.\n")
 		fmt.Fprintf(
 			b,
-			"func (c *Client) %sPages(ctx context.Context, params *%sParams) iter.Seq2[%s, error] {\n",
-			method.Name, method.Name, page.PageType,
+			"func (c *Client) %sPages(%s) iter.Seq2[%s, error] {\n",
+			method.Name, strings.Join(signature, ", "), page.PageType,
 		)
 		fmt.Fprintf(b, "\treturn func(yield func(%s, error) bool) {\n", page.PageType)
 		b.WriteString("\t\tnext := params\n")
 		b.WriteString("\t\tfor {\n")
-		fmt.Fprintf(b, "\t\t\tresult, err := c.%s(ctx, next)\n", method.Name)
+		fmt.Fprintf(b, "\t\t\tpageResult, err := c.%s(%s)\n", method.Name, strings.Join(callArgs, ", "))
 		b.WriteString("\t\t\tif err != nil {\n\t\t\t\tyield(nil, err)\n\t\t\t\treturn\n\t\t\t}\n")
-		fmt.Fprintf(b, "\t\t\tif result.%s == nil {\n\t\t\t\treturn\n\t\t\t}\n", page.ResultStatus)
-		b.WriteString("\t\t\tinfo, err := result.Pagination()\n")
+		fmt.Fprintf(b, "\t\t\tif pageResult.%s == nil {\n\t\t\t\treturn\n\t\t\t}\n", page.ResultStatus)
+		b.WriteString("\t\t\tpageInfo, err := pageResult.Pagination()\n")
 		b.WriteString("\t\t\tif err != nil {\n\t\t\t\tyield(nil, err)\n\t\t\t\treturn\n\t\t\t}\n")
-		fmt.Fprintf(b, "\t\t\tif !yield(*result.%s, nil) {\n\t\t\t\treturn\n\t\t\t}\n", page.ResultStatus)
-		b.WriteString("\t\t\tpage, ok := info.Next()\n")
-		b.WriteString("\t\t\tif !ok {\n\t\t\t\treturn\n\t\t\t}\n")
+		fmt.Fprintf(b, "\t\t\tif !yield(*pageResult.%s, nil) {\n\t\t\t\treturn\n\t\t\t}\n", page.ResultStatus)
+		b.WriteString("\t\t\tpageNumber, pageOK := pageInfo.Next()\n")
+		b.WriteString("\t\t\tif !pageOK {\n\t\t\t\treturn\n\t\t\t}\n")
 		fmt.Fprintf(b, "\t\t\tvar nextParams %sParams\n", method.Name)
 		b.WriteString("\t\t\tif next != nil {\n\t\t\t\tnextParams = *next\n\t\t\t}\n")
 		writePaginationPageAssignment(b, page)
@@ -161,16 +172,16 @@ func writePaginationPageAssignment(b *strings.Builder, page *goPagination) {
 	case strings.HasPrefix(goType, "zhclient.Optional[") && strings.HasSuffix(goType, "]"):
 		inner := strings.TrimSuffix(strings.TrimPrefix(goType, "zhclient.Optional["), "]")
 		if after, ok := strings.CutPrefix(inner, "*"); ok {
-			fmt.Fprintf(b, "\t\t\tpageValue := %s(page)\n", after)
+			fmt.Fprintf(b, "\t\t\tpageValue := %s(pageNumber)\n", after)
 			fmt.Fprintf(b, "\t\t\tnextParams.%s = zhclient.Some(&pageValue)\n", field)
 			return
 		}
-		fmt.Fprintf(b, "\t\t\tnextParams.%s = zhclient.Some(%s(page))\n", field, inner)
+		fmt.Fprintf(b, "\t\t\tnextParams.%s = zhclient.Some(%s(pageNumber))\n", field, inner)
 	case strings.HasPrefix(goType, "*"):
-		fmt.Fprintf(b, "\t\t\tpageValue := %s(page)\n", strings.TrimPrefix(goType, "*"))
+		fmt.Fprintf(b, "\t\t\tpageValue := %s(pageNumber)\n", strings.TrimPrefix(goType, "*"))
 		fmt.Fprintf(b, "\t\t\tnextParams.%s = &pageValue\n", field)
 	default:
-		fmt.Fprintf(b, "\t\t\tnextParams.%s = %s(page)\n", field, goType)
+		fmt.Fprintf(b, "\t\t\tnextParams.%s = %s(pageNumber)\n", field, goType)
 	}
 }
 

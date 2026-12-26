@@ -2,10 +2,12 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  CollectPagesError,
   HttpClient,
   PaginationError,
   SseDecodeError,
   SseStream,
+  addQueryValue,
   appendQuery,
   appendRawQuery,
   apiKeyAuth,
@@ -15,9 +17,12 @@ import {
   encodePathParam,
   formatCookieValue,
   formBody,
+  jsonBody,
   multipartBody,
   newIdempotencyKey,
   paginationFromHeaders,
+  parseHeaderDate,
+  parseHeaderInteger,
   parsePrefer,
   preferHeader,
   rateLimitFromHeaders,
@@ -88,6 +93,11 @@ test("path parameters match Go url.PathEscape", () => {
     encodePathParam("a/b:c?d=e&f@g$h+i'j(k)l*m!n,o;p q"),
     "a%2Fb:c%3Fd=e&f@g$h+i%27j%28k%29l%2Am%21n%2Co%3Bp%20q",
   )
+})
+
+test("path parameters reject dot segments that URL parsing collapses", () => {
+  assert.throws(() => encodePathParam("."), /dot segment/)
+  assert.throws(() => encodePathParam(".."), /dot segment/)
 })
 
 test("cookie values match Go net/http sanitizing", () => {
@@ -299,11 +309,271 @@ test("prefer headers build and parse", () => {
   })
 })
 
+test("form bodies escape like Go url.Values", () => {
+  assert.equal(
+    formBody({ value: "*~!'() +/" }),
+    "value=%2A~%21%27%28%29+%2B%2F",
+  )
+})
+
+test("JSON bodies reject numbers JSON cannot represent", () => {
+  assert.equal(jsonBody({ value: 1.5 }), '{"value":1.5}')
+  for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.throws(() => jsonBody({ value }), /non-finite/)
+    assert.throws(() => formBody({ meta: { value } }), /non-finite/)
+  }
+})
+
+test("query values append instead of replacing and keep __proto__", () => {
+  const query = Object.create(null)
+  addQueryValue(query, "tag", "a")
+  addQueryValue(query, "tag", "b")
+  addQueryValue(query, "__proto__", "safe")
+  const url = new URL("https://api.example.com/items")
+  appendQuery(url, query)
+  assert.deepEqual(url.searchParams.getAll("tag"), ["a", "b"])
+  assert.equal(url.searchParams.get("__proto__"), "safe")
+})
+
+test("error bodies stop at the cap when the stream stays open", async () => {
+  const chunk = new Uint8Array(16)
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(chunk)
+    },
+  })
+  const { fetch } = capture(() => new Response(stream, { status: 500 }))
+  const client = new HttpClient({
+    baseUrl: "https://api.example.com",
+    fetch,
+    maxErrorBytes: 16,
+  })
+  const error = await Promise.race([
+    client.requestJSON({ method: "GET", path: "/fail" }).then(
+      () => undefined,
+      (reason) => reason,
+    ),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("read hung at the byte cap")), 1000),
+    ),
+  ])
+  assert.ok(error instanceof Error)
+  assert.equal(error.body.byteLength, 16)
+})
+
+test("auth providers treat empty headers and query values as absent", async () => {
+  const context = {
+    url: new URL("https://api.example.com/items"),
+    init: { headers: new Headers({ Authorization: "" }) },
+  }
+  await bearerAuth("token").apply(context)
+  assert.equal(new Headers(context.init.headers).get("Authorization"), "Bearer token")
+
+  const queryContext = {
+    url: new URL("https://api.example.com/items?key="),
+    init: {},
+  }
+  await apiKeyAuth("key", "value", "query").apply(queryContext)
+  assert.equal(queryContext.url.searchParams.get("key"), "value")
+
+  const headerContext = {
+    url: new URL("https://api.example.com/items"),
+    init: { headers: new Headers({ "X-API-Key": "" }) },
+  }
+  await apiKeyAuth("X-API-Key", "secret").apply(headerContext)
+  assert.equal(new Headers(headerContext.init.headers).get("X-API-Key"), "secret")
+})
+
+function restoreGlobal(name, descriptor) {
+  if (descriptor === undefined) {
+    delete globalThis[name]
+    return
+  }
+  Object.defineProperty(globalThis, name, descriptor)
+}
+
+test("browser requests refuse generated Cookie headers", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "document")
+  Object.defineProperty(globalThis, "document", {
+    value: {},
+    configurable: true,
+  })
+  try {
+    const client = new HttpClient({ baseUrl: "https://api.example.com" })
+    await assert.rejects(
+      client.request({
+        method: "GET",
+        path: "/items",
+        cookies: ["session=abc"],
+      }),
+      /browsers cannot set Cookie headers/,
+    )
+  } finally {
+    restoreGlobal("document", descriptor)
+  }
+})
+
+test("browser workers refuse generated Cookie headers", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "WorkerGlobalScope",
+  )
+  Object.defineProperty(globalThis, "WorkerGlobalScope", {
+    value: function WorkerGlobalScope() {},
+    configurable: true,
+  })
+  try {
+    const client = new HttpClient({ baseUrl: "https://api.example.com" })
+    await assert.rejects(
+      client.request({
+        method: "GET",
+        path: "/items",
+        cookies: ["session=abc"],
+      }),
+      /browsers cannot set Cookie headers/,
+    )
+  } finally {
+    restoreGlobal("WorkerGlobalScope", descriptor)
+  }
+})
+
+test("integer and date headers are strict", () => {
+  assert.equal(parseHeaderInteger("42"), 42)
+  assert.throws(() => parseHeaderInteger("1.5"), /invalid integer/)
+  assert.throws(() => parseHeaderInteger("1e3"), /invalid integer/)
+  assert.throws(
+    () => parseHeaderDate("2024-02-31T00:00:00Z"),
+    /invalid date/,
+  )
+  assert.throws(
+    () => parseHeaderDate("2024-01-01T00:00:00+99:99"),
+    /invalid date/,
+  )
+  assert.throws(
+    () => parseHeaderDate("2024-01-01T00:00:00+00:60"),
+    /invalid date/,
+  )
+  assert.equal(
+    parseHeaderDate("2024-02-29T01:02:03+02:00").toISOString(),
+    "2024-02-28T23:02:03.000Z",
+  )
+})
+
+test("pagination flags agree with next and collectPages keeps partial items", async () => {
+  const info = paginationFromHeaders(
+    new Headers({
+      "X-Total": "10",
+      "X-Total-Pages": "5",
+      "X-Page": "5",
+      "X-Per-Page": "2",
+      "X-Next-Page": "5",
+    }),
+  )
+  assert.equal(info.next(), undefined)
+  assert.equal(info.hasNext, false)
+  assert.equal(info.hasPrev, true)
+
+  async function* failing() {
+    yield [1, 2]
+    throw new Error("boom")
+  }
+  const error = await collectPages(failing()).then(
+    () => undefined,
+    (reason) => reason,
+  )
+  assert.ok(error instanceof CollectPagesError)
+  assert.deepEqual(error.items, [1, 2])
+})
+
+test("prefer parsing rejects non-decimal waits and accepts parameters", () => {
+  assert.deepEqual(parsePrefer('wait="10", respond-async; foo="a,b"'), {
+    waitSeconds: 10,
+    respondAsync: true,
+  })
+  assert.deepEqual(parsePrefer("wait=0x10"), {})
+  assert.deepEqual(parsePrefer("wait=1e3"), {})
+})
+
+test("rate limit parsing rejects malformed windows and resets", () => {
+  const policy = rateLimitFromHeaders(
+    new Headers({ "RateLimit-Policy": '"d";q=1;w=-5' }),
+  )
+  assert.equal(policy.windowSeconds, undefined)
+  const rateLimit = rateLimitFromHeaders(
+    new Headers({ RateLimit: '"d";a=1;w=-2' }),
+  )
+  assert.equal(rateLimit.windowSeconds, undefined)
+  const trailing = rateLimitFromHeaders(
+    new Headers({ "X-RateLimit-Reset": "100abc" }),
+  )
+  assert.equal(trailing.reset, undefined)
+  const huge = rateLimitFromHeaders(
+    new Headers({ "X-RateLimit-Reset": "99999999999999999999" }),
+  )
+  assert.equal(huge.reset, undefined)
+})
+
 test("idempotency keys are UUID v4", () => {
   assert.match(
     newIdempotencyKey(),
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   )
+})
+
+test("SSE caps huge retry hints and clears event metadata after reconnecting", async () => {
+  const huge = new SseStream(
+    streamResponse(["retry: 999999999999\n\ndata: x\n\n"]),
+    { decode: sseString },
+  )
+  const event = await huge.next()
+  assert.equal(event.retryMs, 2_147_483_647)
+  await huge.close()
+
+  let reconnects = 0
+  const reconnect = async () => {
+    reconnects++
+    return streamResponse(["data: next\n\n"])
+  }
+  const stream = new SseStream(
+    streamResponse(["retry: 1\ndata: first\n\n"]),
+    { decode: sseString, reconnect, retryMs: 1 },
+  )
+  const first = await stream.next()
+  assert.equal(first.retryMs, 1)
+  const second = await stream.next()
+  assert.equal(second.retryMs, undefined)
+  assert.equal(reconnects, 1)
+  await stream.close()
+})
+
+test("SSE keeps the reconnection delay across reconnects", async () => {
+  const delays = []
+  const realSetTimeout = globalThis.setTimeout
+  globalThis.setTimeout = (callback, milliseconds, ...args) => {
+    delays.push(milliseconds)
+    return realSetTimeout(callback, 0, ...args)
+  }
+  let reconnects = 0
+  const reconnect = async () => {
+    reconnects++
+    if (reconnects > 1) {
+      return { status: 204, headers: new Headers(), body: null }
+    }
+    return streamResponse([])
+  }
+  const stream = new SseStream(
+    streamResponse(["retry: 60000\ndata: first\n\n"]),
+    { decode: sseString, reconnect, retryMs: 1 },
+  )
+  try {
+    const first = await stream.next()
+    assert.equal(first.retryMs, 60000)
+    assert.equal(await stream.next(), undefined)
+    assert.deepEqual(delays.slice(0, 2), [60000, 60000])
+  } finally {
+    globalThis.setTimeout = realSetTimeout
+    await stream.close()
+  }
 })
 
 test("SSE parses comments, event names, ids, retries, and multiline data", async () => {
@@ -359,6 +629,27 @@ test("SSE reconnects with Last-Event-ID", async () => {
   assert.deepEqual(events, ["a", "b"])
   assert.deepEqual(seen, ["1", "2"])
   assert.equal(calls, 2)
+})
+
+test("SSE close interrupts reconnect backoff", async () => {
+  let reconnects = 0
+  const stream = new SseStream(streamResponse([]), {
+    decode: sseString,
+    retryMs: 60000,
+    reconnect: async () => {
+      reconnects++
+      return { status: 204, headers: new Headers(), body: null }
+    },
+  })
+  const pending = stream.next()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  await stream.close()
+  const result = await Promise.race([
+    pending,
+    new Promise((resolve) => setTimeout(() => resolve("hung"), 250)),
+  ])
+  assert.equal(result, undefined)
+  assert.equal(reconnects, 0)
 })
 
 test("SSE reports decode errors without reconnecting", async () => {

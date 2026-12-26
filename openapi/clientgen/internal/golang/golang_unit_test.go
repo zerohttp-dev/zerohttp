@@ -1,6 +1,7 @@
 package golang
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,6 +24,45 @@ func TestResponseAccept(t *testing.T) {
 	}
 	if got := responseAccept([]*engine.Response{{HasContent: false, MediaType: "text/plain"}}); got != "" {
 		t.Fatalf("empty accept = %q", got)
+	}
+}
+
+func TestPaginationMethodsCarryMethodArgs(t *testing.T) {
+	method := goMethod{
+		Name: "ListOrgItems",
+		Args: []goArg{
+			{Name: "ctx", Type: "context.Context"},
+			{Name: "orgID", Type: "string"},
+			{Name: "params", Type: "*ListOrgItemsParams"},
+			{Name: "body", Type: "*SearchItemsRequest"},
+		},
+		Pagination: &goPagination{
+			ResultStatus: "Items",
+			PageType:     "[]time.Time",
+			PageField:    "Page",
+			PageGoType:   "*int64",
+		},
+	}
+	var b strings.Builder
+	writePaginationMethods(&b, []goMethod{method})
+	out := b.String()
+	for _, want := range []string{
+		"func (c *Client) ListOrgItemsPages(ctx context.Context, orgID string, params *ListOrgItemsParams, body *SearchItemsRequest) iter.Seq2[[]time.Time, error]",
+		"c.ListOrgItems(ctx, orgID, next, body)",
+		"pageNumber, pageOK := pageInfo.Next()",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("pagination method does not contain %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestClientImportsIncludePaginationPageType(t *testing.T) {
+	imports := clientImports(&goBuilder{methods: []goMethod{{
+		Pagination: &goPagination{PageType: "[]time.Time"},
+	}}})
+	if !slices.Contains(imports, `"time"`) {
+		t.Fatalf("client imports = %v, want time", imports)
 	}
 }
 
@@ -64,8 +104,13 @@ func TestWriteRequestBodyBranches(t *testing.T) {
 		},
 		{
 			name:   "optional JSON",
-			method: goMethod{BodyArg: "body", BodyKind: engine.BodyJSON},
+			method: goMethod{BodyArg: "body", BodyKind: engine.BodyJSON, BodyPresence: "body != nil"},
 			want:   "if body != nil",
+		},
+		{
+			name:   "optional nullable JSON",
+			method: goMethod{BodyArg: "body", BodyKind: engine.BodyJSON, BodyPresence: "body.IsSet()"},
+			want:   "if body.IsSet()",
 		},
 	}
 	for _, tt := range tests {
