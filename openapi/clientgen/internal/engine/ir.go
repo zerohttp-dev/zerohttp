@@ -335,8 +335,13 @@ func buildOperation(
 	}
 
 	serverOverride := append([]openapi.Server(nil), op.Servers...)
-	if len(serverOverride) == 0 {
-		serverOverride = append([]openapi.Server(nil), item.Servers...)
+	if len(serverOverride) == 0 && len(item.Servers) > 0 {
+		// Path-level servers only apply when they resolve. A relative
+		// override without an absolute document server would make both
+		// renderers fail a document that previously generated.
+		if _, err := ResolveServerURL(item.Servers[0], defaultServerURL(doc.Servers)); err == nil {
+			serverOverride = append([]openapi.Server(nil), item.Servers...)
+		}
 	}
 	servers := serverOverride
 	if len(servers) == 0 {
@@ -763,7 +768,7 @@ func buildResponses(method, path string, responses openapi.Responses, allowAny b
 
 	var entries []entry
 	for status, resp := range responses {
-		if resp == nil {
+		if resp == nil || isExtensionKey(status) {
 			continue
 		}
 		if !validResponseStatus(status) {
@@ -818,7 +823,7 @@ func buildFailures(method, path string, responses openapi.Responses, allowAny bo
 
 	entries := make([]entry, 0, len(responses))
 	for status, resp := range responses {
-		if resp == nil {
+		if resp == nil || isExtensionKey(status) {
 			continue
 		}
 		if !validResponseStatus(status) {
@@ -1515,6 +1520,12 @@ func ignoredHeaderParameter(name string) bool {
 	default:
 		return false
 	}
+}
+
+// isExtensionKey reports whether name is an OpenAPI specification extension.
+// Extension values are not responses even when they sit in a Responses object.
+func isExtensionKey(name string) bool {
+	return strings.HasPrefix(strings.ToLower(name), "x-")
 }
 
 // validResponseStatus reports whether status is a canonical OpenAPI response

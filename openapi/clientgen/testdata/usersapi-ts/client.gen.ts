@@ -43,9 +43,6 @@ export class Client {
     options?: CallOptions,
   ): Promise<Models.UsersListResponse> {
     const headers = new Headers(options?.headers)
-    if (!headers.has("Accept")) {
-      headers.set("Accept", "application/json")
-    }
     const query = Object.create(null) as QueryValues
     if (params?.limit != null) {
       addQueryValue(query, "limit", params.limit)
@@ -73,9 +70,6 @@ export class Client {
     options?: CallOptions,
   ): Promise<Models.UserResponse> {
     const headers = new Headers(options?.headers)
-    if (!headers.has("Accept")) {
-      headers.set("Accept", "application/json")
-    }
     if (!headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json")
     }
@@ -99,9 +93,6 @@ export class Client {
    */
   async getUser(id: number, options?: CallOptions): Promise<Models.UserResponse> {
     const headers = new Headers(options?.headers)
-    if (!headers.has("Accept")) {
-      headers.set("Accept", "application/json")
-    }
     const request: RequestOptions = {
       method: "GET",
       path: "/users/" + encodePathParam(id),
@@ -121,9 +112,6 @@ export class Client {
    */
   async deleteUser(id: number, options?: CallOptions): Promise<void> {
     const headers = new Headers(options?.headers)
-    if (!headers.has("Accept")) {
-      headers.set("Accept", "application/json")
-    }
     const request: RequestOptions = {
       method: "DELETE",
       path: "/users/" + encodePathParam(id),

@@ -67,7 +67,6 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
   private dataSize = 0
   private retryMs: number
   private hasRetry = false
-  private readonly initialRetryMs: number
   private readonly decode: SseDecoder<T>
   private readonly reconnect?: SseReconnect | undefined
   private readonly signal?: AbortSignal | undefined
@@ -78,7 +77,6 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
     this.reconnect = options.reconnect
     this.signal = options.signal
     this.retryMs = normalizeInitialRetry(options.retryMs)
-    this.initialRetryMs = this.retryMs
     if (stream.status === 204) {
       this.done = true
       return
@@ -171,7 +169,9 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
       this.data = []
       this.dataSize = 0
       this.pendingID = this.lastID
-      this.retryMs = this.initialRetryMs
+      // The reconnection delay persists for the life of the stream, matching
+      // EventSource and the Go runtime. The retry hint no longer belongs to
+      // the new connection, so new events do not report it.
       this.hasRetry = false
     }
   }

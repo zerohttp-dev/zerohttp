@@ -76,12 +76,18 @@ func TestObjectFieldsErrors(t *testing.T) {
 }
 
 func TestObjectByteMembers(t *testing.T) {
+	type octet uint8
 	type paramBytes []byte
 	type payload struct {
 		Digest paramBytes `json:"digest"`
 		Array  [3]byte    `json:"array"`
+		Named  [4]octet   `json:"named"`
 	}
-	value := payload{Digest: paramBytes("hello"), Array: [3]byte{1, 2, 3}}
+	value := payload{
+		Digest: paramBytes("hello"),
+		Array:  [3]byte{1, 2, 3},
+		Named:  [4]octet{1, 2, 3, 4},
+	}
 	values, err := ObjectValues(value)
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +97,9 @@ func TestObjectByteMembers(t *testing.T) {
 	}
 	if got := values.Get("array"); got != "AQID" {
 		t.Fatalf("ObjectValues() array = %q", got)
+	}
+	if got := values.Get("named"); got != "AQIDBA==" {
+		t.Fatalf("ObjectValues() named array = %q", got)
 	}
 	deep, err := DeepObject("filter", value)
 	if err != nil {

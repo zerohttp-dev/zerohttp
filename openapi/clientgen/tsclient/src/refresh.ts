@@ -213,15 +213,24 @@ export function browserRefreshCoordinator(
           return
         }
         const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), lockTimeoutMs)
+        let timedOut = false
+        const timer = setTimeout(() => {
+          timedOut = true
+          controller.abort()
+        }, lockTimeoutMs)
         try {
           await navigator.locks.request(
             lockName,
             { mode: "exclusive", signal: controller.signal },
-            execute,
+            async () => {
+              // The lock is held now. A slow refresh is not a lock timeout,
+              // and its error must reach the caller unchanged.
+              clearTimeout(timer)
+              return execute()
+            },
           )
         } catch (error) {
-          if (controller.signal.aborted) {
+          if (timedOut) {
             throw new Error(
               "client: timed out waiting for the session refresh lock",
             )

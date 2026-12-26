@@ -692,7 +692,9 @@ func (b *tsBuilder) oneOfExpr(
 		if err != nil {
 			return "", err
 		}
-		parts = append(parts, "("+expr+" & { "+
+		// Parenthesize the variant so a union expression intersects as a whole
+		// and cannot absorb the discriminator through precedence.
+		parts = append(parts, "(("+expr+") & { "+
 			tsPropertyName(disc.PropertyName)+": "+tsQuote(value)+" })")
 	}
 	return tsUnionParts(parts), nil

@@ -1279,6 +1279,7 @@ func writeUnion(b *strings.Builder, def *typeIR) {
 	b.WriteString("\t}\n")
 	b.WriteString("\tdata, err := json.Marshal(u.Value)\n")
 	b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+	b.WriteString("\tif bytes.Equal(bytes.TrimSpace(data), []byte(\"null\")) {\n\t\treturn data, nil\n\t}\n")
 	b.WriteString("\tmembers := make(map[string]json.RawMessage)\n")
 	b.WriteString("\tif err := json.Unmarshal(data, &members); err != nil {\n\t\treturn nil, err\n\t}\n")
 	fmt.Fprintf(b, "\tif current, ok := members[%q]; ok {\n", union.Discriminator)

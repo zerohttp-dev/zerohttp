@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"go.zerohttp.dev/zerohttp/v2/openapi"
 )
 
 // paginationCoreHeaders are the headers a response must declare before a
@@ -57,10 +59,17 @@ func UniqueArgName(base string, used map[string]bool) string {
 // DefaultServerURL returns the first declared server URL when it resolves
 // without variables, or the empty string.
 func DefaultServerURL(api *API) string {
-	if api == nil || len(api.Servers) == 0 {
+	if api == nil {
 		return ""
 	}
-	resolved, err := ResolveServerURL(api.Servers[0], "")
+	return defaultServerURL(api.Servers)
+}
+
+func defaultServerURL(servers []openapi.Server) string {
+	if len(servers) == 0 {
+		return ""
+	}
+	resolved, err := ResolveServerURL(servers[0], "")
 	if err != nil {
 		return ""
 	}

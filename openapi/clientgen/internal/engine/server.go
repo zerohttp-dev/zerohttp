@@ -66,6 +66,12 @@ func ResolveServerURL(server openapi.Server, base string) (string, error) {
 	if (ref.Scheme != "http" && ref.Scheme != "https") || ref.Host == "" {
 		return "", errors.New("server URL must be an absolute http or https URL")
 	}
+	// An empty variable default can leave an empty host label, which parses
+	// but can never connect.
+	host := strings.TrimSuffix(ref.Hostname(), ".")
+	if host == "" || strings.HasPrefix(host, ".") || strings.Contains(host, "..") {
+		return "", errors.New("server URL has an empty host name or label")
+	}
 	ref.Fragment = ""
 	return ref.String(), nil
 }

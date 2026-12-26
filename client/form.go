@@ -358,7 +358,11 @@ func byteSequence(value reflect.Value) ([]byte, bool) {
 	}
 	if value.Kind() == reflect.Array {
 		data := make([]byte, value.Len())
-		reflect.Copy(reflect.ValueOf(data), value)
+		for i := 0; i < value.Len(); i++ {
+			// reflect.Copy requires identical element types, so a named byte
+			// type such as [4]Octet must be converted element by element.
+			data[i] = byte(value.Index(i).Uint())
+		}
 		return data, true
 	}
 	return value.Bytes(), true

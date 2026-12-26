@@ -98,6 +98,23 @@ func TestFormBodyMap(t *testing.T) {
 	}
 }
 
+func TestFormBodyNamedByteArray(t *testing.T) {
+	type octet uint8
+	body, err := FormBody(struct {
+		Digest [4]octet `form:"digest"`
+	}{Digest: [4]octet{1, 2, 3, 4}})
+	if err != nil {
+		t.Fatalf("FormBody() error = %v", err)
+	}
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := values.Get("digest"); got != "AQIDBA==" {
+		t.Fatalf("digest = %q, want base64 text", got)
+	}
+}
+
 func TestFormBodyErrors(t *testing.T) {
 	if _, err := FormBody("scalar"); err == nil {
 		t.Fatal("FormBody() accepted a scalar")

@@ -49,6 +49,29 @@ func TestPathItemServersApplyToOperations(t *testing.T) {
 	}
 }
 
+func TestRelativePathServerWithoutDefaultIsIgnored(t *testing.T) {
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Servers", Version: "1.0.0"},
+		Paths: openapi.Paths{
+			"/items": {
+				Servers: []openapi.Server{{URL: "/v2"}},
+				Get: &openapi.Operation{
+					OperationID: "getItems",
+					Responses:   openapi.Responses{"204": {Description: "No Content"}},
+				},
+			},
+		},
+	}
+	api, err := BuildIR(doc, BuildOptions{})
+	if err != nil {
+		t.Fatalf("BuildIR() error = %v", err)
+	}
+	if got := api.Operations[0].ServerOverride; len(got) != 0 {
+		t.Fatalf("ServerOverride = %+v, want none", got)
+	}
+}
+
 func TestResolveServerURL(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -85,6 +108,14 @@ func TestResolveServerURL(t *testing.T) {
 				Variables: map[string]*openapi.ServerVariable{"unused": {Default: "x"}},
 			},
 			want: "https://api.example.com",
+		},
+		{
+			name: "empty path variable",
+			server: openapi.Server{
+				URL:       "https://api.example.com/{version}",
+				Variables: map[string]*openapi.ServerVariable{"version": {Default: ""}},
+			},
+			want: "https://api.example.com/",
 		},
 	}
 	for _, tt := range tests {
@@ -129,6 +160,14 @@ func TestResolveServerURLErrors(t *testing.T) {
 				Variables: map[string]*openapi.ServerVariable{"region": {Default: "a\n"}},
 			},
 			want: "invalid default",
+		},
+		{
+			name: "empty host variable",
+			server: openapi.Server{
+				URL:       "https://{region}.example.com/v1",
+				Variables: map[string]*openapi.ServerVariable{"region": {Default: ""}},
+			},
+			want: "host",
 		},
 		{name: "control URL", server: openapi.Server{URL: "https://example.com/a\nb"}, want: "control character"},
 		{name: "relative without base", server: openapi.Server{URL: "/v2"}, want: "relative"},

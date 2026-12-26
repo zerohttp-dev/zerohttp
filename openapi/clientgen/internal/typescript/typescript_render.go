@@ -1718,11 +1718,9 @@ func renderTSMethod(out *strings.Builder, method tsMethod) {
 		fmt.Fprintf(out, "  ): Promise<%s> {\n", returnType)
 	}
 	out.WriteString("    const headers = new Headers(options?.headers)\n")
-	accept := method.Accept
-	if accept == "" {
-		accept = "application/json"
+	if method.Accept != "" {
+		fmt.Fprintf(out, "    if (!headers.has(\"Accept\")) {\n      headers.set(\"Accept\", %s)\n    }\n", tsQuote(method.Accept))
 	}
-	fmt.Fprintf(out, "    if (!headers.has(\"Accept\")) {\n      headers.set(\"Accept\", %s)\n    }\n", tsQuote(accept))
 	renderTSQuery(out, method)
 	renderTSHeaders(out, method)
 	renderTSCookies(out, method)

@@ -394,6 +394,9 @@ func TestValidateDocumentSchemasAllowsAnnotationsAndRefDirections(t *testing.T) 
 				"Base": {"type": "string", "$comment": "annotation", "x-internal": true},
 				"Good": {"type": "object", "properties": {
 					"value": {"$ref": "#/components/schemas/Base", "readOnly": true, "writeOnly": true},
+					"annotated": {"$ref": "#/components/schemas/Base", "default": "x",
+						"examples": ["x"], "contentEncoding": "base64",
+						"contentMediaType": "text/plain"},
 					"optional": {"anyOf": [{"type": "string"}, {"type": "null"}]},
 					"optionalFirst": {"anyOf": [{"type": "null"}, {"type": "string"}]},
 					"list": {"type": "array", "items": {"type": "string"}},

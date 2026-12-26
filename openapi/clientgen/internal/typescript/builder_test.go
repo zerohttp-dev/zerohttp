@@ -195,9 +195,30 @@ func TestOneOfDiscriminatorNarrowsVariants(t *testing.T) {
 	if err := b.fillDeclBare(decl, schema, "ptr"); err != nil {
 		t.Fatal(err)
 	}
-	want := `(Cat & { kind: "cat" }) | (Dog & { kind: "dog" })`
+	want := `((Cat) & { kind: "cat" }) | ((Dog) & { kind: "dog" })`
 	if decl.Alias != want {
 		t.Fatalf("fillDeclBare() = %q, want %q", decl.Alias, want)
+	}
+}
+
+func TestOneOfDiscriminatorParenthesizesUnionVariant(t *testing.T) {
+	b := newTSBuilder(nil)
+	schema := &openapi.Schema{
+		OneOf: []*openapi.Schema{{
+			Type: openapi.Type{openapi.TypeObject, openapi.TypeNull},
+			Properties: map[string]*openapi.Schema{
+				"kind": {Type: openapi.Type{openapi.TypeString}, Const: "ghost"},
+			},
+		}},
+		Discriminator: &openapi.Discriminator{PropertyName: "kind"},
+	}
+	decl := &tsDecl{Name: "Pet"}
+	if err := b.fillDeclBare(decl, schema, "ptr"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(decl.Alias, "| null) & { kind: \"ghost\" }") ||
+		!strings.HasPrefix(decl.Alias, "((") {
+		t.Fatalf("fillDeclBare() = %q, want a parenthesized union variant", decl.Alias)
 	}
 }
 

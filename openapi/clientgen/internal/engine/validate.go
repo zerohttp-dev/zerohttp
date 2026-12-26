@@ -146,6 +146,9 @@ func validatePathSchemas(item *openapi.PathItem, path string, components map[str
 		}
 		statuses := make([]string, 0, len(op.Responses))
 		for status := range op.Responses {
+			if isExtensionKey(status) {
+				continue
+			}
 			statuses = append(statuses, status)
 		}
 		sort.Strings(statuses)
@@ -502,18 +505,9 @@ func validateRefSiblings(schema *openapi.Schema, ptr string) error {
 	if schema.Const != nil {
 		unsupported = append(unsupported, "const")
 	}
-	if schema.Default != nil {
-		unsupported = append(unsupported, "default")
-	}
-	if len(schema.Examples) > 0 {
-		unsupported = append(unsupported, "examples")
-	}
-	if schema.ContentEncoding != "" {
-		unsupported = append(unsupported, "contentEncoding")
-	}
-	if schema.ContentMediaType != "" {
-		unsupported = append(unsupported, "contentMediaType")
-	}
+	// default, examples, contentEncoding, and contentMediaType are annotations
+	// that are also accepted, and ignored where the generator does not use
+	// them, on inline schemas. Keep them available on a $ref for parity.
 	if len(unsupported) > 0 {
 		return fmt.Errorf(
 			"clientgen: %s: $ref has unsupported sibling keywords: %s",

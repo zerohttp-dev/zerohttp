@@ -144,6 +144,15 @@ func TestPetUnion(t *testing.T) {
 		t.Fatalf("null union = %#v", pet.Value)
 	}
 
+	var nilDog *PetDog
+	data, err = json.Marshal(Pet{Value: nilDog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "null" {
+		t.Fatalf("typed nil Marshal() = %s, want null", data)
+	}
+
 	if err := json.Unmarshal([]byte(` + "`" + `{"kind":"unknown"}` + "`" + `), &pet); err == nil {
 		t.Fatal("Unmarshal() accepted an unknown discriminator")
 	}

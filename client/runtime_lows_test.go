@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -48,6 +49,74 @@ func TestIsCSRFProblemExtensions(t *testing.T) {
 		if !isCSRFProblem(problem) {
 			t.Fatalf("isCSRFProblem(%s) = false, want true", member)
 		}
+	}
+}
+
+func TestCredentialRedirectsAreRefused(t *testing.T) {
+	var foreignHits atomic.Int32
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		foreignHits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(foreign.Close)
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, foreign.URL, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirector.Close)
+
+	check := func(t *testing.T, c *Client, req Request) {
+		t.Helper()
+		err := c.Do(context.Background(), req, nil)
+		if err == nil || !errors.Is(err, errCrossOriginRedirect) {
+			t.Fatalf("Do() error = %v, want a cross-origin redirect error", err)
+		}
+	}
+
+	t.Run("named security", func(t *testing.T) {
+		c, err := New(
+			WithBaseURL(redirector.URL),
+			WithSecurityBearerToken("bearer", "secret"),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, c, Request{
+			Method:   http.MethodGet,
+			Path:     "/",
+			Security: [][]SecurityScheme{{{Name: "bearer"}}},
+		})
+	})
+
+	t.Run("request cookies", func(t *testing.T) {
+		c, err := New(WithBaseURL(redirector.URL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, c, Request{
+			Method:  http.MethodGet,
+			Path:    "/",
+			Cookies: []*http.Cookie{{Name: "session", Value: "secret"}},
+		})
+	})
+
+	t.Run("custom jar", func(t *testing.T) {
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := New(
+			WithBaseURL(redirector.URL),
+			WithHTTPClient(&http.Client{Jar: jar}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, c, Request{Method: http.MethodGet, Path: "/"})
+	})
+
+	if got := foreignHits.Load(); got != 0 {
+		t.Fatalf("redirect target received %d requests, want 0", got)
 	}
 }
 

@@ -130,7 +130,9 @@ where it is `Date`; `byte` is base64 `string`; `binary` is `Uint8Array | Blob`
 in multipart bodies and `string` elsewhere; unconstrained schemas are
 `unknown`; and integers are `number`, so `int64` values beyond 2^53 lose
 precision. JSON bodies reject `NaN` and infinities instead of sending `null`.
-CSRF management and session refresh
+Both runtimes send `Accept: application/json` when an operation selects no
+other representation and the caller does not configure one. CSRF management
+and session refresh
 are available through `HttpClientOptions`. Cookie request parameters and
 cookie API keys throw in browsers, which cannot set `Cookie`. Cookie jars are
 browser-native in TypeScript; Node `fetch` does not persist cookies, so cookie
@@ -282,7 +284,8 @@ ignored, as OpenAPI 3.1 requires; the generated client owns those headers.
 
 Server variables are expanded from defaults. Relative server URLs resolve
 against the document server, and operation-level overrides set `BaseURL` for
-that call.
+that call. A relative path-level server without an absolute document server is
+ignored, so the client keeps using its configured base URL.
 
 ## Security
 

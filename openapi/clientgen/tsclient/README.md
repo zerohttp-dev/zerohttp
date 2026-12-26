@@ -70,7 +70,7 @@ Options:
 | `maxErrorBytes` | 1 MiB | Maximum error body read into memory. |
 | `apiVersion` | none | Value sent in the API version header. |
 | `apiVersionHeader` | `"API-Version"` | Header carrying the API version. |
-| `accept` | none | Default `Accept` for requests that do not set one. |
+| `accept` | `"application/json"` | Default `Accept` when neither the request nor a generated method sets one. |
 | `csrf` | none | CSRF token management for cookie sessions. |
 | `refresh` | none | Transparent session refresh on 401. |
 | `onUnauthorized` | none | Called when a session cannot be refreshed. |
@@ -157,15 +157,17 @@ const http = new HttpClient({
 ```
 
 Cookie request parameters and cookie API keys throw when the runtime detects a
-browser, because scripts cannot set `Cookie`. Send those values through
-`credentials` and a cookie-managing fetch instead.
+browser or a browser worker scope, because scripts cannot set `Cookie`. Send
+those values through `credentials` and a cookie-managing fetch instead.
 
 The runtime fetches a CSRF token before the first unsafe request, sends it,
 captures rotated tokens from response headers, and refetches and retries after
 a 403 whose body mentions CSRF; a rotated token on the 403 is reused without
 refetching the token path. A token response from another origin is refused,
-even when a custom fetch synthesizes it. A 401 on a non-auth path triggers one refresh
-and one retry; concurrent requests share the refresh. Managed session behavior
+even when a custom fetch synthesizes it. A 401 on a non-auth path triggers one
+refresh and one retry; concurrent requests share the refresh. If the token
+endpoint itself rejects an expired session, the refresh is retried once without
+CSRF so the two bootstrap paths cannot deadlock. Managed session behavior
 is scoped to the request's effective base URL, so operation-level servers on
 other hosts never receive the CSRF token or trigger a local refresh. Without a
 client base URL, each per-request base URL gets its own token and refresh state.
@@ -295,7 +297,9 @@ returns a UUID v4 for generated operations that accept an optional
 `sseString`, `sseBytes`, and `sseJson` build decoders for typed
 `SseStream<T>` responses. The stream parses comments, event names, IDs, retry
 delays, multiline data, BOM, and CRLF, reconnects with `Last-Event-ID`, and
-reports decode failures as `SseDecodeError` without reconnecting. A failed
-reconnect is returned to the caller rather than retried, matching the Go
-runtime; the reconnect callback can implement its own backoff. A 204 response
-ends the stream.
+reports decode failures as `SseDecodeError` without reconnecting. The retry
+delay advertised by the server persists across reconnections, while event
+metadata no longer reports the previous connection's hint. A failed reconnect
+is returned to the caller rather than retried, matching the Go runtime; the
+reconnect callback can implement its own backoff. A 204 response ends the
+stream.

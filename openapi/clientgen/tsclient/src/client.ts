@@ -27,6 +27,10 @@ import type {
 const defaultMaxErrorBytes = 1 << 20
 const defaultAPIVersionHeader = "API-Version"
 
+// csrfBootstrapFailures marks token endpoint errors so the refresh path can
+// retry without CSRF without changing the error type callers observe.
+const csrfBootstrapFailures = new WeakSet<ApiError>()
+
 /** Options shared by every request from one client. */
 export interface HttpClientOptions {
   /** Base URL for relative request paths. */
@@ -318,8 +322,18 @@ export class HttpClient {
     return manager
   }
 
-  private authPath(url: URL): string {
-    return url.pathname
+  private authPath(requestPath: string, url: URL): string {
+    if (isAbsoluteUrl(requestPath)) {
+      return url.pathname
+    }
+    // Auth paths are configured relative to the base URL, so compare the
+    // request path rather than the resolved pathname, which includes the base
+    // path prefix.
+    const path = requestPath.split(/[?#]/, 1)[0] ?? ""
+    if (path === "") {
+      return "/"
+    }
+    return path.startsWith("/") ? path : `/${path}`
   }
 
   private isSessionResponse(
@@ -355,13 +369,14 @@ export class HttpClient {
     const { url, session } = this.resolveSession(request)
     const csrf = this.csrfFor(session)
     const refresh = this.refreshFor(session)
-    const authPath = this.authPath(url)
+    const authPath = this.authPath(request.path, url)
     let csrfAttempts = 0
     let refreshed = false
 
     for (;;) {
       const revision = refresh?.revision() ?? 0
       const sentAt = Date.now()
+      const csrfToken = csrf?.tokenValue() ?? ""
       const response = await this.sendOnce(request, policy)
       if (isAborted(signal)) {
         await cancelBody(response)
@@ -387,6 +402,12 @@ export class HttpClient {
         isCSRFProblem(apiErr.problem, body)
       ) {
         csrfAttempts++
+        const rotated = response.headers.get(csrf.headerName) ?? ""
+        if (rotated !== "" && rotated !== csrfToken) {
+          // The rejected response supplied a usable token. Retry with it
+          // instead of asking the token endpoint again.
+          continue
+        }
         await abortable(() => csrf.fetch(true, this.csrfSender(session)), signal)
         continue
       }
@@ -471,7 +492,14 @@ export class HttpClient {
       policy.skipCSRF !== true &&
       !csrf.isSafe(method)
     ) {
-      await abortable(() => csrf.ensure(this.csrfSender(session)), request.signal)
+      try {
+        await abortable(() => csrf.ensure(this.csrfSender(session)), request.signal)
+      } catch (error) {
+        if (error instanceof ApiError) {
+          csrfBootstrapFailures.add(error)
+        }
+        throw error
+      }
     }
 
     appendQuery(url, request.query)
@@ -483,8 +511,8 @@ export class HttpClient {
     if (this.apiVersion !== undefined && !headers.has(this.apiVersionHeader)) {
       headers.set(this.apiVersionHeader, this.apiVersion)
     }
-    if (this.defaultAccept !== undefined && !headers.has("Accept")) {
-      headers.set("Accept", this.defaultAccept)
+    if (!headers.has("Accept")) {
+      headers.set("Accept", this.defaultAccept ?? "application/json")
     }
     if (request.cookies !== undefined && request.cookies.length > 0) {
       const existing = headers.get("Cookie")
@@ -541,9 +569,9 @@ export class HttpClient {
       fetchInit.duplex = "half"
     }
 
-    const response = await this.fetchImpl(finalURL, fetchInit)
+    let response = await this.fetchImpl(finalURL, fetchInit)
     if (noRedirect && isRedirectResponse(response)) {
-      return this.followSameOrigin(finalURL, fetchInit, response)
+      response = await this.followSameOrigin(finalURL, fetchInit, response)
     }
     if (csrf !== undefined && this.isSessionResponse(response, session)) {
       csrf.observe(response.headers)
@@ -614,14 +642,32 @@ export class HttpClient {
     if (this.refreshConfig === undefined) {
       throw new Error("client: session refresh is not configured")
     }
-    const response = await this.execute(
-      { method: "POST", path: this.refreshConfig.path, baseUrl },
-      {
-        allowRefresh: false,
-        noRedirect: true,
-        requireSameOrigin: true,
-      },
-    )
+    const request: RequestOptions = {
+      method: "POST",
+      path: this.refreshConfig.path,
+      baseUrl,
+    }
+    const policy: RequestPolicy = {
+      allowRefresh: false,
+      noRedirect: true,
+      requireSameOrigin: true,
+    }
+    let response: Response
+    try {
+      response = await this.execute(request, policy)
+    } catch (error) {
+      // An expired session can also reject the CSRF bootstrap. Retry the
+      // refresh once without a token so the two bootstrap paths cannot
+      // deadlock, mirroring the Go runtime.
+      if (
+        !(error instanceof ApiError) ||
+        error.status !== 401 ||
+        !csrfBootstrapFailures.has(error)
+      ) {
+        throw error
+      }
+      response = await this.execute(request, { ...policy, skipCSRF: true })
+    }
     try {
       await response.body?.cancel()
     } catch {

@@ -175,8 +175,13 @@ export function parseHeaderDate(value: string): Date {
   }
   let offset = 0
   if (match[8] !== "Z") {
+    const offsetHour = Number(match[10])
+    const offsetMinute = Number(match[11])
+    if (offsetHour > 24 || offsetMinute > 59) {
+      throw new Error(`client: invalid date header value ${JSON.stringify(value)}`)
+    }
     const sign = match[9] === "-" ? -1 : 1
-    offset = sign * (Number(match[10]) * 60 + Number(match[11])) * 60_000
+    offset = sign * (offsetHour * 60 + offsetMinute) * 60_000
   }
   const date = new Date(check.getTime() - offset)
   if (Number.isNaN(date.getTime())) {

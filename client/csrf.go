@@ -31,6 +31,10 @@ type CSRFConfig struct {
 
 const defaultCSRFHeader = "X-CSRF-Token"
 
+// maxCSRFTokenBodyBytes bounds a token response body. It is independent of
+// WithMaxErrorBytes, which only limits error bodies.
+const maxCSRFTokenBodyBytes = 1 << 16
+
 type csrfManager struct {
 	client      *Client
 	tokenPath   string
@@ -194,7 +198,7 @@ func (m *csrfManager) fetchOnce(ctx context.Context, force bool, baseURL string)
 		allowRefresh: false,
 		skipRetry:    true,
 		skipCSRF:     true,
-		maxBodyBytes: m.client.maxErrorBytes,
+		maxBodyBytes: maxCSRFTokenBodyBytes,
 	})
 	if err != nil {
 		return false, fmt.Errorf("client: fetch CSRF token: %w", err)

@@ -555,6 +555,38 @@ func TestBuildIRValidation(t *testing.T) {
 	}
 }
 
+func TestBuildIRSkipsResponseExtensions(t *testing.T) {
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Extensions", Version: "1.0.0"},
+		Paths: openapi.Paths{
+			"/items": {
+				Get: &openapi.Operation{
+					OperationID: "getItems",
+					Responses: openapi.Responses{
+						"200": {
+							Description: "OK",
+							Content: map[string]*openapi.MediaType{
+								"application/json": {Schema: &openapi.Schema{
+									Type: openapi.Type{openapi.TypeString},
+								}},
+							},
+						},
+						"x-vendor": {Description: "extension"},
+					},
+				},
+			},
+		},
+	}
+	api, err := BuildIR(doc, BuildOptions{})
+	if err != nil {
+		t.Fatalf("BuildIR() error = %v", err)
+	}
+	if len(api.Operations) != 1 || api.Operations[0].Success.Status != "200" {
+		t.Fatalf("operations = %+v", api.Operations)
+	}
+}
+
 func TestBuildOperation(t *testing.T) {
 	stringSchema := &openapi.Schema{Type: openapi.Type{openapi.TypeString}}
 	doc := &openapi.Document{
