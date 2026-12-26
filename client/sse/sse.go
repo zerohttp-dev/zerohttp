@@ -33,6 +33,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	zhclient "go.zerohttp.dev/client/v2"
@@ -312,6 +313,8 @@ type Stream[T any] struct {
 	closed      bool
 	done        bool
 	terminalErr error
+	mu          sync.Mutex
+	closeCh     chan struct{}
 }
 
 // NewStream wraps stream and reads events from it. It panics when ctx is nil,
@@ -344,6 +347,7 @@ func NewStream[T any](
 		decode:    cfg.Decode,
 		reconnect: cfg.Reconnect,
 		retry:     retry,
+		closeCh:   make(chan struct{}),
 	}
 	if stream.StatusCode == http.StatusNoContent {
 		events.done = true
@@ -360,51 +364,91 @@ func NewStream[T any](
 // LastEventID returns the most recently committed event ID. It is the value
 // sent when the stream reconnects.
 func (s *Stream[T]) LastEventID() string {
-	if s.decoder == nil {
+	s.mu.Lock()
+	decoder := s.decoder
+	s.mu.Unlock()
+	if decoder == nil {
 		return ""
 	}
-	return s.decoder.LastEventID()
+	return decoder.LastEventID()
 }
 
 // Response returns the current HTTP stream. It changes after a reconnection.
 func (s *Stream[T]) Response() *zhclient.Stream {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.stream
 }
 
 // Next returns the next event, reconnecting when the connection ends and a
 // reconnect function is configured. Server retry fields update the delay.
 func (s *Stream[T]) Next() (Event[T], error) {
+	s.mu.Lock()
 	if s.closed {
+		s.mu.Unlock()
 		return Event[T]{}, ErrClosed
 	}
 	if s.terminalErr != nil {
-		return Event[T]{}, s.terminalErr
+		err := s.terminalErr
+		s.mu.Unlock()
+		return Event[T]{}, err
 	}
 	if s.done {
+		s.mu.Unlock()
+		return Event[T]{}, io.EOF
+	}
+	decoder := s.decoder
+	s.mu.Unlock()
+	if decoder == nil {
 		return Event[T]{}, io.EOF
 	}
 	for {
-		event, err := s.decoder.Next()
+		event, err := decoder.Next()
 		if err == nil {
-			if s.decoder.HasRetry() {
-				s.retry = normalizeRetry(s.decoder.Retry())
+			s.mu.Lock()
+			if s.closed {
+				s.mu.Unlock()
+				return Event[T]{}, ErrClosed
 			}
+			if decoder.HasRetry() {
+				s.retry = normalizeRetry(decoder.Retry())
+			}
+			s.mu.Unlock()
 			return event, nil
 		}
 		var decodeErr *DecodeError
 		if errors.As(err, &decodeErr) || s.reconnect == nil {
+			s.mu.Lock()
+			closed := s.closed
+			s.mu.Unlock()
+			if closed {
+				return Event[T]{}, ErrClosed
+			}
 			return Event[T]{}, err
 		}
 		if ctxErr := s.ctx.Err(); ctxErr != nil {
 			return Event[T]{}, ctxErr
 		}
-		if s.decoder.HasRetry() {
-			s.retry = normalizeRetry(s.decoder.Retry())
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return Event[T]{}, ErrClosed
 		}
-		if err := wait(s.ctx, s.retry); err != nil {
+		if decoder.HasRetry() {
+			s.retry = normalizeRetry(decoder.Retry())
+		}
+		retry := s.retry
+		s.mu.Unlock()
+		if err := wait(s.ctx, retry, s.closeCh); err != nil {
 			return Event[T]{}, err
 		}
-		lastEventID := s.decoder.LastEventID()
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return Event[T]{}, ErrClosed
+		}
+		s.mu.Unlock()
+		lastEventID := decoder.LastEventID()
 		next, reconnectErr := s.reconnect(s.ctx, lastEventID)
 		if reconnectErr != nil {
 			return Event[T]{}, reconnectErr
@@ -412,22 +456,42 @@ func (s *Stream[T]) Next() (Event[T], error) {
 		if next == nil {
 			return Event[T]{}, errors.New("sse: reconnect returned an empty stream")
 		}
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			_ = next.Close()
+			return Event[T]{}, ErrClosed
+		}
+		old := s.stream
 		if next.StatusCode == http.StatusNoContent {
-			_ = s.stream.Close()
 			s.stream = next
 			s.done = true
+			s.mu.Unlock()
+			if old != nil {
+				_ = old.Close()
+			}
 			return Event[T]{}, io.EOF
 		}
 		if next.Body == nil {
+			s.mu.Unlock()
 			return Event[T]{}, errors.New("sse: reconnect returned an empty stream")
 		}
-		_ = s.stream.Close()
+		contentTypeErr := validateEventStream(next)
 		s.stream = next
-		if contentTypeErr := validateEventStream(next); contentTypeErr != nil {
+		if contentTypeErr != nil {
 			s.terminalErr = contentTypeErr
+			s.mu.Unlock()
+			if old != nil {
+				_ = old.Close()
+			}
 			return Event[T]{}, contentTypeErr
 		}
 		s.decoder = newDecoder(next.Body, s.decode, lastEventID)
+		decoder = s.decoder
+		s.mu.Unlock()
+		if old != nil {
+			_ = old.Close()
+		}
 	}
 }
 
@@ -451,11 +515,19 @@ func validateEventStream(stream *zhclient.Stream) error {
 
 // Close closes the current connection. It is safe to call more than once.
 func (s *Stream[T]) Close() error {
+	s.mu.Lock()
 	if s.closed {
+		s.mu.Unlock()
 		return nil
 	}
 	s.closed = true
-	return s.stream.Close()
+	close(s.closeCh)
+	stream := s.stream
+	s.mu.Unlock()
+	if stream == nil {
+		return nil
+	}
+	return stream.Close()
 }
 
 // Events iterates over events until the stream ends, the caller stops, or an
@@ -466,7 +538,7 @@ func (s *Stream[T]) Events() iter.Seq2[Event[T], error] {
 		for {
 			event, err := s.Next()
 			if err != nil {
-				if errors.Is(err, io.EOF) || s.ctx.Err() != nil {
+				if errors.Is(err, io.EOF) || errors.Is(err, ErrClosed) || s.ctx.Err() != nil {
 					return
 				}
 				yield(Event[T]{}, err)
@@ -479,12 +551,14 @@ func (s *Stream[T]) Events() iter.Seq2[Event[T], error] {
 	}
 }
 
-func wait(ctx context.Context, delay time.Duration) error {
+func wait(ctx context.Context, delay time.Duration, closed <-chan struct{}) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-closed:
+		return ErrClosed
 	case <-timer.C:
 		return nil
 	}

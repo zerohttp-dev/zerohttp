@@ -14,11 +14,13 @@ export interface ProblemDetails {
   status?: number
   detail?: string
   instance?: string
-  errors?: Array<{
-    detail?: string
-    field?: string
-    pointer?: string
-  }>
+  errors?:
+    | Array<{
+        detail?: string
+        field?: string
+        pointer?: string
+      } | null>
+    | Record<string, string[]>
   [key: string]: unknown
 }
 

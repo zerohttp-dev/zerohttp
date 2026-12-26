@@ -34,8 +34,10 @@
 // Managed CSRF and refresh apply only to requests on the client origin. A
 // same-origin [Request.BaseURL] override is used for the token and refresh
 // endpoints; an override on another origin is sent without the CSRF token and
-// never triggers a refresh. CSRF token requests refuse a redirect to another
-// origin, so the token cannot be forwarded there.
+// never triggers a refresh. Clients configured with credentials, a cookie jar,
+// CSRF, or refresh refuse redirects to another origin, so a redirect cannot
+// forward Authorization, Cookie, or CSRF headers to a different scheme, host,
+// or port.
 //
 // # Bearer tokens
 //

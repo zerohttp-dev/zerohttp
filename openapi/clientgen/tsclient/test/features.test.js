@@ -366,6 +366,27 @@ test("SSE reconnects with Last-Event-ID", async () => {
   assert.equal(calls, 2)
 })
 
+test("SSE close interrupts reconnect backoff", async () => {
+  let reconnects = 0
+  const stream = new SseStream(streamResponse([]), {
+    decode: sseString,
+    retryMs: 60000,
+    reconnect: async () => {
+      reconnects++
+      return { status: 204, headers: new Headers(), body: null }
+    },
+  })
+  const pending = stream.next()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  await stream.close()
+  const result = await Promise.race([
+    pending,
+    new Promise((resolve) => setTimeout(() => resolve("hung"), 250)),
+  ])
+  assert.equal(result, undefined)
+  assert.equal(reconnects, 0)
+})
+
 test("SSE reports decode errors without reconnecting", async () => {
   let reconnects = 0
   const stream = new SseStream(

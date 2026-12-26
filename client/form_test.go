@@ -320,6 +320,101 @@ func TestMultipartBodyEscapesMemberName(t *testing.T) {
 	}
 }
 
+type formNamedBytes []byte
+
+func TestFormBodyNamedByteTypes(t *testing.T) {
+	type payload struct {
+		Blob  formNamedBytes   `json:"blob"`
+		Array [3]byte          `json:"array"`
+		Blobs []formNamedBytes `json:"blobs"`
+		Raw   json.RawMessage  `json:"raw"`
+	}
+	body, err := FormBody(payload{
+		Blob:  formNamedBytes{1, 2, 3},
+		Array: [3]byte{4, 5, 6},
+		Blobs: []formNamedBytes{{1, 2, 3}, {4, 5, 6}},
+		Raw:   json.RawMessage(`{"a":1}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := url.ParseQuery(string(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := values.Get("blob"); got != "AQID" {
+		t.Fatalf("blob = %q", got)
+	}
+	if got := values.Get("array"); got != "BAUG" {
+		t.Fatalf("array = %q", got)
+	}
+	if got := values["blobs"]; len(got) != 2 || got[0] != "AQID" || got[1] != "BAUG" {
+		t.Fatalf("blobs = %v", got)
+	}
+	if got := values.Get("raw"); got != `{"a":1}` {
+		t.Fatalf("raw = %q", got)
+	}
+}
+
+func TestMultipartBodyNamedByteTypes(t *testing.T) {
+	type payload struct {
+		Blob  formNamedBytes   `json:"blob"`
+		Array [3]byte          `json:"array"`
+		Blobs []formNamedBytes `json:"blobs"`
+		Raw   json.RawMessage  `json:"raw"`
+	}
+	body, contentType, err := MultipartBody(payload{
+		Blob:  formNamedBytes{1, 2, 3},
+		Array: [3]byte{4, 5, 6},
+		Blobs: []formNamedBytes{{1, 2, 3}, {4, 5, 6}},
+		Raw:   json.RawMessage(`{"a":1}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	files := make(map[string][][]byte)
+	fields := make(map[string][]byte)
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := part.FormName()
+		if part.FileName() != "" {
+			files[name] = append(files[name], data)
+		} else {
+			fields[name] = data
+		}
+	}
+	if got := files["blob"]; len(got) != 1 || !bytes.Equal(got[0], []byte{1, 2, 3}) {
+		t.Fatalf("blob files = %v", got)
+	}
+	if got := files["array"]; len(got) != 1 || !bytes.Equal(got[0], []byte{4, 5, 6}) {
+		t.Fatalf("array files = %v", got)
+	}
+	if got := files["blobs"]; len(got) != 2 || !bytes.Equal(got[0], []byte{1, 2, 3}) {
+		t.Fatalf("blobs files = %v", got)
+	}
+	if got := fields["raw"]; string(got) != `{"a":1}` {
+		t.Fatalf("raw field = %q", got)
+	}
+	if _, ok := files["raw"]; ok {
+		t.Fatal("raw JSON value written as a file part")
+	}
+}
+
 func TestMultipartBodyRawMessageValuesAreFields(t *testing.T) {
 	type payload struct {
 		Tags []json.RawMessage `json:"tags"`

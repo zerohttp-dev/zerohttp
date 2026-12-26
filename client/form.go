@@ -221,21 +221,28 @@ func appendFormValue(
 	if (value.Kind() == reflect.Map || value.Kind() == reflect.Slice) && value.IsNil() {
 		return fields, nil
 	}
+	if value.Type() == reflect.TypeFor[json.RawMessage]() {
+		return append(fields, formField{name: name, value: string(value.Bytes())}), nil
+	}
+	if data, ok := byteSequence(value); ok {
+		return append(fields, formField{
+			name: name, value: data, file: true, contentType: encoding.ContentType,
+		}), nil
+	}
 
 	if value.Kind() == reflect.Slice || value.Kind() == reflect.Array {
-		if value.Type() == reflect.TypeFor[[]byte]() {
-			return append(fields, formField{
-				name: name, value: value.Bytes(), file: true, contentType: encoding.ContentType,
-			}), nil
-		}
-		if elem := value.Type().Elem(); elem == reflect.TypeFor[[]byte]() {
+		if elem := value.Type().Elem(); elem != reflect.TypeFor[json.RawMessage]() && isByteSequenceType(elem) {
 			for i := 0; i < value.Len(); i++ {
 				element := value.Index(i)
-				if element.IsNil() {
+				if element.Kind() == reflect.Slice && element.IsNil() {
+					continue
+				}
+				data, ok := byteSequence(element)
+				if !ok {
 					continue
 				}
 				fields = append(fields, formField{
-					name: name, value: element.Bytes(), file: true, contentType: encoding.ContentType,
+					name: name, value: data, file: true, contentType: encoding.ContentType,
 				})
 			}
 			return fields, nil
@@ -310,8 +317,11 @@ func appendFormElement(fields []formField, name string, value reflect.Value) ([]
 	if formTextValue(value) {
 		return append(fields, formField{name: name, value: value.Interface()}), nil
 	}
-	if value.Type() == reflect.TypeFor[[]byte]() {
-		return append(fields, formField{name: name, value: value.Bytes()}), nil
+	if value.Type() == reflect.TypeFor[json.RawMessage]() {
+		return append(fields, formField{name: name, value: string(value.Bytes())}), nil
+	}
+	if data, ok := byteSequence(value); ok {
+		return append(fields, formField{name: name, value: data, file: true}), nil
 	}
 	if value.Kind() == reflect.Struct || value.Kind() == reflect.Map ||
 		value.Kind() == reflect.Slice || value.Kind() == reflect.Array {
@@ -322,6 +332,25 @@ func appendFormElement(fields []formField, name string, value reflect.Value) ([]
 		return append(fields, formField{name: name, value: string(encoded)}), nil
 	}
 	return append(fields, formField{name: name, value: value.Interface()}), nil
+}
+
+func byteSequence(value reflect.Value) ([]byte, bool) {
+	if value.Kind() != reflect.Slice && value.Kind() != reflect.Array {
+		return nil, false
+	}
+	if value.Type().Elem().Kind() != reflect.Uint8 {
+		return nil, false
+	}
+	if value.Kind() == reflect.Array {
+		data := make([]byte, value.Len())
+		reflect.Copy(reflect.ValueOf(data), value)
+		return data, true
+	}
+	return value.Bytes(), true
+}
+
+func isByteSequenceType(t reflect.Type) bool {
+	return (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && t.Elem().Kind() == reflect.Uint8
 }
 
 func formTextValue(value reflect.Value) bool {

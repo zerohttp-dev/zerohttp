@@ -320,6 +320,7 @@ type Client struct {
 	csrfManagers     map[string]*csrfManager
 	refreshManagers  map[string]*refreshManager
 	managersMu       sync.Mutex
+	redirectGuard    bool
 	unauthorized     func()
 	userAgent        string
 	maxErrorBytes    int64
@@ -378,7 +379,10 @@ func New(opts ...Option) (*Client, error) {
 		}
 		httpClient.Jar = jar
 	}
-	if cfg.csrf != nil || cfg.refresh != nil {
+	redirectGuard := cfg.csrf != nil || cfg.refresh != nil ||
+		cfg.tokenSource != nil || cfg.basic != nil || cfg.apiKey != nil ||
+		cfg.cookieAuth || cfg.jar != nil
+	if redirectGuard {
 		httpClient.CheckRedirect = sessionRedirectGuard(httpClient.CheckRedirect)
 	}
 
@@ -399,6 +403,7 @@ func New(opts ...Option) (*Client, error) {
 		defaultAccept:    cfg.defaultAccept,
 		csrfManagers:     make(map[string]*csrfManager),
 		refreshManagers:  make(map[string]*refreshManager),
+		redirectGuard:    redirectGuard,
 	}
 	if cfg.csrf != nil {
 		copied := *cfg.csrf
@@ -586,12 +591,12 @@ func prepareRequest(req Request) ([]byte, string, bool, error) {
 }
 
 type doOptions struct {
-	allowCSRF     bool
-	allowRefresh  bool
-	skipRetry     bool
-	skipCSRF      bool
-	guardRedirect bool
-	stream        bool
+	allowCSRF      bool
+	allowRefresh   bool
+	skipRetry      bool
+	skipCSRF       bool
+	refreshRequest bool
+	stream         bool
 }
 
 type attemptState struct {
@@ -713,7 +718,15 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	}
 	if csrf != nil && !opts.skipCSRF && !csrf.isSafe(req.Method) {
 		if err := csrf.ensure(ctx, sessionBase); err != nil {
-			return nil, err
+			if !opts.refreshRequest && isUnauthorizedProblem(err) {
+				if refresh := c.refreshManager(sessionBase); refresh != nil &&
+					refresh.refreshWithoutCSRF(ctx, 0, true, sessionBase) == nil {
+					err = csrf.ensure(ctx, sessionBase)
+				}
+			}
+			if err != nil {
+				return nil, &csrfBootstrapError{err: err}
+			}
 		}
 	}
 
@@ -757,7 +770,7 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	}
 	csrfSensitive := csrf != nil &&
 		(opts.skipCSRF || (!csrf.isSafe(req.Method) && header.Get(csrf.headerName) != ""))
-	redirectSensitive := csrfSensitive || (opts.guardRedirect && session)
+	redirectSensitive := csrfSensitive || c.redirectGuard
 	if len(query) > 0 {
 		merged, err := url.ParseQuery(u.RawQuery)
 		if err != nil {

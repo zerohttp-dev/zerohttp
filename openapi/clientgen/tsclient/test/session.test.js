@@ -524,7 +524,7 @@ test("a JSON message still triggers CSRF recovery", async () => {
   assert.equal(header(calls[3].init, "X-CSRF-Token"), "fresh")
 })
 
-test("fieldErrors ignores a non-array errors member", async () => {
+test("fieldErrors reads map-shaped errors", async () => {
   const { fetch } = scripted([
     json({ errors: { email: ["is invalid"] } }, 422),
   ])
@@ -534,7 +534,7 @@ test("fieldErrors ignores a non-array errors member", async () => {
     client.requestJSON({ method: "GET", path: "/api/me" }),
     (error) => {
       assert.ok(error instanceof ApiError)
-      assert.deepEqual(error.fieldErrors, {})
+      assert.deepEqual({ ...error.fieldErrors }, { email: ["is invalid"] })
       return true
     },
   )

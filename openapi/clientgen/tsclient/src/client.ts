@@ -638,9 +638,16 @@ export class HttpClient {
 
 /** Decodes a JSON response body into T. */
 export function jsonResponse<T>(): ResponseDecoder<T> {
-  return ({ status, body }) => {
+  return ({ status, headers, body }) => {
     if (body.byteLength === 0) {
-      return undefined as T
+      throw new DecodeError(status, new Error("empty response body"))
+    }
+    const contentType = headers.get("Content-Type")
+    if (!isJSONContentType(contentType)) {
+      throw new DecodeError(
+        status,
+        new Error(`unexpected content type ${JSON.stringify(contentType ?? "")}`),
+      )
     }
     try {
       return JSON.parse(new TextDecoder().decode(body)) as T
@@ -648,6 +655,18 @@ export function jsonResponse<T>(): ResponseDecoder<T> {
       throw new DecodeError(status, error)
     }
   }
+}
+
+function isJSONContentType(contentType: string | null): boolean {
+  if (contentType === null || contentType.trim() === "") {
+    return true
+  }
+  const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  return (
+    mediaType === "application/json" ||
+    mediaType === "application/problem+json" ||
+    mediaType.endsWith("+json")
+  )
 }
 
 /** Decodes a response body as UTF-8 text. */

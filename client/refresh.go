@@ -92,6 +92,23 @@ func (m *refreshManager) revision() uint64 {
 // Concurrent callers share one in-flight request. force ignores since. baseURL
 // overrides the client base URL for the refresh request.
 func (m *refreshManager) refresh(ctx context.Context, since uint64, force bool, baseURL string) error {
+	return m.doRefresh(ctx, since, force, baseURL, true)
+}
+
+// refreshWithoutCSRF refreshes the session without bootstrapping a CSRF token.
+// It is used when the token endpoint itself requires an authenticated session,
+// which would otherwise make refresh and CSRF recovery wait on each other.
+func (m *refreshManager) refreshWithoutCSRF(ctx context.Context, since uint64, force bool, baseURL string) error {
+	return m.doRefresh(ctx, since, force, baseURL, false)
+}
+
+func (m *refreshManager) doRefresh(
+	ctx context.Context,
+	since uint64,
+	force bool,
+	baseURL string,
+	allowCSRF bool,
+) error {
 	for {
 		m.mu.Lock()
 		if !force && m.generation > since {
@@ -123,18 +140,15 @@ func (m *refreshManager) refresh(ctx context.Context, since uint64, force bool, 
 		m.refreshing = call
 		m.mu.Unlock()
 
-		resp, err := m.client.do(ctx, Request{
-			Method:  http.MethodPost,
-			Path:    m.path,
-			BaseURL: baseURL,
-		}, nil, "", doOptions{
-			allowCSRF:     true,
-			allowRefresh:  false,
-			skipRetry:     true,
-			guardRedirect: true,
-		})
-		if err == nil && !resp.session {
-			err = errors.New("client: refresh response was redirected to another origin")
+		err := m.sendRefresh(ctx, baseURL, allowCSRF)
+		var bootstrapErr *csrfBootstrapError
+		if err != nil && allowCSRF && errors.As(err, &bootstrapErr) &&
+			isUnauthorizedProblem(bootstrapErr) {
+			// The CSRF bootstrap was rejected. Try the refresh once without a
+			// CSRF token so an authenticated token endpoint cannot deadlock
+			// session recovery. A 401 from the refresh endpoint itself is not
+			// retried, so it still reaches the unauthorized handler.
+			err = m.sendRefresh(ctx, baseURL, false)
 		}
 
 		m.mu.Lock()
@@ -148,4 +162,22 @@ func (m *refreshManager) refresh(ctx context.Context, since uint64, force bool, 
 
 		return err
 	}
+}
+
+func (m *refreshManager) sendRefresh(ctx context.Context, baseURL string, allowCSRF bool) error {
+	resp, err := m.client.do(ctx, Request{
+		Method:  http.MethodPost,
+		Path:    m.path,
+		BaseURL: baseURL,
+	}, nil, "", doOptions{
+		allowCSRF:      allowCSRF,
+		allowRefresh:   false,
+		skipRetry:      true,
+		skipCSRF:       !allowCSRF,
+		refreshRequest: true,
+	})
+	if err == nil && !resp.session {
+		err = errors.New("client: refresh response was redirected to another origin")
+	}
+	return err
 }

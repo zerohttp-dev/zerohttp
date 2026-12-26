@@ -217,6 +217,17 @@ func (m *csrfManager) fetchOnce(ctx context.Context, force bool, baseURL string)
 	return true, nil
 }
 
+// csrfBootstrapError marks a failure raised while fetching a CSRF token, so
+// refresh can retry without CSRF without mistaking a refresh-endpoint 401 for
+// a bootstrap failure.
+type csrfBootstrapError struct {
+	err error
+}
+
+func (e *csrfBootstrapError) Error() string { return e.err.Error() }
+
+func (e *csrfBootstrapError) Unwrap() error { return e.err }
+
 func isCSRFProblem(p *Problem) bool {
 	if p == nil {
 		return false

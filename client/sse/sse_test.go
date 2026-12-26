@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -463,6 +464,62 @@ func TestStreamContextCancellation(t *testing.T) {
 	_, err := stream.Next()
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Next() error = %v", err)
+	}
+}
+
+type blockingReadCloser struct {
+	closed chan struct{}
+}
+
+func (r *blockingReadCloser) Read([]byte) (int, error) {
+	<-r.closed
+	return 0, io.EOF
+}
+
+func (r *blockingReadCloser) Close() error {
+	select {
+	case <-r.closed:
+	default:
+		close(r.closed)
+	}
+	return nil
+}
+
+func TestStreamCloseDuringReadDoesNotReconnect(t *testing.T) {
+	body := &blockingReadCloser{closed: make(chan struct{})}
+	var reconnects atomic.Int32
+	stream := NewStream(context.Background(), &zhclient.Stream{
+		StatusCode:  http.StatusOK,
+		ContentType: "text/event-stream",
+		Body:        body,
+	}, StreamConfig[string]{
+		Decode: String,
+		Retry:  time.Millisecond,
+		Reconnect: func(context.Context, string) (*zhclient.Stream, error) {
+			reconnects.Add(1)
+			return testStream("data: after\n\n"), nil
+		},
+	})
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := stream.Next()
+		errCh <- err
+	}()
+	time.Sleep(10 * time.Millisecond)
+	if err := stream.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, ErrClosed) {
+			t.Fatalf("Next() error = %v, want ErrClosed", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Next() did not stop after Close()")
+	}
+	if got := reconnects.Load(); got != 0 {
+		t.Errorf("reconnects = %d, want 0", got)
 	}
 }
 

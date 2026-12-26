@@ -69,6 +69,7 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
   private readonly decode: SseDecoder<T>
   private readonly reconnect?: SseReconnect
   private readonly signal?: AbortSignal
+  private readonly closeController = new AbortController()
   constructor(stream: StreamResponse, options: SseStreamOptions<T>) {
     this.current = stream
     this.decode = options.decode
@@ -131,11 +132,15 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
       if (this.hasRetry) {
         this.retryMs = normalizeRetry(this.retryMs)
       }
-      await wait(this.retryMs, this.signal)
+      await wait(this.retryMs, this.signal, this.closeController.signal)
       if (this.closed) {
         return undefined
       }
       const next = await this.reconnect(this.lastID)
+      if (this.closed) {
+        await cancelBody(next)
+        return undefined
+      }
       if (next.status === 204) {
         await this.cancelReader()
         this.current = next
@@ -190,7 +195,12 @@ export class SseStream<T> implements AsyncIterable<SseEvent<T>> {
       return
     }
     this.closed = true
-    await this.cancelReader()
+    this.closeController.abort()
+    if (this.reader !== undefined) {
+      await this.cancelReader()
+      return
+    }
+    await cancelBody(this.current)
   }
 
   private async readEvent(): Promise<SseEvent<T> | typeof eof> {
@@ -413,20 +423,52 @@ function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? new DOMException("The operation was aborted.", "AbortError")
 }
 
-function wait(milliseconds: number, signal?: AbortSignal): Promise<void> {
+function wait(
+  milliseconds: number,
+  signal?: AbortSignal,
+  closed?: AbortSignal,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted === true) {
       reject(abortReason(signal))
       return
     }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort)
+    if (closed?.aborted === true) {
       resolve()
-    }, milliseconds)
+      return
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cleanup = (): void => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+      }
+      signal?.removeEventListener("abort", onAbort)
+      closed?.removeEventListener("abort", onClose)
+    }
     const onAbort = (): void => {
-      clearTimeout(timer)
+      cleanup()
       reject(abortReason(signal as AbortSignal))
     }
+    const onClose = (): void => {
+      cleanup()
+      resolve()
+    }
+    timer = setTimeout(() => {
+      cleanup()
+      resolve()
+    }, milliseconds)
     signal?.addEventListener("abort", onAbort, { once: true })
+    closed?.addEventListener("abort", onClose, { once: true })
   })
+}
+
+async function cancelBody(stream: StreamResponse): Promise<void> {
+  if (stream.body === null) {
+    return
+  }
+  try {
+    await stream.body.cancel()
+  } catch {
+    // The body is already closed or locked by a reader.
+  }
 }

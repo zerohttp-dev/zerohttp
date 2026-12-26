@@ -26,15 +26,46 @@ export class ApiError extends Error {
   /** Field-level validation messages from Problem Details. */
   get fieldErrors(): Record<string, string[]> {
     const errors = this.problem?.errors
-    if (!Array.isArray(errors)) {
+    if (errors === undefined || errors === null) {
       return {}
     }
     const fields: Record<string, string[]> = {}
-    for (const item of errors) {
-      if (item.field && item.detail) {
-        const values = fields[item.field] ?? []
-        values.push(item.detail)
-        fields[item.field] = values
+    const add = (key: string, detail: unknown) => {
+      if (typeof detail !== "string") {
+        return
+      }
+      const existing = Object.hasOwn(fields, key) ? fields[key] : undefined
+      const values = existing ?? []
+      values.push(detail)
+      if (existing === undefined) {
+        // defineProperty keeps names such as __proto__ from invoking the
+        // inherited setter instead of creating an own field.
+        Object.defineProperty(fields, key, {
+          value: values,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        })
+      }
+    }
+    if (Array.isArray(errors)) {
+      for (const item of errors) {
+        if (item === null || typeof item !== "object") {
+          continue
+        }
+        add(item.field || item.pointer || "", item.detail)
+      }
+      return fields
+    }
+    if (typeof errors === "object") {
+      for (const key of Object.keys(errors).sort()) {
+        const details = errors[key]
+        if (!Array.isArray(details)) {
+          continue
+        }
+        for (const detail of details) {
+          add(key, detail)
+        }
       }
     }
     return fields
