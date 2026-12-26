@@ -238,6 +238,48 @@ func (g *gatherCtxRegistry) GatherContext(ctx context.Context) ([]MetricFamily, 
 	return g.families, g.err
 }
 
+func TestRegistryMiddleware(t *testing.T) {
+	reg := &fakeRegistry{}
+	var got Registry
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = GetRegistry(r.Context())
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("ok"))
+	})
+
+	rec := httptest.NewRecorder()
+	RegistryMiddleware(reg)(next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got != reg {
+		t.Fatalf("GetRegistry = %v, want %v", got, reg)
+	}
+	if rec.Code != http.StatusCreated || rec.Body.String() != "ok" {
+		t.Fatalf("response = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRegistryMiddlewareNilPassThrough(t *testing.T) {
+	var typedNil *fakeRegistry
+	for name, reg := range map[string]Registry{"nil": nil, "typed": typedNil} {
+		t.Run(name, func(t *testing.T) {
+			called := false
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				if GetRegistry(r.Context()) != nil {
+					t.Fatal("nil registry stored in context")
+				}
+			})
+			mw := RegistryMiddleware(reg)
+			if mw == nil {
+				t.Fatal("RegistryMiddleware returned nil")
+			}
+			mw(next).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+			if !called {
+				t.Fatal("next handler not called")
+			}
+		})
+	}
+}
+
 func TestBindContext(t *testing.T) {
 	ctx := context.WithValue(context.Background(), ctxKey("bound"), "yes")
 	c := &captureCounter{}

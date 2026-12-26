@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"net/http"
 	"reflect"
 )
 
@@ -35,6 +36,20 @@ type ContextHistogram interface {
 // a context for collection or can report collection errors.
 type ContextGatherer interface {
 	GatherContext(ctx context.Context) ([]MetricFamily, error)
+}
+
+// RegistryMiddleware returns middleware that stores reg in each request
+// context so handlers and middleware can retrieve it with GetRegistry. A nil
+// registry returns a pass-through middleware.
+func RegistryMiddleware(reg Registry) func(http.Handler) http.Handler {
+	if isNilInterface(reg) {
+		return func(next http.Handler) http.Handler { return next }
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(WithRegistry(r.Context(), reg)))
+		})
+	}
 }
 
 func normalizeContext(ctx context.Context) context.Context {
