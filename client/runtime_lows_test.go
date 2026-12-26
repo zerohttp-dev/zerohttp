@@ -31,8 +31,7 @@ func TestTypedNilDecoders(t *testing.T) {
 	resp := &response{status: 200, contentType: "application/json", body: []byte("{}")}
 	var out *nilResponseDecoder
 	err := decodeResponse(resp, out)
-	var decodeErr *DecodeError
-	if !errors.As(err, &decodeErr) {
+	if _, ok := errors.AsType[*DecodeError](err); !ok {
 		t.Fatalf("decodeResponse() error = %v, want a DecodeError", err)
 	}
 
