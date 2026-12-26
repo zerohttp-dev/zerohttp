@@ -6,6 +6,8 @@
 export interface ListUsersParams {
   /**
    * Maximum number of users
+   *
+   * @example 10
    */
   limit?: number
 }

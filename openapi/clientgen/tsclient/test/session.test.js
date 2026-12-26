@@ -846,6 +846,60 @@ test("concurrent requests share one CSRF fetch", async () => {
   assert.equal(tokenFetches, 1)
 })
 
+test("a CSRF token from another origin is refused", async () => {
+  const fetch = async () => {
+    const response = json({ token: "foreign" })
+    Object.defineProperty(response, "url", {
+      value: "https://evil.example/api/csrf",
+    })
+    return response
+  }
+  const client = new HttpClient({
+    baseUrl,
+    fetch,
+    csrf: { tokenPath: "/api/csrf" },
+  })
+
+  await assert.rejects(
+    client.requestJSON({
+      method: "POST",
+      path: "/api/notes",
+      body: "{}",
+    }),
+    (error) => error instanceof RedirectError,
+  )
+  assert.equal(client.csrfToken(), "")
+})
+
+test("an abort during fetch settles even when fetch ignores the signal", async () => {
+  const controller = new AbortController()
+  let respond
+  let started
+  const startedFetch = new Promise((resolve) => {
+    started = resolve
+  })
+  const fetch = () => {
+    started()
+    return new Promise((resolve) => {
+      respond = resolve
+    })
+  }
+  const client = new HttpClient({ baseUrl, fetch })
+  const pending = client.requestJSON({
+    method: "GET",
+    path: "/items",
+    signal: controller.signal,
+  })
+  await startedFetch
+  controller.abort()
+  respond(json({ ok: true }))
+
+  await assert.rejects(pending, (error) => {
+    assert.equal(error.name, "AbortError")
+    return true
+  })
+})
+
 test("aborting one request does not fail a shared CSRF fetch", async () => {
   let releaseToken
   let startedResolve = () => {}
@@ -1814,6 +1868,40 @@ test("browserRefreshCoordinator uses Web Locks and localStorage", async () => {
     })
     assert.equal(refreshes, 2, "an explicit refresh ignores the marker")
   })
+})
+
+test("browserRefreshCoordinator times out waiting for a Web Lock", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      locks: {
+        request(_name, options) {
+          return new Promise((_resolve, reject) => {
+            options.signal.addEventListener(
+              "abort",
+              () => reject(options.signal.reason),
+              { once: true },
+            )
+          })
+        },
+      },
+    },
+  })
+  try {
+    const coordinator = browserRefreshCoordinator({
+      lockTimeoutMs: 5,
+      storageKey: "test-lock-timeout",
+    })
+    await assert.rejects(
+      coordinator.run(async () => {
+        throw new Error("refresh must not run without the lock")
+      }),
+      /timed out waiting for the session refresh lock/,
+    )
+  } finally {
+    restoreProperty("navigator", descriptor)
+  }
 })
 
 test("browserRefreshCoordinator scopes defaults by refresh path", async () => {

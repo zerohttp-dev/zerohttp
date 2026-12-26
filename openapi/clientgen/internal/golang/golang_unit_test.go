@@ -104,8 +104,13 @@ func TestWriteRequestBodyBranches(t *testing.T) {
 		},
 		{
 			name:   "optional JSON",
-			method: goMethod{BodyArg: "body", BodyKind: engine.BodyJSON},
+			method: goMethod{BodyArg: "body", BodyKind: engine.BodyJSON, BodyPresence: "body != nil"},
 			want:   "if body != nil",
+		},
+		{
+			name:   "optional nullable JSON",
+			method: goMethod{BodyArg: "body", BodyKind: engine.BodyJSON, BodyPresence: "body.IsSet()"},
+			want:   "if body.IsSet()",
 		},
 	}
 	for _, tt := range tests {

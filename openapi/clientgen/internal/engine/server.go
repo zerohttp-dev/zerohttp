@@ -34,9 +34,6 @@ func ResolveServerURL(server openapi.Server, base string) (string, error) {
 			continue
 		}
 		value := variable.Default
-		if value == "" {
-			return "", fmt.Errorf("server variable %q has no default", name)
-		}
 		if strings.ContainsAny(value, "{}") || strings.ContainsFunc(value, unicode.IsControl) {
 			return "", fmt.Errorf("server variable %q has an invalid default", name)
 		}

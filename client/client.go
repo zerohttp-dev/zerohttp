@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"reflect"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -597,11 +598,35 @@ type doOptions struct {
 	skipCSRF       bool
 	refreshRequest bool
 	stream         bool
+	// maxBodyBytes caps a successful response body. Zero leaves it unbounded.
+	maxBodyBytes int64
 }
 
 type attemptState struct {
 	refreshed    bool
 	csrfAttempts int
+}
+
+// DoText sends req and returns a successful response body as text. Response
+// editors run before the body is returned.
+func (c *Client) DoText(ctx context.Context, req Request) (string, error) {
+	if err := validateRequest(req); err != nil {
+		return "", err
+	}
+	body, contentType, replayable, err := prepareRequest(req)
+	if err != nil {
+		return "", err
+	}
+
+	resp, err := c.do(ctx, req, body, contentType, doOptions{
+		allowCSRF:    replayable,
+		allowRefresh: replayable,
+		skipRetry:    !replayable,
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(resp.body), nil
 }
 
 func (c *Client) do(ctx context.Context, req Request, body []byte, contentType string, opts doOptions) (*response, error) {
@@ -619,6 +644,10 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 		var revision uint64
 		if refresh != nil {
 			revision = refresh.revision()
+		}
+		csrfToken := ""
+		if csrf != nil {
+			csrfToken = csrf.tokenValue()
 		}
 
 		resp, err := c.send(ctx, req, body, contentType, opts)
@@ -642,6 +671,11 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 		if csrf != nil && resp.session && apiErr.StatusCode == http.StatusForbidden &&
 			state.csrfAttempts < csrf.maxRetries && isCSRFProblem(apiErr.Problem) {
 			state.csrfAttempts++
+			if rotated := resp.header.Get(csrf.headerName); rotated != "" && rotated != csrfToken {
+				// The failed response supplied a new token; retry with it
+				// instead of asking the token endpoint again.
+				continue
+			}
 			if err := csrf.fetch(ctx, true, sessionBase); err != nil {
 				return nil, err
 			}
@@ -678,11 +712,26 @@ func (c *Client) do(ctx context.Context, req Request, body []byte, contentType s
 	}
 }
 
+// isNilValue reports whether value is nil, including a typed nil pointer
+// stored in a non-nil interface.
+func isNilValue(value any) bool {
+	if value == nil {
+		return true
+	}
+	rv := reflect.ValueOf(value)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
 // decodeError returns the typed error requested by req, or the base error when
 // the request does not carry an error decoder.
 func decodeError(req Request, apiErr *Error) error {
 	decoder := req.ErrorDecoder
-	if decoder == nil {
+	if isNilValue(decoder) {
 		return apiErr
 	}
 	if err := decoder.DecodeError(apiErr); err != nil {
@@ -856,9 +905,12 @@ func (c *Client) send(ctx context.Context, req Request, body []byte, contentType
 	}()
 
 	var data []byte
-	if httpResp.StatusCode >= 300 {
+	switch {
+	case httpResp.StatusCode >= 300:
 		data, err = io.ReadAll(io.LimitReader(httpResp.Body, c.maxErrorBytes))
-	} else {
+	case opts.maxBodyBytes > 0:
+		data, err = io.ReadAll(io.LimitReader(httpResp.Body, opts.maxBodyBytes))
+	default:
 		data, err = io.ReadAll(httpResp.Body)
 	}
 	if err != nil {
@@ -1100,6 +1152,14 @@ type ResponseDecoder interface {
 func decodeResponse(resp *response, out any) error {
 	if out == nil {
 		return nil
+	}
+	if isNilValue(out) {
+		return &DecodeError{
+			StatusCode:  resp.status,
+			ContentType: resp.contentType,
+			Body:        resp.body,
+			Err:         errors.New("nil response target"),
+		}
 	}
 	if decoder, ok := out.(ResponseDecoder); ok {
 		if err := decoder.DecodeResponse(resp.status, resp.header.Clone(), resp.body); err != nil {

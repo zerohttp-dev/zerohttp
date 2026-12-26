@@ -1,3 +1,16 @@
+/**
+ * Serializes a JSON request body. Unlike plain JSON.stringify, it rejects
+ * numbers JSON cannot represent instead of silently writing null.
+ */
+export function jsonBody(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item === "number" && !Number.isFinite(item)) {
+      throw new TypeError("client: JSON body contains a non-finite number")
+    }
+    return item
+  })
+}
+
 /** Reads at most limit bytes from a response body. */
 export async function readLimited(
   response: Response,
@@ -10,15 +23,15 @@ export async function readLimited(
   const chunks: Uint8Array[] = []
   let size = 0
   for (;;) {
+    if (size >= limit) {
+      await reader.cancel()
+      break
+    }
     const { done, value } = await reader.read()
     if (done) {
       break
     }
     const remaining = limit - size
-    if (remaining <= 0) {
-      await reader.cancel()
-      break
-    }
     const chunk =
       value.byteLength > remaining ? value.subarray(0, remaining) : value
     chunks.push(chunk)

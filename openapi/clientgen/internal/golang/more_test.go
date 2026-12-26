@@ -66,6 +66,17 @@ func TestMethodDoc(t *testing.T) {
 	}
 }
 
+func TestGoPathExpressionRepeatedParameter(t *testing.T) {
+	got, err := goPathExpression("/a/{id}/b/{id}", map[string]string{"id": "id"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"/a/" + zhclient.PathParam(id) + "/b/" + zhclient.PathParam(id)`
+	if got != want {
+		t.Fatalf("goPathExpression() = %q, want %q", got, want)
+	}
+}
+
 func TestFormatGoError(t *testing.T) {
 	if _, err := formatGo("bad.go", "package"); err == nil {
 		t.Fatal("formatGo() accepted invalid source")

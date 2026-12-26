@@ -170,9 +170,7 @@ func TestGoTypeBaseDir(t *testing.T) {
 		{name: "int32", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeInteger}, Format: "int32"}, want: "int32"},
 		{name: "float", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeNumber}, Format: "float"}, want: "float32"},
 		{name: "bool", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeBoolean}}, want: "bool"},
-		{name: "array any", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}}, want: "[]any"},
 		{name: "array string", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}}, want: "[]string"},
-		{name: "map any", schema: &openapi.Schema{Type: openapi.Type{openapi.TypeObject}}, want: "map[string]any"},
 		{
 			name: "map typed",
 			schema: &openapi.Schema{
@@ -209,7 +207,19 @@ func TestGoTypeBaseDir(t *testing.T) {
 		})
 	}
 
-	tb := newTypeBuilder(nil, false)
+	tb := newTypeBuilder(nil, true)
+	if got, err := tb.goTypeBaseDir(
+		&openapi.Schema{Type: openapi.Type{openapi.TypeArray}}, "Value", "schema", engine.DirNone,
+	); err != nil || got != "[]json.RawMessage" {
+		t.Fatalf("allowAny array = %q, %v", got, err)
+	}
+	if got, err := tb.goTypeBaseDir(
+		&openapi.Schema{Type: openapi.Type{openapi.TypeObject}}, "Value", "schema", engine.DirNone,
+	); err != nil || got != "map[string]json.RawMessage" {
+		t.Fatalf("allowAny object = %q, %v", got, err)
+	}
+
+	tb = newTypeBuilder(nil, false)
 	if _, err := tb.goTypeBaseDir(&openapi.Schema{AllOf: []*openapi.Schema{{Ref: "#/components/schemas/Missing"}}}, "Value", "schema", engine.DirNone); err == nil {
 		t.Fatal("allOf error succeeded")
 	}

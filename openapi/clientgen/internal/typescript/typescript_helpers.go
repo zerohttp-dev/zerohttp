@@ -146,7 +146,9 @@ func (b *tsBuilder) headerTypeDepth(
 				return "Date", "date", nil
 			}
 			return "string", "string", nil
-		case openapi.TypeInteger, openapi.TypeNumber:
+		case openapi.TypeInteger:
+			return "number", "integer", nil
+		case openapi.TypeNumber:
 			return "number", "number", nil
 		case openapi.TypeBoolean:
 			return "boolean", "boolean", nil

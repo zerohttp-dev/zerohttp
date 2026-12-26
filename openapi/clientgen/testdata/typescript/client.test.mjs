@@ -135,7 +135,7 @@ test("listUsers sends parameters, security, cookies, and decodes the result", as
   })
 
   const headers = assertWire(calls[0], wire.listUsers)
-  assert.equal(headers.get("Accept"), null)
+  assert.equal(headers.get("Accept"), "application/json")
 
   assert.equal(result.statusCode, 200)
   assert.equal(result.notModified, false)

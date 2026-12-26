@@ -127,9 +127,9 @@ func TestHeaderType(t *testing.T) {
 		{"date", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "date-time"}, "Date", "date", false},
 		{"boolean", &openapi.Schema{Type: openapi.Type{openapi.TypeBoolean}}, "boolean", "boolean", false},
 		{"number", &openapi.Schema{Type: openapi.Type{openapi.TypeNumber}}, "number", "number", false},
-		{"integer", &openapi.Schema{Type: openapi.Type{openapi.TypeInteger}}, "number", "number", false},
+		{"integer", &openapi.Schema{Type: openapi.Type{openapi.TypeInteger}}, "number", "integer", false},
 		{"null only", &openapi.Schema{Type: openapi.Type{openapi.TypeNull}}, "string", "string", false},
-		{"ref nullable", &openapi.Schema{Ref: "#/components/schemas/Int"}, "number", "number", false},
+		{"ref nullable", &openapi.Schema{Ref: "#/components/schemas/Int"}, "number", "integer", false},
 		{"anyOf null first", &openapi.Schema{AnyOf: []*openapi.Schema{
 			{Type: openapi.Type{openapi.TypeNull}},
 			{Type: openapi.Type{openapi.TypeBoolean}},

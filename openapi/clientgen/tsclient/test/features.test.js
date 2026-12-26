@@ -2,10 +2,12 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  CollectPagesError,
   HttpClient,
   PaginationError,
   SseDecodeError,
   SseStream,
+  addQueryValue,
   appendQuery,
   appendRawQuery,
   apiKeyAuth,
@@ -15,9 +17,12 @@ import {
   encodePathParam,
   formatCookieValue,
   formBody,
+  jsonBody,
   multipartBody,
   newIdempotencyKey,
   paginationFromHeaders,
+  parseHeaderDate,
+  parseHeaderInteger,
   parsePrefer,
   preferHeader,
   rateLimitFromHeaders,
@@ -304,11 +309,205 @@ test("prefer headers build and parse", () => {
   })
 })
 
+test("form bodies escape like Go url.Values", () => {
+  assert.equal(
+    formBody({ value: "*~!'() +/" }),
+    "value=%2A~%21%27%28%29+%2B%2F",
+  )
+})
+
+test("JSON bodies reject numbers JSON cannot represent", () => {
+  assert.equal(jsonBody({ value: 1.5 }), '{"value":1.5}')
+  for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.throws(() => jsonBody({ value }), /non-finite/)
+    assert.throws(() => formBody({ meta: { value } }), /non-finite/)
+  }
+})
+
+test("query values append instead of replacing and keep __proto__", () => {
+  const query = Object.create(null)
+  addQueryValue(query, "tag", "a")
+  addQueryValue(query, "tag", "b")
+  addQueryValue(query, "__proto__", "safe")
+  const url = new URL("https://api.example.com/items")
+  appendQuery(url, query)
+  assert.deepEqual(url.searchParams.getAll("tag"), ["a", "b"])
+  assert.equal(url.searchParams.get("__proto__"), "safe")
+})
+
+test("error bodies stop at the cap when the stream stays open", async () => {
+  const chunk = new Uint8Array(16)
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(chunk)
+    },
+  })
+  const { fetch } = capture(() => new Response(stream, { status: 500 }))
+  const client = new HttpClient({
+    baseUrl: "https://api.example.com",
+    fetch,
+    maxErrorBytes: 16,
+  })
+  const error = await Promise.race([
+    client.requestJSON({ method: "GET", path: "/fail" }).then(
+      () => undefined,
+      (reason) => reason,
+    ),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("read hung at the byte cap")), 1000),
+    ),
+  ])
+  assert.ok(error instanceof Error)
+  assert.equal(error.body.byteLength, 16)
+})
+
+test("auth providers treat empty headers and query values as absent", async () => {
+  const context = {
+    url: new URL("https://api.example.com/items"),
+    init: { headers: new Headers({ Authorization: "" }) },
+  }
+  await bearerAuth("token").apply(context)
+  assert.equal(new Headers(context.init.headers).get("Authorization"), "Bearer token")
+
+  const queryContext = {
+    url: new URL("https://api.example.com/items?key="),
+    init: {},
+  }
+  await apiKeyAuth("key", "value", "query").apply(queryContext)
+  assert.equal(queryContext.url.searchParams.get("key"), "value")
+
+  const headerContext = {
+    url: new URL("https://api.example.com/items"),
+    init: { headers: new Headers({ "X-API-Key": "" }) },
+  }
+  await apiKeyAuth("X-API-Key", "secret").apply(headerContext)
+  assert.equal(new Headers(headerContext.init.headers).get("X-API-Key"), "secret")
+})
+
+test("browser requests refuse generated Cookie headers", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "document")
+  Object.defineProperty(globalThis, "document", {
+    value: {},
+    configurable: true,
+  })
+  try {
+    const client = new HttpClient({ baseUrl: "https://api.example.com" })
+    await assert.rejects(
+      client.request({
+        method: "GET",
+        path: "/items",
+        cookies: ["session=abc"],
+      }),
+      /browsers cannot set Cookie headers/,
+    )
+  } finally {
+    if (descriptor === undefined) {
+      delete globalThis.document
+    } else {
+      Object.defineProperty(globalThis, "document", descriptor)
+    }
+  }
+})
+
+test("integer and date headers are strict", () => {
+  assert.equal(parseHeaderInteger("42"), 42)
+  assert.throws(() => parseHeaderInteger("1.5"), /invalid integer/)
+  assert.throws(() => parseHeaderInteger("1e3"), /invalid integer/)
+  assert.throws(
+    () => parseHeaderDate("2024-02-31T00:00:00Z"),
+    /invalid date/,
+  )
+  assert.equal(
+    parseHeaderDate("2024-02-29T01:02:03+02:00").toISOString(),
+    "2024-02-28T23:02:03.000Z",
+  )
+})
+
+test("pagination flags agree with next and collectPages keeps partial items", async () => {
+  const info = paginationFromHeaders(
+    new Headers({
+      "X-Total": "10",
+      "X-Total-Pages": "5",
+      "X-Page": "5",
+      "X-Per-Page": "2",
+      "X-Next-Page": "5",
+    }),
+  )
+  assert.equal(info.next(), undefined)
+  assert.equal(info.hasNext, false)
+  assert.equal(info.hasPrev, true)
+
+  async function* failing() {
+    yield [1, 2]
+    throw new Error("boom")
+  }
+  const error = await collectPages(failing()).then(
+    () => undefined,
+    (reason) => reason,
+  )
+  assert.ok(error instanceof CollectPagesError)
+  assert.deepEqual(error.items, [1, 2])
+})
+
+test("prefer parsing rejects non-decimal waits and accepts parameters", () => {
+  assert.deepEqual(parsePrefer('wait="10", respond-async; foo="a,b"'), {
+    waitSeconds: 10,
+    respondAsync: true,
+  })
+  assert.deepEqual(parsePrefer("wait=0x10"), {})
+  assert.deepEqual(parsePrefer("wait=1e3"), {})
+})
+
+test("rate limit parsing rejects malformed windows and resets", () => {
+  const policy = rateLimitFromHeaders(
+    new Headers({ "RateLimit-Policy": '"d";q=1;w=-5' }),
+  )
+  assert.equal(policy.windowSeconds, undefined)
+  const rateLimit = rateLimitFromHeaders(
+    new Headers({ RateLimit: '"d";a=1;w=-2' }),
+  )
+  assert.equal(rateLimit.windowSeconds, undefined)
+  const trailing = rateLimitFromHeaders(
+    new Headers({ "X-RateLimit-Reset": "100abc" }),
+  )
+  assert.equal(trailing.reset, undefined)
+  const huge = rateLimitFromHeaders(
+    new Headers({ "X-RateLimit-Reset": "99999999999999999999" }),
+  )
+  assert.equal(huge.reset, undefined)
+})
+
 test("idempotency keys are UUID v4", () => {
   assert.match(
     newIdempotencyKey(),
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   )
+})
+
+test("SSE caps huge retry hints and resets them after reconnecting", async () => {
+  const huge = new SseStream(
+    streamResponse(["retry: 999999999999\n\ndata: x\n\n"]),
+    { decode: sseString },
+  )
+  const event = await huge.next()
+  assert.equal(event.retryMs, 2_147_483_647)
+  await huge.close()
+
+  let reconnects = 0
+  const reconnect = async () => {
+    reconnects++
+    return streamResponse(["data: next\n\n"])
+  }
+  const stream = new SseStream(
+    streamResponse(["retry: 1\ndata: first\n\n"]),
+    { decode: sseString, reconnect, retryMs: 1 },
+  )
+  const first = await stream.next()
+  assert.equal(first.retryMs, 1)
+  const second = await stream.next()
+  assert.equal(second.retryMs, undefined)
+  assert.equal(reconnects, 1)
+  await stream.close()
 })
 
 test("SSE parses comments, event names, ids, retries, and multiline data", async () => {

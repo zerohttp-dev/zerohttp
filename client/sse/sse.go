@@ -357,6 +357,10 @@ func NewStream[T any](
 		events.terminalErr = err
 		return events
 	}
+	if stream.Body == nil {
+		events.terminalErr = errors.New("sse: stream body is nil")
+		return events
+	}
 	events.decoder = newDecoder(stream.Body, cfg.Decode, "")
 	return events
 }

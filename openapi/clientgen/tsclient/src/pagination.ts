@@ -22,10 +22,8 @@ export class PaginationInfo {
   readonly totalPages: number
   readonly page: number
   readonly perPage: number
-  readonly prevPage?: number
-  readonly nextPage?: number
-  readonly hasPrev: boolean
-  readonly hasNext: boolean
+  readonly prevPage?: number | undefined
+  readonly nextPage?: number | undefined
 
   constructor(
     total: number,
@@ -41,8 +39,16 @@ export class PaginationInfo {
     this.perPage = perPage
     this.prevPage = prevPage
     this.nextPage = nextPage
-    this.hasPrev = prevPage !== undefined
-    this.hasNext = nextPage !== undefined
+  }
+
+  /** Reports whether a previous page advances before the current page. */
+  get hasPrev(): boolean {
+    return this.prevPage !== undefined && this.prevPage < this.page
+  }
+
+  /** Reports whether next() returns a page. */
+  get hasNext(): boolean {
+    return this.next() !== undefined
   }
 
   /**
@@ -90,13 +96,30 @@ export function paginationFromHeaders(headers: Headers): PaginationInfo {
   return new PaginationInfo(total, totalPages, page, perPage, prevPage, nextPage)
 }
 
+/** Reports a page collection failure while retaining already read items. */
+export class CollectPagesError<T> extends Error {
+  override readonly cause: unknown
+  readonly items: readonly T[]
+
+  constructor(cause: unknown, items: readonly T[]) {
+    super("pagination: collecting pages failed")
+    this.name = "CollectPagesError"
+    this.cause = cause
+    this.items = items
+  }
+}
+
 /** Reads every page from an async page iterator and appends its items. */
 export async function collectPages<T>(
   pages: AsyncIterable<readonly T[]>,
 ): Promise<T[]> {
   const items: T[] = []
-  for await (const page of pages) {
-    items.push(...page)
+  try {
+    for await (const page of pages) {
+      items.push(...page)
+    }
+  } catch (error) {
+    throw new CollectPagesError(error, items)
   }
   return items
 }

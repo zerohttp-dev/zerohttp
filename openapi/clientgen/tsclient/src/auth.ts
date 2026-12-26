@@ -1,4 +1,5 @@
 import { encodeBase64, formatCookieValue } from "./encoding.js"
+import { setCookieHeader } from "./cookies.js"
 import type {
   AuthProvider,
   RequestContext,
@@ -95,7 +96,7 @@ async function applyBearer(
   scopes: readonly string[],
 ): Promise<void> {
   const headers = new Headers(context.init.headers)
-  if (headers.has("Authorization")) {
+  if (hasHeaderValue(headers, "Authorization")) {
     return
   }
   const value = typeof token === "function" ? await token(scopes) : token
@@ -111,7 +112,7 @@ function applyBasic(
   password: string,
 ): void {
   const headers = new Headers(context.init.headers)
-  if (headers.has("Authorization")) {
+  if (hasHeaderValue(headers, "Authorization")) {
     return
   }
   const encoded = encodeBase64(
@@ -134,7 +135,7 @@ async function applyAPIKey(
   }
   switch (location) {
     case "query":
-      if (!context.url.searchParams.has(name)) {
+      if (!hasQueryValue(context.url.searchParams, name)) {
         context.url.searchParams.set(name, resolved)
       }
       return
@@ -142,16 +143,29 @@ async function applyAPIKey(
       const headers = new Headers(context.init.headers)
       const existing = headers.get("Cookie")
       const cookie = `${name}=${formatCookieValue(resolved)}`
-      headers.set("Cookie", existing === null ? cookie : `${existing}; ${cookie}`)
+      setCookieHeader(
+        headers,
+        existing === null || existing === "" ? cookie : `${existing}; ${cookie}`,
+      )
       context.init.headers = headers
       return
     }
     default: {
       const headers = new Headers(context.init.headers)
-      if (!headers.has(name)) {
+      if (!hasHeaderValue(headers, name)) {
         headers.set(name, resolved)
         context.init.headers = headers
       }
     }
   }
+}
+
+function hasHeaderValue(headers: Headers, name: string): boolean {
+  const value = headers.get(name)
+  return value !== null && value !== ""
+}
+
+function hasQueryValue(params: URLSearchParams, name: string): boolean {
+  const value = params.get(name)
+  return value !== null && value !== ""
 }

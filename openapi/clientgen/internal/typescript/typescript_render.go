@@ -215,7 +215,8 @@ func buildTSMethods(
 
 	for _, op := range api.Operations {
 		methodName := engine.GoLocal(op.ID)
-		if methodName == "constructor" || methodName == "http" {
+		switch methodName {
+		case "constructor", "http", "then", "toJSON":
 			return nil, nil, nil, nil, fmt.Errorf(
 				"clientgen: operationId %q maps to TypeScript method %s, which conflicts with the generated Client class",
 				op.ID, methodName,
@@ -284,7 +285,7 @@ func buildTSMethod(
 		"body": true, "cookies": true, "deepObject": true,
 		"encodePathParam": true, "encodeQueryValueReserved": true,
 		"formatCookieValue": true, "formatValue": true, "formBody": true,
-		"headers": true, "info": true, "joinObject": true,
+		"headers": true, "info": true, "jsonBody": true, "joinObject": true,
 		"multipartBody": true, "newIdempotencyKey": true, "next": true,
 		"nextHeaders": true, "nextPage": true, "objectValues": true,
 		"options": true, "page": true, "params": true, "query": true,
@@ -450,7 +451,7 @@ func buildTSParams(
 			Name:     fieldName,
 			Type:     typ,
 			Optional: !param.Required,
-			Doc:      param.Description,
+			Doc:      tsDocWithExamples(param.Description, engine.ParameterExamples(param)...),
 		})
 
 		wire := tsWireParam{
@@ -506,7 +507,15 @@ func buildTSBody(b *tsBuilder, op *engine.Operation, methodName string) (*tsBody
 		}
 		out.Type = typ
 	case engine.BodyText:
-		out.Type = "string"
+		if body.Schema == nil {
+			out.Type = "string"
+			break
+		}
+		typ, err := b.methodTypeExpr(body.Schema, methodName+"Request", ptr, engine.DirInput)
+		if err != nil {
+			return nil, err
+		}
+		out.Type = typ
 	case engine.BodyBinary:
 		out.Type = "Uint8Array"
 	case engine.BodyStream:
@@ -679,14 +688,21 @@ func buildTSResult(b *tsBuilder, op *engine.Operation, name string) (*tsResultDe
 		Doc:  name + " is the result of " + engine.GoLocal(op.ID) + ".",
 	}
 
-	headers := make(map[string][]*openapi.Header)
+	type headerRef struct {
+		header *openapi.Header
+		status string
+	}
+	headers := make(map[string][]headerRef)
 	headerNameSet := make(map[string]bool)
 	for _, success := range op.Successes {
 		for headerName, header := range success.Headers {
 			if header == nil {
 				continue
 			}
-			headers[headerName] = append(headers[headerName], header)
+			headers[headerName] = append(headers[headerName], headerRef{
+				header: header,
+				status: success.Status,
+			})
 			headerNameSet[headerName] = true
 		}
 	}
@@ -712,26 +728,26 @@ func buildTSResult(b *tsBuilder, op *engine.Operation, name string) (*tsResultDe
 	}
 
 	for _, headerName := range headerNames {
-		headerPtr := ptr + "/headers/" + engine.EscapePointerToken(headerName)
 		var (
 			fieldType string
 			parse     string
 			doc       string
 		)
-		for _, header := range headers[headerName] {
-			typ, headerParse, err := b.headerType(header.Schema, headerPtr)
+		for _, ref := range headers[headerName] {
+			headerPtr := ptr + "/" + engine.EscapePointerToken(ref.status) + "/headers/" + engine.EscapePointerToken(headerName)
+			typ, headerParse, err := b.headerType(ref.header.Schema, headerPtr)
 			if err != nil {
 				return nil, err
 			}
 			if fieldType != "" && (fieldType != typ || parse != headerParse) {
 				return nil, fmt.Errorf(
 					"clientgen: %s: response header %q has conflicting schemas",
-					ptr, headerName,
+					headerPtr, headerName,
 				)
 			}
 			fieldType, parse = typ, headerParse
 			if doc == "" {
-				doc = header.Description
+				doc = ref.header.Description
 			}
 		}
 		field := engine.UniqueResultField(tsResultHeaderField(headerName), used, "headerValue")
@@ -754,7 +770,7 @@ func buildTSResult(b *tsBuilder, op *engine.Operation, name string) (*tsResultDe
 		}
 		switch success.Kind {
 		case engine.ResponseJSON:
-			statusPtr := ptr + "/responses/" + success.Status + "/content/" + success.MediaType + "/schema"
+			statusPtr := ptr + "/" + engine.EscapePointerToken(success.Status) + "/content/" + engine.EscapePointerToken(success.MediaType) + "/schema"
 			typ, err := b.methodTypeExpr(success.Schema, name+field, statusPtr, engine.DirOutput)
 			if err != nil {
 				return nil, err
@@ -798,7 +814,7 @@ func buildTSFailure(b *tsBuilder, op *engine.Operation, name string) (*tsFailure
 		}
 		switch response.Kind {
 		case engine.ResponseJSON:
-			statusPtr := ptr + "/responses/" + response.Status + "/content/" + response.MediaType + "/schema"
+			statusPtr := ptr + "/" + engine.EscapePointerToken(response.Status) + "/content/" + engine.EscapePointerToken(response.MediaType) + "/schema"
 			typ, err := b.methodTypeExpr(response.Schema, name+field, statusPtr, engine.DirOutput)
 			if err != nil {
 				return nil, err
@@ -859,6 +875,13 @@ func buildTSPagination(b *tsBuilder, op *engine.Operation, method tsMethod) (*ts
 		return nil, nil
 	}
 	response := bodies[0]
+	headerNames := make([]string, 0, len(response.Headers))
+	for name := range response.Headers {
+		headerNames = append(headerNames, name)
+	}
+	if !engine.HasPaginationHeaderNames(headerNames) {
+		return nil, nil
+	}
 	ptr := engine.JSONPointer("paths", op.Path, strings.ToLower(op.Method), "responses", response.Status, "content", response.MediaType, "schema")
 	array, err := b.isArraySchema(response.Schema, ptr)
 	if err != nil {
@@ -869,7 +892,9 @@ func buildTSPagination(b *tsBuilder, op *engine.Operation, method tsMethod) (*ts
 	}
 	var status *tsResultStatus
 	for i := range result.Statuses {
-		if result.Statuses[i].Kind == engine.ResponseJSON && result.Statuses[i].Type != "" {
+		if result.Statuses[i].Kind == engine.ResponseJSON &&
+			result.Statuses[i].Code == response.Status &&
+			result.Statuses[i].Type != "" {
 			status = &result.Statuses[i]
 			break
 		}
@@ -1121,6 +1146,9 @@ func renderTSResults(decls []*tsResultDecl, runtime, header string) []byte {
 	if usesText {
 		out.WriteString("  decodeText,\n")
 	}
+	if parseKinds["integer"] {
+		out.WriteString("  parseHeaderInteger,\n")
+	}
 	if parseKinds["number"] {
 		out.WriteString("  parseHeaderNumber,\n")
 	}
@@ -1177,7 +1205,11 @@ func renderTSResults(decls []*tsResultDecl, runtime, header string) []byte {
 		out.WriteString("}\n\n")
 
 		fmt.Fprintf(&out, "export function decode%s(response: ResponseData): %s {\n", decl.Name, decl.Name)
-		out.WriteString("  const { status, headers, body } = response\n")
+		out.WriteString("  const { status, headers")
+		if tsResultUsesBody(decl) {
+			out.WriteString(", body")
+		}
+		out.WriteString(" } = response\n")
 		fmt.Fprintf(&out, "  const result: %s = {\n", decl.Name)
 		out.WriteString("    statusCode: status,\n")
 		out.WriteString("    headers,\n")
@@ -1196,6 +1228,8 @@ func renderTSResults(decls []*tsResultDecl, runtime, header string) []byte {
 			fmt.Fprintf(&out, "  {\n    const value = headers.get(%s)\n", tsQuote(header.Wire))
 			out.WriteString("    if (value !== null && value !== \"\") {\n")
 			switch header.Parse {
+			case "integer":
+				fmt.Fprintf(&out, "      result.%s = parseHeaderInteger(value)\n", header.Field)
 			case "number":
 				fmt.Fprintf(&out, "      result.%s = parseHeaderNumber(value)\n", header.Field)
 			case "boolean":
@@ -1321,6 +1355,7 @@ func renderTSErrors(decls []*tsFailureDecl, runtime, header string) []byte {
 			if status.Type == "" {
 				continue
 			}
+			writeTSDoc(&out, status.Doc, "  ")
 			fmt.Fprintf(&out, "  %s?: %s\n", status.Field, status.Type)
 		}
 		out.WriteString("\n  constructor(base: ApiError) {\n")
@@ -1476,6 +1511,15 @@ func renderTSClient(
 	return []byte(out.String())
 }
 
+func tsResultUsesBody(decl *tsResultDecl) bool {
+	for _, status := range decl.Statuses {
+		if status.Type != "" {
+			return true
+		}
+	}
+	return false
+}
+
 type tsClientImportSet struct {
 	runtime []string
 	models  bool
@@ -1488,13 +1532,16 @@ func tsClientImports(methods []tsMethod) tsClientImportSet {
 	set := tsClientImportSet{}
 	needs := map[string]bool{
 		"HttpClient":             true,
-		"type CallOptions":       true,
 		"type HttpClientOptions": true,
-		"type RequestOptions":    true,
+	}
+	if len(methods) > 0 {
+		needs["type CallOptions"] = true
+		needs["type RequestOptions"] = true
 	}
 	for _, method := range methods {
 		if methodHasQueryObject(method) {
 			needs["type QueryValues"] = true
+			needs["addQueryValue"] = true
 		}
 		if methodHasRawQuery(method) {
 			needs["encodeQueryValueReserved"] = true
@@ -1529,6 +1576,8 @@ func tsClientImports(methods []tsMethod) tsClientImportSet {
 		}
 		if method.Body != nil {
 			switch method.Body.Kind {
+			case engine.BodyJSON:
+				needs["jsonBody"] = true
 			case engine.BodyForm:
 				needs["formBody"] = true
 			case engine.BodyMultipart:
@@ -1566,6 +1615,7 @@ func tsClientImports(methods []tsMethod) tsClientImportSet {
 		"sseJson",
 		"sseBytes",
 		"sseString",
+		"jsonBody",
 		"formBody",
 		"multipartBody",
 		"formatValue",
@@ -1576,6 +1626,7 @@ func tsClientImports(methods []tsMethod) tsClientImportSet {
 		"objectValues",
 		"joinObject",
 		"deepObject",
+		"addQueryValue",
 	}
 	for _, name := range order {
 		if needs[name] {
@@ -1612,9 +1663,12 @@ func methodHasQueryArray(method tsMethod) bool {
 	return false
 }
 
-// methodNeedsFormatValue reports whether header formatting or a joined cookie
-// array needs the general scalar formatter.
+// methodNeedsFormatValue reports whether a text body, header formatting, or a
+// joined cookie array needs the general scalar formatter.
 func methodNeedsFormatValue(method tsMethod) bool {
+	if method.Body != nil && method.Body.Kind == engine.BodyText {
+		return true
+	}
 	for _, param := range method.Header {
 		if param.Kind != engine.ParameterObject {
 			return true
@@ -1664,14 +1718,20 @@ func renderTSMethod(out *strings.Builder, method tsMethod) {
 		fmt.Fprintf(out, "  ): Promise<%s> {\n", returnType)
 	}
 	out.WriteString("    const headers = new Headers(options?.headers)\n")
-	if method.Accept != "" {
-		fmt.Fprintf(out, "    headers.set(\"Accept\", %s)\n", tsQuote(method.Accept))
+	accept := method.Accept
+	if accept == "" {
+		accept = "application/json"
 	}
+	fmt.Fprintf(out, "    if (!headers.has(\"Accept\")) {\n      headers.set(\"Accept\", %s)\n    }\n", tsQuote(accept))
 	renderTSQuery(out, method)
 	renderTSHeaders(out, method)
 	renderTSCookies(out, method)
 	if method.Body != nil && method.Body.Required && method.Body.ContentType != "" {
-		fmt.Fprintf(out, "    headers.set(\"Content-Type\", %s)\n", tsQuote(method.Body.ContentType))
+		fmt.Fprintf(
+			out,
+			"    if (!headers.has(\"Content-Type\")) {\n      headers.set(\"Content-Type\", %s)\n    }\n",
+			tsQuote(method.Body.ContentType),
+		)
 	}
 
 	fmt.Fprintf(out, "    const request: RequestOptions = {\n")
@@ -1714,7 +1774,11 @@ func renderTSMethod(out *strings.Builder, method tsMethod) {
 	if method.Body != nil && !method.Body.Required {
 		out.WriteString("    if (body !== undefined) {\n")
 		if method.Body.ContentType != "" {
-			fmt.Fprintf(out, "      headers.set(\"Content-Type\", %s)\n", tsQuote(method.Body.ContentType))
+			fmt.Fprintf(
+				out,
+				"      if (!headers.has(\"Content-Type\")) {\n        headers.set(\"Content-Type\", %s)\n      }\n",
+				tsQuote(method.Body.ContentType),
+			)
 		}
 		fmt.Fprintf(out, "      request.body = %s\n", tsBodyExpression(method.Body))
 		out.WriteString("    }\n")
@@ -1744,7 +1808,7 @@ func methodReturnType(method tsMethod) string {
 
 func renderTSQuery(out *strings.Builder, method tsMethod) {
 	if methodHasQueryObject(method) {
-		out.WriteString("    const query: QueryValues = {}\n")
+		out.WriteString("    const query = Object.create(null) as QueryValues\n")
 	}
 	if methodHasRawQuery(method) {
 		out.WriteString("    let rawQuery = \"\"\n")
@@ -1766,7 +1830,7 @@ func renderTSQuery(out *strings.Builder, method tsMethod) {
 			if param.Style == "form" && param.Explode {
 				fmt.Fprintf(
 					out,
-					"      query[%s] = params.%s.map(formatValue)\n",
+					"      addQueryValue(query, %s, params.%s.map(formatValue))\n",
 					tsQuote(param.Wire), param.Field,
 				)
 			} else {
@@ -1775,7 +1839,7 @@ func renderTSQuery(out *strings.Builder, method tsMethod) {
 				})
 				fmt.Fprintf(
 					out,
-					"      query[%s] = params.%s.map(formatValue).join(%s)\n",
+					"      addQueryValue(query, %s, params.%s.map(formatValue).join(%s))\n",
 					tsQuote(param.Wire), param.Field, tsQuote(separator),
 				)
 			}
@@ -1787,23 +1851,23 @@ func renderTSQuery(out *strings.Builder, method tsMethod) {
 					"      for (const [name, value] of deepObject(%s, params.%s)) {\n",
 					tsQuote(param.Wire), param.Field,
 				)
-				out.WriteString("        query[name] = value\n      }\n")
+				out.WriteString("        addQueryValue(query, name, value)\n      }\n")
 			case param.Explode:
 				fmt.Fprintf(
 					out,
 					"      for (const [name, value] of objectValues(params.%s)) {\n",
 					param.Field,
 				)
-				out.WriteString("        query[name] = value\n      }\n")
+				out.WriteString("        addQueryValue(query, name, value)\n      }\n")
 			default:
 				fmt.Fprintf(
 					out,
-					"      query[%s] = joinObject(params.%s, false, \",\")\n",
+					"      addQueryValue(query, %s, joinObject(params.%s, false, \",\"))\n",
 					tsQuote(param.Wire), param.Field,
 				)
 			}
 		default:
-			fmt.Fprintf(out, "      query[%s] = params.%s\n", tsQuote(param.Wire), param.Field)
+			fmt.Fprintf(out, "      addQueryValue(query, %s, params.%s)\n", tsQuote(param.Wire), param.Field)
 		}
 		out.WriteString("    }\n")
 	}
@@ -1811,7 +1875,7 @@ func renderTSQuery(out *strings.Builder, method tsMethod) {
 
 func renderTSHeaders(out *strings.Builder, method tsMethod) {
 	if method.AutoIdempotencyKey {
-		out.WriteString("    headers.set(\"Idempotency-Key\", newIdempotencyKey())\n")
+		out.WriteString("    if (!headers.has(\"Idempotency-Key\")) {\n      headers.set(\"Idempotency-Key\", newIdempotencyKey())\n    }\n")
 	}
 	for _, param := range method.Header {
 		fmt.Fprintf(out, "    if (params?.%s != null) {\n", param.Field)
@@ -1877,7 +1941,7 @@ func renderTSCookies(out *strings.Builder, method tsMethod) {
 func tsBodyExpression(body *tsBody) string {
 	switch body.Kind {
 	case engine.BodyJSON:
-		return "JSON.stringify(body)"
+		return "jsonBody(body)"
 	case engine.BodyForm:
 		return "formBody(body" + tsFormEncodings(body.FormEncodings) + ")"
 	case engine.BodyMultipart:
@@ -1898,8 +1962,8 @@ func tsBodyExpression(body *tsBody) string {
 			return "multipartBody(body)"
 		}
 		return "multipartBody(body, [" + strings.Join(files, ", ") + "]" + encodings + ")"
-	case engine.BodyText, engine.BodyBinary, engine.BodyStream:
-		return "body"
+	case engine.BodyText:
+		return "formatValue(body)"
 	default:
 		return "body"
 	}
@@ -2092,6 +2156,20 @@ func methodSignatureTypes(method tsMethod) string {
 		out.WriteString(method.Pagination.PageType)
 	}
 	return out.String()
+}
+
+// tsDocWithExamples appends example values to a JSDoc comment.
+func tsDocWithExamples(doc string, examples ...any) string {
+	parts := make([]string, 0, len(examples)+1)
+	if doc = strings.TrimSpace(doc); doc != "" {
+		parts = append(parts, doc)
+	}
+	for _, example := range examples {
+		if text, ok := engine.ExampleJSON(example); ok {
+			parts = append(parts, "@example "+text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func writeTSDoc(out *strings.Builder, doc, indent string) {

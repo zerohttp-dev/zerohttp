@@ -597,6 +597,16 @@ func TestStreamEventsStopsOnError(t *testing.T) {
 	}
 }
 
+func TestNewStreamRejectsNilBody(t *testing.T) {
+	stream := NewStream(context.Background(), &zhclient.Stream{
+		StatusCode:  http.StatusOK,
+		ContentType: "text/event-stream",
+	}, StreamConfig[string]{Decode: String})
+	if _, err := stream.Next(); err == nil {
+		t.Fatal("Next() error = nil")
+	}
+}
+
 func TestStreamPanics(t *testing.T) {
 	tests := map[string]func(){
 		"nil context": func() {

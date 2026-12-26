@@ -470,10 +470,35 @@ func TestGenerateCustomAccept(t *testing.T) {
 	clienttest.CompileGenerated(t, dir)
 }
 
-func TestGenerateMethodShadowing(t *testing.T) {
+func TestGenerateRejectsRuntimeMethodShadowing(t *testing.T) {
 	doc := clienttest.TestDoc("refresh", clienttest.JSONResponse(stringSchema()))
+	err := clientgen.Generate(doc, clientgen.Options{Out: t.TempDir(), Package: "api"})
+	if err == nil || !strings.Contains(err.Error(), "shadows the embedded runtime Client method") {
+		t.Fatalf("clientgen.Generate() = %v, want a shadowing error", err)
+	}
+}
+
+func TestGenerateOptionalNullableJSONBody(t *testing.T) {
+	doc := clienttest.TestDoc("getItem", clienttest.JSONResponse(stringSchema()))
+	doc.Paths["/items"] = &openapi.PathItem{
+		Post: &openapi.Operation{
+			OperationID: "createItem",
+			RequestBody: &openapi.RequestBody{
+				Content: map[string]*openapi.MediaType{
+					"application/json": {Schema: &openapi.Schema{
+						Type: openapi.Type{openapi.TypeString, openapi.TypeNull},
+					}},
+				},
+			},
+			Responses: openapi.Responses{"204": {Description: "No Content"}},
+		},
+	}
 	dir := t.TempDir()
-	if err := clientgen.Generate(doc, clientgen.Options{Out: dir, Package: "api", Module: "example.com/sdk/api"}); err != nil {
+	if err := clientgen.Generate(doc, clientgen.Options{
+		Out:     dir,
+		Package: "api",
+		Module:  "example.com/sdk/api",
+	}); err != nil {
 		t.Fatalf("clientgen.Generate() error = %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "client.gen.go")) //nolint:gosec // test-controlled path
@@ -481,11 +506,10 @@ func TestGenerateMethodShadowing(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := string(data)
-	if !strings.Contains(source, "func (c *Client) Refresh(") {
-		t.Fatal("generated client is missing Refresh")
-	}
-	if !strings.Contains(source, "c.Client.Do(") {
-		t.Fatal("generated method does not call the embedded runtime explicitly")
+	for _, want := range []string{"body zhclient.Optional[", "if body.IsSet()"} {
+		if !strings.Contains(source, want) {
+			t.Fatalf("generated client is missing %q:\n%s", want, source)
+		}
 	}
 	clienttest.CompileGenerated(t, dir)
 }

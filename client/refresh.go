@@ -175,6 +175,7 @@ func (m *refreshManager) sendRefresh(ctx context.Context, baseURL string, allowC
 		skipRetry:      true,
 		skipCSRF:       !allowCSRF,
 		refreshRequest: true,
+		maxBodyBytes:   m.client.maxErrorBytes,
 	})
 	if err == nil && !resp.session {
 		err = errors.New("client: refresh response was redirected to another origin")

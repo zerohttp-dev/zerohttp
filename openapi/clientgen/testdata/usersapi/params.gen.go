@@ -5,5 +5,7 @@ package usersapi
 // ListUsersParams are the parameters for ListUsers.
 type ListUsersParams struct {
 	// Maximum number of users
+	//
+	// Example: 10
 	Limit *int64 `query:"limit"`
 }

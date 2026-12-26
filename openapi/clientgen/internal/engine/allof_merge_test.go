@@ -167,6 +167,57 @@ func TestMergeSchemaIntoUpdates(t *testing.T) {
 	}
 }
 
+func TestMergeSchemaIntoBounds(t *testing.T) {
+	dst := &openapi.Schema{
+		Title:            "first",
+		Description:      "first",
+		Type:             openapi.Type{openapi.TypeObject, openapi.TypeNull},
+		Minimum:          new(1.0),
+		Maximum:          new(10.0),
+		ExclusiveMinimum: new(1.0),
+		ExclusiveMaximum: new(10.0),
+		MinLength:        new(1),
+		MaxLength:        new(10),
+		MinItems:         new(1),
+		MaxItems:         new(10),
+		MinProperties:    new(1),
+		MaxProperties:    new(10),
+	}
+	src := &openapi.Schema{
+		Title:            "second",
+		Description:      "second",
+		Type:             openapi.Type{openapi.TypeObject},
+		Minimum:          new(2.0),
+		Maximum:          new(9.0),
+		ExclusiveMinimum: new(2.0),
+		ExclusiveMaximum: new(9.0),
+		MinLength:        new(2),
+		MaxLength:        new(9),
+		MinItems:         new(2),
+		MaxItems:         new(9),
+		MinProperties:    new(2),
+		MaxProperties:    new(9),
+	}
+	if err := mergeSchemaInto(dst, src, nil, "schema", 0); err != nil {
+		t.Fatal(err)
+	}
+	if dst.Title != "first" || dst.Description != "first" {
+		t.Fatalf("annotations = %q, %q", dst.Title, dst.Description)
+	}
+	if len(dst.Type) != 1 || dst.Type[0] != openapi.TypeObject {
+		t.Fatalf("type = %v", dst.Type)
+	}
+	if *dst.Minimum != 2 || *dst.Maximum != 9 ||
+		*dst.ExclusiveMinimum != 2 || *dst.ExclusiveMaximum != 9 {
+		t.Fatalf("number bounds = %v %v %v %v", *dst.Minimum, *dst.Maximum, *dst.ExclusiveMinimum, *dst.ExclusiveMaximum)
+	}
+	if *dst.MinLength != 2 || *dst.MaxLength != 9 ||
+		*dst.MinItems != 2 || *dst.MaxItems != 9 ||
+		*dst.MinProperties != 2 || *dst.MaxProperties != 9 {
+		t.Fatal("integer bounds did not intersect")
+	}
+}
+
 func TestMergeSchemaIntoConflicts(t *testing.T) {
 	tests := []struct {
 		name string
@@ -175,25 +226,13 @@ func TestMergeSchemaIntoConflicts(t *testing.T) {
 		want string
 	}{
 		{name: "type", dst: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}, src: &openapi.Schema{Type: openapi.Type{openapi.TypeInteger}}, want: "type"},
-		{name: "title", dst: &openapi.Schema{Title: "a"}, src: &openapi.Schema{Title: "b"}, want: "title"},
-		{name: "description", dst: &openapi.Schema{Description: "a"}, src: &openapi.Schema{Description: "b"}, want: "description"},
 		{name: "format", dst: &openapi.Schema{Format: "a"}, src: &openapi.Schema{Format: "b"}, want: "format"},
 		{name: "pattern", dst: &openapi.Schema{Pattern: "a"}, src: &openapi.Schema{Pattern: "b"}, want: "pattern"},
 		{name: "encoding", dst: &openapi.Schema{ContentEncoding: "a"}, src: &openapi.Schema{ContentEncoding: "b"}, want: "contentEncoding"},
 		{name: "media type", dst: &openapi.Schema{ContentMediaType: "a"}, src: &openapi.Schema{ContentMediaType: "b"}, want: "contentMediaType"},
 		{name: "enum", dst: &openapi.Schema{Enum: []any{"a"}}, src: &openapi.Schema{Enum: []any{"b"}}, want: "enum"},
 		{name: "const", dst: &openapi.Schema{Const: "a"}, src: &openapi.Schema{Const: "b"}, want: "const"},
-		{name: "minimum", dst: &openapi.Schema{Minimum: new(1.0)}, src: &openapi.Schema{Minimum: new(2.0)}, want: "minimum"},
-		{name: "maximum", dst: &openapi.Schema{Maximum: new(1.0)}, src: &openapi.Schema{Maximum: new(2.0)}, want: "maximum"},
-		{name: "exclusive minimum", dst: &openapi.Schema{ExclusiveMinimum: new(1.0)}, src: &openapi.Schema{ExclusiveMinimum: new(2.0)}, want: "exclusiveMinimum"},
-		{name: "exclusive maximum", dst: &openapi.Schema{ExclusiveMaximum: new(1.0)}, src: &openapi.Schema{ExclusiveMaximum: new(2.0)}, want: "exclusiveMaximum"},
 		{name: "multiple of", dst: &openapi.Schema{MultipleOf: new(1.0)}, src: &openapi.Schema{MultipleOf: new(2.0)}, want: "multipleOf"},
-		{name: "min length", dst: &openapi.Schema{MinLength: new(1)}, src: &openapi.Schema{MinLength: new(2)}, want: "minLength"},
-		{name: "max length", dst: &openapi.Schema{MaxLength: new(1)}, src: &openapi.Schema{MaxLength: new(2)}, want: "maxLength"},
-		{name: "min items", dst: &openapi.Schema{MinItems: new(1)}, src: &openapi.Schema{MinItems: new(2)}, want: "minItems"},
-		{name: "max items", dst: &openapi.Schema{MaxItems: new(1)}, src: &openapi.Schema{MaxItems: new(2)}, want: "maxItems"},
-		{name: "min properties", dst: &openapi.Schema{MinProperties: new(1)}, src: &openapi.Schema{MinProperties: new(2)}, want: "minProperties"},
-		{name: "max properties", dst: &openapi.Schema{MaxProperties: new(1)}, src: &openapi.Schema{MaxProperties: new(2)}, want: "maxProperties"},
 		{name: "anyOf", dst: &openapi.Schema{}, src: &openapi.Schema{AnyOf: []*openapi.Schema{{}}}, want: "not supported"},
 		{name: "oneOf", dst: &openapi.Schema{}, src: &openapi.Schema{OneOf: []*openapi.Schema{{}}}, want: "not supported"},
 		{name: "not", dst: &openapi.Schema{}, src: &openapi.Schema{Not: &openapi.Schema{}}, want: "not supported"},

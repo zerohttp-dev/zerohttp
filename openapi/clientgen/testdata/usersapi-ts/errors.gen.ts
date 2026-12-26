@@ -15,8 +15,17 @@ import type * as Models from "./models.gen.js"
 export class ListUsersError extends ApiError {
   /** The undecorated error from the runtime. */
   readonly base: ApiError
+  /**
+   * Bad Request
+   */
   status400?: Models.ProblemDetail
+  /**
+   * Unprocessable Entity
+   */
   status422?: Models.ProblemDetail
+  /**
+   * Internal Server Error
+   */
   status500?: Models.ProblemDetail
 
   constructor(base: ApiError) {
@@ -58,8 +67,17 @@ export const listUsersErrorDecoder: ErrorDecoder = {
 export class CreateUserError extends ApiError {
   /** The undecorated error from the runtime. */
   readonly base: ApiError
+  /**
+   * Bad Request
+   */
   status400?: Models.ProblemDetail
+  /**
+   * Unprocessable Entity
+   */
   status422?: Models.ProblemDetail
+  /**
+   * Internal Server Error
+   */
   status500?: Models.ProblemDetail
 
   constructor(base: ApiError) {
@@ -101,8 +119,17 @@ export const createUserErrorDecoder: ErrorDecoder = {
 export class GetUserError extends ApiError {
   /** The undecorated error from the runtime. */
   readonly base: ApiError
+  /**
+   * Bad Request
+   */
   status400?: Models.ProblemDetail
+  /**
+   * Unprocessable Entity
+   */
   status422?: Models.ProblemDetail
+  /**
+   * Internal Server Error
+   */
   status500?: Models.ProblemDetail
 
   constructor(base: ApiError) {
@@ -144,8 +171,17 @@ export const getUserErrorDecoder: ErrorDecoder = {
 export class DeleteUserError extends ApiError {
   /** The undecorated error from the runtime. */
   readonly base: ApiError
+  /**
+   * Bad Request
+   */
   status400?: Models.ProblemDetail
+  /**
+   * Unprocessable Entity
+   */
   status422?: Models.ProblemDetail
+  /**
+   * Internal Server Error
+   */
   status500?: Models.ProblemDetail
 
   constructor(base: ApiError) {

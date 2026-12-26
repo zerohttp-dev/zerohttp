@@ -43,7 +43,7 @@ export function rateLimitFromHeaders(
         info.limit = limit
       }
       const window = parsed.fields.get("w")
-      if (window !== undefined && window >= 0) {
+      if (window !== undefined && window > 0) {
         info.windowSeconds = window
       }
     }
@@ -60,7 +60,11 @@ export function rateLimitFromHeaders(
         info.remaining = remaining
       }
       const window = parsed.fields.get("w")
-      if (window !== undefined && info.windowSeconds === undefined) {
+      if (
+        window !== undefined &&
+        window >= 0 &&
+        info.windowSeconds === undefined
+      ) {
         info.windowSeconds = window
       }
     }
@@ -87,9 +91,12 @@ export function rateLimitFromHeaders(
   const reset = headers.get(headerXReset)
   if (reset !== null && reset !== "") {
     found = true
-    const value = Number.parseInt(reset, 10)
-    if (Number.isFinite(value)) {
-      info.reset = new Date(value * 1000)
+    const value = parseInteger(reset)
+    if (value !== undefined) {
+      const date = new Date(value * 1000)
+      if (!Number.isNaN(date.getTime())) {
+        info.reset = date
+      }
     }
   }
 
@@ -146,7 +153,11 @@ function parseInteger(value: string): number | undefined {
   if (!/^[+-]?\d+$/.test(trimmed)) {
     return undefined
   }
-  return Number.parseInt(trimmed, 10)
+  const number = Number(trimmed)
+  if (!Number.isSafeInteger(number)) {
+    return undefined
+  }
+  return number
 }
 
 function parseRetryAfter(value: string): number | undefined {

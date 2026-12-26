@@ -17,9 +17,25 @@ var paginationCoreHeaders = []string{
 }
 
 // OperationParameterPointer returns the JSON pointer to an operation
-// parameter.
+// parameter. Parameters are identified by index when the operation lists them.
 func OperationParameterPointer(op *Operation, name string) string {
-	return JSONPointer("paths", op.Path, strings.ToLower(op.Method), "parameters", name)
+	if op != nil {
+		for i, parameter := range op.Parameters {
+			if parameter != nil && parameter.Name == name {
+				return JSONPointer(
+					"paths", op.Path, strings.ToLower(op.Method),
+					"parameters", strconv.Itoa(i),
+				)
+			}
+		}
+	}
+	path := ""
+	method := ""
+	if op != nil {
+		path = op.Path
+		method = strings.ToLower(op.Method)
+	}
+	return JSONPointer("paths", path, method, "parameters", name)
 }
 
 // UniqueArgName returns base, made unique against used, and marks the result
@@ -38,15 +54,17 @@ func UniqueArgName(base string, used map[string]bool) string {
 	return name
 }
 
-// DefaultServerURL returns the first server URL that resolves without
-// variables, or the empty string.
+// DefaultServerURL returns the first declared server URL when it resolves
+// without variables, or the empty string.
 func DefaultServerURL(api *API) string {
-	for _, server := range api.Servers {
-		if resolved, err := ResolveServerURL(server, ""); err == nil {
-			return resolved
-		}
+	if api == nil || len(api.Servers) == 0 {
+		return ""
 	}
-	return ""
+	resolved, err := ResolveServerURL(api.Servers[0], "")
+	if err != nil {
+		return ""
+	}
+	return resolved
 }
 
 // FindQueryParameter returns the named query parameter of op, or nil.

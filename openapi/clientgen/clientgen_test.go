@@ -2,6 +2,8 @@ package clientgen
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -95,7 +97,7 @@ func TestGenerateDocumentIsOptIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = append(want, '\n')
+	sum := sha256.Sum256(want)
 
 	for _, language := range []string{"go", "ts"} {
 		t.Run(language, func(t *testing.T) {
@@ -115,6 +117,17 @@ func TestGenerateDocumentIsOptIn(t *testing.T) {
 			}
 			if !bytes.Equal(got, want) {
 				t.Fatalf("openapi.json = %q, want %q", got, want)
+			}
+			lockData, err := os.ReadFile(filepath.Join(dir, "zhclient.lock")) //nolint:gosec // test-controlled path
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lock lockFile
+			if err := json.Unmarshal(lockData, &lock); err != nil {
+				t.Fatal(err)
+			}
+			if lock.SpecSHA256 != hex.EncodeToString(sum[:]) {
+				t.Fatalf("lock specSha256 = %q, want the openapi.json hash", lock.SpecSHA256)
 			}
 		})
 	}
@@ -490,7 +503,7 @@ func TestGenerateRequestMediaType(t *testing.T) {
 		jsonMarker string
 	}{
 		{language: "go", file: "client.gen.go", formMarker: "zhclient.FormBody(body)", jsonMarker: "req.JSON = body"},
-		{language: "ts", file: "client.gen.ts", formMarker: "formBody(body)", jsonMarker: "JSON.stringify(body)"},
+		{language: "ts", file: "client.gen.ts", formMarker: "formBody(body)", jsonMarker: "jsonBody(body)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.language, func(t *testing.T) {

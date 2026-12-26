@@ -138,13 +138,13 @@ func BuildIR(doc *openapi.Document, opts BuildOptions) (*API, error) {
 	if doc == nil {
 		return nil, fmt.Errorf("clientgen: nil document")
 	}
-	if !strings.HasPrefix(doc.OpenAPI, "3.1") {
-		return nil, fmt.Errorf("clientgen: unsupported OpenAPI version %q", doc.OpenAPI)
-	}
 	if strings.ContainsFunc(doc.OpenAPI, func(r rune) bool {
 		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
 	}) {
 		return nil, fmt.Errorf("clientgen: OpenAPI version %q contains control or line separator characters", doc.OpenAPI)
+	}
+	if !supportedOpenAPIVersion(doc.OpenAPI) {
+		return nil, fmt.Errorf("clientgen: unsupported OpenAPI version %q", doc.OpenAPI)
 	}
 	if err := validateDocumentSchemas(doc); err != nil {
 		return nil, err
@@ -269,9 +269,15 @@ func buildOperation(
 
 	nonPath := make([]*Parameter, 0, len(parameters))
 	for _, param := range parameters {
-		if param.In != "path" {
-			nonPath = append(nonPath, param)
+		if param.In == "path" {
+			continue
 		}
+		if param.In == "header" && ignoredHeaderParameter(param.Name) {
+			// OpenAPI 3.1 requires Accept, Content-Type, and Authorization
+			// header parameters to be ignored.
+			continue
+		}
+		nonPath = append(nonPath, param)
 	}
 
 	requestBody, err := resolveRequestBody(doc.Components.RequestBodies, op.RequestBody)
@@ -385,6 +391,9 @@ func buildParameter(param *openapi.Parameter, components map[string]*openapi.Sch
 	}
 	if param.In == "path" && kind != ParameterScalar {
 		return nil, fmt.Errorf("parameter %q: %s path parameters are not supported", param.Name, parameterKindName(kind))
+	}
+	if param.In == "header" && !validHTTPToken(param.Name) {
+		return nil, fmt.Errorf("parameter %q: not a valid HTTP header name", param.Name)
 	}
 
 	required := param.Required
@@ -633,7 +642,7 @@ func buildRequestBody(
 		if schema == nil {
 			if !opts.AllowAny {
 				return nil, fmt.Errorf(
-					"clientgen: %s %s: request body %s has no schema (use -allow-any to emit json.RawMessage)",
+					"clientgen: %s %s: request body %s has no schema (set Options.AllowAny to emit json.RawMessage)",
 					method, path, mediaType,
 				)
 			}
@@ -754,7 +763,13 @@ func buildResponses(method, path string, responses openapi.Responses, allowAny b
 
 	var entries []entry
 	for status, resp := range responses {
-		if resp == nil || status == "default" {
+		if resp == nil {
+			continue
+		}
+		if !validResponseStatus(status) {
+			return nil, responseStatusError(method, path, status)
+		}
+		if status == "default" {
 			continue
 		}
 		if status == "2XX" {
@@ -806,6 +821,9 @@ func buildFailures(method, path string, responses openapi.Responses, allowAny bo
 		if resp == nil {
 			continue
 		}
+		if !validResponseStatus(status) {
+			return nil, responseStatusError(method, path, status)
+		}
 		switch {
 		case status == "default":
 			entries = append(entries, entry{status: status, resp: resp, rank: 2})
@@ -849,14 +867,18 @@ func isStatusRange(status string, first byte) bool {
 }
 
 func buildResponse(method, path, status string, resp *openapi.Response, allowAny bool) (*Response, error) {
+	if err := validateResponseHeaderNames(method, path, status, resp.Headers); err != nil {
+		return nil, err
+	}
 	response := &Response{
 		Status:      status,
 		Description: resp.Description,
 		Headers:     resp.Headers,
 	}
-	if status == "304" || len(resp.Content) == 0 {
-		// A 304 Not Modified never carries a body, even when the document
-		// reuses the representation schema.
+	if status == "304" || status == "204" || status == "205" ||
+		method == "HEAD" || len(resp.Content) == 0 {
+		// 304, 204, and 205 responses never carry a body. HEAD responses
+		// discard any documented body. The schema is not validated.
 		response.Kind = ResponseNone
 		return response, nil
 	}
@@ -872,7 +894,7 @@ func buildResponse(method, path, status string, resp *openapi.Response, allowAny
 	if kind == ResponseJSON && schema == nil {
 		if !allowAny {
 			return nil, fmt.Errorf(
-				"clientgen: %s %s: response %s %s has no schema (use -allow-any to emit json.RawMessage)",
+				"clientgen: %s %s: response %s %s has no schema (set Options.AllowAny to emit json.RawMessage)",
 				method, path, status, mediaType,
 			)
 		}
@@ -1482,6 +1504,104 @@ func mergeParameters(base, override []*openapi.Parameter) []*openapi.Parameter {
 		}
 	}
 	return merged
+}
+
+// ignoredHeaderParameter reports whether an OpenAPI header parameter must be
+// ignored because the runtime owns that header.
+func ignoredHeaderParameter(name string) bool {
+	switch strings.ToLower(name) {
+	case "accept", "content-type", "authorization":
+		return true
+	default:
+		return false
+	}
+}
+
+// validResponseStatus reports whether status is a canonical OpenAPI response
+// key: default, an exact 100-599 code without leading zeros, or 1XX-5XX.
+func validResponseStatus(status string) bool {
+	if status == "default" {
+		return true
+	}
+	if len(status) != 3 || status[0] < '1' || status[0] > '5' {
+		return false
+	}
+	if status[1] == 'X' && status[2] == 'X' {
+		return true
+	}
+	for i := 0; i < len(status); i++ {
+		if status[i] < '0' || status[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// responseStatusError reports an invalid response key with its method and path.
+func responseStatusError(method, path, status string) error {
+	return fmt.Errorf(
+		"clientgen: %s %s: response status %q is not a canonical OpenAPI status key",
+		method, path, status,
+	)
+}
+
+// supportedOpenAPIVersion reports whether version is the 3.1 document
+// version, with an optional numeric patch level. A prefix match would accept
+// future 3.10-style versions.
+func supportedOpenAPIVersion(version string) bool {
+	if version == "3.1" {
+		return true
+	}
+	patch, ok := strings.CutPrefix(version, "3.1.")
+	if !ok || patch == "" {
+		return false
+	}
+	for i := 0; i < len(patch); i++ {
+		if patch[i] < '0' || patch[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// validHTTPToken reports whether name is an RFC 9110 token. Header names use
+// this grammar, and HTTP client APIs reject or ignore anything else.
+func validHTTPToken(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.ContainsRune("!#$%&'*+-.^_`|~", rune(c)):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validateResponseHeaderNames rejects response header names that generated
+// clients cannot address through HTTP header APIs.
+func validateResponseHeaderNames(
+	method, path, status string,
+	headers map[string]*openapi.Header,
+) error {
+	names := make([]string, 0, len(headers))
+	for name := range headers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if !validHTTPToken(name) {
+			return fmt.Errorf(
+				"clientgen: %s %s: response %s header %q is not a valid HTTP header name",
+				method, path, status, name,
+			)
+		}
+	}
+	return nil
 }
 
 func pathParameterNames(path string) []string {

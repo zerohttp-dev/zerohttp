@@ -19,9 +19,10 @@ func runGeneratedMatrix(t *testing.T, name string, doc *openapi.Document) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := clientgen.Generate(doc, clientgen.Options{
-		Out:     dir,
-		Package: name,
-		Module:  "example.com/sdk/" + name,
+		Out:      dir,
+		Package:  name,
+		Module:   "example.com/sdk/" + name,
+		AllowAny: true,
 	}); err != nil {
 		t.Fatalf("clientgen.Generate() error = %v", err)
 	}

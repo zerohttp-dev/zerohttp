@@ -7,7 +7,7 @@ export class ApiError extends Error {
   readonly status: number
   readonly headers: Headers
   readonly body: Uint8Array
-  readonly problem?: ProblemDetails
+  readonly problem?: ProblemDetails | undefined
 
   constructor(
     status: number,

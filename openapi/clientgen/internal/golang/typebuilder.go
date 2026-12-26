@@ -568,11 +568,19 @@ func (b *typeBuilder) goTypeBaseDir(
 			}
 			return "map[string]" + valueType, nil
 		}
-		return "map[string]any", nil
+		valueType, err := b.unconstrained(ptr)
+		if err != nil {
+			return "", err
+		}
+		return "map[string]" + valueType, nil
 
 	case openapi.TypeArray:
 		if schema.Items == nil {
-			return "[]any", nil
+			itemType, err := b.unconstrained(ptr + "/items")
+			if err != nil {
+				return "", err
+			}
+			return "[]" + itemType, nil
 		}
 		itemType, err := b.goTypeDir(schema.Items, hint+"Item", ptr+"/items", dir)
 		if err != nil {
@@ -885,7 +893,7 @@ func (b *typeBuilder) buildStructFieldsDir(
 			Name:     fieldName,
 			Type:     fieldType,
 			Tag:      tag,
-			Doc:      prop.Description,
+			Doc:      docWithExamples(prop.Description, prop.Examples...),
 			JSONName: propName,
 			Optional: optional,
 		})
@@ -1043,7 +1051,7 @@ func (b *typeBuilder) primitiveType(schema *openapi.Schema, ptr string) (string,
 func (b *typeBuilder) unconstrained(ptr string) (string, error) {
 	if !b.allowAny {
 		return "", fmt.Errorf(
-			"clientgen: %s: schema is unconstrained (use -allow-any to emit json.RawMessage)",
+			"clientgen: %s: schema is unconstrained (set Options.AllowAny to emit json.RawMessage)",
 			ptr,
 		)
 	}

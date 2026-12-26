@@ -26,7 +26,11 @@ func (g *goBuilder) buildResult(methodName, ptr string, successes []*engine.Resp
 	used := map[string]bool{
 		"StatusCode": true, "Header": true, "DecodeResponse": true,
 	}
-	headers := make(map[string][]*openapi.Header)
+	type headerRef struct {
+		header *openapi.Header
+		status string
+	}
+	headers := make(map[string][]headerRef)
 	for _, success := range successes {
 		names := make([]string, 0, len(success.Headers))
 		for headerName := range success.Headers {
@@ -36,7 +40,10 @@ func (g *goBuilder) buildResult(methodName, ptr string, successes []*engine.Resp
 		for _, headerName := range names {
 			header := success.Headers[headerName]
 			if header != nil {
-				headers[headerName] = append(headers[headerName], header)
+				headers[headerName] = append(headers[headerName], headerRef{
+					header: header,
+					status: success.Status,
+				})
 			}
 		}
 	}
@@ -66,26 +73,27 @@ func (g *goBuilder) buildResult(methodName, ptr string, successes []*engine.Resp
 	}
 
 	for _, headerName := range headerNames {
-		headerPtr := ptr + "/headers/" + engine.EscapePointerToken(headerName)
 		var (
 			fieldType string
 			parse     string
 			doc       string
 		)
-		for _, header := range headers[headerName] {
-			typ, kind, err := g.tb.headerSchemaType(header.Schema, headerPtr)
+		for _, ref := range headers[headerName] {
+			headerPtr := ptr + "/" + engine.EscapePointerToken(ref.status) +
+				"/headers/" + engine.EscapePointerToken(headerName)
+			typ, kind, err := g.tb.headerSchemaType(ref.header.Schema, headerPtr)
 			if err != nil {
 				return "", err
 			}
 			if fieldType != "" && (fieldType != typ || parse != kind) {
 				return "", fmt.Errorf(
 					"clientgen: %s: response header %q has conflicting schemas",
-					ptr, headerName,
+					headerPtr, headerName,
 				)
 			}
 			fieldType, parse = typ, kind
 			if doc == "" {
-				doc = header.Description
+				doc = ref.header.Description
 			}
 		}
 		field := engine.UniqueResultField(engine.GoExported(headerName), used, "HeaderValue")
@@ -111,7 +119,7 @@ func (g *goBuilder) buildResult(methodName, ptr string, successes []*engine.Resp
 			typ, err := g.tb.goTypeDir(
 				success.Schema,
 				name+field,
-				ptr+"/responses/"+success.Status+"/content/"+success.MediaType+"/schema",
+				ptr+"/"+engine.EscapePointerToken(success.Status)+"/content/"+engine.EscapePointerToken(success.MediaType)+"/schema",
 				engine.DirOutput,
 			)
 			if err != nil {

@@ -899,6 +899,14 @@ func TestPathParam(t *testing.T) {
 	if got, want := PathParam("a/b c"), "a%2Fb%20c"; got != want {
 		t.Fatalf("PathParam() = %q, want %q", got, want)
 	}
+	for _, value := range []string{".", ".."} {
+		if got := PathParam(value); strings.Contains(got, ".") {
+			t.Fatalf("PathParam(%q) = %q, want no literal dots", value, got)
+		}
+	}
+	if got, want := PathParam("..."), "..."; got != want {
+		t.Fatalf("PathParam(...) = %q, want %q", got, want)
+	}
 }
 
 func TestJoinValues(t *testing.T) {

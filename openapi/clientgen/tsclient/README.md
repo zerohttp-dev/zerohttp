@@ -64,9 +64,13 @@ Options:
 | `headers` | none | Headers sent with every request. |
 | `credentials` | `"same-origin"` | Fetch credentials mode. |
 | `auth` | none | One `AuthProvider` or an array applied in order. |
+| `security` | none | Credentials for generated operations, keyed by security scheme name. |
 | `requestInterceptors` | none | Mutate each request before it is sent. |
 | `responseInterceptors` | none | Inspect each response before it is decoded. |
 | `maxErrorBytes` | 1 MiB | Maximum error body read into memory. |
+| `apiVersion` | none | Value sent in the API version header. |
+| `apiVersionHeader` | `"API-Version"` | Header carrying the API version. |
+| `accept` | none | Default `Accept` for requests that do not set one. |
 | `csrf` | none | CSRF token management for cookie sessions. |
 | `refresh` | none | Transparent session refresh on 401. |
 | `onUnauthorized` | none | Called when a session cannot be refreshed. |
@@ -82,12 +86,14 @@ Methods:
 - `csrfToken()`, `fetchCSRFToken()`, and `refresh()` expose the configured
   session helpers.
 
-Every method rejects with `ApiError` for non-2xx responses. Generated typed
-errors extend `ApiError`, so the same checks work for documented failures. Set
+Every method rejects with `ApiError` (or a generated subclass) for non-2xx
+responses, with `DecodeError` when a body cannot be decoded, and with
+`RedirectError` when a session request refuses a redirect. Set
 `allowNotModified` on the request to treat 304 Not Modified as a success, which
-conditional GET methods use. Request methods accept `signal` for cancellation.
-Eager session helpers reject when their signal aborts, but a shared token or
-refresh request may continue for other callers.
+conditional GET methods use. Request methods accept `signal` for cancellation;
+an abort settles the call even when a custom fetch ignores the signal. Eager
+session helpers reject when their signal aborts, but a shared token or refresh
+request may continue for other callers.
 
 ## Requests
 
@@ -150,9 +156,15 @@ const http = new HttpClient({
 })
 ```
 
+Cookie request parameters and cookie API keys throw when the runtime detects a
+browser, because scripts cannot set `Cookie`. Send those values through
+`credentials` and a cookie-managing fetch instead.
+
 The runtime fetches a CSRF token before the first unsafe request, sends it,
 captures rotated tokens from response headers, and refetches and retries after
-a 403 whose body mentions CSRF. A 401 on a non-auth path triggers one refresh
+a 403 whose body mentions CSRF; a rotated token on the 403 is reused without
+refetching the token path. A token response from another origin is refused,
+even when a custom fetch synthesizes it. A 401 on a non-auth path triggers one refresh
 and one retry; concurrent requests share the refresh. Managed session behavior
 is scoped to the request's effective base URL, so operation-level servers on
 other hosts never receive the CSRF token or trigger a local refresh. Without a
@@ -167,10 +179,12 @@ does not persist `Set-Cookie`, so cookie sessions and CSRF double-submit need a
 fetch implementation that manages cookies. The browser coordinator serializes
 refreshes across tabs with
 Web Locks and records the last successful refresh in localStorage, so a tab
-skips a refresh another tab already completed. Default lock and storage names
-include the session origin and refresh path; pass explicit names to coordinate
-across different clients. Use `credentials: "include"` when the app and API are
-on different origins, and allow the app origin in CORS.
+skips a refresh another tab already completed. A lock held by a frozen tab is
+abandoned after `lockTimeoutMs` (default 30 seconds; zero waits indefinitely),
+so a stuck tab cannot block every other tab forever. Default lock and storage
+names include the session origin and refresh path; pass explicit names to
+coordinate across different clients. Use `credentials: "include"` when the app
+and API are on different origins, and allow the app origin in CORS.
 
 Non-replayable bodies such as `ReadableStream` skip CSRF retry and session
 refresh because they cannot be sent twice. `csrf.maxRetries` defaults to 2;
@@ -226,8 +240,10 @@ that needs the response status.
 ## Query serialization
 
 `appendQuery` appends scalars with `String(value)` and repeats arrays. `null`
-and `undefined` are skipped. `appendRawQuery` appends already-encoded query
-text, and `encodeQueryValueReserved` keeps RFC 3986 reserved characters for
+and `undefined` are skipped. `addQueryValue` merges values that share a name,
+including a scalar followed by an array, and works with null-prototype query
+objects. `appendRawQuery` appends already-encoded query text, and
+`encodeQueryValueReserved` keeps RFC 3986 reserved characters for
 `allowReserved` parameters. Generated parameter code flattens
 `spaceDelimited`, `pipeDelimited`, and non-exploded `form` arrays, and uses
 `deepObject`, `joinObject`, and `joinValues` for object parameters.
@@ -243,10 +259,14 @@ collapse into a different route; Go sends those values literally.
 bodies with sorted names, repeated arrays, and null omission. Nested objects
 and arrays become JSON text values using their object keys. `encodings` can set a separator for array
 members, matching generated `encoding` style and explode metadata.
+`jsonBody(value)` serializes a JSON body and throws for `NaN` and infinities,
+which plain `JSON.stringify` would silently write as `null`.
 `multipartBody(values, files, encodings)` builds `FormData` with the same
 value encoding, including `Uint8Array`, `Blob`, and string file parts. A file
-entry can be a name string for raw binary data or an object with `base64` for
-OpenAPI `byte` strings and `contentType` for the part media type.
+entry can be a name string for raw binary data or an object with `contentType`
+for the part media type. Generated clients send `format: binary` members as
+file parts and `format: byte` members as base64 text fields; the `base64` file
+option remains for hand-written calls that decode a base64 string into bytes.
 `jsonResponse`, `textResponse`, `bytesResponse`, and
 `noContentResponse` are the standard response decoders used by generated
 clients. `stream` returns the unread body for binary or event streams.
@@ -256,8 +276,9 @@ clients. `stream` returns the unread body for binary or event streams.
 `paginationFromHeaders` reads `X-Total`, `X-Total-Pages`, `X-Page`, and
 `X-Per-Page`, derives previous and next navigation, and throws
 `PaginationError` for malformed values. `collectPages` drains an async page
-iterator. Generated list operations expose `collectPages`-compatible
-`<operation>Pages` async generators.
+iterator and throws `CollectPagesError` on a later failure, with the pages
+already collected in `items`. Generated list operations expose
+`collectPages`-compatible `<operation>Pages` async generators.
 
 `rateLimitFromHeaders` parses both IETF `RateLimit-*` and legacy
 `X-RateLimit-*` headers, including reset durations and policies.
@@ -274,5 +295,7 @@ returns a UUID v4 for generated operations that accept an optional
 `sseString`, `sseBytes`, and `sseJson` build decoders for typed
 `SseStream<T>` responses. The stream parses comments, event names, IDs, retry
 delays, multiline data, BOM, and CRLF, reconnects with `Last-Event-ID`, and
-reports decode failures as `SseDecodeError` without reconnecting. A 204
-response ends the stream.
+reports decode failures as `SseDecodeError` without reconnecting. A failed
+reconnect is returned to the caller rather than retried, matching the Go
+runtime; the reconnect callback can implement its own backoff. A 204 response
+ends the stream.

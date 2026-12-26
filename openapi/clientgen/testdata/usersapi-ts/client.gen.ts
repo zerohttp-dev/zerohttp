@@ -6,7 +6,9 @@ import {
   type HttpClientOptions,
   type QueryValues,
   type RequestOptions,
+  jsonBody,
   encodePathParam,
+  addQueryValue,
 } from "@zerohttp/client"
 
 import type * as Models from "./models.gen.js"
@@ -41,9 +43,12 @@ export class Client {
     options?: CallOptions,
   ): Promise<Models.UsersListResponse> {
     const headers = new Headers(options?.headers)
-    const query: QueryValues = {}
+    if (!headers.has("Accept")) {
+      headers.set("Accept", "application/json")
+    }
+    const query = Object.create(null) as QueryValues
     if (params?.limit != null) {
-      query["limit"] = params.limit
+      addQueryValue(query, "limit", params.limit)
     }
     const request: RequestOptions = {
       method: "GET",
@@ -68,12 +73,17 @@ export class Client {
     options?: CallOptions,
   ): Promise<Models.UserResponse> {
     const headers = new Headers(options?.headers)
-    headers.set("Content-Type", "application/json")
+    if (!headers.has("Accept")) {
+      headers.set("Accept", "application/json")
+    }
+    if (!headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json")
+    }
     const request: RequestOptions = {
       method: "POST",
       path: "/users",
       headers,
-      body: JSON.stringify(body),
+      body: jsonBody(body),
       signal: options?.signal,
       errorDecoder: Errors.createUserErrorDecoder,
     }
@@ -89,6 +99,9 @@ export class Client {
    */
   async getUser(id: number, options?: CallOptions): Promise<Models.UserResponse> {
     const headers = new Headers(options?.headers)
+    if (!headers.has("Accept")) {
+      headers.set("Accept", "application/json")
+    }
     const request: RequestOptions = {
       method: "GET",
       path: "/users/" + encodePathParam(id),
@@ -108,6 +121,9 @@ export class Client {
    */
   async deleteUser(id: number, options?: CallOptions): Promise<void> {
     const headers = new Headers(options?.headers)
+    if (!headers.has("Accept")) {
+      headers.set("Accept", "application/json")
+    }
     const request: RequestOptions = {
       method: "DELETE",
       path: "/users/" + encodePathParam(id),

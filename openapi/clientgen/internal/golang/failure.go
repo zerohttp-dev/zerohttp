@@ -51,7 +51,7 @@ func (g *goBuilder) buildFailure(methodName, ptr string, failures []*engine.Resp
 			typ, err := g.tb.goTypeDir(
 				failure.Schema,
 				name+field,
-				ptr+"/responses/"+failure.Status+"/content/"+failure.MediaType+"/schema",
+				ptr+"/"+engine.EscapePointerToken(failure.Status)+"/content/"+engine.EscapePointerToken(failure.MediaType)+"/schema",
 				engine.DirOutput,
 			)
 			if err != nil {

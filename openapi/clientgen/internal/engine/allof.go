@@ -3,7 +3,6 @@ package engine
 import (
 	"fmt"
 	"reflect"
-	"slices"
 	"sort"
 	"strconv"
 
@@ -138,11 +137,21 @@ func mergeSchemaInto(
 		switch {
 		case len(dst.Type) == 0:
 			dst.Type = append(openapi.Type(nil), src.Type...)
-		case !slices.Equal(dst.Type, src.Type):
-			return mergeConflict(ptr, "type")
+		default:
+			intersection := intersectTypes(dst.Type, src.Type)
+			if len(intersection) == 0 {
+				return mergeConflict(ptr, "type")
+			}
+			dst.Type = intersection
 		}
 	}
 
+	if src.Title != "" && dst.Title == "" {
+		dst.Title = src.Title
+	}
+	if src.Description != "" && dst.Description == "" {
+		dst.Description = src.Description
+	}
 	mergeString := func(field, value string, target *string) error {
 		if value == "" || *target == value {
 			return nil
@@ -152,12 +161,6 @@ func mergeSchemaInto(
 		}
 		*target = value
 		return nil
-	}
-	if err := mergeString("title", src.Title, &dst.Title); err != nil {
-		return err
-	}
-	if err := mergeString("description", src.Description, &dst.Description); err != nil {
-		return err
 	}
 	if err := mergeString("format", src.Format, &dst.Format); err != nil {
 		return err
@@ -218,37 +221,37 @@ func mergeSchemaInto(
 		dst.Examples = append([]any(nil), src.Examples...)
 	}
 
-	if err := mergeNumber("minimum", src.Minimum, &dst.Minimum, ptr); err != nil {
+	if err := mergeLowerNumber("minimum", src.Minimum, &dst.Minimum, ptr); err != nil {
 		return err
 	}
-	if err := mergeNumber("maximum", src.Maximum, &dst.Maximum, ptr); err != nil {
+	if err := mergeUpperNumber("maximum", src.Maximum, &dst.Maximum, ptr); err != nil {
 		return err
 	}
-	if err := mergeNumber("exclusiveMinimum", src.ExclusiveMinimum, &dst.ExclusiveMinimum, ptr); err != nil {
+	if err := mergeLowerNumber("exclusiveMinimum", src.ExclusiveMinimum, &dst.ExclusiveMinimum, ptr); err != nil {
 		return err
 	}
-	if err := mergeNumber("exclusiveMaximum", src.ExclusiveMaximum, &dst.ExclusiveMaximum, ptr); err != nil {
+	if err := mergeUpperNumber("exclusiveMaximum", src.ExclusiveMaximum, &dst.ExclusiveMaximum, ptr); err != nil {
 		return err
 	}
 	if err := mergeNumber("multipleOf", src.MultipleOf, &dst.MultipleOf, ptr); err != nil {
 		return err
 	}
-	if err := mergeInt("minLength", src.MinLength, &dst.MinLength, ptr); err != nil {
+	if err := mergeLowerInt("minLength", src.MinLength, &dst.MinLength, ptr); err != nil {
 		return err
 	}
-	if err := mergeInt("maxLength", src.MaxLength, &dst.MaxLength, ptr); err != nil {
+	if err := mergeUpperInt("maxLength", src.MaxLength, &dst.MaxLength, ptr); err != nil {
 		return err
 	}
-	if err := mergeInt("minItems", src.MinItems, &dst.MinItems, ptr); err != nil {
+	if err := mergeLowerInt("minItems", src.MinItems, &dst.MinItems, ptr); err != nil {
 		return err
 	}
-	if err := mergeInt("maxItems", src.MaxItems, &dst.MaxItems, ptr); err != nil {
+	if err := mergeUpperInt("maxItems", src.MaxItems, &dst.MaxItems, ptr); err != nil {
 		return err
 	}
-	if err := mergeInt("minProperties", src.MinProperties, &dst.MinProperties, ptr); err != nil {
+	if err := mergeLowerInt("minProperties", src.MinProperties, &dst.MinProperties, ptr); err != nil {
 		return err
 	}
-	if err := mergeInt("maxProperties", src.MaxProperties, &dst.MaxProperties, ptr); err != nil {
+	if err := mergeUpperInt("maxProperties", src.MaxProperties, &dst.MaxProperties, ptr); err != nil {
 		return err
 	}
 
@@ -414,6 +417,74 @@ func mergeNumber(field string, src *float64, dst **float64, ptr string) error {
 	}
 	if **dst != *src {
 		return mergeConflict(ptr, field)
+	}
+	return nil
+}
+
+// intersectTypes returns the types allowed by both branches. Integer is a
+// subset of number, so their intersection is integer.
+func intersectTypes(left, right openapi.Type) openapi.Type {
+	result := make(openapi.Type, 0, len(left))
+	for _, typ := range left {
+		for _, other := range right {
+			switch {
+			case typ == other:
+				result = append(result, typ)
+			case typ == openapi.TypeInteger && other == openapi.TypeNumber:
+				result = append(result, typ)
+			case typ == openapi.TypeNumber && other == openapi.TypeInteger:
+				result = append(result, openapi.TypeInteger)
+			}
+			if typ == other ||
+				(typ == openapi.TypeInteger && other == openapi.TypeNumber) ||
+				(typ == openapi.TypeNumber && other == openapi.TypeInteger) {
+				break
+			}
+		}
+	}
+	return result
+}
+
+func mergeLowerNumber(field string, src *float64, dst **float64, ptr string) error {
+	if src == nil {
+		return nil
+	}
+	if *dst == nil || *src > **dst {
+		value := *src
+		*dst = &value
+	}
+	return nil
+}
+
+func mergeUpperNumber(field string, src *float64, dst **float64, ptr string) error {
+	if src == nil {
+		return nil
+	}
+	if *dst == nil || *src < **dst {
+		value := *src
+		*dst = &value
+	}
+	return nil
+}
+
+func mergeLowerInt(field string, src *int, dst **int, ptr string) error {
+	if src == nil {
+		return nil
+	}
+	if *dst == nil || *src > **dst {
+		value := *src
+		*dst = &value
+	}
+	return nil
+}
+
+func mergeUpperInt(field string, src *int, dst **int, ptr string) error {
+	if src == nil {
+		return nil
+	}
+	if *dst == nil || *src < **dst {
+		value := *src
+		*dst = &value
 	}
 	return nil
 }

@@ -1,4 +1,5 @@
 import { readLimited } from "./body.js"
+import { setCookieHeader } from "./cookies.js"
 import {
   CSRFManager,
   isCSRFProblem,
@@ -83,23 +84,23 @@ const inactiveSession: SessionScope = {
 
 /** A fetch-based HTTP client used by generated TypeScript clients. */
 export class HttpClient {
-  readonly baseUrl?: string
+  readonly baseUrl?: string | undefined
   private readonly fetchImpl: typeof fetch
-  private readonly defaultHeaders?: HeadersInit
+  private readonly defaultHeaders?: HeadersInit | undefined
   private readonly credentials: RequestCredentials
   private readonly auth: readonly AuthProvider[]
   private readonly security: Readonly<Record<string, SecurityProvider>>
   private readonly requestInterceptors: readonly RequestInterceptor[]
   private readonly responseInterceptors: readonly ResponseInterceptor[]
   private readonly maxErrorBytes: number
-  private readonly apiVersion?: string
+  private readonly apiVersion?: string | undefined
   private readonly apiVersionHeader: string
-  private readonly defaultAccept?: string
-  private readonly csrfConfig?: CSRFConfig
-  private readonly refreshConfig?: RefreshConfig
+  private readonly defaultAccept?: string | undefined
+  private readonly csrfConfig?: CSRFConfig | undefined
+  private readonly refreshConfig?: RefreshConfig | undefined
   private readonly csrfManagers = new Map<string, CSRFManager>()
   private readonly refreshManagers = new Map<string, RefreshManager>()
-  private readonly onUnauthorized?: () => void | Promise<void>
+  private readonly onUnauthorized?: (() => void | Promise<void>) | undefined
 
   constructor(options: HttpClientOptions = {}) {
     this.baseUrl = options.baseUrl
@@ -115,8 +116,21 @@ export class HttpClient {
       throw new Error("client: max error bytes must be positive")
     }
     this.maxErrorBytes = maxErrorBytes
-    this.apiVersion = options.apiVersion
-    this.apiVersionHeader = options.apiVersionHeader ?? defaultAPIVersionHeader
+    const apiVersionHeader = (options.apiVersionHeader ?? defaultAPIVersionHeader).trim()
+    if (apiVersionHeader === "") {
+      throw new Error("client: API version header cannot be empty")
+    }
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(apiVersionHeader)) {
+      throw new Error("client: API version header is not a valid HTTP token")
+    }
+    this.apiVersionHeader = apiVersionHeader
+    if (options.apiVersion !== undefined) {
+      const apiVersion = options.apiVersion.trim()
+      if (apiVersion === "") {
+        throw new Error("client: API version cannot be empty")
+      }
+      this.apiVersion = apiVersion
+    }
     this.defaultAccept = options.accept
     this.csrfConfig = options.csrf ?? undefined
     this.refreshConfig = options.refresh ?? undefined
@@ -198,16 +212,7 @@ export class HttpClient {
     if (signal?.aborted === true) {
       return Promise.reject(abortReason(signal))
     }
-    return abortable(
-      () =>
-        manager.fetch(true, (request) =>
-          this.sendOnce(
-            { ...request, baseUrl: session.base },
-            { skipCSRF: true },
-          ),
-        ),
-      signal,
-    )
+    return abortable(() => manager.fetch(true, this.csrfSender(session)), signal)
   }
 
   /** Performs a session refresh eagerly. */
@@ -313,8 +318,8 @@ export class HttpClient {
     return manager
   }
 
-  private authPath(request: RequestOptions, url: URL): string {
-    return isAbsoluteUrl(request.path) ? url.pathname : request.path
+  private authPath(url: URL): string {
+    return url.pathname
   }
 
   private isSessionResponse(
@@ -350,7 +355,7 @@ export class HttpClient {
     const { url, session } = this.resolveSession(request)
     const csrf = this.csrfFor(session)
     const refresh = this.refreshFor(session)
-    const authPath = this.authPath(request, url)
+    const authPath = this.authPath(url)
     let csrfAttempts = 0
     let refreshed = false
 
@@ -358,6 +363,10 @@ export class HttpClient {
       const revision = refresh?.revision() ?? 0
       const sentAt = Date.now()
       const response = await this.sendOnce(request, policy)
+      if (isAborted(signal)) {
+        await cancelBody(response)
+        throw abortReason(signal)
+      }
       const responseSession = this.isSessionResponse(response, session)
       if (this.successful(response.status, request.allowNotModified)) {
         if (policy.requireSameOrigin === true && !responseSession) {
@@ -378,16 +387,7 @@ export class HttpClient {
         isCSRFProblem(apiErr.problem, body)
       ) {
         csrfAttempts++
-        await abortable(
-          () =>
-            csrf.fetch(true, (csrfRequest) =>
-              this.sendOnce(
-                { ...csrfRequest, baseUrl: session.base },
-                { skipCSRF: true },
-              ),
-            ),
-          signal,
-        )
+        await abortable(() => csrf.fetch(true, this.csrfSender(session)), signal)
         continue
       }
 
@@ -438,10 +438,31 @@ export class HttpClient {
     }
   }
 
+  // csrfSender fetches a token through sendOnce and refuses a response from
+  // another origin, which a custom fetch or service worker could synthesize.
+  private csrfSender(
+    session: SessionScope,
+  ): (request: RequestOptions) => Promise<Response> {
+    return async (request) => {
+      const response = await this.sendOnce(
+        { ...request, baseUrl: session.base },
+        { skipCSRF: true },
+      )
+      if (!this.isSessionResponse(response, session)) {
+        await cancelBody(response)
+        throw new RedirectError()
+      }
+      return response
+    }
+  }
+
   private async sendOnce(
     request: RequestOptions,
     policy: RequestPolicy = {},
   ): Promise<Response> {
+    if (isAborted(request.signal)) {
+      throw abortReason(request.signal)
+    }
     const method = request.method.toUpperCase()
     const { url, session } = this.resolveSession(request)
     const csrf = this.csrfFor(session)
@@ -450,16 +471,7 @@ export class HttpClient {
       policy.skipCSRF !== true &&
       !csrf.isSafe(method)
     ) {
-      await abortable(
-        () =>
-          csrf.ensure((csrfRequest) =>
-            this.sendOnce(
-              { ...csrfRequest, baseUrl: session.base },
-              { skipCSRF: true },
-            ),
-          ),
-        request.signal,
-      )
+      await abortable(() => csrf.ensure(this.csrfSender(session)), request.signal)
     }
 
     appendQuery(url, request.query)
@@ -477,7 +489,10 @@ export class HttpClient {
     if (request.cookies !== undefined && request.cookies.length > 0) {
       const existing = headers.get("Cookie")
       const cookies = request.cookies.join("; ")
-      headers.set("Cookie", existing === null ? cookies : `${existing}; ${cookies}`)
+      setCookieHeader(
+        headers,
+        existing === null || existing === "" ? cookies : `${existing}; ${cookies}`,
+      )
     }
     if (
       csrf !== undefined &&
@@ -494,7 +509,9 @@ export class HttpClient {
       method: request.method,
       headers,
       credentials: this.credentials,
-      signal: request.signal,
+    }
+    if (request.signal !== undefined) {
+      init.signal = request.signal
     }
     if (request.body !== undefined && request.body !== null) {
       init.body = request.body as BodyInit
@@ -549,27 +566,37 @@ export class HttpClient {
     try {
       currentURL = new URL(url)
     } catch {
+      await cancelBody(response)
       throw new RedirectError()
     }
     let currentInit = init
     for (let redirects = 0; ; redirects++) {
       if (redirects >= maxSessionRedirects) {
+        await cancelBody(response)
         throw new RedirectError()
       }
       const location = response.headers.get("Location")
       if (location === null) {
+        await cancelBody(response)
         throw new RedirectError()
       }
       let target: URL
       try {
         target = new URL(location, currentURL)
       } catch {
+        await cancelBody(response)
         throw new RedirectError()
       }
       if (target.origin !== currentURL.origin) {
+        await cancelBody(response)
         throw new RedirectError()
       }
-      currentInit = redirectInit(response.status, currentInit)
+      try {
+        currentInit = redirectInit(response.status, currentInit)
+      } catch (error) {
+        await cancelBody(response)
+        throw error
+      }
       currentURL = target
       try {
         await response.body?.cancel()
@@ -803,6 +830,14 @@ function redirectInit(status: number, init: RequestInit): RequestInit {
   return next
 }
 
+async function cancelBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel()
+  } catch {
+    // The body may already be consumed or locked.
+  }
+}
+
 function abortable<T>(
   start: () => Promise<T>,
   signal?: AbortSignal,
@@ -834,9 +869,13 @@ function abortable<T>(
   })
 }
 
-function abortReason(signal: AbortSignal): unknown {
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true
+}
+
+function abortReason(signal: AbortSignal | undefined): unknown {
   return (
-    signal.reason ?? new DOMException("The request was aborted.", "AbortError")
+    signal?.reason ?? new DOMException("The request was aborted.", "AbortError")
   )
 }
 

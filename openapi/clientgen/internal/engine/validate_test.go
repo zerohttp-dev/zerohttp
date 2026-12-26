@@ -191,6 +191,27 @@ func TestValidateDocumentSchemas(t *testing.T) {
 			want: "not is not supported",
 		},
 		{
+			name: "discriminator on allOf",
+			doc: schemaDocument(
+				`{"type": "object", "allOf": [{"type": "object"}], "discriminator": {"propertyName": "kind"}}`,
+			),
+			want: "discriminator on allOf is not supported",
+		},
+		{
+			name: "oneOf and anyOf",
+			doc: schemaDocument(
+				`{"oneOf": [{"type": "string"}], "anyOf": [{"type": "integer"}]}`,
+			),
+			want: "oneOf and anyOf cannot be combined",
+		},
+		{
+			name: "nullable oneOf",
+			doc: schemaDocument(
+				`{"type": ["object", "null"], "oneOf": [{"type": "object"}]}`,
+			),
+			want: "nullable oneOf or anyOf is not supported",
+		},
+		{
 			name: "unknown type in union",
 			doc:  schemaDocument(`{"type": ["string", "bogus"]}`),
 			want: `unsupported type "bogus"`,

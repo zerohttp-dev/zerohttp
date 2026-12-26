@@ -158,6 +158,11 @@ func TestBuildParameter(t *testing.T) {
 			}},
 			wantErr: "array path parameters are not supported",
 		},
+		{
+			name:    "invalid header name",
+			param:   &openapi.Parameter{Name: "Bad Header", In: "header", Schema: stringSchema},
+			wantErr: "not a valid HTTP header name",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,7 +208,7 @@ func TestBuildRequestBody(t *testing.T) {
 			body: &openapi.RequestBody{Content: map[string]*openapi.MediaType{
 				"application/json": {},
 			}},
-			wantErr: "use -allow-any",
+			wantErr: "set Options.AllowAny",
 		},
 		{
 			name: "missing schema allow any",
@@ -377,7 +382,7 @@ func TestBuildSuccess(t *testing.T) {
 			responses: openapi.Responses{
 				"200": {Description: "OK", Content: map[string]*openapi.MediaType{"application/json": {}}},
 			},
-			wantErr: "use -allow-any",
+			wantErr: "set Options.AllowAny",
 		},
 		{
 			name: "missing schema allow any",
@@ -393,10 +398,22 @@ func TestBuildSuccess(t *testing.T) {
 			},
 		},
 		{
+			name: "invalid response header name",
+			responses: openapi.Responses{
+				"200": {
+					Description: "OK",
+					Headers: map[string]*openapi.Header{
+						"X-Name":     {Schema: stringSchema},
+						"Bad Header": {Schema: stringSchema},
+					},
+				},
+			},
+			wantErr: "not a valid HTTP header name",
+		},
+		{
 			name: "non 2xx ignored",
 			responses: openapi.Responses{
-				"3xx": jsonResponse(stringSchema),
-				"abc": jsonResponse(stringSchema),
+				"3XX": jsonResponse(stringSchema),
 				"200": jsonResponse(stringSchema),
 			},
 			check: func(t *testing.T, got *Response) {
@@ -491,6 +508,20 @@ func TestBuildIRValidation(t *testing.T) {
 			name:    "unsupported version",
 			doc:     &openapi.Document{OpenAPI: "3.0.3"},
 			wantErr: "unsupported OpenAPI version",
+		},
+		{
+			name:    "future minor version",
+			doc:     &openapi.Document{OpenAPI: "3.10.0"},
+			wantErr: "unsupported OpenAPI version",
+		},
+		{
+			name:    "version suffix",
+			doc:     &openapi.Document{OpenAPI: "3.1x"},
+			wantErr: "unsupported OpenAPI version",
+		},
+		{
+			name: "patch version",
+			doc:  &openapi.Document{OpenAPI: "3.1.1"},
 		},
 		{
 			name: "path item ref",

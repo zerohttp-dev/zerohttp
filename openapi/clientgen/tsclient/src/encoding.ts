@@ -108,6 +108,19 @@ export function parseHeaderNumber(value: string): number {
   return number
 }
 
+/** Parses an integer response header, rejecting fractions and exponents. */
+export function parseHeaderInteger(value: string): number {
+  const trimmed = value.trim()
+  if (!/^[+-]?\d+$/.test(trimmed)) {
+    throw new Error(`client: invalid integer header value ${JSON.stringify(value)}`)
+  }
+  const number = Number(trimmed)
+  if (!Number.isFinite(number)) {
+    throw new Error(`client: invalid integer header value ${JSON.stringify(value)}`)
+  }
+  return number
+}
+
 /** Parses a boolean response header using the Go strconv.ParseBool forms. */
 export function parseHeaderBoolean(value: string): boolean {
   switch (value.trim()) {
@@ -133,14 +146,39 @@ export function parseHeaderBoolean(value: string): boolean {
 /** Parses an RFC 3339 response header into a Date. */
 export function parseHeaderDate(value: string): Date {
   const trimmed = value.trim()
-  if (
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(
       trimmed,
     )
+  if (match === null) {
+    throw new Error(`client: invalid date header value ${JSON.stringify(value)}`)
+  }
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const hour = Number(match[4])
+  const minute = Number(match[5])
+  const second = Number(match[6])
+  const millisecond = Number(`0.${match[7] ?? "0"}`) * 1000
+  const check = new Date(0)
+  check.setUTCFullYear(year, month - 1, day)
+  check.setUTCHours(hour, minute, second, millisecond)
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day ||
+    check.getUTCHours() !== hour ||
+    check.getUTCMinutes() !== minute ||
+    check.getUTCSeconds() !== second
   ) {
     throw new Error(`client: invalid date header value ${JSON.stringify(value)}`)
   }
-  const date = new Date(trimmed)
+  let offset = 0
+  if (match[8] !== "Z") {
+    const sign = match[9] === "-" ? -1 : 1
+    offset = sign * (Number(match[10]) * 60 + Number(match[11])) * 60_000
+  }
+  const date = new Date(check.getTime() - offset)
   if (Number.isNaN(date.getTime())) {
     throw new Error(`client: invalid date header value ${JSON.stringify(value)}`)
   }

@@ -194,9 +194,13 @@ func (m *csrfManager) fetchOnce(ctx context.Context, force bool, baseURL string)
 		allowRefresh: false,
 		skipRetry:    true,
 		skipCSRF:     true,
+		maxBodyBytes: m.client.maxErrorBytes,
 	})
 	if err != nil {
 		return false, fmt.Errorf("client: fetch CSRF token: %w", err)
+	}
+	if !resp.session {
+		return false, errors.New("client: CSRF token response was redirected to another origin")
 	}
 
 	token := resp.header.Get(m.headerName)
@@ -232,7 +236,12 @@ func isCSRFProblem(p *Problem) bool {
 	if p == nil {
 		return false
 	}
-	text := strings.ToLower(p.Title + " " + p.Detail)
+	parts := []string{p.Title, p.Detail}
+	for _, name := range []string{"message", "error"} {
+		if value, ok := p.Extensions[name].(string); ok {
+			parts = append(parts, value)
+		}
+	}
 
-	return strings.Contains(text, "csrf")
+	return strings.Contains(strings.ToLower(strings.Join(parts, " ")), "csrf")
 }

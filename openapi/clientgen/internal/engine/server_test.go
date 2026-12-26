@@ -107,14 +107,6 @@ func TestResolveServerURLErrors(t *testing.T) {
 		{name: "empty", server: openapi.Server{}, want: "empty"},
 		{name: "unresolved", server: openapi.Server{URL: "https://{region}.example.com"}, want: "unresolved"},
 		{
-			name: "missing default",
-			server: openapi.Server{
-				URL:       "https://{region}.example.com",
-				Variables: map[string]*openapi.ServerVariable{"region": {}},
-			},
-			want: "no default",
-		},
-		{
 			name: "null variable",
 			server: openapi.Server{
 				URL:       "https://{region}.example.com",

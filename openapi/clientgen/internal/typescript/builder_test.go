@@ -168,6 +168,39 @@ func TestFillDeclBareBranches(t *testing.T) {
 	}
 }
 
+func TestOneOfDiscriminatorNarrowsVariants(t *testing.T) {
+	b := newTSBuilder(map[string]*openapi.Schema{
+		"Cat": {
+			Type: openapi.Type{openapi.TypeObject},
+			Properties: map[string]*openapi.Schema{
+				"kind": {Type: openapi.Type{openapi.TypeString}, Enum: []any{"cat"}},
+				"name": {Type: openapi.Type{openapi.TypeString}},
+			},
+		},
+		"Dog": {
+			Type: openapi.Type{openapi.TypeObject},
+			Properties: map[string]*openapi.Schema{
+				"kind": {Type: openapi.Type{openapi.TypeString}, Const: "dog"},
+			},
+		},
+	})
+	decl := &tsDecl{Name: "Pet"}
+	schema := &openapi.Schema{
+		OneOf: []*openapi.Schema{
+			{Ref: "#/components/schemas/Cat"},
+			{Ref: "#/components/schemas/Dog"},
+		},
+		Discriminator: &openapi.Discriminator{PropertyName: "kind"},
+	}
+	if err := b.fillDeclBare(decl, schema, "ptr"); err != nil {
+		t.Fatal(err)
+	}
+	want := `(Cat & { kind: "cat" }) | (Dog & { kind: "dog" })`
+	if decl.Alias != want {
+		t.Fatalf("fillDeclBare() = %q, want %q", decl.Alias, want)
+	}
+}
+
 func TestFillDeclTypeBranches(t *testing.T) {
 	b := newTSBuilder(nil)
 	tests := []struct {

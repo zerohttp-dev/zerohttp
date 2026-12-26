@@ -31,7 +31,7 @@ func TestDirectionVisitBranches(t *testing.T) {
 				usage:      make(map[string]ComponentUsage),
 				visited:    make(map[usageKey]bool),
 			}
-			if err := analysis.visit(tt.schema, DirInput, 0); err != nil {
+			if err := analysis.visit(tt.schema, DirInput, 0, "ptr"); err != nil {
 				t.Fatal(err)
 			}
 			if !analysis.usage["Target"].Input {
@@ -45,16 +45,16 @@ func TestDirectionVisitBranches(t *testing.T) {
 		usage:      make(map[string]ComponentUsage),
 		visited:    make(map[usageKey]bool),
 	}
-	if err := analysis.visit(nil, DirInput, 0); err != nil {
+	if err := analysis.visit(nil, DirInput, 0, "ptr"); err != nil {
 		t.Fatal(err)
 	}
-	if err := analysis.visit(&openapi.Schema{}, DirInput, MaxSchemaDepth+1); err == nil {
+	if err := analysis.visit(&openapi.Schema{}, DirInput, MaxSchemaDepth+1, "ptr"); err == nil {
 		t.Fatal("deep schema succeeded")
 	}
-	if err := analysis.visit(&openapi.Schema{Ref: "#/components/schemas/Missing"}, DirInput, 0); err == nil {
+	if err := analysis.visit(&openapi.Schema{Ref: "#/components/schemas/Missing"}, DirInput, 0, "ptr"); err == nil {
 		t.Fatal("missing reference succeeded")
 	}
-	if err := analysis.visit(&openapi.Schema{Ref: "other#/X"}, DirInput, 0); err == nil {
+	if err := analysis.visit(&openapi.Schema{Ref: "other#/X"}, DirInput, 0, "ptr"); err == nil {
 		t.Fatal("invalid reference succeeded")
 	}
 }
@@ -112,7 +112,7 @@ func TestDirectionVisitRefSiblingAllOf(t *testing.T) {
 		usage:      make(map[string]ComponentUsage),
 		visited:    make(map[usageKey]bool),
 	}
-	if err := analysis.visit(schema, DirInput, 0); err != nil {
+	if err := analysis.visit(schema, DirInput, 0, "ptr"); err != nil {
 		t.Fatal(err)
 	}
 	if !analysis.usage["Base"].Input || !analysis.usage["Extra"].Input {

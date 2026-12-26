@@ -156,6 +156,7 @@ func Generate(doc *openapi.Document, opts Options) error {
 		}, header)
 		lock.Runtime = TSRuntimePackage
 		lock.RuntimeVersion = TSRuntimeVersion
+		lock.RuntimeImport = opts.RuntimeImport
 	}
 	if err != nil {
 		return err
@@ -164,7 +165,7 @@ func Generate(doc *openapi.Document, opts Options) error {
 	if opts.IncludeDocument {
 		files = append(files, engine.File{
 			Path: "openapi.json",
-			Data: append(append([]byte(nil), specJSON...), '\n'),
+			Data: specJSON,
 		})
 	}
 	lockData, err := lockFileData(lock)
@@ -199,6 +200,8 @@ type lockFile struct {
 	SpecSHA256     string `json:"specSha256"`
 	Runtime        string `json:"runtime"`
 	RuntimeVersion string `json:"runtimeVersion"`
+	// RuntimeImport records a custom TypeScript runtime module specifier.
+	RuntimeImport string `json:"runtimeImport,omitempty"`
 }
 
 func lockFileData(lock lockFile) ([]byte, error) {
@@ -228,6 +231,25 @@ func validModulePath(path string) bool {
 		if part == "." || part == ".." {
 			return false
 		}
+		if !validModulePathElement(part) {
+			return false
+		}
+	}
+	return true
+}
+
+// validModulePathElement rejects elements Go refuses, including trailing
+// dots and Windows reserved device names.
+func validModulePathElement(part string) bool {
+	if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".") {
+		return false
+	}
+	base, _, _ := strings.Cut(part, ".")
+	switch strings.ToLower(base) {
+	case "con", "prn", "aux", "nul",
+		"com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+		"lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9":
+		return false
 	}
 	return true
 }

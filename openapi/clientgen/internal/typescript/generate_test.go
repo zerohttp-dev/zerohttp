@@ -211,8 +211,8 @@ func TestGenerateTypeScriptTypes(t *testing.T) {
 
 	client := readGenerated(t, dir, "client.gen.ts")
 	for _, want := range []string{
-		`query["tags"] = params.tags.map(formatValue).join(",")`,
-		`query["mode"] = params.mode.map(formatValue).join("|")`,
+		`addQueryValue(query, "tags", params.tags.map(formatValue).join(","))`,
+		`addQueryValue(query, "mode", params.mode.map(formatValue).join("|"))`,
 		`headers.set("X-Trace", formatValue(params.xTrace))`,
 		"return this.http.requestJSON<Models.Envelope>(request)",
 		"return this.http.requestJSON<Record<string, Models.Name>>(request)",
@@ -386,13 +386,15 @@ func compileTypeScript(t *testing.T, dir string) {
 
 	tsconfig := map[string]any{
 		"compilerOptions": map[string]any{
-			"target":           "ES2022",
-			"module":           "ESNext",
-			"moduleResolution": "Bundler",
-			"lib":              []string{"ES2022", "DOM", "DOM.Iterable"},
-			"strict":           true,
-			"noEmit":           true,
-			"skipLibCheck":     true,
+			"target":                     "ES2022",
+			"module":                     "ESNext",
+			"moduleResolution":           "Bundler",
+			"lib":                        []string{"ES2022", "DOM", "DOM.Iterable"},
+			"strict":                     true,
+			"exactOptionalPropertyTypes": true,
+			"noUnusedLocals":             true,
+			"noEmit":                     true,
+			"skipLibCheck":               true,
 			"paths": map[string]any{
 				clientgen.TSRuntimePackage: []string{filepath.ToSlash(runtime)},
 			},

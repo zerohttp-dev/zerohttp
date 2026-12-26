@@ -258,7 +258,7 @@ func (b *tsBuilder) fillDeclBare(decl *tsDecl, schema *openapi.Schema, ptr strin
 		return nil
 	}
 	if len(schema.OneOf) > 0 {
-		expr, err := b.unionExpr(schema.OneOf, ptr+"/oneOf", decl.Name+"Variant")
+		expr, err := b.oneOfExpr(schema, ptr, decl.Name+"Variant")
 		if err != nil {
 			return err
 		}
@@ -433,14 +433,16 @@ func (b *tsBuilder) objectFields(
 			return nil, err
 		}
 		doc := ""
+		var examples []any
 		if property != nil {
 			doc = property.Description
+			examples = property.Examples
 		}
 		fields = append(fields, tsField{
 			Name:     name,
 			Type:     typ,
 			Optional: !required[name],
-			Doc:      doc,
+			Doc:      tsDocWithExamples(doc, examples...),
 		})
 	}
 	return fields, nil
@@ -469,7 +471,7 @@ func (b *tsBuilder) typeExpr(schema *openapi.Schema, hint, ptr string) (string, 
 		return "unknown", nil
 	}
 	if len(schema.OneOf) > 0 {
-		return b.unionExpr(schema.OneOf, ptr+"/oneOf", hint+"Variant")
+		return b.oneOfExpr(schema, ptr, hint+"Variant")
 	}
 	if len(schema.AnyOf) > 0 {
 		if !engine.NullableAnyOf(schema) {
@@ -661,6 +663,73 @@ func (b *tsBuilder) multiTypeExpr(
 	}
 	sort.Strings(parts)
 	return tsUnionParts(parts), nil
+}
+
+// oneOfExpr renders a oneOf union. A discriminator narrows every variant with
+// its literal tag so checks such as pet.kind === "cat" discriminate the union.
+func (b *tsBuilder) oneOfExpr(
+	schema *openapi.Schema,
+	ptr, hint string,
+) (string, error) {
+	disc := schema.Discriminator
+	if disc == nil || strings.TrimSpace(disc.PropertyName) == "" {
+		return b.unionExpr(schema.OneOf, ptr+"/oneOf", hint)
+	}
+	parts := make([]string, 0, len(schema.OneOf))
+	for i, branch := range schema.OneOf {
+		variantPtr := ptr + "/oneOf/" + strconv.Itoa(i)
+		expr, err := b.typeExpr(branch, hint+strconv.Itoa(i+1), variantPtr)
+		if err != nil {
+			return "", err
+		}
+		ref, component, variant, err := b.unionVariantInfo(branch, variantPtr)
+		if err != nil {
+			return "", err
+		}
+		value, err := engine.DiscriminatorValue(
+			variant, ref, component, disc, b.components, variantPtr,
+		)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, "("+expr+" & { "+
+			tsPropertyName(disc.PropertyName)+": "+tsQuote(value)+" })")
+	}
+	return tsUnionParts(parts), nil
+}
+
+// unionVariantInfo returns the reference, component name, and resolved schema
+// of a oneOf branch when it names a component. Inline branches return an empty
+// reference and component.
+func (b *tsBuilder) unionVariantInfo(
+	schema *openapi.Schema,
+	ptr string,
+) (ref, component string, variant *openapi.Schema, err error) {
+	if schema == nil {
+		return "", "", nil, fmt.Errorf("clientgen: %s: oneOf variant is null", ptr)
+	}
+	variant = schema
+	ref, component = schema.Ref, ""
+	if ref == "" && len(schema.AllOf) == 1 &&
+		schema.AllOf[0] != nil && schema.AllOf[0].Ref != "" {
+		ref = schema.AllOf[0].Ref
+	}
+	if ref != "" {
+		component, err = engine.ComponentNameFromRef(ref)
+		if err != nil {
+			return "", "", nil, fmt.Errorf("clientgen: %s: %w", ptr, err)
+		}
+		if b.components[component] != nil {
+			variant = b.components[component]
+		}
+	}
+	if len(schema.AllOf) > 0 {
+		variant, err = engine.MergeAllOf(schema, b.components, ptr)
+		if err != nil {
+			return "", "", nil, err
+		}
+	}
+	return ref, component, variant, nil
 }
 
 func (b *tsBuilder) unionExpr(
