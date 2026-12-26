@@ -221,39 +221,19 @@ func mergeSchemaInto(
 		dst.Examples = append([]any(nil), src.Examples...)
 	}
 
-	if err := mergeLowerNumber("minimum", src.Minimum, &dst.Minimum, ptr); err != nil {
-		return err
-	}
-	if err := mergeUpperNumber("maximum", src.Maximum, &dst.Maximum, ptr); err != nil {
-		return err
-	}
-	if err := mergeLowerNumber("exclusiveMinimum", src.ExclusiveMinimum, &dst.ExclusiveMinimum, ptr); err != nil {
-		return err
-	}
-	if err := mergeUpperNumber("exclusiveMaximum", src.ExclusiveMaximum, &dst.ExclusiveMaximum, ptr); err != nil {
-		return err
-	}
+	mergeLowerNumber(src.Minimum, &dst.Minimum)
+	mergeUpperNumber(src.Maximum, &dst.Maximum)
+	mergeLowerNumber(src.ExclusiveMinimum, &dst.ExclusiveMinimum)
+	mergeUpperNumber(src.ExclusiveMaximum, &dst.ExclusiveMaximum)
 	if err := mergeNumber("multipleOf", src.MultipleOf, &dst.MultipleOf, ptr); err != nil {
 		return err
 	}
-	if err := mergeLowerInt("minLength", src.MinLength, &dst.MinLength, ptr); err != nil {
-		return err
-	}
-	if err := mergeUpperInt("maxLength", src.MaxLength, &dst.MaxLength, ptr); err != nil {
-		return err
-	}
-	if err := mergeLowerInt("minItems", src.MinItems, &dst.MinItems, ptr); err != nil {
-		return err
-	}
-	if err := mergeUpperInt("maxItems", src.MaxItems, &dst.MaxItems, ptr); err != nil {
-		return err
-	}
-	if err := mergeLowerInt("minProperties", src.MinProperties, &dst.MinProperties, ptr); err != nil {
-		return err
-	}
-	if err := mergeUpperInt("maxProperties", src.MaxProperties, &dst.MaxProperties, ptr); err != nil {
-		return err
-	}
+	mergeLowerInt(src.MinLength, &dst.MinLength)
+	mergeUpperInt(src.MaxLength, &dst.MaxLength)
+	mergeLowerInt(src.MinItems, &dst.MinItems)
+	mergeUpperInt(src.MaxItems, &dst.MaxItems)
+	mergeLowerInt(src.MinProperties, &dst.MinProperties)
+	mergeUpperInt(src.MaxProperties, &dst.MaxProperties)
 
 	if len(src.Required) > 0 {
 		required := make(map[string]bool, len(dst.Required)+len(src.Required))
@@ -445,61 +425,34 @@ func intersectTypes(left, right openapi.Type) openapi.Type {
 	return result
 }
 
-func mergeLowerNumber(field string, src *float64, dst **float64, ptr string) error {
-	if src == nil {
-		return nil
-	}
-	if *dst == nil || *src > **dst {
+// mergeLowerNumber keeps the larger lower bound of an intersection.
+func mergeLowerNumber(src *float64, dst **float64) {
+	if src != nil && (*dst == nil || *src > **dst) {
 		value := *src
 		*dst = &value
 	}
-	return nil
 }
 
-func mergeUpperNumber(field string, src *float64, dst **float64, ptr string) error {
-	if src == nil {
-		return nil
-	}
-	if *dst == nil || *src < **dst {
+// mergeUpperNumber keeps the smaller upper bound of an intersection.
+func mergeUpperNumber(src *float64, dst **float64) {
+	if src != nil && (*dst == nil || *src < **dst) {
 		value := *src
 		*dst = &value
 	}
-	return nil
 }
 
-func mergeLowerInt(field string, src *int, dst **int, ptr string) error {
-	if src == nil {
-		return nil
-	}
-	if *dst == nil || *src > **dst {
+// mergeLowerInt keeps the larger integer lower bound of an intersection.
+func mergeLowerInt(src *int, dst **int) {
+	if src != nil && (*dst == nil || *src > **dst) {
 		value := *src
 		*dst = &value
 	}
-	return nil
 }
 
-func mergeUpperInt(field string, src *int, dst **int, ptr string) error {
-	if src == nil {
-		return nil
-	}
-	if *dst == nil || *src < **dst {
+// mergeUpperInt keeps the smaller integer upper bound of an intersection.
+func mergeUpperInt(src *int, dst **int) {
+	if src != nil && (*dst == nil || *src < **dst) {
 		value := *src
 		*dst = &value
 	}
-	return nil
-}
-
-func mergeInt(field string, src *int, dst **int, ptr string) error {
-	if src == nil {
-		return nil
-	}
-	if *dst == nil {
-		value := *src
-		*dst = &value
-		return nil
-	}
-	if **dst != *src {
-		return mergeConflict(ptr, field)
-	}
-	return nil
 }

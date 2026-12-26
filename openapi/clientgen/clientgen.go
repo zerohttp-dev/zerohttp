@@ -266,7 +266,7 @@ var renderedFiles = map[string][]string{
 }
 
 func previousLanguage(out string) string {
-	data, err := os.ReadFile(filepath.Join(out, "zhclient.lock"))
+	data, err := os.ReadFile(filepath.Join(out, "zhclient.lock")) //nolint:gosec // path is under the caller-configured output directory
 	if err != nil {
 		return ""
 	}

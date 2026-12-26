@@ -373,10 +373,14 @@ func TestEventSchemaAndDecoder(t *testing.T) {
 			{Type: openapi.Type{openapi.TypeNull}},
 			{Type: openapi.Type{openapi.TypeString}},
 		}}, "Event", "sseString", "sseString", false},
-		{"byte string", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "byte"},
-			"Uint8Array", "sseBytes", "(data: Uint8Array) => sseBytes(data) as Uint8Array", false},
-		{"binary string", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "binary"},
-			"Uint8Array", "sseBytes", "(data: Uint8Array) => sseBytes(data) as Uint8Array", false},
+		{
+			"byte string", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "byte"},
+			"Uint8Array", "sseBytes", "(data: Uint8Array) => sseBytes(data) as Uint8Array", false,
+		},
+		{
+			"binary string", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Format: "binary"},
+			"Uint8Array", "sseBytes", "(data: Uint8Array) => sseBytes(data) as Uint8Array", false,
+		},
 		{"nullable bytes", &openapi.Schema{AnyOf: []*openapi.Schema{
 			{Type: openapi.Type{openapi.TypeNull}},
 			{Type: openapi.Type{openapi.TypeString}, Format: "byte"},

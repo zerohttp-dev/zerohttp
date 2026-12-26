@@ -252,7 +252,7 @@ func TestGenerateCheckDetectsStaleFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "models.gen.go"), data, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "models.gen.go"), data, 0o600); err != nil { //nolint:gosec // test-controlled path
 		t.Fatal(err)
 	}
 	err = Generate(plain, Options{Out: dir, Package: "api", Check: true})

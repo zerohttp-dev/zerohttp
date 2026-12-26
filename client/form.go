@@ -361,7 +361,7 @@ func byteSequence(value reflect.Value) ([]byte, bool) {
 		for i := 0; i < value.Len(); i++ {
 			// reflect.Copy requires identical element types, so a named byte
 			// type such as [4]Octet must be converted element by element.
-			data[i] = byte(value.Index(i).Uint())
+			data[i] = byte(value.Index(i).Uint()) //nolint:gosec // the element kind is uint8, so the value fits
 		}
 		return data, true
 	}

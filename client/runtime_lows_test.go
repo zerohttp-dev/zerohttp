@@ -38,7 +38,7 @@ func TestTypedNilDecoders(t *testing.T) {
 
 	var decoder *nilErrorDecoder
 	apiErr := &Error{StatusCode: http.StatusBadRequest}
-	if got := decodeError(Request{ErrorDecoder: decoder}, apiErr); got != apiErr {
+	if got := decodeError(Request{ErrorDecoder: decoder}, apiErr); !errors.Is(got, apiErr) {
 		t.Fatalf("decodeError() = %v, want the base error", got)
 	}
 }

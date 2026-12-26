@@ -119,7 +119,7 @@ func Parse(header string) Preferences {
 	return p
 }
 
-const maxWholeWaitSeconds = int64(math.MaxInt64 / int64(time.Second))
+const maxWholeWaitSeconds = int64(math.MaxInt64 / time.Second)
 
 // splitOutsideQuotes splits value on separator bytes that are not inside a
 // quoted string.
