@@ -7,6 +7,32 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/openapi"
 )
 
+func TestMergeAllOfDuplicateUnionProperty(t *testing.T) {
+	note := &openapi.Schema{AnyOf: []*openapi.Schema{
+		{Type: openapi.Type{openapi.TypeString}},
+		{Type: openapi.Type{openapi.TypeNull}},
+	}}
+	components := map[string]*openapi.Schema{
+		"Note": note,
+		"A": {Type: openapi.Type{openapi.TypeObject}, Properties: map[string]*openapi.Schema{
+			"note": {Ref: "#/components/schemas/Note"},
+		}},
+		"B": {Type: openapi.Type{openapi.TypeObject}, Properties: map[string]*openapi.Schema{
+			"note": {Ref: "#/components/schemas/Note"},
+		}},
+	}
+	merged, err := MergeAllOf(&openapi.Schema{AllOf: []*openapi.Schema{
+		{Ref: "#/components/schemas/A"},
+		{Ref: "#/components/schemas/B"},
+	}}, components, "ptr")
+	if err != nil {
+		t.Fatalf("MergeAllOf() error = %v", err)
+	}
+	if merged.Properties["note"] == nil {
+		t.Fatal("duplicate note property was dropped")
+	}
+}
+
 func TestMergeAllOfNil(t *testing.T) {
 	merged, err := MergeAllOf(nil, nil, "schema")
 	if err != nil || merged != nil {

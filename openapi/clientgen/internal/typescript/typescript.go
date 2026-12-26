@@ -271,6 +271,16 @@ func (b *tsBuilder) fillDeclBare(decl *tsDecl, schema *openapi.Schema, ptr strin
 		if err != nil {
 			return err
 		}
+		if len(schema.Enum) > 0 && base.Ref != "" {
+			expr, ok, err := b.enumForRefNullable(base, schema.Enum, ptr)
+			if err != nil {
+				return err
+			}
+			if ok {
+				decl.Alias = tsWithNull(expr)
+				return nil
+			}
+		}
 		expr, err := b.typeExpr(base, decl.Name, ptr)
 		if err != nil {
 			return err
@@ -453,6 +463,15 @@ func (b *tsBuilder) typeExpr(schema *openapi.Schema, hint, ptr string) (string, 
 		base, _, err := tsUnwrapNullable(schema, ptr)
 		if err != nil {
 			return "", err
+		}
+		if len(schema.Enum) > 0 && base.Ref != "" {
+			expr, ok, err := b.enumForRefNullable(base, schema.Enum, ptr)
+			if err != nil {
+				return "", err
+			}
+			if ok {
+				return tsWithNull(expr), nil
+			}
 		}
 		expr, err := b.typeExpr(base, hint, ptr)
 		if err != nil {
@@ -730,6 +749,48 @@ func effectiveTypes(schema *openapi.Schema) openapi.Type {
 	default:
 		return nil
 	}
+}
+
+func (b *tsBuilder) enumForRefNullable(base *openapi.Schema, values []any, ptr string) (string, bool, error) {
+	resolved, err := b.resolveSchemaType(base, ptr, 0)
+	if err != nil {
+		return "", false, err
+	}
+	if resolved == nil {
+		return "", false, nil
+	}
+	enumSchema := *resolved
+	enumSchema.Enum = values
+	literals, ok, err := b.enumLiterals(&enumSchema, ptr)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return tsLiteralUnion(literals, false), true, nil
+}
+
+func (b *tsBuilder) resolveSchemaType(schema *openapi.Schema, ptr string, depth int) (*openapi.Schema, error) {
+	if schema == nil || depth > engine.MaxSchemaDepth {
+		return schema, nil
+	}
+	if len(schema.AllOf) > 0 {
+		merged, err := engine.MergeAllOf(schema, b.components, ptr)
+		if err != nil {
+			return nil, err
+		}
+		schema = merged
+	}
+	if schema.Ref != "" {
+		name, err := engine.ComponentNameFromRef(schema.Ref)
+		if err != nil {
+			return nil, fmt.Errorf("clientgen: %s: %w", ptr, err)
+		}
+		target := b.components[name]
+		if target == nil {
+			return nil, fmt.Errorf("clientgen: %s: reference to missing component %q", ptr, name)
+		}
+		return b.resolveSchemaType(target, ptr, depth+1)
+	}
+	return schema, nil
 }
 
 // enumLiterals applies an enum only when it matches the schema's effective

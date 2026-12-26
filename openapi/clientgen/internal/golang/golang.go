@@ -1183,7 +1183,37 @@ func writeUnion(b *strings.Builder, def *typeIR) {
 	b.WriteString("\n")
 	fmt.Fprintf(b, "func (u %s) MarshalJSON() ([]byte, error) {\n", def.Name)
 	b.WriteString("\tif u.Value == nil {\n\t\treturn []byte(\"null\"), nil\n\t}\n")
-	b.WriteString("\treturn json.Marshal(u.Value)\n}\n")
+	b.WriteString("\tvar discriminator string\n")
+	b.WriteString("\tswitch u.Value.(type) {\n")
+	for _, variant := range union.Variants {
+		fmt.Fprintf(
+			b,
+			"\tcase %s, *%s:\n\t\tdiscriminator = %q\n",
+			variant.Type,
+			variant.Type,
+			variant.Value,
+		)
+	}
+	b.WriteString("\tdefault:\n")
+	fmt.Fprintf(b, "\t\treturn nil, fmt.Errorf(\"%s: unsupported variant %%T\", u.Value)\n", def.Name)
+	b.WriteString("\t}\n")
+	b.WriteString("\tdata, err := json.Marshal(u.Value)\n")
+	b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+	b.WriteString("\tmembers := make(map[string]json.RawMessage)\n")
+	b.WriteString("\tif err := json.Unmarshal(data, &members); err != nil {\n\t\treturn nil, err\n\t}\n")
+	fmt.Fprintf(b, "\tif current, ok := members[%q]; ok {\n", union.Discriminator)
+	b.WriteString("\t\tvar value string\n")
+	b.WriteString("\t\tif err := json.Unmarshal(current, &value); err == nil && value != \"\" && value != discriminator {\n")
+	fmt.Fprintf(
+		b,
+		"\t\t\treturn nil, fmt.Errorf(\"%s: discriminator %%q does not match variant %%q\", value, discriminator)\n",
+		def.Name,
+	)
+	b.WriteString("\t\t}\n\t}\n")
+	b.WriteString("\tencoded, err := json.Marshal(discriminator)\n")
+	b.WriteString("\tif err != nil {\n\t\treturn nil, err\n\t}\n")
+	fmt.Fprintf(b, "\tmembers[%q] = encoded\n", union.Discriminator)
+	b.WriteString("\treturn json.Marshal(members)\n}\n")
 	b.WriteString("\n")
 	fmt.Fprintf(b, "func (u *%s) UnmarshalJSON(data []byte) error {\n", def.Name)
 	b.WriteString("\tif bytes.Equal(bytes.TrimSpace(data), []byte(\"null\")) {\n")

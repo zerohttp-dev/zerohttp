@@ -30,6 +30,8 @@ func TestParameterSerialization(t *testing.T) {
 			err: "requires explode=false",
 		},
 		{name: "space", param: &openapi.Parameter{In: "query", Style: "spaceDelimited", Explode: new(false)}, kind: ParameterArray, style: "spaceDelimited"},
+		{name: "space default explode", param: &openapi.Parameter{In: "query", Style: "spaceDelimited"}, kind: ParameterArray, style: "spaceDelimited"},
+		{name: "pipe default explode", param: &openapi.Parameter{In: "query", Style: "pipeDelimited"}, kind: ParameterArray, style: "pipeDelimited"},
 		{
 			name:  "deep scalar",
 			param: &openapi.Parameter{In: "query", Style: "deepObject"}, kind: ParameterScalar,

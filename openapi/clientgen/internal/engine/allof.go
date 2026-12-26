@@ -371,6 +371,9 @@ func mergeSchemaPair(
 	if second == nil {
 		return first, nil
 	}
+	if reflect.DeepEqual(first, second) {
+		return first, nil
+	}
 	firstParts, err := flattenSchema(first, components, ptr, depth, map[string]bool{})
 	if err != nil {
 		return nil, err

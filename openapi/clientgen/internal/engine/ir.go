@@ -328,7 +328,10 @@ func buildOperation(
 	}
 
 	serverOverride := append([]openapi.Server(nil), op.Servers...)
-	servers := op.Servers
+	if len(serverOverride) == 0 {
+		serverOverride = append([]openapi.Server(nil), item.Servers...)
+	}
+	servers := serverOverride
 	if len(servers) == 0 {
 		servers = doc.Servers
 	}
@@ -417,6 +420,9 @@ func parameterSerialization(param *openapi.Parameter, kind ParameterKind) (strin
 		style = want.style
 	}
 	explode := want.explode
+	if style == "spaceDelimited" || style == "pipeDelimited" {
+		explode = false
+	}
 	if param.Explode != nil {
 		explode = *param.Explode
 	}
@@ -1422,13 +1428,24 @@ func mergeParameters(base, override []*openapi.Parameter) []*openapi.Parameter {
 
 func pathParameterNames(path string) []string {
 	var names []string
+	seen := make(map[string]bool)
 	for segment := range strings.SplitSeq(path, "/") {
-		if !strings.HasPrefix(segment, "{") || !strings.HasSuffix(segment, "}") {
-			continue
-		}
-		name := segment[1 : len(segment)-1]
-		if name != "" {
-			names = append(names, name)
+		for {
+			start := strings.IndexByte(segment, '{')
+			if start < 0 {
+				break
+			}
+			end := strings.IndexByte(segment[start+1:], '}')
+			if end < 0 {
+				break
+			}
+			end += start + 1
+			name := segment[start+1 : end]
+			if name != "" && !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+			segment = segment[end+1:]
 		}
 	}
 	return names

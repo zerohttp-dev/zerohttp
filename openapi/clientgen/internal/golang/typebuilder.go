@@ -832,7 +832,11 @@ func (b *typeBuilder) buildStructFieldsDir(
 		isRequired := required[propName]
 		optional := false
 		if !isRequired {
-			if schemaIsNullable(prop) {
+			nullable, err := b.isNullableSchema(prop, propPtr, 0)
+			if err != nil {
+				return nil, err
+			}
+			if nullable {
 				// Absent, null, and value are three distinct states for an
 				// optional nullable member. The Optional wrapper owns the null
 				// state, but a pointer from a recursive reference stays so the
@@ -1241,6 +1245,36 @@ func schemaIsNullable(schema *openapi.Schema) bool {
 	}
 	return len(schema.AnyOf) == 2 &&
 		(engine.IsNullSchema(schema.AnyOf[0]) || engine.IsNullSchema(schema.AnyOf[1]))
+}
+
+// isNullableSchema reports whether a schema accepts JSON null through
+// references or allOf as well as the direct type and anyOf forms.
+func (b *typeBuilder) isNullableSchema(schema *openapi.Schema, ptr string, depth int) (bool, error) {
+	if schema == nil || depth > engine.MaxSchemaDepth {
+		return false, nil
+	}
+	if len(schema.AllOf) > 0 {
+		merged, err := engine.MergeAllOf(schema, b.components, ptr)
+		if err != nil {
+			return false, err
+		}
+		schema = merged
+	}
+	if schema.Ref != "" {
+		name, err := engine.ComponentNameFromRef(schema.Ref)
+		if err != nil {
+			return false, fmt.Errorf("clientgen: %s: %w", ptr, err)
+		}
+		target := b.components[name]
+		if target == nil {
+			return false, fmt.Errorf(
+				"clientgen: %s: reference to missing component %q",
+				ptr, name,
+			)
+		}
+		return b.isNullableSchema(target, ptr, depth+1)
+	}
+	return schemaIsNullable(schema), nil
 }
 
 func applyNullable(goType string) string {

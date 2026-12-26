@@ -59,6 +59,70 @@ func TestDirectionVisitBranches(t *testing.T) {
 	}
 }
 
+func TestAnalyzeDirectionsVisitsStreamResponses(t *testing.T) {
+	api := &API{
+		Components: map[string]*openapi.Schema{
+			"Event": {
+				Type: openapi.Type{openapi.TypeObject},
+				Properties: map[string]*openapi.Schema{
+					"id":   {ReadOnly: true},
+					"name": {Type: openapi.Type{openapi.TypeString}},
+				},
+			},
+		},
+		Operations: []*Operation{{
+			RequestBody: &RequestBody{
+				Kind:   BodyJSON,
+				Schema: &openapi.Schema{Ref: "#/components/schemas/Event"},
+			},
+			Successes: []*Response{{
+				Kind:   ResponseStream,
+				Schema: &openapi.Schema{Ref: "#/components/schemas/Event"},
+			}},
+		}},
+	}
+	usage, variants, err := AnalyzeDirections(api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !usage["Event"].Input || !usage["Event"].Output {
+		t.Fatalf("usage = %+v, want input and output", usage)
+	}
+	if !variants["Event"] {
+		t.Fatal("SSE response did not create an output variant")
+	}
+}
+
+func TestDirectionVisitRefSiblingAllOf(t *testing.T) {
+	components := map[string]*openapi.Schema{
+		"Base": {Type: openapi.Type{openapi.TypeObject}},
+		"Extra": {
+			Type: openapi.Type{openapi.TypeObject},
+			Properties: map[string]*openapi.Schema{
+				"secret": {WriteOnly: true},
+			},
+		},
+	}
+	schema := &openapi.Schema{
+		Ref:   "#/components/schemas/Base",
+		AllOf: []*openapi.Schema{{Ref: "#/components/schemas/Extra"}},
+	}
+	analysis := &directionAnalysis{
+		components: components,
+		usage:      make(map[string]ComponentUsage),
+		visited:    make(map[usageKey]bool),
+	}
+	if err := analysis.visit(schema, DirInput, 0); err != nil {
+		t.Fatal(err)
+	}
+	if !analysis.usage["Base"].Input || !analysis.usage["Extra"].Input {
+		t.Fatalf("usage = %+v, want Base and Extra input", analysis.usage)
+	}
+	if !schemaReferencesDirectional(schema, computeDirectional(components), 0) {
+		t.Fatal("allOf sibling of a $ref was not treated as directional")
+	}
+}
+
 func TestAnalyzeDirectionsErrors(t *testing.T) {
 	api := &API{Operations: []*Operation{{
 		Parameters: []*Parameter{{Schema: &openapi.Schema{Ref: "#/components/schemas/Missing"}}},

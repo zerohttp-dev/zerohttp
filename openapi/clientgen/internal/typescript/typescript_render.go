@@ -308,7 +308,11 @@ func buildTSMethod(
 		if err != nil {
 			return tsMethod{}, err
 		}
-		if strings.Contains(typ, "| null") {
+		nullable, err := b.nullableSchema(param.Schema, ptr, 0)
+		if err != nil {
+			return tsMethod{}, err
+		}
+		if nullable {
 			return tsMethod{}, fmt.Errorf(
 				"clientgen: %s %s: parameter %q: nullable path parameters are not supported by the TypeScript backend",
 				op.Method, op.Path, param.Name,
@@ -790,6 +794,35 @@ func buildTSFailure(b *tsBuilder, op *engine.Operation, name string) (*tsFailure
 	}
 	failure.RateLimited = engine.HasRateLimitHeaders(headerNames)
 	return failure, nil
+}
+
+func (b *tsBuilder) nullableSchema(schema *openapi.Schema, ptr string, depth int) (bool, error) {
+	if schema == nil || depth > engine.MaxSchemaDepth {
+		return false, nil
+	}
+	if len(schema.AllOf) > 0 {
+		merged, err := engine.MergeAllOf(schema, b.components, ptr)
+		if err != nil {
+			return false, err
+		}
+		schema = merged
+	}
+	if schema.Ref != "" {
+		name, err := engine.ComponentNameFromRef(schema.Ref)
+		if err != nil {
+			return false, fmt.Errorf("clientgen: %s: %w", ptr, err)
+		}
+		target := b.components[name]
+		if target == nil {
+			return false, fmt.Errorf("clientgen: %s: reference to missing component %q", ptr, name)
+		}
+		return b.nullableSchema(target, ptr, depth+1)
+	}
+	if engine.HasNullType(schema.Type) {
+		return true, nil
+	}
+	return len(schema.AnyOf) == 2 &&
+		(engine.IsNullSchema(schema.AnyOf[0]) || engine.IsNullSchema(schema.AnyOf[1])), nil
 }
 
 func buildTSPagination(b *tsBuilder, op *engine.Operation, method tsMethod) (*tsPagination, error) {

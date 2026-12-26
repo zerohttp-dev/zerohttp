@@ -58,7 +58,8 @@ func AnalyzeDirections(api *API) (map[string]ComponentUsage, map[string]bool, er
 			}
 		}
 		for _, response := range slices.Concat(op.Successes, op.Failures) {
-			if response.Kind == ResponseJSON {
+			switch response.Kind {
+			case ResponseJSON, ResponseStream:
 				if err := analysis.visit(response.Schema, DirOutput, 0); err != nil {
 					return nil, nil, err
 				}
@@ -109,11 +110,18 @@ func (a *directionAnalysis) visit(schema *openapi.Schema, dir Direction, depth i
 		a.usage[name] = usage
 
 		key := usageKey{component: name, dir: dir}
-		if a.visited[key] {
-			return nil
+		if !a.visited[key] {
+			a.visited[key] = true
+			if err := a.visit(target, dir, depth+1); err != nil {
+				return err
+			}
 		}
-		a.visited[key] = true
-		return a.visit(target, dir, depth+1)
+		for _, branch := range schema.AllOf {
+			if err := a.visit(branch, dir, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	for _, property := range schema.Properties {
@@ -214,7 +222,15 @@ func schemaReferencesDirectional(
 	}
 	if schema.Ref != "" {
 		name, err := ComponentNameFromRef(schema.Ref)
-		return err == nil && directional[name]
+		if err == nil && directional[name] {
+			return true
+		}
+		for _, branch := range schema.AllOf {
+			if schemaReferencesDirectional(branch, directional, depth+1) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, property := range schema.Properties {
 		if schemaReferencesDirectional(property, directional, depth+1) {

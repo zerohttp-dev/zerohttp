@@ -692,6 +692,53 @@ func TestGenerateTypeScriptRejectsArrayEnum(t *testing.T) {
 	}
 }
 
+func TestGenerateTypeScriptPathNullability(t *testing.T) {
+	nullable := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Paths", Version: "1.0.0"},
+		Components: openapi.Components{Schemas: map[string]*openapi.Schema{
+			"MaybeID": {Type: openapi.Type{openapi.TypeString, openapi.TypeNull}},
+		}},
+		Paths: openapi.Paths{"/items/{id}": {Get: &openapi.Operation{
+			OperationID: "getItem",
+			Parameters: []*openapi.Parameter{{
+				Name: "id", In: "path", Required: true,
+				Schema: &openapi.Schema{Ref: "#/components/schemas/MaybeID"},
+			}},
+			Responses: openapi.Responses{"204": {Description: "No Content"}},
+		}}},
+	}
+	err := clientgen.Generate(nullable, clientgen.Options{Language: "ts", Out: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "nullable path parameters") {
+		t.Fatalf("nullable path Generate() error = %v", err)
+	}
+
+	enum := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Paths", Version: "1.0.0"},
+		Paths: openapi.Paths{"/items/{slug}": {Get: &openapi.Operation{
+			OperationID: "getItem",
+			Parameters: []*openapi.Parameter{{
+				Name: "slug", In: "path", Required: true,
+				Schema: &openapi.Schema{
+					Type: openapi.Type{openapi.TypeString},
+					Enum: []any{"a | null", "b"},
+				},
+			}},
+			Responses: openapi.Responses{"204": {Description: "No Content"}},
+		}}},
+	}
+	dir := t.TempDir()
+	if err := clientgen.Generate(enum, clientgen.Options{Language: "ts", Out: dir}); err != nil {
+		t.Fatalf("enum path Generate() error = %v", err)
+	}
+	client := readGenerated(t, dir, "client.gen.ts")
+	if !bytes.Contains([]byte(client), []byte(`slug: "a | null" | "b"`)) {
+		t.Errorf("client.gen.ts does not contain the literal enum type:\n%s", client)
+	}
+	compileTypeScript(t, dir)
+}
+
 func TestGenerateTypeScriptSSEStringEnum(t *testing.T) {
 	doc := &openapi.Document{
 		OpenAPI: "3.1.0",

@@ -447,6 +447,15 @@ func TestPathParameterNames(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("pathParameterNames() = %v, want %v", got, want)
 	}
+	if got, want := pathParameterNames("/files/{id}.json"), []string{"id"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("partial segment = %v, want %v", got, want)
+	}
+	if got, want := pathParameterNames("/files/{name}-{version}"), []string{"name", "version"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("multiple segment parameters = %v, want %v", got, want)
+	}
+	if got, want := pathParameterNames("/a/{id}/b/{id}"), []string{"id"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("duplicate parameter = %v, want %v", got, want)
+	}
 }
 
 func TestCloneSecurity(t *testing.T) {

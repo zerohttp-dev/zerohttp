@@ -117,6 +117,7 @@ func TestTSUnwrapNullable(t *testing.T) {
 func TestFillDeclBareBranches(t *testing.T) {
 	b := newTSBuilder(map[string]*openapi.Schema{
 		"Text": {Type: openapi.Type{openapi.TypeString}},
+		"Kind": {Type: openapi.Type{openapi.TypeString}, Enum: []any{"a", "b"}},
 	})
 	tests := []struct {
 		name    string
@@ -139,6 +140,13 @@ func TestFillDeclBareBranches(t *testing.T) {
 			{Ref: "#/components/schemas/Text"},
 			{Type: openapi.Type{openapi.TypeNull}},
 		}}, want: "Text | null"},
+		{name: "nullable ref enum", schema: &openapi.Schema{
+			AnyOf: []*openapi.Schema{
+				{Ref: "#/components/schemas/Kind"},
+				{Type: openapi.Type{openapi.TypeNull}},
+			},
+			Enum: []any{"a"},
+		}, want: `"a" | null`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

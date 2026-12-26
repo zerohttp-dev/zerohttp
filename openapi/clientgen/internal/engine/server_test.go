@@ -7,6 +7,48 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/openapi"
 )
 
+func TestPathItemServersApplyToOperations(t *testing.T) {
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Servers", Version: "1.0.0"},
+		Servers: []openapi.Server{{URL: "https://doc.example.com"}},
+		Paths: openapi.Paths{
+			"/path": {
+				Servers: []openapi.Server{{URL: "https://path.example.com"}},
+				Get: &openapi.Operation{
+					OperationID: "getPath",
+					Responses:   openapi.Responses{"204": {Description: "No Content"}},
+				},
+			},
+			"/op": {
+				Servers: []openapi.Server{{URL: "https://path.example.com"}},
+				Get: &openapi.Operation{
+					OperationID: "getOp",
+					Servers:     []openapi.Server{{URL: "https://op.example.com"}},
+					Responses:   openapi.Responses{"204": {Description: "No Content"}},
+				},
+			},
+		},
+	}
+	api, err := BuildIR(doc, BuildOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[string]*Operation, len(api.Operations))
+	for _, op := range api.Operations {
+		byID[op.ID] = op
+	}
+	if got := byID["getPath"].ServerOverride; len(got) != 1 || got[0].URL != "https://path.example.com" {
+		t.Fatalf("getPath override = %+v, want the path item server", got)
+	}
+	if got := byID["getPath"].Servers; len(got) != 1 || got[0].URL != "https://path.example.com" {
+		t.Fatalf("getPath servers = %+v, want the path item server", got)
+	}
+	if got := byID["getOp"].ServerOverride; len(got) != 1 || got[0].URL != "https://op.example.com" {
+		t.Fatalf("getOp override = %+v, want the operation server", got)
+	}
+}
+
 func TestResolveServerURL(t *testing.T) {
 	tests := []struct {
 		name   string
