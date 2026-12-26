@@ -90,6 +90,11 @@ test("path parameters match Go url.PathEscape", () => {
   )
 })
 
+test("path parameters reject dot segments that URL parsing collapses", () => {
+  assert.throws(() => encodePathParam("."), /dot segment/)
+  assert.throws(() => encodePathParam(".."), /dot segment/)
+})
+
 test("cookie values match Go net/http sanitizing", () => {
   assert.equal(formatCookieValue("f1,f2"), '"f1,f2"')
   assert.equal(formatCookieValue("plain"), "plain")

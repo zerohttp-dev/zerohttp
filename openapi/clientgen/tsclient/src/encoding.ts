@@ -78,7 +78,11 @@ export function decodeBase64(value: string): Uint8Array {
  * stay readable while !'()* are escaped.
  */
 export function encodePathParam(value: unknown): string {
-  return encodeURIComponent(formatValue(value))
+  const text = formatValue(value)
+  if (text === "." || text === "..") {
+    throw new Error("client: path parameter must not be a dot segment")
+  }
+  return encodeURIComponent(text)
     .replace(/%24/g, "$")
     .replace(/%26/g, "&")
     .replace(/%2B/g, "+")

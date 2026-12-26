@@ -58,6 +58,13 @@ func TestBaseExpr(t *testing.T) {
 	if got, err := b.baseExpr(&openapi.Schema{Type: openapi.Type{openapi.TypeString}}, "Text", "ptr"); err != nil || got != "string" {
 		t.Fatalf("baseExpr(string) = %q, %v", got, err)
 	}
+	if _, err := b.baseExpr(&openapi.Schema{
+		Type:  openapi.Type{openapi.TypeArray},
+		Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}},
+		Enum:  []any{"a"},
+	}, "Tags", "ptr"); err == nil {
+		t.Fatal("baseExpr(array enum) = nil error")
+	}
 }
 
 func TestTSUnwrapNullable(t *testing.T) {
@@ -163,6 +170,7 @@ func TestFillDeclTypeBranches(t *testing.T) {
 		wantErr  bool
 	}{
 		{"enum", &openapi.Schema{Type: openapi.Type{openapi.TypeString}, Enum: []any{"a"}}, false, `"a"`, false},
+		{"uint enum", &openapi.Schema{Type: openapi.Type{openapi.TypeInteger}, Enum: []any{uint64(1), uint64(2)}}, false, "1 | 2", false},
 		{"unknown", &openapi.Schema{}, false, "unknown", false},
 		{"multi", &openapi.Schema{Type: openapi.Type{openapi.TypeString, openapi.TypeInteger}}, false, "number | string", false},
 		{"object", &openapi.Schema{Type: openapi.Type{openapi.TypeObject}}, false, "Record<string, unknown>", false},
@@ -193,6 +201,16 @@ func TestFillDeclTypeBranches(t *testing.T) {
 	}
 	if err := b.fillDeclType(&tsDecl{Name: "X"}, &openapi.Schema{Type: openapi.Type{"date"}}, false, "ptr"); err == nil {
 		t.Fatal("fillDeclType(unsupported) = nil error")
+	}
+	for _, schema := range []*openapi.Schema{
+		{Type: openapi.Type{openapi.TypeArray}, Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}}, Enum: []any{"a"}},
+		{Type: openapi.Type{openapi.TypeObject}, Enum: []any{"a"}},
+		{Type: openapi.Type{openapi.TypeInteger}, Enum: []any{"a"}},
+		{Type: openapi.Type{openapi.TypeString}, Enum: []any{uint64(1)}},
+	} {
+		if err := b.fillDeclType(&tsDecl{Name: "X"}, schema, false, "ptr"); err == nil {
+			t.Errorf("fillDeclType(%v, enum %v) = nil, want an enum type error", schema.Type, schema.Enum)
+		}
 	}
 }
 
@@ -250,11 +268,11 @@ func TestArrayExprAndEnums(t *testing.T) {
 		t.Fatalf("arrayExpr(items) = %q, %v", got, err)
 	}
 
-	values, err := tsEnumValues(&openapi.Schema{Enum: []any{"a", true, nil, json.Number("2"), 3, int64(4), 1.5}}, "ptr")
+	values, err := tsEnumValues(&openapi.Schema{Enum: []any{"a", true, nil, json.Number("2"), 3, int64(4), uint64(5), 1.5}}, "ptr")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(values, ",") != `"a",true,null,2,3,4,1.5` {
+	if strings.Join(values, ",") != `"a",true,null,2,3,4,5,1.5` {
 		t.Fatalf("tsEnumValues() = %v", values)
 	}
 	if _, err := tsEnumValues(&openapi.Schema{Enum: []any{}}, "ptr"); err == nil {

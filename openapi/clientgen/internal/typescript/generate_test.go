@@ -599,6 +599,99 @@ func TestGenerateTypeScriptMultipartBinary(t *testing.T) {
 	compileTypeScript(t, dir)
 }
 
+func TestGenerateTypeScriptMultipartBinaryComponent(t *testing.T) {
+	for _, paths := range [][2]string{
+		{"/json", "/multipart"},
+		{"/a-multipart", "/z-json"},
+	} {
+		t.Run(strings.TrimPrefix(paths[0], "/")+"-"+strings.TrimPrefix(paths[1], "/"), func(t *testing.T) {
+			doc := &openapi.Document{
+				OpenAPI: "3.1.0",
+				Info:    openapi.Info{Title: "Uploads", Version: "1.0.0"},
+				Components: openapi.Components{Schemas: map[string]*openapi.Schema{
+					"Upload": {
+						Type: openapi.Type{openapi.TypeObject},
+						Properties: map[string]*openapi.Schema{
+							"avatar": {Type: openapi.Type{openapi.TypeString}, Format: "binary"},
+							"name":   {Type: openapi.Type{openapi.TypeString}},
+						},
+					},
+				}},
+				Paths: openapi.Paths{
+					paths[0]: {Post: &openapi.Operation{
+						OperationID: "uploadJson",
+						RequestBody: &openapi.RequestBody{
+							Required: true,
+							Content: map[string]*openapi.MediaType{
+								"application/json": {Schema: &openapi.Schema{Ref: "#/components/schemas/Upload"}},
+							},
+						},
+						Responses: openapi.Responses{"204": {Description: "No Content"}},
+					}},
+					paths[1]: {Post: &openapi.Operation{
+						OperationID: "uploadMultipart",
+						RequestBody: &openapi.RequestBody{
+							Required: true,
+							Content: map[string]*openapi.MediaType{
+								"multipart/form-data": {Schema: &openapi.Schema{Ref: "#/components/schemas/Upload"}},
+							},
+						},
+						Responses: openapi.Responses{"204": {Description: "No Content"}},
+					}},
+				},
+			}
+
+			dir := t.TempDir()
+			if err := clientgen.Generate(doc, clientgen.Options{Language: "ts", Out: dir}); err != nil {
+				t.Fatalf("clientgen.Generate() error = %v", err)
+			}
+			models := readGenerated(t, dir, "models.gen.ts")
+			for _, want := range []string{
+				"export interface Upload {",
+				"avatar?: string",
+				"export interface UploadForm {",
+				"avatar?: Uint8Array | Blob",
+			} {
+				if !bytes.Contains([]byte(models), []byte(want)) {
+					t.Errorf("models.gen.ts does not contain %q:\n%s", want, models)
+				}
+			}
+			client := readGenerated(t, dir, "client.gen.ts")
+			for _, want := range []string{
+				"body: Models.Upload,",
+				"body: Models.UploadForm,",
+			} {
+				if !bytes.Contains([]byte(client), []byte(want)) {
+					t.Errorf("client.gen.ts does not contain %q:\n%s", want, client)
+				}
+			}
+			compileTypeScript(t, dir)
+		})
+	}
+}
+
+func TestGenerateTypeScriptRejectsArrayEnum(t *testing.T) {
+	doc := &openapi.Document{
+		OpenAPI: "3.1.0",
+		Info:    openapi.Info{Title: "Items", Version: "1.0.0"},
+		Paths: openapi.Paths{"/items": {Get: &openapi.Operation{
+			OperationID: "listItems",
+			Responses: openapi.Responses{"200": {
+				Description: "OK",
+				Content: map[string]*openapi.MediaType{"application/json": {Schema: &openapi.Schema{
+					Type:  openapi.Type{openapi.TypeArray},
+					Items: &openapi.Schema{Type: openapi.Type{openapi.TypeString}},
+					Enum:  []any{"a", "b"},
+				}}},
+			}},
+		}}},
+	}
+	err := clientgen.Generate(doc, clientgen.Options{Language: "ts", Out: t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), `enums on "array"`) {
+		t.Fatalf("Generate() error = %v, want an array enum error", err)
+	}
+}
+
 func TestGenerateTypeScriptSSEStringEnum(t *testing.T) {
 	doc := &openapi.Document{
 		OpenAPI: "3.1.0",

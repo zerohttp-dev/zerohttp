@@ -226,9 +226,10 @@ text, and `encodeQueryValueReserved` keeps RFC 3986 reserved characters for
 `spaceDelimited`, `pipeDelimited`, and non-exploded `form` arrays, and uses
 `deepObject`, `joinObject`, and `joinValues` for object parameters.
 
-`encodePathParam` matches Go's `url.PathEscape`, and `formatCookieValue`
-matches Go `net/http` cookie sanitizing, so both generated clients encode the
-same wire values.
+`encodePathParam` matches Go's `url.PathEscape` for ordinary values. It
+rejects the dot-only segments `.` and `..`, which WHATWG URL parsing would
+collapse into a different route; Go sends those values literally.
+`formatCookieValue` matches Go `net/http` cookie sanitizing.
 
 ## Bodies and responses
 

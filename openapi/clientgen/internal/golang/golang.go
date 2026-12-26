@@ -186,6 +186,9 @@ func buildGo(api *engine.API, opts Options) (*goBuilder, error) {
 			"json": true, "time": true, "io": true, "rawQuery": true,
 			"data": true, "stream": true, "err": true,
 			"reconnect": true, "lastEventID": true,
+			"next": true, "yield": true, "nextParams": true,
+			"pageResult": true, "pageInfo": true, "pageNumber": true,
+			"pageOK": true, "pageValue": true,
 		}
 		args := []goArg{{Name: "ctx", Type: "context.Context"}}
 
@@ -537,7 +540,7 @@ func methodDoc(op *engine.Operation, methodName string) string {
 }
 
 func renderDocFile(api *engine.API, opts Options, header string) string {
-	title := api.Info.Title
+	title := commentLine(api.Info.Title)
 	if title == "" {
 		title = "the API"
 	}
@@ -549,9 +552,9 @@ func renderDocFile(api *engine.API, opts Options, header string) string {
 		b.WriteString("//\n")
 		writeComment(&b, api.Info.Description)
 	}
-	if api.Info.Version != "" {
+	if version := commentLine(api.Info.Version); version != "" {
 		b.WriteString("//\n")
-		fmt.Fprintf(&b, "// API version: %s.\n", api.Info.Version)
+		fmt.Fprintf(&b, "// API version: %s.\n", version)
 	}
 	b.WriteString("//\n")
 	b.WriteString("// Configure authentication, cookie sessions, CSRF, and session refresh\n")
@@ -560,17 +563,7 @@ func renderDocFile(api *engine.API, opts Options, header string) string {
 	return b.String()
 }
 
-func renderClientFile(api *engine.API, opts Options, g *goBuilder, header string) string {
-	title := api.Info.Title
-	if title == "" {
-		title = "the API"
-	}
-	defaultBaseURL := engine.DefaultServerURL(api)
-
-	var b strings.Builder
-	b.WriteString(header)
-	fmt.Fprintf(&b, "package %s\n\n", opts.Package)
-
+func clientImports(g *goBuilder) []string {
 	imports := []string{`zhclient "go.zerohttp.dev/client/v2"`}
 	if len(g.methods) > 0 {
 		imports = append(imports, `"context"`, `"net/http"`)
@@ -584,6 +577,7 @@ func renderClientFile(api *engine.API, opts Options, g *goBuilder, header string
 		}
 		if method.Pagination != nil {
 			imports = append(imports, `"iter"`)
+			imports = append(imports, typeImportPathsForString(method.Pagination.PageType)...)
 		}
 		if method.SSE != nil {
 			imports = append(imports, `zhsse "go.zerohttp.dev/client/v2/sse"`)
@@ -594,7 +588,22 @@ func renderClientFile(api *engine.API, opts Options, g *goBuilder, header string
 		}
 		imports = append(imports, typeImportPathsForString(method.Response)...)
 	}
-	b.WriteString(importBlock(uniqueStrings(imports)))
+	return uniqueStrings(imports)
+}
+
+func renderClientFile(api *engine.API, opts Options, g *goBuilder, header string) string {
+	title := commentLine(api.Info.Title)
+	if title == "" {
+		title = "the API"
+	}
+	defaultBaseURL := engine.DefaultServerURL(api)
+
+	var b strings.Builder
+	b.WriteString(header)
+	fmt.Fprintf(&b, "package %s\n\n", opts.Package)
+
+	imports := clientImports(g)
+	b.WriteString(importBlock(imports))
 
 	if defaultBaseURL != "" {
 		b.WriteString("// DefaultBaseURL is the first server URL from the OpenAPI document.\n")
@@ -1378,6 +1387,19 @@ func importBlock(imports []string) string {
 	}
 	b.WriteString(")\n\n")
 	return b.String()
+}
+
+// commentLine renders text as one safe comment line. It collapses all
+// whitespace and control characters so spec metadata cannot inject directives
+// or additional source lines.
+func commentLine(text string) string {
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, text)
+	return strings.Join(strings.Fields(text), " ")
 }
 
 func writeComment(b *strings.Builder, text string) {

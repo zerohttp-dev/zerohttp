@@ -3,6 +3,8 @@ package typescript
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,10 +29,12 @@ type tsField struct {
 	Doc      string
 }
 
-// tsNameKey identifies one declaration for a component and direction.
+// tsNameKey identifies one declaration for a component, direction, and
+// multipart binary context.
 type tsNameKey struct {
 	component string
 	dir       engine.Direction
+	multipart bool
 }
 
 // tsBuilder builds TypeScript declarations from the OpenAPI type graph.
@@ -128,7 +132,11 @@ func (b *tsBuilder) ensureNamedDir(component, ptr string, dir engine.Direction) 
 	}
 	name := b.reserved[key]
 	if name == "" {
-		name = b.uniqueTypeName(engine.GoExported(component))
+		hint := engine.GoExported(component)
+		if key.multipart {
+			hint += "Form"
+		}
+		name = b.uniqueTypeName(hint)
 	}
 	b.byKey[key] = name
 	decl := &tsDecl{Name: name, Doc: schema.Description}
@@ -145,8 +153,13 @@ func (b *tsBuilder) ensureNamedDir(component, ptr string, dir engine.Direction) 
 }
 
 func (b *tsBuilder) nameKey(component string, dir engine.Direction) (tsNameKey, error) {
+	multipart, err := b.multipartKey(component)
+	if err != nil {
+		return tsNameKey{}, err
+	}
+	key := tsNameKey{component: component, multipart: multipart}
 	if !b.variants[component] {
-		return tsNameKey{component: component}, nil
+		return key, nil
 	}
 	if dir != engine.DirInput && dir != engine.DirOutput {
 		return tsNameKey{}, fmt.Errorf(
@@ -154,7 +167,33 @@ func (b *tsBuilder) nameKey(component string, dir engine.Direction) (tsNameKey, 
 			component,
 		)
 	}
-	return tsNameKey{component: component, dir: dir}, nil
+	key.dir = dir
+	return key, nil
+}
+
+// multipartKey reports whether a component reference needs a multipart form
+// declaration. The root of a multipart body always gets one. A direct binary
+// member at depth one also gets one; deeper binary values are JSON text inside
+// a nested form object.
+func (b *tsBuilder) multipartKey(component string) (bool, error) {
+	if !b.binaryForm {
+		return false, nil
+	}
+	switch {
+	case b.binaryDepth == 0:
+		return true, nil
+	case b.binaryDepth > 1:
+		return false, nil
+	}
+	schema := b.components[component]
+	if schema == nil {
+		return false, nil
+	}
+	file, base64Form, err := b.binaryFormMember(schema)
+	if err != nil {
+		return false, err
+	}
+	return file && !base64Form, nil
 }
 
 func (b *tsBuilder) buildDirection(component string) engine.Direction {
@@ -253,11 +292,9 @@ func (b *tsBuilder) fillDeclType(
 	nullable bool,
 	ptr string,
 ) error {
-	if len(schema.Enum) > 0 {
-		values, err := tsEnumValues(schema, ptr)
-		if err != nil {
-			return err
-		}
+	if values, ok, err := b.enumLiterals(schema, ptr); err != nil {
+		return err
+	} else if ok {
 		decl.Alias = tsLiteralUnion(values, nullable)
 		return nil
 	}
@@ -434,14 +471,12 @@ func (b *tsBuilder) typeExpr(schema *openapi.Schema, hint, ptr string) (string, 
 	return tsNullable(expr, nullable), nil
 }
 
-// baseExpr returns a TypeScript expression for an unwrapped schema, handling
-// enums before the structural type.
+// baseExpr returns a TypeScript expression for an unwrapped schema, applying
+// an enum only when it matches the schema's effective type.
 func (b *tsBuilder) baseExpr(schema *openapi.Schema, hint, ptr string) (string, error) {
-	if len(schema.Enum) > 0 {
-		values, err := tsEnumValues(schema, ptr)
-		if err != nil {
-			return "", err
-		}
+	if values, ok, err := b.enumLiterals(schema, ptr); err != nil {
+		return "", err
+	} else if ok {
 		return tsLiteralUnion(values, false), nil
 	}
 	return b.typeBaseExpr(schema, hint, ptr)
@@ -697,11 +732,111 @@ func effectiveTypes(schema *openapi.Schema) openapi.Type {
 	}
 }
 
+// enumLiterals applies an enum only when it matches the schema's effective
+// primitive type. It reports false when the enum must be ignored, matching the
+// Go renderer for schemas with multiple non-null types.
+func (b *tsBuilder) enumLiterals(schema *openapi.Schema, ptr string) ([]string, bool, error) {
+	if len(schema.Enum) == 0 {
+		return nil, false, nil
+	}
+	types := effectiveTypes(schema)
+	if len(types) > 1 {
+		return nil, false, nil
+	}
+	if len(types) == 1 {
+		switch types[0] {
+		case openapi.TypeString, openapi.TypeInteger, openapi.TypeNumber, openapi.TypeBoolean:
+		default:
+			return nil, true, fmt.Errorf("clientgen: %s: enums on %q are not supported", ptr, types[0])
+		}
+		if err := validateEnumValues(schema.Enum, types[0], ptr); err != nil {
+			return nil, true, err
+		}
+	}
+	values, err := tsEnumValues(schema, ptr)
+	if err != nil {
+		return nil, true, err
+	}
+	return values, true, nil
+}
+
+func validateEnumValues(values []any, typ string, ptr string) error {
+	for _, value := range values {
+		if value == nil {
+			continue
+		}
+		switch typ {
+		case openapi.TypeString:
+			if _, ok := value.(json.Number); ok {
+				return fmt.Errorf("clientgen: %s: string enum value %v has type %T", ptr, value, value)
+			}
+			if reflect.ValueOf(value).Kind() != reflect.String {
+				return fmt.Errorf("clientgen: %s: string enum value %v has type %T", ptr, value, value)
+			}
+		case openapi.TypeInteger:
+			if !isIntegerEnumValue(value) {
+				return fmt.Errorf("clientgen: %s: integer enum value %v has type %T", ptr, value, value)
+			}
+		case openapi.TypeNumber:
+			if !isNumberEnumValue(value) {
+				return fmt.Errorf("clientgen: %s: number enum value %v has type %T", ptr, value, value)
+			}
+		case openapi.TypeBoolean:
+			if reflect.ValueOf(value).Kind() != reflect.Bool {
+				return fmt.Errorf("clientgen: %s: boolean enum value %v has type %T", ptr, value, value)
+			}
+		}
+	}
+	return nil
+}
+
+func isIntegerEnumValue(value any) bool {
+	switch n := value.(type) {
+	case json.Number:
+		if _, err := n.Int64(); err == nil {
+			return true
+		}
+		f, err := n.Float64()
+		return err == nil && math.Trunc(f) == f
+	case float32:
+		return math.Trunc(float64(n)) == float64(n)
+	case float64:
+		return math.Trunc(n) == n
+	}
+	switch reflect.ValueOf(value).Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return true
+	default:
+		return false
+	}
+}
+
+func isNumberEnumValue(value any) bool {
+	switch n := value.(type) {
+	case json.Number:
+		_, err := n.Float64()
+		return err == nil
+	case float32:
+		return !math.IsNaN(float64(n)) && !math.IsInf(float64(n), 0)
+	case float64:
+		return !math.IsNaN(n) && !math.IsInf(n, 0)
+	}
+	switch reflect.ValueOf(value).Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return true
+	default:
+		return false
+	}
+}
+
 func tsEnumValues(schema *openapi.Schema, ptr string) ([]string, error) {
 	values := make([]string, 0, len(schema.Enum))
 	for _, value := range schema.Enum {
 		switch value.(type) {
-		case string, bool, json.Number, int, int64, float64:
+		case string, bool, json.Number, int, int8, int16, int32, int64,
+			uint, uint8, uint16, uint32, uint64, uintptr, float32, float64:
 			data, err := json.Marshal(value)
 			if err != nil {
 				return nil, fmt.Errorf("clientgen: %s: encode enum value: %w", ptr, err)

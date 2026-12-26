@@ -199,6 +199,25 @@ func TestGenerateRejectsVersionInjection(t *testing.T) {
 	}
 }
 
+func TestGenerateSanitizesInfoMetadata(t *testing.T) {
+	doc := clienttest.TestDoc("getItem", clienttest.JSONResponse(clienttest.StringSchema()))
+	doc.Info.Title = "Widgets\n//go:generate echo pwned"
+	doc.Info.Version = "1.0.0\n//go:generate echo pwned"
+	dir := t.TempDir()
+	if err := Generate(doc, Options{Out: dir, Package: "api"}); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	for _, name := range []string{"doc.gen.go", "client.gen.go"} {
+		data, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // test-controlled generated path
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "\n//go:generate") {
+			t.Fatalf("%s contains an injected directive:\n%s", name, data)
+		}
+	}
+}
+
 func TestGoNamingHelpers(t *testing.T) {
 	if got := GoExported("user_id"); got != "UserID" {
 		t.Fatalf("GoExported() = %q, want UserID", got)

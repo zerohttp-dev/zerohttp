@@ -189,8 +189,10 @@ if err != nil {
 ```
 
 `Pagination` reads `X-Total`, `X-Total-Pages`, `X-Page`, and `X-Per-Page` and
-derives navigation when optional headers are absent. The iterator follows the
-reported next page and stops at the end or on a 304.
+derives navigation when optional headers are absent. The iterator takes the
+same path and body arguments as the operation, so nested collection routes and
+paginated POST searches are supported. It follows the reported next page and
+stops at the end or on a 304.
 
 ## Server-sent events
 
