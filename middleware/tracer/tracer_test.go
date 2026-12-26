@@ -720,3 +720,36 @@ func TestTrace_IncomingTraceContextIsParent(t *testing.T) {
 	zhtest.AssertEqual(t, traceID, mock.spans[0].parent.TraceID)
 	zhtest.AssertEqual(t, spanID, mock.spans[0].parent.SpanID)
 }
+
+type storingSpan struct {
+	trace.Span
+	tc trace.TraceContext
+}
+
+func (s storingSpan) SpanContext() trace.TraceContext { return s.tc }
+
+type storingTracer struct {
+	tc trace.TraceContext
+}
+
+func (t storingTracer) Start(ctx context.Context, name string, opts ...trace.SpanOption) (context.Context, trace.Span) {
+	_, span := trace.NewNoopTracer().Start(ctx, name, opts...)
+	return ctx, storingSpan{Span: span, tc: t.tc}
+}
+
+func TestTraceMiddlewareStoresProviderSpanContext(t *testing.T) {
+	want := trace.TraceContext{
+		TraceID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		SpanID:  "bbbbbbbbbbbbbbbb",
+		Flags:   1,
+	}
+	mw := newTracerMiddleware(storingTracer{tc: want})
+	var got trace.TraceContext
+	var ok bool
+	mw(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got, ok = trace.SpanContextFromContext(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/x", nil))
+	if !ok || got != want {
+		t.Fatalf("SpanContextFromContext = %+v, %v; want %+v", got, ok, want)
+	}
+}

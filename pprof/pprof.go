@@ -450,7 +450,7 @@ func ipCheckHandler(next http.Handler, allowedNets []*net.IPNet, trustProxy bool
 		clientIP := extractClientIP(r, trustProxy)
 
 		if !isIPAllowed(clientIP, allowedNets) {
-			logger.Warn("pprof access denied: IP not in allowlist",
+			logger.WarnContext(r.Context(), "pprof access denied: IP not in allowlist",
 				"client_ip", clientIP,
 				"endpoint", prefix,
 			)

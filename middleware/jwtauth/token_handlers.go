@@ -194,7 +194,7 @@ func consumeRefreshToken(w http.ResponseWriter, r *http.Request, cfg Config, cla
 			})
 			return false
 		}
-		log.FromContext(r.Context()).Error("JWT token consumption failed", "error", err)
+		log.FromContext(r.Context()).ErrorContext(r.Context(), "JWT token consumption failed", "error", err)
 		handleTokenError(w, r, cfg, errConsumptionFailed)
 		return false
 	}
@@ -219,13 +219,13 @@ func buildRefreshClaims(w http.ResponseWriter, r *http.Request, cfg Config, clai
 	if cfg.RefreshClaims != nil {
 		hooked, err := cfg.RefreshClaims(r.Context(), deepCopyMap(claims))
 		if err != nil {
-			log.FromContext(r.Context()).Error("JWT refresh claims hook failed", "error", err)
+			log.FromContext(r.Context()).ErrorContext(r.Context(), "JWT refresh claims hook failed", "error", err)
 			handleTokenError(w, r, cfg, errRefreshClaimsFailed)
 			return nil, false
 		}
 		nextClaims = normalizeClaims(hooked)
 		if nextClaims == nil {
-			log.FromContext(r.Context()).Error("JWT refresh claims hook returned unusable claims")
+			log.FromContext(r.Context()).ErrorContext(r.Context(), "JWT refresh claims hook returned unusable claims")
 			handleTokenError(w, r, cfg, errRefreshClaimsFailed)
 			return nil, false
 		}
@@ -280,7 +280,7 @@ func RefreshTokenHandler(cfg Config) http.HandlerFunc {
 		// rotation.
 		revoked, err := revoker.IsRevoked(r.Context(), deepCopyMap(claims))
 		if err != nil {
-			log.FromContext(r.Context()).Warn("JWT revocation pre-check failed", "error", err)
+			log.FromContext(r.Context()).WarnContext(r.Context(), "JWT revocation pre-check failed", "error", err)
 		} else if revoked {
 			handleTokenError(w, r, cfg, &AuthError{
 				Title:  "Token Revoked",
@@ -430,7 +430,7 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 					// The token cannot be consumed, but Revoke may still be
 					// able to record it. Do not report success on failure.
 					if revErr := revoker.Revoke(r.Context(), normalizedClaims); revErr != nil {
-						log.FromContext(r.Context()).Error("JWT token revocation failed", "error", revErr)
+						log.FromContext(r.Context()).ErrorContext(r.Context(), "JWT token revocation failed", "error", revErr)
 						handleTokenError(w, r, cfg, errRevocationFailed)
 						return
 					}
@@ -438,7 +438,7 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 					w.WriteHeader(http.StatusNoContent)
 					return
 				}
-				log.FromContext(r.Context()).Error("JWT token consumption failed", "error", err)
+				log.FromContext(r.Context()).ErrorContext(r.Context(), "JWT token consumption failed", "error", err)
 				handleTokenError(w, r, cfg, errConsumptionFailed)
 				return
 			}
@@ -449,7 +449,7 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 
 		revoked, err := revoker.IsRevoked(r.Context(), normalizedClaims)
 		if err != nil {
-			log.FromContext(r.Context()).Error("JWT revocation check failed", "error", err)
+			log.FromContext(r.Context()).ErrorContext(r.Context(), "JWT revocation check failed", "error", err)
 			handleTokenError(w, r, cfg, errRevocationCheckFailed)
 			return
 		}
@@ -461,7 +461,7 @@ func LogoutTokenHandler(cfg Config) http.HandlerFunc {
 
 		if err := revoker.Revoke(r.Context(), normalizedClaims); err != nil {
 			// Leave cookies in place so the client can retry logout.
-			log.FromContext(r.Context()).Error("JWT token revocation failed", "error", err)
+			log.FromContext(r.Context()).ErrorContext(r.Context(), "JWT token revocation failed", "error", err)
 			handleTokenError(w, r, cfg, errRevocationFailed)
 			return
 		}

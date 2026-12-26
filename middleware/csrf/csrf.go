@@ -95,8 +95,8 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				token, err := ensureToken(w, r, c, tokenGenerator, tokenValidator, hmacKey)
 				if err != nil {
 					// Fail closed: reject request if we can't generate a token
-					log.FromContext(r.Context()).Error("CSRF token generation failed", "error", err)
-					reg.Counter("csrf_rejected_total", "reason").WithLabelValues("token_generation_failed").Inc()
+					log.FromContext(r.Context()).ErrorContext(r.Context(), "CSRF token generation failed", "error", err)
+					metrics.CounterInc(r.Context(), reg.Counter("csrf_rejected_total", "reason").WithLabelValues("token_generation_failed"))
 					errorHandler(w, r)
 					return
 				}
@@ -110,7 +110,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			cookie, err := r.Cookie(c.CookieName)
 			if err != nil || cookie.Value == "" {
-				reg.Counter("csrf_rejected_total", "reason").WithLabelValues("missing_token").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("csrf_rejected_total", "reason").WithLabelValues("missing_token"))
 				setErrorToken(w, r, c, tokenGenerator, tokenValidator, hmacKey)
 				errorHandler(w, r)
 				return
@@ -118,7 +118,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			requestToken := extractToken(w, r, lookupSource, lookupName, c.MaxFormSize)
 			if requestToken == "" {
-				reg.Counter("csrf_rejected_total", "reason").WithLabelValues("missing_token").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("csrf_rejected_total", "reason").WithLabelValues("missing_token"))
 				setErrorToken(w, r, c, tokenGenerator, tokenValidator, hmacKey)
 				errorHandler(w, r)
 				return
@@ -126,7 +126,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			cookieToken := cookie.Value
 			if !tokenValidator(cookieToken, requestToken, hmacKey) {
-				reg.Counter("csrf_rejected_total", "reason").WithLabelValues("invalid_token").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("csrf_rejected_total", "reason").WithLabelValues("invalid_token"))
 				setErrorToken(w, r, c, tokenGenerator, tokenValidator, hmacKey)
 				errorHandler(w, r)
 				return
@@ -185,7 +185,7 @@ func setErrorToken(
 
 	token, err := ensureToken(w, r, c, tokenGenerator, tokenValidator, key)
 	if err != nil {
-		log.FromContext(r.Context()).Error("CSRF token generation failed", "error", err)
+		log.FromContext(r.Context()).ErrorContext(r.Context(), "CSRF token generation failed", "error", err)
 		return
 	}
 	setTokenHeader(w, c, token)

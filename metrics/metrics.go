@@ -33,6 +33,14 @@ var (
 )
 
 // Registry provides methods for creating and registering metrics.
+//
+// TODO(v3): Make recording and collection context-first on this interface:
+// add context.Context to recording methods, replace Gather with
+// GatherContext(ctx context.Context) ([]MetricFamily, error), and change
+// Collector.Collect to Collect(ctx context.Context) error. v2 keeps these
+// signatures and provides the optional ContextCounter, ContextGauge, and
+// ContextHistogram handle interfaces, recording helpers, BindContext, and an
+// optional GatherContext method on implementations instead.
 type Registry interface {
 	// Counter creates or returns a counter metric with the given name and
 	// labels. The first registration fixes the label names and HELP text.
@@ -68,6 +76,10 @@ type Registry interface {
 	UnregisterCollector(collector Collector)
 
 	// Gather returns all metric families for exposition.
+	//
+	// TODO(v3): Replace Gather with GatherContext(ctx context.Context)
+	// ([]MetricFamily, error). v2 implementations may add GatherContext
+	// alongside this method for context-aware collection and error reporting.
 	Gather() []MetricFamily
 }
 
@@ -75,6 +87,10 @@ type Registry interface {
 // Negative, NaN, and infinite increments are ignored. Values are stored with
 // fixed-point precision (3 decimal places), so fractional increments are
 // preserved to the nearest 0.001.
+//
+// TODO(v3): Add context.Context to Inc and Add. v2 keeps these methods and
+// uses the optional ContextCounter interface and the CounterInc/CounterAdd
+// helpers for context-aware recordings.
 type Counter interface {
 	Inc()
 	Add(val float64)
@@ -85,6 +101,10 @@ type Counter interface {
 // Note: Gauge values are stored with fixed-point precision (3 decimal places).
 // Values are rounded to the nearest 0.001. For example, 1.2345 becomes 1.235.
 // NaN and infinite values are ignored.
+//
+// TODO(v3): Add context.Context to Inc, Dec, Set, Add, and Sub. v2 keeps
+// these methods and uses the optional ContextGauge interface and the Gauge*
+// helpers for context-aware recordings.
 type Gauge interface {
 	Inc()
 	Dec()
@@ -96,12 +116,20 @@ type Gauge interface {
 
 // Histogram samples observations (e.g., request durations).
 // Negative, NaN, and infinite observations are ignored.
+//
+// TODO(v3): Add context.Context to Observe. v2 keeps this method and uses the
+// optional ContextHistogram interface and the HistogramObserve helper for
+// context-aware recordings.
 type Histogram interface {
 	Observe(val float64)
 	WithLabelValues(values ...string) Histogram
 }
 
 // Collector is for computed metrics (called on each /metrics scrape).
+//
+// TODO(v3): Change Collect to Collect(ctx context.Context) error so scrape-time
+// collectors can use the scrape context and report failures. v2 keeps
+// Collect() unchanged.
 type Collector interface {
 	Collect()
 }
@@ -174,7 +202,7 @@ func GetRegistry(ctx context.Context) Registry {
 // If reg is nil, returns a no-op registry that does nothing.
 // This allows code to call registry methods without nil checks.
 func SafeRegistry(reg Registry) Registry {
-	if reg == nil {
+	if isNilInterface(reg) {
 		return nopRegistry{}
 	}
 	return reg

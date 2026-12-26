@@ -178,10 +178,41 @@ func ContextWithTraceContext(ctx context.Context, tc TraceContext) context.Conte
 }
 
 // TraceContextFromContext returns the trace context stored in ctx, if any.
+//
+// TODO(v3): Unify the remote-parent and active-span accessors. v2 adds
+// SpanContextFromContext for the active span and keeps this function returning
+// the incoming remote parent context.
 func TraceContextFromContext(ctx context.Context) (TraceContext, bool) {
 	if ctx == nil {
 		return TraceContext{}, false
 	}
 	tc, ok := ctx.Value(traceContextKey).(TraceContext)
 	return tc, ok
+}
+
+const spanContextKey contextKey = 2
+
+// ContextWithSpanContext stores the active span's trace context in ctx. It is
+// separate from ContextWithTraceContext, which stores the incoming remote
+// parent extracted from the traceparent header.
+func ContextWithSpanContext(ctx context.Context, tc TraceContext) context.Context {
+	return context.WithValue(ctx, spanContextKey, tc)
+}
+
+// SpanContextFromContext returns the trace context of the active span. It
+// prefers the span currently stored in ctx when that span implements
+// SpanContextProvider, then falls back to the context stored by the tracer
+// middleware. It returns false when tracing is disabled or the tracer does not
+// expose its span IDs.
+func SpanContextFromContext(ctx context.Context) (TraceContext, bool) {
+	if ctx == nil {
+		return TraceContext{}, false
+	}
+	if provider, ok := SpanFromContext(ctx).(SpanContextProvider); ok {
+		if tc := provider.SpanContext(); tc.Valid() {
+			return tc, true
+		}
+	}
+	tc, ok := ctx.Value(spanContextKey).(TraceContext)
+	return tc, ok && tc.Valid()
 }

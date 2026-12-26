@@ -21,6 +21,16 @@ type Config struct {
 	// Default: nil (a new registry is created when enabled).
 	Registry Registry
 
+	// Observer receives HTTP request observations for metrics backends other
+	// than Registry, such as OpenTelemetry.
+	//
+	// Server installs the metrics middleware only when Enabled is true. When
+	// Enabled is true and Registry is nil, setting Observer makes the middleware
+	// observer-only: no default registry or metrics server is created. Pass an
+	// explicit Registry to feed both.
+	// Default: nil
+	Observer RequestObserver
+
 	// Endpoint is the path where metrics are exposed.
 	// Default: "/metrics"
 	Endpoint string
@@ -44,7 +54,8 @@ type Config struct {
 	// Supports exact matches, prefixes (ending with /), and wildcards (ending with *).
 	// Cannot be used with IncludedPaths - setting both will panic.
 	// When metrics are served on the main server (ServerAddr is explicitly
-	// empty), zerohttp excludes the configured Endpoint automatically.
+	// empty) with a non-nil Registry, zerohttp excludes the configured Endpoint
+	// automatically. Observer-only mode has no metrics endpoint to exclude.
 	// Default: []
 	ExcludedPaths []string
 
@@ -99,8 +110,11 @@ func (c Config) WithDefaults() Config {
 	if c.Enabled != nil {
 		d.Enabled = zconfig.ClonePtr(c.Enabled)
 	}
-	if c.Registry != nil {
+	if c.Registry != nil && !isNilInterface(c.Registry) {
 		d.Registry = c.Registry
+	}
+	if c.Observer != nil && !isNilObserver(c.Observer) {
+		d.Observer = c.Observer
 	}
 	if c.Endpoint != "" {
 		d.Endpoint = c.Endpoint

@@ -18,83 +18,100 @@ func Handler(reg Registry) http.Handler {
 			return
 		}
 
-		families := reg.Gather()
+		var families []MetricFamily
+		if gatherer, ok := reg.(ContextGatherer); ok {
+			var err error
+			families, err = gatherer.GatherContext(r.Context())
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = fmt.Fprintln(w, "metrics collection failed")
+				return
+			}
+		} else {
+			families = reg.Gather()
+		}
 
 		w.Header().Set(httpx.HeaderContentType, httpx.MIMETextPlain+"; version=0.0.4; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 
-		for _, family := range families {
-			// Write HELP and TYPE
-			_, _ = fmt.Fprintf(w, "# HELP %s %s\n", family.Name, family.Help)
-			_, _ = fmt.Fprintf(w, "# TYPE %s %s\n", family.Name, family.Type.String())
+		writeFamilies(w, families)
+	})
+}
 
-			// Sort metrics for consistent output
-			sort.Slice(family.Metrics, func(i, j int) bool {
-				return metricKey(family.Metrics[i].Labels) < metricKey(family.Metrics[j].Labels)
-			})
+// writeFamilies writes metric families in the Prometheus text exposition
+// format version 0.0.4.
+func writeFamilies(w http.ResponseWriter, families []MetricFamily) {
+	for _, family := range families {
+		// Write HELP and TYPE
+		_, _ = fmt.Fprintf(w, "# HELP %s %s\n", family.Name, family.Help)
+		_, _ = fmt.Fprintf(w, "# TYPE %s %s\n", family.Name, family.Type.String())
 
-			for _, m := range family.Metrics {
-				labels := formatLabels(m.Labels)
+		// Sort metrics for consistent output
+		sort.Slice(family.Metrics, func(i, j int) bool {
+			return metricKey(family.Metrics[i].Labels) < metricKey(family.Metrics[j].Labels)
+		})
 
-				switch family.Type {
-				case CounterType:
+		for _, m := range family.Metrics {
+			labels := formatLabels(m.Labels)
+
+			switch family.Type {
+			case CounterType:
+				if labels != "" {
+					_, _ = fmt.Fprintf(w, "%s{%s} %g\n", family.Name, labels, m.Counter)
+				} else {
+					_, _ = fmt.Fprintf(w, "%s %g\n", family.Name, m.Counter)
+				}
+
+			case GaugeType:
+				if labels != "" {
+					_, _ = fmt.Fprintf(w, "%s{%s} %g\n", family.Name, labels, m.Gauge)
+				} else {
+					_, _ = fmt.Fprintf(w, "%s %g\n", family.Name, m.Gauge)
+				}
+
+			case HistogramType:
+				if m.Histogram == nil {
+					continue
+				}
+
+				// Sort buckets by upper bound
+				bounds := make([]float64, 0, len(m.Histogram.Buckets))
+				for b := range m.Histogram.Buckets {
+					bounds = append(bounds, b)
+				}
+				sort.Float64s(bounds)
+
+				// Write buckets
+				for _, bound := range bounds {
+					count := m.Histogram.Buckets[bound]
+					boundStr := fmt.Sprintf("%g", bound)
 					if labels != "" {
-						_, _ = fmt.Fprintf(w, "%s{%s} %g\n", family.Name, labels, m.Counter)
+						_, _ = fmt.Fprintf(w, "%s_bucket{%s,le=\"%s\"} %d\n", family.Name, labels, boundStr, count)
 					} else {
-						_, _ = fmt.Fprintf(w, "%s %g\n", family.Name, m.Counter)
-					}
-
-				case GaugeType:
-					if labels != "" {
-						_, _ = fmt.Fprintf(w, "%s{%s} %g\n", family.Name, labels, m.Gauge)
-					} else {
-						_, _ = fmt.Fprintf(w, "%s %g\n", family.Name, m.Gauge)
-					}
-
-				case HistogramType:
-					if m.Histogram == nil {
-						continue
-					}
-
-					// Sort buckets by upper bound
-					bounds := make([]float64, 0, len(m.Histogram.Buckets))
-					for b := range m.Histogram.Buckets {
-						bounds = append(bounds, b)
-					}
-					sort.Float64s(bounds)
-
-					// Write buckets
-					for _, bound := range bounds {
-						count := m.Histogram.Buckets[bound]
-						boundStr := fmt.Sprintf("%g", bound)
-						if labels != "" {
-							_, _ = fmt.Fprintf(w, "%s_bucket{%s,le=\"%s\"} %d\n", family.Name, labels, boundStr, count)
-						} else {
-							_, _ = fmt.Fprintf(w, "%s_bucket{le=\"%s\"} %d\n", family.Name, boundStr, count)
-						}
-					}
-
-					// Write +Inf bucket (total count)
-					if labels != "" {
-						_, _ = fmt.Fprintf(w, "%s_bucket{%s,le=\"+Inf\"} %d\n", family.Name, labels, m.Histogram.Count)
-					} else {
-						_, _ = fmt.Fprintf(w, "%s_bucket{le=\"+Inf\"} %d\n", family.Name, m.Histogram.Count)
-					}
-
-					// Write sum and count
-					if labels != "" {
-						_, _ = fmt.Fprintf(w, "%s_sum{%s} %g\n", family.Name, labels, m.Histogram.Sum)
-						_, _ = fmt.Fprintf(w, "%s_count{%s} %d\n", family.Name, labels, m.Histogram.Count)
-					} else {
-						_, _ = fmt.Fprintf(w, "%s_sum %g\n", family.Name, m.Histogram.Sum)
-						_, _ = fmt.Fprintf(w, "%s_count %d\n", family.Name, m.Histogram.Count)
+						_, _ = fmt.Fprintf(w, "%s_bucket{le=\"%s\"} %d\n", family.Name, boundStr, count)
 					}
 				}
-			}
 
-			_, _ = fmt.Fprintln(w)
+				// Write +Inf bucket (total count)
+				if labels != "" {
+					_, _ = fmt.Fprintf(w, "%s_bucket{%s,le=\"+Inf\"} %d\n", family.Name, labels, m.Histogram.Count)
+				} else {
+					_, _ = fmt.Fprintf(w, "%s_bucket{le=\"+Inf\"} %d\n", family.Name, m.Histogram.Count)
+				}
+
+				// Write sum and count
+				if labels != "" {
+					_, _ = fmt.Fprintf(w, "%s_sum{%s} %g\n", family.Name, labels, m.Histogram.Sum)
+					_, _ = fmt.Fprintf(w, "%s_count{%s} %d\n", family.Name, labels, m.Histogram.Count)
+				} else {
+					_, _ = fmt.Fprintf(w, "%s_sum %g\n", family.Name, m.Histogram.Sum)
+					_, _ = fmt.Fprintf(w, "%s_count %d\n", family.Name, m.Histogram.Count)
+				}
+			}
 		}
-	})
+
+		_, _ = fmt.Fprintln(w)
+	}
 }
 
 // formatLabels formats label map as Prometheus label string.

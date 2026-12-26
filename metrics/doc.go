@@ -119,5 +119,10 @@
 //   - http_response_size_bytes - Response body size distribution
 //   - http_requests_in_flight - Currently processing requests
 //
+// [BuiltinHTTPMetricNames] returns these names as a slice, for example to use
+// as an OpenTelemetry registry adapter's ignore list. The individual names are
+// exported as HTTPRequestsTotalName, HTTPRequestDurationName,
+// HTTPRequestSizeName, HTTPResponseSizeName, and HTTPRequestsInFlightName.
+//
 // [Prometheus]: https://prometheus.io/
 package metrics

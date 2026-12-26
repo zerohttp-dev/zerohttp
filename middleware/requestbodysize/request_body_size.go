@@ -1,6 +1,7 @@
 package requestbodysize
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -43,6 +44,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			lrw := &limitResponseWriter{
 				ResponseWriter: rwutil.NewResponseWriter(w),
 				reg:            reg,
+				ctx:            r.Context(),
 			}
 
 			// A declared Content-Length above the limit can be rejected before
@@ -77,6 +79,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 type limitResponseWriter struct {
 	*rwutil.ResponseWriter
 	reg      metrics.Registry
+	ctx      context.Context
 	wrote    bool
 	rejected bool
 }
@@ -115,7 +118,7 @@ func (lrw *limitResponseWriter) markRejected() {
 		return
 	}
 	lrw.rejected = true
-	metrics.SafeRegistry(lrw.reg).Counter("request_body_size_rejected_total").Inc()
+	metrics.CounterInc(lrw.ctx, metrics.SafeRegistry(lrw.reg).Counter("request_body_size_rejected_total"))
 }
 
 func (lrw *limitResponseWriter) WriteHeader(code int) {

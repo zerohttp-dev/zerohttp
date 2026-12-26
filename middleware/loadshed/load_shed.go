@@ -79,7 +79,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			adm, ok := l.acquire(priority)
 			reg.unpin(entry)
 			if !ok {
-				mreg.Counter("loadshed_rejected_total").Inc()
+				metrics.CounterInc(r.Context(), mreg.Counter("loadshed_rejected_total"))
 				if c.RetryAfter != nil && *c.RetryAfter > 0 {
 					seconds := max(int(math.Ceil(c.RetryAfter.Seconds())), 1)
 					w.Header().Set(httpx.HeaderRetryAfter, strconv.Itoa(seconds))
@@ -89,19 +89,19 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			if adm.probe {
-				mreg.Counter("loadshed_probes_total").Inc()
+				metrics.CounterInc(r.Context(), mreg.Counter("loadshed_probes_total"))
 			}
-			mreg.Counter("loadshed_admitted_total").Inc()
+			metrics.CounterInc(r.Context(), mreg.Counter("loadshed_admitted_total"))
 			if priority {
-				mreg.Counter("loadshed_high_priority_total").Inc()
+				metrics.CounterInc(r.Context(), mreg.Counter("loadshed_high_priority_total"))
 			} else {
-				mreg.Counter("loadshed_low_priority_total").Inc()
+				metrics.CounterInc(r.Context(), mreg.Counter("loadshed_low_priority_total"))
 			}
 			snap := l.snapshot()
-			mreg.Gauge("loadshed_limit").Set(float64(snap.limit))
-			mreg.Gauge("loadshed_in_flight").Set(float64(snap.inFlight))
-			mreg.Gauge("loadshed_queue").Set(snap.queue)
-			mreg.Gauge("loadshed_rtt_seconds").Set(snap.rtt.Seconds())
+			metrics.GaugeSet(r.Context(), mreg.Gauge("loadshed_limit"), float64(snap.limit))
+			metrics.GaugeSet(r.Context(), mreg.Gauge("loadshed_in_flight"), float64(snap.inFlight))
+			metrics.GaugeSet(r.Context(), mreg.Gauge("loadshed_queue"), snap.queue)
+			metrics.GaugeSet(r.Context(), mreg.Gauge("loadshed_rtt_seconds"), snap.rtt.Seconds())
 
 			start := l.now()
 			// Streaming responses do not contribute latency samples, so a
@@ -113,7 +113,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				p := recover()
 				success, observed := l.finish(l.now().Sub(start), recordLatency, adm, wrapped.StatusCode(), p)
 				if observed && !success {
-					mreg.Counter("loadshed_failures_total").Inc()
+					metrics.CounterInc(r.Context(), mreg.Counter("loadshed_failures_total"))
 				}
 				if p != nil {
 					panic(p)

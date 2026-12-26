@@ -70,6 +70,14 @@
 // spoof those headers. If the proxy does not sanitize them, disable the IP
 // allowlist and rely on authentication and network policy.
 //
+// # Logging
+//
+// Request-time logs such as IP allowlist denials use the request context and
+// the server logger, so they carry request and trace fields when the logger is
+// trace-aware. Mount-time warnings, including disabling authentication and
+// falling back after an invalid AllowedIPs entry, occur before any request and
+// are therefore not trace-correlated.
+//
 // # Available Endpoints
 //
 // The following profiles are available (when enabled):

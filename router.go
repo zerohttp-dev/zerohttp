@@ -96,7 +96,7 @@ func (h HandlerFunc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if err := h(w, r); err != nil {
 		if committed.Committed() {
-			log.FromContext(r.Context()).Error("Handler error after response committed", "error", err)
+			log.FromContext(r.Context()).ErrorContext(r.Context(), "Handler error after response committed", "error", err)
 			return
 		}
 		if handler := errorHandlerFromContext(r.Context()); handler != nil {
@@ -133,10 +133,10 @@ func handleHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 		// into success, so informational statuses fall through to the 500 path.
 		if pd := pdErr.ProblemDetail(); pd != nil && pd.Status >= http.StatusOK && pd.Status <= 599 {
 			if pd.Status >= http.StatusInternalServerError {
-				log.FromContext(r.Context()).Error("Handler error", "error", err)
+				log.FromContext(r.Context()).ErrorContext(r.Context(), "Handler error", "error", err)
 			}
 			if encErr := pd.Render(w); encErr != nil {
-				log.FromContext(r.Context()).Error("Failed to encode problem detail response", "error", encErr)
+				log.FromContext(r.Context()).ErrorContext(r.Context(), "Failed to encode problem detail response", "error", encErr)
 			}
 			return
 		}
@@ -180,7 +180,7 @@ func handleHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 			"detail": detail,
 		}
 		if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
-			log.FromContext(r.Context()).Error("Failed to encode unsupported media type error response", "error", encErr)
+			log.FromContext(r.Context()).ErrorContext(r.Context(), "Failed to encode unsupported media type error response", "error", encErr)
 		}
 		return
 	}
@@ -196,7 +196,7 @@ func handleHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 			"detail": "Request body exceeds maximum allowed size",
 		}
 		if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
-			log.FromContext(r.Context()).Error("Failed to encode payload too large error response", "error", encErr)
+			log.FromContext(r.Context()).ErrorContext(r.Context(), "Failed to encode payload too large error response", "error", encErr)
 		}
 		return
 	}
@@ -217,14 +217,14 @@ func handleHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 			"detail": detail,
 		}
 		if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
-			log.FromContext(r.Context()).Error("Failed to encode binding error response", "error", encErr)
+			log.FromContext(r.Context()).ErrorContext(r.Context(), "Failed to encode binding error response", "error", encErr)
 		}
 		return
 	}
 
 	// For all other errors, return 500 Internal Server Error
 	// Log the actual error for debugging
-	log.FromContext(r.Context()).Error("Handler error", "error", err)
+	log.FromContext(r.Context()).ErrorContext(r.Context(), "Handler error", "error", err)
 
 	w.Header().Set(httpx.HeaderContentType, httpx.MIMEApplicationProblemJSON)
 	w.WriteHeader(http.StatusInternalServerError)
@@ -234,7 +234,7 @@ func handleHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 		"detail": "An unexpected error occurred",
 	}
 	if encErr := json.NewEncoder(w).Encode(response); encErr != nil {
-		log.FromContext(r.Context()).Error("Failed to encode internal server error response", "error", encErr)
+		log.FromContext(r.Context()).ErrorContext(r.Context(), "Failed to encode internal server error response", "error", encErr)
 	}
 }
 
@@ -242,7 +242,7 @@ func handleHandlerError(w http.ResponseWriter, r *http.Request, err error) {
 // failures and unknown input fields.
 func writeValidationProblem(w http.ResponseWriter, r *http.Request, errs []ValidationError) {
 	if encErr := NewValidationProblemDetail("Validation failed", errs).Render(w); encErr != nil {
-		log.FromContext(r.Context()).Error("Failed to encode validation error response", "error", encErr)
+		log.FromContext(r.Context()).ErrorContext(r.Context(), "Failed to encode validation error response", "error", encErr)
 	}
 }
 
@@ -1074,7 +1074,7 @@ func (r *defaultRouter) catchAllHandler() http.HandlerFunc {
 		// This path should be unreachable: if the method is registered,
 		// ServeMux should have routed to its handler before the catch-all.
 		// Log a warning to help diagnose route registration issues.
-		logger.Warn("Catch-all reached for registered route - route table out of sync",
+		logger.WarnContext(req.Context(), "Catch-all reached for registered route - route table out of sync",
 			"path", req.URL.Path,
 			"method", req.Method)
 

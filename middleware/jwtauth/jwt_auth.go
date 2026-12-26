@@ -170,14 +170,14 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			tokenString := c.Extractor(r)
 			if tokenString == "" {
-				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("missing").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("missing"))
 				handleJWTError(w, r, errMissingToken, errorHandler)
 				return
 			}
 
 			claims, err := validator.Validate(r.Context(), tokenString)
 			if err != nil {
-				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleJWTError(w, r, errInvalidToken, errorHandler)
 				return
 			}
@@ -186,7 +186,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			// non-map result is an unusable validator result, not a valid token.
 			normalizedClaims := normalizeClaims(claims)
 			if normalizedClaims == nil {
-				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleJWTError(w, r, errInvalidToken, errorHandler)
 				return
 			}
@@ -194,7 +194,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			_, hasExpiration := normalizedClaims[JWTClaimExpiration]
 			expirationValid := !expirationFromClaims(normalizedClaims).IsZero()
 			if (!hasExpiration && !c.AllowMissingExpiration) || (hasExpiration && !expirationValid) {
-				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleJWTError(w, r, errMissingExpiration, errorHandler)
 				return
 			}
@@ -204,7 +204,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			// already checks them; this covers validators backed by other
 			// libraries or application code.
 			if timeErr := checkRegisteredTimeClaims(normalizedClaims, time.Now()); timeErr != nil {
-				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleJWTError(w, r, timeErr, errorHandler)
 				return
 			}
@@ -212,8 +212,8 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			if revoker != nil {
 				revoked, err := revoker.IsRevoked(r.Context(), deepCopyMap(normalizedClaims))
 				if err != nil {
-					log.FromContext(r.Context()).Error("JWT revocation check failed", "error", err)
-					reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+					log.FromContext(r.Context()).ErrorContext(r.Context(), "JWT revocation check failed", "error", err)
+					metrics.CounterInc(r.Context(), reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid"))
 					handleJWTError(w, r, &AuthError{
 						Title:  "Token Revocation Check Failed",
 						Status: http.StatusInternalServerError,
@@ -222,7 +222,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 					return
 				}
 				if revoked {
-					reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+					metrics.CounterInc(r.Context(), reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid"))
 					handleJWTError(w, r, &AuthError{
 						Title:  "Token Revoked",
 						Status: http.StatusUnauthorized,
@@ -233,7 +233,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			if tokenType := getStringClaim(normalizedClaims, JWTClaimType); tokenType == TokenTypeRefresh {
-				reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid"))
 				handleJWTError(w, r, &AuthError{
 					Title:  "Invalid Token Type",
 					Status: http.StatusUnauthorized,
@@ -244,7 +244,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			for _, claim := range c.RequiredClaims {
 				if !hasClaim(normalizedClaims, claim) {
-					reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+					metrics.CounterInc(r.Context(), reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("invalid"))
 					handleJWTError(w, r, &AuthError{
 						Type:   errMissingRequiredClaim.Type,
 						Title:  errMissingRequiredClaim.Title,
@@ -255,7 +255,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				}
 			}
 
-			reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("valid").Inc()
+			metrics.CounterInc(r.Context(), reg.Counter("jwt_auth_requests_total", "result").WithLabelValues("valid"))
 
 			ctx := r.Context()
 			ctx = context.WithValue(ctx, ClaimsContextKey, normalizedClaims)

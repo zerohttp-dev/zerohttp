@@ -106,7 +106,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				presented = extractKey(r, headerName, c.QueryParam)
 			}
 			if presented == "" {
-				reg.Counter("api_key_auth_requests_total", "result").WithLabelValues("missing").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("api_key_auth_requests_total", "result").WithLabelValues("missing"))
 				reject(w, r, errorHandler, ErrMissingKey)
 				return
 			}
@@ -119,7 +119,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				var err error
 				identity, ok, err = c.Lookup(r.Context(), presented)
 				if err != nil {
-					reg.Counter("api_key_auth_requests_total", "result").WithLabelValues("error").Inc()
+					metrics.CounterInc(r.Context(), reg.Counter("api_key_auth_requests_total", "result").WithLabelValues("error"))
 					reject(w, r, errorHandler, fmt.Errorf("%w: %w", ErrLookup, err))
 					return
 				}
@@ -127,7 +127,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				identity, ok = matchKey(keys, lookupKey, presented)
 			}
 			if !ok {
-				reg.Counter("api_key_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("api_key_auth_requests_total", "result").WithLabelValues("invalid"))
 				reject(w, r, errorHandler, ErrInvalidKey)
 				return
 			}
@@ -136,7 +136,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			// the identity shared by every request that uses this key. Empty
 			// scopes clone to nil or an empty slice without allocating.
 			identity.Scopes = slices.Clone(identity.Scopes)
-			reg.Counter("api_key_auth_requests_total", "result").WithLabelValues("valid").Inc()
+			metrics.CounterInc(r.Context(), reg.Counter("api_key_auth_requests_total", "result").WithLabelValues("valid"))
 
 			ctx := context.WithValue(r.Context(), IdentityContextKey, identity)
 			r = r.WithContext(ctx)

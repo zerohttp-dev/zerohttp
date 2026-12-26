@@ -75,7 +75,7 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			user, pass, ok := r.BasicAuth()
 			if !ok {
-				reg.Counter("basic_auth_requests_total", "result").WithLabelValues("missing").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("basic_auth_requests_total", "result").WithLabelValues("missing"))
 				basicAuthFailed(w, r, realm, errorHandler, ErrMissingCredentials)
 				return
 			}
@@ -92,12 +92,12 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			}
 
 			if !isValid {
-				reg.Counter("basic_auth_requests_total", "result").WithLabelValues("invalid").Inc()
+				metrics.CounterInc(r.Context(), reg.Counter("basic_auth_requests_total", "result").WithLabelValues("invalid"))
 				basicAuthFailed(w, r, realm, errorHandler, ErrInvalidCredentials)
 				return
 			}
 
-			reg.Counter("basic_auth_requests_total", "result").WithLabelValues("valid").Inc()
+			metrics.CounterInc(r.Context(), reg.Counter("basic_auth_requests_total", "result").WithLabelValues("valid"))
 
 			ctx := context.WithValue(r.Context(), IdentityContextKey, user)
 			r = r.WithContext(ctx)
