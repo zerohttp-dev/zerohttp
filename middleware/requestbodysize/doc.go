@@ -5,12 +5,21 @@
 //
 // # Usage
 //
-//	import "go.zerohttp.dev/zerohttp/v2/middleware/requestbodysize"
+// zerohttp applies this middleware automatically using
+// zh.Config.RequestBodySize. Configure the limit there:
 //
-//	// Limit to 1MB (default)
-//	app.Use(requestbodysize.New())
+//	app := zh.New(zh.Config{
+//	    RequestBodySize: requestbodysize.Config{
+//	        MaxBytes: 5 * 1024 * 1024, // 5MB
+//	    },
+//	})
 //
-//	// Custom limit
+// A zerohttp server always has the built-in 1 MiB limiter unless configured
+// otherwise. Adding another instance with app.Use stacks it inside the
+// built-in limiter, so a larger limit on the added middleware has no effect.
+// Use app.Use(requestbodysize.New(...)) only when wrapping a router or handler
+// that does not already run the built-in middleware:
+//
 //	app.Use(requestbodysize.New(requestbodysize.Config{
 //	    MaxBytes: 5 * 1024 * 1024, // 5MB
 //	}))

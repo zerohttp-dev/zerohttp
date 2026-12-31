@@ -809,9 +809,13 @@ func TestEmailValidator(t *testing.T) {
 		{"standard valid", "test@example.com", false},
 		{"with dots", "first.last@example.com", false},
 		{"with plus", "test+tag@example.com", false},
+		{"surrounding whitespace", "  test@example.com  ", false},
 		{"no @", "testexample.com", true},
 		{"no domain", "test@", true},
 		{"no local", "@example.com", true},
+		{"display name", "Test User <test@example.com>", true},
+		{"comment", "test@example.com (Test User)", true},
+		{"angle brackets", "<test@example.com>", true},
 	}
 
 	for _, tt := range tests {

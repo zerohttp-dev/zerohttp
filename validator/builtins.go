@@ -160,8 +160,9 @@ func (v *defaultValidator) registerBuiltins() {
 		if err != nil || empty {
 			return err
 		}
-		_, err = mail.ParseAddress(email)
-		if err != nil {
+		address := strings.TrimSpace(email)
+		parsed, err := mail.ParseAddress(address)
+		if err != nil || parsed.Name != "" || parsed.Address != address {
 			return fmt.Errorf("invalid email format")
 		}
 		return nil

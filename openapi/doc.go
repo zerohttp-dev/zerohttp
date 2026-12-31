@@ -22,6 +22,14 @@
 // renders the response. Use [NoBody] and [NoContent] when either side has no
 // payload.
 //
+// Path-only and query-only request fields should carry `json:"-"` so they are
+// not also bound from or included in the JSON request body schema:
+//
+//	type GetUserRequest struct {
+//	    ID      int    `path:"id" json:"-" validate:"required,gte=1"`
+//	    Verbose bool   `query:"verbose" json:"-"`
+//	}
+//
 // Endpoint.Status must be zero (200, or 204 for [NoContent]) or a final HTTP
 // status code between 200 and 599. [Handler] panics on anything else. Statuses
 // that cannot carry a body (204, 205, and 304) produce a response without
