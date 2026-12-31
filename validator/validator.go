@@ -339,8 +339,9 @@ func (v *defaultValidator) validateStruct(val reflect.Value, prefix string, stat
 // was already handled at the pointer level (nil check); in that case, required
 // should not be re-run on the dereferenced value.
 func (v *defaultValidator) validateFieldWithInfo(field reflect.Value, fieldName string, fi *validatedFieldInfo, state *validationState, skipRequired bool) {
-	// Check for omitempty first using cached value
-	if fi.omitempty && isZeroValue(field) {
+	// omitempty skips non-pointer zero values. A non-nil pointer is present
+	// even when the pointed-to value is zero, so validate it.
+	if fi.omitempty && !fi.isPtr && isZeroValue(field) {
 		return // Skip all other validators
 	}
 

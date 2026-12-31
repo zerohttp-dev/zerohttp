@@ -734,6 +734,7 @@ func TestPointerWithOmitEmpty(t *testing.T) {
 	type testPtrOmit struct {
 		Name  *string `validate:"omitempty,min=2"`
 		Email *string `validate:"omitempty,email"`
+		Age   *int    `validate:"omitempty,min=13"`
 	}
 
 	v := New()
@@ -755,6 +756,20 @@ func TestPointerWithOmitEmpty(t *testing.T) {
 	t.Run("invalid short name with omitempty", func(t *testing.T) {
 		name := "J"
 		input := testPtrOmit{Name: &name}
+		err := v.Struct(&input)
+		zhtest.AssertError(t, err)
+	})
+
+	t.Run("non-nil pointer to zero string is validated", func(t *testing.T) {
+		name := ""
+		input := testPtrOmit{Name: &name}
+		err := v.Struct(&input)
+		zhtest.AssertError(t, err)
+	})
+
+	t.Run("non-nil pointer to zero int is validated", func(t *testing.T) {
+		age := 0
+		input := testPtrOmit{Age: &age}
 		err := v.Struct(&input)
 		zhtest.AssertError(t, err)
 	})

@@ -18,11 +18,11 @@ import (
 //
 //	type ListRequest struct {
 //	    pagination.Request
-//	    Search string `query:"search"`
+//	    Search string `query:"search" json:"-"`
 //	}
 type Request struct {
-	Page    int `query:"page" validate:"omitempty,min=1"`
-	PerPage int `query:"per_page" validate:"omitempty,min=1"`
+	Page    int `query:"page" json:"-" validate:"omitempty,min=1"`
+	PerPage int `query:"per_page" json:"-" validate:"omitempty,min=1"`
 }
 
 // Params returns pagination Params from the request values.

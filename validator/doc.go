@@ -5,7 +5,7 @@
 // Core validators:
 //
 //	required  - Field must not be empty/zero value
-//	omitempty - Skip validation if field is empty
+//	omitempty - Skip validation if a non-pointer field is empty
 //	eq        - Equal to value
 //	ne        - Not equal to value
 //
@@ -38,7 +38,7 @@
 //
 // Format validators:
 //
-//	email       - Email address format
+//	email       - Bare email address (no display name or comments)
 //	uuid        - UUID format
 //	datetime    - Custom datetime format
 //	base64      - Base64 encoded

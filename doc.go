@@ -156,12 +156,12 @@
 // Bind query parameters to structs with query tags:
 //
 //	var req struct {
-//	    Query    string   `query:"q"`
-//	    Category string   `query:"category"`
-//	    Tags     []string `query:"tags"`      // Multiple values: ?tags=a&tags=b
-//	    Page     int      `query:"page"`
-//	    Limit    int      `query:"limit"`
-//	    IsActive *bool    `query:"is_active"` // Pointer = optional
+//	    Query    string   `query:"q" json:"-"`
+//	    Category string   `query:"category" json:"-"`
+//	    Tags     []string `query:"tags" json:"-"`      // Multiple values: ?tags=a&tags=b
+//	    Page     int      `query:"page" json:"-"`
+//	    Limit    int      `query:"limit" json:"-"`
+//	    IsActive *bool    `query:"is_active" json:"-"` // Pointer = optional
 //	}
 //
 //	if err := zh.Bind.Query(r, &req); err != nil {
@@ -173,13 +173,13 @@
 // Reuse common patterns like pagination:
 //
 //	type Pagination struct {
-//	    Page  int `query:"page"`
-//	    Limit int `query:"limit"`
+//	    Page  int `query:"page" json:"-"`
+//	    Limit int `query:"limit" json:"-"`
 //	}
 //
 //	type ListRequest struct {
 //	    Pagination
-//	    Search string `query:"search"`
+//	    Search string `query:"search" json:"-"`
 //	}
 //
 //	var req ListRequest
@@ -205,8 +205,8 @@
 //
 //	// Bind path parameters to a struct
 //	var params struct {
-//	    ID     int    `path:"id"`
-//	    Action string `path:"action"`
+//	    ID     int    `path:"id" json:"-"`
+//	    Action string `path:"action" json:"-"`
 //	}
 //	if err := zh.Bind.Path(r, &params); err != nil {
 //	    return err
@@ -329,10 +329,12 @@
 //
 // # Pointer Fields
 //
-// Pointer fields are dereferenced before validation. Use omitempty to make optional:
+// Pointer fields are dereferenced before validation. With omitempty a nil
+// pointer skips validation, while a non-nil pointer is validated even when it
+// points to a zero value:
 //
 //	type User struct {
-//	    Name     *string `validate:"omitempty,min=2"` // nil or valid
+//	    Name     *string `validate:"omitempty,min=2"` // nil or at least 2 runes
 //	    Nickname *string `validate:"required,min=2"`  // must not be nil
 //	}
 //

@@ -205,8 +205,8 @@ app.Group(func(api zh.Router) {
 
 ```go
 type SearchRequest struct {
-    Query string `query:"q" validate:"required"`
-    Limit int    `query:"limit" validate:"max=100"`
+    Query string `query:"q" json:"-" validate:"required"`
+    Limit int    `query:"limit" json:"-" validate:"max=100"`
 }
 
 app.GET("/search", zh.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
