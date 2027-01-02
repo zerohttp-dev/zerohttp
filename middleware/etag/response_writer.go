@@ -53,6 +53,7 @@ type etagResponseWriter struct {
 	contentEncoding   string
 	staticETag        string
 	owner             *mwutil.ETagOwner
+	headCapture       *mwutil.HeadBodyCapture
 	discardBody       bool
 	reg               metrics.Registry
 	ctx               context.Context
@@ -75,9 +76,16 @@ func newETagResponseWriter(w http.ResponseWriter, cfg Config, r *http.Request, r
 		ifRange:           r.Header.Get(httpx.HeaderIfRange),
 		rangeHeader:       r.Header.Get(httpx.HeaderRange),
 		owner:             owner,
+		headCapture:       mwutil.HeadBodyCaptureFromContext(r.Context()),
 		reg:               reg,
 		ctx:               r.Context(),
 	}
+}
+
+// disableHeadCapture stops inner middleware from delivering HEAD body bytes
+// once this writer can no longer use them for validation.
+func (ew *etagResponseWriter) disableHeadCapture() {
+	ew.headCapture.SetActive(false)
 }
 
 // singleDateHeader returns a date conditional header only when it appears as
@@ -151,6 +159,7 @@ func (ew *etagResponseWriter) writeHeaderLocked(status int) {
 	}
 
 	if ew.skipETag {
+		ew.disableHeadCapture()
 		if code := ew.datePreconditionStatus(); code != 0 {
 			ew.commitPrecondition(code, "")
 			return
@@ -168,6 +177,7 @@ func (ew *etagResponseWriter) writeHeaderLocked(status int) {
 // validator and content coding so GET and HEAD agree without buffering.
 // Caller must hold ew.mu.
 func (ew *etagResponseWriter) streamStaticLocked() {
+	ew.disableHeadCapture()
 	etag := ew.staticETagForCoding()
 	ew.etagGenerated = true
 	if code := ew.preconditionStatus(etag); code != 0 {
@@ -209,15 +219,32 @@ func (ew *etagResponseWriter) writeLocked(p []byte) (int, error) {
 			ew.commitPrecondition(code, "")
 			return len(p), nil
 		}
+		if ew.isHeadRequest {
+			// A HEAD response must never write the overflowed body to the
+			// client, and the partial representation cannot produce a validator.
+			ew.skipETag = true
+			ew.disableHeadCapture()
+			ew.Buf.Reset()
+			ew.Buffering = false
+			if !ew.HeaderWritten {
+				ew.CommitHeader()
+			}
+			return len(p), nil
+		}
 	}
 	if ew.skipETag {
 		ew.Buffering = false
+		ew.disableHeadCapture()
+		if ew.isHeadRequest {
+			return len(p), nil
+		}
 	}
 	n, err := ew.ResponseBuffer.Write(p)
 	if !ew.Buffering {
 		// ResponseBuffer switches to pass-through once MaxBufferSize is
 		// exceeded; the partial representation cannot produce a validator.
 		ew.skipETag = true
+		ew.disableHeadCapture()
 	}
 	return n, err
 }
@@ -442,6 +469,7 @@ func (ew *etagResponseWriter) Flush() {
 			ew.commitPrecondition(code, "")
 		} else {
 			ew.skipETag = true
+			ew.disableHeadCapture()
 			ew.finalized = true
 			if ew.isHeadRequest {
 				ew.Buf.Reset()
@@ -460,9 +488,11 @@ func (ew *etagResponseWriter) Flush() {
 // Caller must hold ew.mu.
 func (ew *etagResponseWriter) finalizeLocked() {
 	if ew.skipETag || ew.finalized {
+		ew.disableHeadCapture()
 		return
 	}
 	ew.finalized = true
+	defer ew.disableHeadCapture()
 
 	if ew.staticETag == "" && ew.owner != nil {
 		ew.staticETag = ew.owner.TakeStaticValidator()
@@ -516,6 +546,7 @@ func (ew *etagResponseWriter) commitPrecondition(code int, etag string) {
 	if etag != "" {
 		ew.ResponseWriter.Header().Set(httpx.HeaderETag, etag)
 	}
+	ew.disableHeadCapture()
 	switch code {
 	case http.StatusPreconditionFailed:
 		// The 412 response has no body, so representation headers from the

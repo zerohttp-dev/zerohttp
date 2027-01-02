@@ -1116,18 +1116,15 @@ func TestCompress_WriteHeader_MultipleCalls(t *testing.T) {
 	zhtest.AssertEqual(t, http.StatusOK, rr.Code)
 }
 
-func TestCompress_HEADRequest_ContentEncoding(t *testing.T) {
-	// Test that HEAD requests return Content-Encoding header when compression is applicable
-	// even when Content-Type is not explicitly set (relies on default detection)
+func TestCompress_HEADRequest_NoContentType(t *testing.T) {
+	// A response without Content-Type is not compressible for GET, so HEAD
+	// must not announce a coding for it either.
 	mw := New(Config{
 		Types: []string{"text/html"},
 	})
 
 	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Handler does NOT set Content-Type explicitly
-		// This simulates real-world cases where WriteHeader is called before Content-Type is determined
 		w.WriteHeader(http.StatusOK)
-		// Note: No body written, which is typical for HEAD requests
 	}))
 
 	req := httptest.NewRequest(http.MethodHead, "/test", nil)
@@ -1136,10 +1133,8 @@ func TestCompress_HEADRequest_ContentEncoding(t *testing.T) {
 
 	handler.ServeHTTP(rr, req)
 
-	// HEAD requests should still return Content-Encoding header when Accept-Encoding is sent
-	// because the middleware should assume compression is possible
 	encoding := rr.Header().Get(httpx.HeaderContentEncoding)
-	zhtest.AssertEqual(t, httpx.ContentEncodingGzip, encoding)
+	zhtest.AssertEqual(t, "", encoding)
 }
 
 func TestCompress_HEADRequest_WithContentType_ContentEncoding(t *testing.T) {

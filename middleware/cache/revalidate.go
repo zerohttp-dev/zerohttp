@@ -347,6 +347,7 @@ func (m *cacheMiddleware) doRevalidate(w http.ResponseWriter, r *http.Request, k
 		bufferAll:          true,
 		baseHeaders:        cloneHeader(w.Header()),
 		suppressBody:       r.Method == http.MethodHead,
+		headCapture:        mwutil.HeadBodyCaptureFromContext(r.Context()),
 	}
 
 	m.next.ServeHTTP(recorder, req)

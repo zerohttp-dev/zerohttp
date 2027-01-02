@@ -643,7 +643,7 @@ func (m *cacheMiddleware) writeRecord(w http.ResponseWriter, r *http.Request, re
 	}
 
 	w.WriteHeader(record.StatusCode)
-	if r.Method != http.MethodHead {
+	if r.Method != http.MethodHead || mwutil.HeadBodyCaptureFromContext(r.Context()).Active() {
 		_, _ = w.Write(record.Body)
 	}
 }
@@ -833,6 +833,7 @@ func (m *cacheMiddleware) fetch(w http.ResponseWriter, r *http.Request, keyBase 
 		storable:           m.responseStorable,
 		bufferAll:          fallback != nil,
 		suppressBody:       r.Method == http.MethodHead,
+		headCapture:        mwutil.HeadBodyCaptureFromContext(r.Context()),
 	}
 	if recorder.bufferAll {
 		recorder.baseHeaders = cloneHeader(w.Header())
@@ -1076,8 +1077,16 @@ type cacheResponseRecorder struct {
 	// revalidation or stale-if-error fallback can inspect it first.
 	bufferAll   bool
 	baseHeaders http.Header
-	// suppressBody drops the buffered body from HEAD responses.
+	// suppressBody drops the buffered body from HEAD responses unless an outer
+	// validator needs it to derive the GET validator.
 	suppressBody bool
+	headCapture  *mwutil.HeadBodyCapture
+}
+
+// captureHeadBody reports whether an outer validator is buffering this HEAD
+// response body for validation.
+func (c *cacheResponseRecorder) captureHeadBody() bool {
+	return c.suppressBody && c.headCapture.Active()
 }
 
 // WriteHeader captures the status code and determines if response should be cached.
@@ -1180,7 +1189,7 @@ func (c *cacheResponseRecorder) Finalize(etag, cacheControl string, enableETag, 
 		}
 	}
 
-	if c.suppressBody {
+	if c.suppressBody && !c.captureHeadBody() {
 		c.Buf.Reset()
 	}
 	c.Commit()
@@ -1204,7 +1213,7 @@ func (c *cacheResponseRecorder) Flush() {
 	}
 
 	c.shouldCache = false
-	if c.suppressBody {
+	if c.suppressBody && !c.captureHeadBody() {
 		c.Buf.Reset()
 	}
 	flusher, _ := c.ResponseWriter.(http.Flusher)
