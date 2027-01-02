@@ -1,0 +1,103 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-date-invalid-ignored-001",
+  "name": "Malformed and list-valued date conditionals are ignored",
+  "group": "etag",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 13.1.3",
+    "RFC 9110 section 13.1.4"
+  ],
+  "endpoint": "/tests/etag/dated",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Modified-Since": "not-a-date"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Unmodified-Since": "not-a-date"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT, Thu, 22 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Unmodified-Since": "Tue, 20 Oct 2015 07:28:00 GMT, Wed, 21 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    }
+  ]
+}

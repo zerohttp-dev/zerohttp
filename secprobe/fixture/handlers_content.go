@@ -71,6 +71,22 @@ func (s *State) etagEcho(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+func (s *State) etagDatedEcho(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *State) etagDatedGone(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT")
+	s.writeJSON(w, http.StatusGone, map[string]any{"call": s.etagCalls.next()})
+}
+
+// etagStableEcho returns an identical body on every call so conditional
+// requests can capture and reuse its generated validator.
+func (s *State) etagStableEcho(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (s *State) etagNotFound(w http.ResponseWriter, _ *http.Request) {
 	s.writeJSON(w, http.StatusNotFound, map[string]any{"call": s.etagCalls.next()})
 }

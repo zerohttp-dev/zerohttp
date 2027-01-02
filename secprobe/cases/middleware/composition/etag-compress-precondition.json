@@ -1,0 +1,74 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-etag-compress-precondition-001",
+  "name": "If-Match on an encoded representation returns 412 without encoding headers",
+  "group": "composition",
+  "requires": [
+    "etag",
+    "compress"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 13.1.1",
+    "RFC 9110 section 15.5.8"
+  ],
+  "endpoint": "/tests/composition/etag-compress",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "equals": "gzip"
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip",
+          "If-Match": "\"stale\""
+        }
+      },
+      "expect": {
+        "status": 412,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Content-Type": {
+            "absent": true
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          }
+        },
+        "body": {
+          "equals": ""
+        }
+      }
+    }
+  ]
+}

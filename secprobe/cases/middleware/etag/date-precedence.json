@@ -1,0 +1,89 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-date-precedence-001",
+  "name": "Entity-tag conditions take precedence over date conditions",
+  "group": "etag",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 13.2.2"
+  ],
+  "endpoint": "/tests/etag/dated",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      },
+      "capture": {
+        "etag": {
+          "header": "ETag"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-None-Match": "{{etag}}",
+          "If-Modified-Since": "Tue, 20 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 304,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          }
+        },
+        "body": {
+          "equals": ""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Match": "*",
+          "If-Unmodified-Since": "Tue, 20 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    }
+  ]
+}

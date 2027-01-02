@@ -1,0 +1,100 @@
+{
+  "$schema": "../../schema/case.schema.json",
+  "version": 1,
+  "id": "static-etag-compress-range-001",
+  "name": "Static range responses stay identity and uncompressed with coding support",
+  "group": "static",
+  "requires": [
+    "static",
+    "etag",
+    "compress"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 14.1.2",
+    "RFC 9110 section 8.4"
+  ],
+  "endpoint": "/tests/composition/static-etag-compress/hello.txt",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "identity"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]+\"$"
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          }
+        },
+        "body": {
+          "equals": "hello static\n"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^W/\"[0-9a-f]+\"$"
+          },
+          "Content-Encoding": {
+            "equals": "gzip"
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip",
+          "Range": "bytes=0-4"
+        }
+      },
+      "expect": {
+        "status": 206,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]+\"$"
+          },
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Content-Range": {
+            "equals": "bytes 0-4/13"
+          },
+          "Content-Length": {
+            "equals": "5"
+          },
+          "Accept-Ranges": {
+            "equals": "bytes"
+          }
+        },
+        "body": {
+          "equals": "hello"
+        }
+      }
+    }
+  ]
+}

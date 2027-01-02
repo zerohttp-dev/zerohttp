@@ -1,0 +1,81 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-etag-compress-cache-precondition-001",
+  "name": "If-Match over a cached encoded response returns 412 with cache metadata",
+  "group": "composition",
+  "requires": [
+    "etag",
+    "compress",
+    "cache"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 13.1.1",
+    "RFC 9111 section 4.3"
+  ],
+  "endpoint": "/tests/composition/etag-compress-cache",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "equals": "gzip"
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip",
+          "If-Match": "\"stale\""
+        }
+      },
+      "expect": {
+        "status": 412,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Content-Type": {
+            "absent": true
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; hit"
+          }
+        },
+        "body": {
+          "equals": ""
+        }
+      }
+    }
+  ]
+}

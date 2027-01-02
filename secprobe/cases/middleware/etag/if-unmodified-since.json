@@ -1,0 +1,89 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-if-unmodified-since-001",
+  "name": "If-Unmodified-Since rejects a representation modified after the date",
+  "group": "etag",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 13.1.4",
+    "RFC 9110 section 15.5.13"
+  ],
+  "endpoint": "/tests/etag/dated",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Unmodified-Since": "Tue, 20 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 412,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        },
+        "body": {
+          "equals": ""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Unmodified-Since": "Wed, 21 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Unmodified-Since": "Thu, 22 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    }
+  ]
+}

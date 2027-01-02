@@ -90,6 +90,9 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 
 			owner := mwutil.NewETagOwner(ownerConfig)
 			r = r.WithContext(mwutil.WithETagOwner(r.Context(), owner))
+			capture := mwutil.NewHeadBodyCapture()
+			capture.SetActive(r.Method == http.MethodHead)
+			r = r.WithContext(mwutil.WithHeadBodyCapture(r.Context(), capture))
 			ewConfig := c
 			if weak {
 				ewConfig.Weak = new(true)

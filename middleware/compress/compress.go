@@ -218,18 +218,25 @@ func (c *Compressor) Handler(next http.Handler) http.Handler {
 			compressible:     false,
 			isHeadRequest:    isHead,
 			rangeRequest:     r.Header.Get(httpx.HeaderRange) != "",
+			headCapture:      mwutil.HeadBodyCaptureFromContext(r.Context()),
 		}
-		// Don't use encoder for HEAD requests - it would set incorrect Content-Length
-		if encoder != nil && !isHead {
+		// Don't use encoder for HEAD requests unless an outer validator is
+		// buffering the body, which needs the encoded bytes to match GET.
+		captureHead := cw.captureHeadBody()
+		if encoder != nil && (!isHead || captureHead) {
 			cw.w = encoder
 		}
 
 		// Return pooled encoders even for HEAD, where they are unused, and
-		// close only the encoder that wrote to the response.
+		// close only the encoder that wrote to the response. Closing a HEAD
+		// encoder while an outer validator is capturing produces the same
+		// final stream as GET without writing it to the client.
 		defer cleanup()
-		if !isHead {
+		if !isHead || captureHead {
 			defer func() {
-				_ = cw.Close()
+				if !cw.isHeadRequest || cw.captureHeadBody() {
+					_ = cw.Close()
+				}
 			}()
 		}
 		defer func() {
@@ -399,6 +406,13 @@ type compressResponseWriter struct {
 	compressible     bool
 	isHeadRequest    bool
 	rangeRequest     bool
+	headCapture      *mwutil.HeadBodyCapture
+}
+
+// captureHeadBody reports whether an outer validator can consume HEAD body
+// bytes without the client receiving them.
+func (cw *compressResponseWriter) captureHeadBody() bool {
+	return cw.isHeadRequest && cw.headCapture.Active()
 }
 
 func (cw *compressResponseWriter) isCompressible() bool {
@@ -471,12 +485,10 @@ func (cw *compressResponseWriter) WriteHeader(code int) {
 	}
 
 	isCompressible := cw.isCompressible()
-	contentType := normalizedContentType(cw.Header())
 
-	// Content-Encoding is announced for compressible content, and for HEAD
-	// responses without a Content-Type, whose metadata should describe the
-	// representation a GET would produce.
-	eligible := isCompressible || (cw.isHeadRequest && contentType == "")
+	// GET and HEAD make the same encoding decision. A missing Content-Type is
+	// not compressible for GET, so HEAD must not announce a coding for it.
+	eligible := isCompressible
 	alreadyEncoded := cw.Header().Get(httpx.HeaderContentEncoding) != ""
 	noTransform := strings.Contains(cw.Header().Get(httpx.HeaderCacheControl), httpx.CacheControlNoTransform)
 
@@ -505,12 +517,14 @@ func (cw *compressResponseWriter) Write(p []byte) (int, error) {
 	if !cw.wroteHeader {
 		cw.WriteHeader(http.StatusOK)
 	}
-	// For HEAD requests, don't write body to response.
-	// We can't set Content-Length correctly because:
-	// 1. WriteHeader is already called by this point
-	// 2. We don't know compressed size without actually compressing
+	// For HEAD requests, don't write body to the response. An outer ETag
+	// writer may still need the GET bytes, including encoded bytes, to derive
+	// the same validator for HEAD.
 	if cw.isHeadRequest {
-		return len(p), nil
+		if !cw.captureHeadBody() {
+			return len(p), nil
+		}
+		return cw.writer().Write(p)
 	}
 	return cw.writer().Write(p)
 }
