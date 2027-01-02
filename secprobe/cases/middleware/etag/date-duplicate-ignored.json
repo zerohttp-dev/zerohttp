@@ -1,0 +1,57 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-date-duplicate-ignored-001",
+  "name": "Repeated date conditional field lines are ignored",
+  "group": "etag",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 13.1.3",
+    "RFC 9110 section 13.1.4"
+  ],
+  "endpoint": "/tests/etag/dated",
+  "steps": [
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/etag/dated HTTP/1.1\r\nHost: {{authority}}\r\nIf-Modified-Since: Wed, 21 Oct 2015 07:28:00 GMT\r\nIf-Modified-Since: Wed, 21 Oct 2015 07:28:00 GMT\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "transport": "raw",
+        "raw": "GET /tests/etag/dated HTTP/1.1\r\nHost: {{authority}}\r\nIf-Unmodified-Since: Tue, 20 Oct 2015 07:28:00 GMT\r\nIf-Unmodified-Since: Tue, 20 Oct 2015 07:28:00 GMT\r\nConnection: close\r\n\r\n"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    }
+  ]
+}

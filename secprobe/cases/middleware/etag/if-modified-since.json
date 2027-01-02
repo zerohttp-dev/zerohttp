@@ -1,0 +1,86 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-if-modified-since-001",
+  "name": "If-Modified-Since returns 304 only when the resource is not newer",
+  "group": "etag",
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 13.1.3",
+    "RFC 9110 section 15.4.5"
+  ],
+  "endpoint": "/tests/etag/dated",
+  "steps": [
+    {
+      "request": {
+        "method": "GET"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 304,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        },
+        "body": {
+          "equals": ""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Modified-Since": "Tue, 20 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    }
+  ]
+}

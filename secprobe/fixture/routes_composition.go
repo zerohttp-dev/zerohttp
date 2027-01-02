@@ -13,6 +13,7 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/middleware/cors"
 	"go.zerohttp.dev/zerohttp/v2/middleware/csrf"
 	"go.zerohttp.dev/zerohttp/v2/middleware/digest"
+	"go.zerohttp.dev/zerohttp/v2/middleware/etag"
 	"go.zerohttp.dev/zerohttp/v2/middleware/idempotency"
 	"go.zerohttp.dev/zerohttp/v2/middleware/jwtauth"
 	recovermw "go.zerohttp.dev/zerohttp/v2/middleware/recover"
@@ -26,6 +27,40 @@ import (
 // negative control changes only that layer of the composition.
 func (s *State) registerComposition(app *zh.Server) {
 	cacheMW := s.middleware("cache", cache.New(cache.Config{Store: s.store, Now: s.clock.Now}))
+	etagMW := s.middleware("etag", etag.New())
+	compressMW := s.middleware("compress", compress.New(compress.Config{}))
+
+	// ETag before compression derives a distinct validator per content coding,
+	// and conditional requests cannot match the representation of another
+	// coding.
+	app.GET("/tests/composition/etag-compress",
+		http.HandlerFunc(s.etagStableEcho),
+		etagMW,
+		compressMW,
+	)
+	app.HEAD("/tests/composition/etag-compress",
+		http.HandlerFunc(s.etagStableEcho),
+		etagMW,
+		compressMW,
+	)
+	app.GET("/tests/composition/etag-compress-png",
+		http.HandlerFunc(s.compressPNG),
+		etagMW,
+		compressMW,
+	)
+
+	// The inner cache has validation disabled so the outer ETag middleware owns
+	// conditionals over replayed cache records, including encoded variants.
+	app.GET("/tests/composition/etag-compress-cache",
+		http.HandlerFunc(s.etagStableEcho),
+		etagMW,
+		compressMW,
+		s.middleware("cache", cache.New(cache.Config{
+			Store: s.store,
+			Now:   s.clock.Now,
+			ETag:  new(false),
+		})),
+	)
 
 	// Authenticated responses must not be stored by the shared cache, while a
 	// public response is stored.

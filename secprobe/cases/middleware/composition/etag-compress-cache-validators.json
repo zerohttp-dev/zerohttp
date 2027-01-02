@@ -1,0 +1,148 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-etag-compress-cache-validators-001",
+  "name": "Cached encoded and identity variants keep coding-specific ETags",
+  "group": "composition",
+  "requires": [
+    "etag",
+    "compress",
+    "cache"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9111 section 4.3",
+    "RFC 9110 section 8.8.3",
+    "RFC 9110 section 8.4"
+  ],
+  "endpoint": "/tests/composition/etag-compress-cache",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "identity"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      },
+      "capture": {
+        "identity": {
+          "header": "ETag"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "equals": "gzip"
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; fwd=miss; fwd-status=200; stored$"
+          }
+        }
+      },
+      "capture": {
+        "gzip": {
+          "header": "ETag"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip",
+          "If-None-Match": "{{gzip}}"
+        }
+      },
+      "expect": {
+        "status": 304,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Content-Type": {
+            "absent": true
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; hit"
+          }
+        },
+        "body": {
+          "equals": ""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip",
+          "If-None-Match": "{{identity}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "equals": "gzip"
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          },
+          "Cache-Status": {
+            "matches": "^zerohttp; hit"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,165 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-etag-compress-range-001",
+  "name": "Range responses stay identity and use the identity validator",
+  "group": "composition",
+  "requires": [
+    "etag",
+    "compress"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "high",
+  "references": [
+    "RFC 9110 section 14.1.2",
+    "RFC 9110 section 13.1.5",
+    "RFC 9110 section 8.4"
+  ],
+  "endpoint": "/tests/composition/etag-compress",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip",
+          "Range": "bytes=0-4"
+        }
+      },
+      "expect": {
+        "status": 206,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Content-Range": {
+            "equals": "bytes 0-4/11"
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          }
+        },
+        "body": {
+          "equals": "{\"ok\""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "identity"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      },
+      "capture": {
+        "identity": {
+          "header": "ETag"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip",
+          "Range": "bytes=0-4",
+          "If-Range": "{{identity}}"
+        }
+      },
+      "expect": {
+        "status": 206,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Content-Range": {
+            "equals": "bytes 0-4/11"
+          }
+        },
+        "body": {
+          "equals": "{\"ok\""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "equals": "gzip"
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          }
+        }
+      },
+      "capture": {
+        "gzip": {
+          "header": "ETag"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "Accept-Encoding": "gzip",
+          "Range": "bytes=0-4",
+          "If-Range": "{{gzip}}"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "absent": true
+          }
+        },
+        "body": {
+          "json": {
+            "ok": true
+          }
+        }
+      }
+    }
+  ]
+}

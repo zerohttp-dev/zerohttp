@@ -1,0 +1,101 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "composition-etag-compress-noncompressible-001",
+  "name": "A non-compressible response keeps one ETag across Accept-Encoding values",
+  "group": "composition",
+  "requires": [
+    "etag",
+    "compress"
+  ],
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 8.8.3",
+    "RFC 9110 section 8.4",
+    "RFC 9110 section 12.5.5"
+  ],
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/etag-compress-png"
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Vary": {
+            "absent": true
+          }
+        },
+        "body": {
+          "equals": "PNGDATA"
+        }
+      },
+      "capture": {
+        "png": {
+          "header": "ETag"
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/etag-compress-png",
+        "headers": {
+          "Accept-Encoding": "gzip",
+          "If-None-Match": "{{png}}"
+        }
+      },
+      "expect": {
+        "status": 304,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "absent": true
+          },
+          "Vary": {
+            "absent": true
+          }
+        },
+        "body": {
+          "equals": ""
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/tests/composition/etag-compress",
+        "headers": {
+          "Accept-Encoding": "gzip"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "headers": {
+          "ETag": {
+            "matches": "^\"[0-9a-f]{16}\"$"
+          },
+          "Content-Encoding": {
+            "equals": "gzip"
+          },
+          "Vary": {
+            "contains": "Accept-Encoding"
+          }
+        }
+      }
+    }
+  ]
+}

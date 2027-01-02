@@ -148,6 +148,8 @@ func (s *State) registerContent(app *zh.Server) {
 		return `"pre-v1"`, true
 	}
 	app.GET("/tests/etag/default", etagEcho, s.middleware("etag", etag.New()))
+	app.GET("/tests/etag/dated", http.HandlerFunc(s.etagDatedEcho), s.middleware("etag", etag.New()))
+	app.GET("/tests/etag/gone", http.HandlerFunc(s.etagDatedGone), s.middleware("etag", etag.New()))
 	app.GET("/tests/etag/weak", etagEcho, s.middleware("etag", etag.New(etag.Config{Weak: new(true)})))
 	app.GET("/tests/etag/md5", etagEcho, s.middleware("etag", etag.New(etag.Config{Algorithm: etag.MD5})))
 	app.GET("/tests/etag/precomputed", etagEcho, s.middleware("etag", etag.New(etag.Config{

@@ -1,0 +1,64 @@
+{
+  "$schema": "../../../schema/case.schema.json",
+  "version": 1,
+  "id": "etag-date-error-status-001",
+  "name": "Date preconditions are not evaluated for non-success statuses",
+  "group": "etag",
+  "negative": {
+    "exempt": "The case asserts that date preconditions are skipped for an error status; skipping is indistinguishable from the middleware being absent."
+  },
+  "profiles": [
+    "http",
+    "tls"
+  ],
+  "severity": "medium",
+  "references": [
+    "RFC 9110 section 13.2.1",
+    "RFC 9110 section 15.5.13"
+  ],
+  "endpoint": "/tests/etag/gone",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 410,
+        "headers": {
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 1
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "headers": {
+          "If-Unmodified-Since": "Tue, 20 Oct 2015 07:28:00 GMT"
+        }
+      },
+      "expect": {
+        "status": 410,
+        "headers": {
+          "Last-Modified": {
+            "equals": "Wed, 21 Oct 2015 07:28:00 GMT"
+          }
+        },
+        "body": {
+          "json": {
+            "call": 2
+          }
+        }
+      }
+    }
+  ]
+}

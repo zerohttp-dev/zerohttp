@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	zh "go.zerohttp.dev/zerohttp/v2"
+	"go.zerohttp.dev/zerohttp/v2/middleware/compress"
+	"go.zerohttp.dev/zerohttp/v2/middleware/etag"
 )
 
 // staticFiles is the embedded tree served by FilesFS. Embedded files have a
@@ -22,8 +24,9 @@ var staticDir = struct {
 }{}
 
 // registerStatic mounts the static handlers used by the static case group.
-// Static routes are not middleware-backed, so disabling a group never removes
-// them.
+// The direct static routes are not middleware-backed, so disabling a group
+// never removes them. The composition route opts into ETag and compression
+// through a group so the negative control can disable each layer.
 func (s *State) registerStatic(app *zh.Server) {
 	sub, err := fs.Sub(staticFiles, "testdata/static")
 	if err != nil {
@@ -31,6 +34,13 @@ func (s *State) registerStatic(app *zh.Server) {
 	}
 	app.FilesFS("/tests/static/fs", sub, "")
 	app.FilesDir("/tests/static/dir", staticPublicDir())
+	app.Group(func(g zh.Router) {
+		g.Use(
+			s.middleware("etag", etag.New()),
+			s.middleware("compress", compress.New(compress.Config{})),
+		)
+		g.FilesFS("/tests/composition/static-etag-compress", sub, "")
+	})
 }
 
 // staticPublicDir builds an on-disk tree with a symlink that escapes its root.
