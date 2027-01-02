@@ -79,3 +79,14 @@ func TestPreconditionsSatisfied(t *testing.T) {
 	zhtest.AssertTrue(t, PreconditionsSatisfied("", "not a date", `"abc"`, lastModified))
 	zhtest.AssertTrue(t, PreconditionsSatisfied("", formatted, `"abc"`, time.Time{}))
 }
+
+func TestDateValue(t *testing.T) {
+	valid := "Wed, 21 Oct 2015 07:28:00 GMT"
+	zhtest.AssertEqual(t, valid, DateValue([]string{valid}))
+	zhtest.AssertEqual(t, valid, DateValue([]string{" " + valid + " "}))
+	zhtest.AssertEqual(t, "", DateValue(nil))
+	zhtest.AssertEqual(t, "", DateValue([]string{""}))
+	zhtest.AssertEqual(t, "", DateValue([]string{"not a date"}))
+	zhtest.AssertEqual(t, "", DateValue([]string{valid, valid}))
+	zhtest.AssertEqual(t, "", DateValue([]string{valid, "garbage"}))
+}
