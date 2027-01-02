@@ -400,6 +400,53 @@ type StaticRegisterer interface {
 	StaticDir(dir string, cfg StaticConfig)
 }
 
+// AssetRegisterer registers a fingerprinted asset manifest.
+//
+// TODO(v3): Embed this interface in Router (or add AssetsFS to
+// StaticRegisterer) once a major release can extend the interface. v2 keeps
+// Router and StaticRegisterer unchanged so existing implementations keep
+// compiling, and exposes AssetsFS on Server, on versioning groups, and through
+// this optional interface for groups and custom routers.
+//
+// Inside an app.Group callback, which receives a Router, use a type assertion:
+//
+//	api.(zerohttp.AssetRegisterer).AssetsFS(assets)
+type AssetRegisterer interface {
+	// AssetsFS serves a fingerprinted asset manifest built by NewAssets. The
+	// URL prefix and filesystem come from the manifest. Requests for a
+	// fingerprinted name in the manifest receive the source file with
+	// Cache-Control: public, max-age=31536000, immutable. Unhashed logical
+	// paths and directory indexes receive Cache-Control: no-cache so clients
+	// revalidate through the file's ETag.
+	//
+	// A name shaped like "<base>-<HashLength hex><ext>" is treated as a
+	// fingerprint request when "<base><ext>" is a known asset. If the name is
+	// not that asset's current fingerprinted name, it uses the NotFound handler,
+	// even when a file with that name exists in the tree. Names whose base is
+	// not a known asset are served as ordinary logical files when present.
+	// AssetsFS never applies an SPA fallback.
+	//
+	// Content types follow Config.StaticContentTypes, and directory listings
+	// follow Config.StaticDirectoryListings, matching FilesFS. Directory
+	// listing responses on asset routes use Cache-Control: no-cache.
+	// Config.StaticCacheControl is not consulted because AssetsFS owns the
+	// cache policy for its routes.
+	//
+	// The caller owns the filesystem's confinement, matching FilesFS. The
+	// manifest is a snapshot taken by NewAssets. A fingerprinted response is
+	// immutable only while the file's current content still matches the
+	// manifest; a changed file's stale hash uses the NotFound handler until
+	// NewAssets runs again.
+	//
+	// When registered through a versioning group, add the asset prefix to the
+	// versioning Config.ExcludedPaths so version negotiation does not rewrite
+	// asset requests.
+	//
+	// Mounting at "/" conflicts with StaticFS and StaticDir; use a dedicated
+	// prefix such as "/public/".
+	AssetsFS(assets *Assets)
+}
+
 // RouteInspector exposes the registered routes and their handlers.
 type RouteInspector interface {
 	// Routes returns a snapshot of all registered routes, including those
@@ -428,7 +475,8 @@ type RouteInspector interface {
 
 	// RouteHandler returns the handler registered for the given method and
 	// registered path pattern, e.g. "/users/{id}". Static file routes
-	// registered by FilesFS, FilesDir, StaticFS, and StaticDir are included.
+	// registered by FilesFS, FilesDir, StaticFS, StaticDir, and AssetsFS are
+	// included.
 	//
 	// The handler is the one passed at registration, before any middleware
 	// is applied. HEAD resolves to the GET handler when no HEAD route was
@@ -467,6 +515,7 @@ var (
 	_ RouteRegisterer        = (*defaultRouter)(nil)
 	_ ErrorHandlerRegisterer = (*defaultRouter)(nil)
 	_ StaticRegisterer       = (*defaultRouter)(nil)
+	_ AssetRegisterer        = (*defaultRouter)(nil)
 	_ RouteInspector         = (*defaultRouter)(nil)
 )
 

@@ -34,6 +34,7 @@ A lightweight, secure-by-default HTTP framework for Go. Built on `net/http` with
 - **API versioning** - Path, header, and vendor media type negotiation, with deprecation and sunset support
 - **Web standards** - Problem Details, Digest Fields, Deprecation/Sunset, Prefer, 103 Early Hints, Alt-Svc, and more (see [Standards](#standards))
 - **Route introspection** - List routes and label requests by route pattern
+- **Asset fingerprinting** - Content-hashed asset URLs from any `fs.FS`, with immutable caching for hashed paths and ETag revalidation for logical ones
 - **OpenAPI 3.1** - Generate a spec from typed handlers and your bind/validate structs
 - **Generated clients** - Typed Go and TypeScript clients generated from the same handlers and document
 - **Metrics** - Optional Prometheus-compatible metrics on a dedicated server, plus OpenTelemetry RED metrics and OTLP export through contrib
@@ -372,6 +373,42 @@ These middlewares are applied automatically:
 - **Request Logging** - Structured request/response logging
 
 Disable or customize via `zh.Config`.
+
+## Asset Fingerprinting
+
+`NewAssets` walks a filesystem once at startup and maps each eligible file to
+a name with a short SHA-256 content hash inserted before the final extension
+(files with an extension, skipping dotfiles and dot directories). Register the
+manifest with `AssetsFS` and build URLs with `URL` from handlers or templates:
+
+```go
+//go:embed public
+var publicFiles embed.FS
+
+assets, err := zh.NewAssets(publicFiles, zh.AssetConfig{
+    Dir:    "public",
+    Prefix: "/public/",
+})
+if err != nil {
+    log.Fatal(err)
+}
+app.AssetsFS(assets)
+
+assets.URL("style.css")
+// -> "/public/style-9f2c1a7b3e.css"
+```
+
+Fingerprinted names in the manifest are served with
+`Cache-Control: public, max-age=31536000, immutable`. Unhashed logical paths
+stay correct with `Cache-Control: no-cache` and ETag revalidation, and a stale
+or mistyped hash returns the NotFound handler. Fingerprinted responses are
+verified against the file's current content, so a file changed after startup
+is not served under its old hash. ETags, range requests, HEAD, content types,
+and directory index handling match the existing static handler.
+
+When registered through a versioning group, add the asset prefix to the
+versioning `Config.ExcludedPaths` so version negotiation does not rewrite
+asset requests.
 
 ## Storage
 

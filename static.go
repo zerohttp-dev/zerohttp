@@ -9,12 +9,12 @@ import (
 	"io/fs"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 	"go.zerohttp.dev/zerohttp/v2/middleware/etag"
@@ -195,7 +195,20 @@ type staticHandlerConfig struct {
 	fallback      bool
 	apiPrefixes   []string
 	allowListings bool
+	assets        *Assets
 }
+
+// staticCacheMode selects the Cache-Control policy for a served file.
+type staticCacheMode int
+
+const (
+	// staticCacheConfig defers to Config.StaticCacheControl.
+	staticCacheConfig staticCacheMode = iota
+	// staticCacheImmutable marks a validated fingerprinted asset URL.
+	staticCacheImmutable
+	// staticCacheRevalidate marks a logical asset URL that must revalidate.
+	staticCacheRevalidate
+)
 
 // staticHandler serves static files with file-based ETags, range support,
 // index resolution, and optional SPA fallback. It opens each served file once.
@@ -207,6 +220,7 @@ type staticHandler struct {
 	fallback      bool
 	apiPrefixes   []string
 	allowListings bool
+	assets        *Assets
 
 	cacheControl func(string, bool) string
 	contentTypes map[string]string
@@ -223,11 +237,22 @@ func (r *defaultRouter) newStaticHandler(cfg staticHandlerConfig) *staticHandler
 		fallback:      cfg.fallback,
 		apiPrefixes:   cfg.apiPrefixes,
 		allowListings: cfg.allowListings && r.staticDirectoryListings(),
+		assets:        cfg.assets,
 		cacheControl:  r.staticCacheControl(),
 		contentTypes:  r.staticContentTypes(),
 		notFound:      r.serveNotFound,
 		etags:         newStaticETagCache(),
 	}
+}
+
+// defaultCacheMode returns the Cache-Control policy for files served without a
+// fingerprinted name. Handlers registered with AssetsFS always revalidate their
+// logical paths; every other static handler defers to Config.StaticCacheControl.
+func (h *staticHandler) defaultCacheMode() staticCacheMode {
+	if h.assets != nil {
+		return staticCacheRevalidate
+	}
+	return staticCacheConfig
 }
 
 // staticCacheControl snapshots the router's cache policy at registration time,
@@ -238,12 +263,14 @@ func (r *defaultRouter) staticCacheControl() func(string, bool) string {
 
 // staticContentTypes snapshots the router's content-type overrides at
 // registration time and layers them over the built-in web-asset mappings.
+// Configured keys are applied in sorted order so keys that differ only by case
+// resolve deterministically; the lexicographically last key wins.
 func (r *defaultRouter) staticContentTypes() map[string]string {
 	configured := r.config.get().StaticContentTypes
 	types := make(map[string]string, len(defaultStaticContentTypes)+len(configured))
 	maps.Copy(types, defaultStaticContentTypes)
-	for ext, contentType := range configured {
-		types[strings.ToLower(ext)] = contentType
+	for _, ext := range slices.Sorted(maps.Keys(configured)) {
+		types[strings.ToLower(ext)] = configured[ext]
 	}
 	return types
 }
@@ -288,7 +315,24 @@ func (h *staticHandler) serveFS(w http.ResponseWriter, r *http.Request, fsys fs.
 	requestPath := h.requestPath(r)
 	name := staticName(requestPath)
 
-	file, err := fsys.Open(name)
+	// A fingerprinted request name maps back to its logical file. The logical
+	// name is what gets opened, hashed for the ETag, and typed; the immutable
+	// cache policy follows the validated manifest entry. A stale fingerprint
+	// name is rejected outright, even when a file with that name exists.
+	serveName := name
+	cacheMode := h.defaultCacheMode()
+	fingerprinted := false
+	switch state, logical := h.assets.resolve(name); state {
+	case assetFingerprinted:
+		serveName = logical
+		cacheMode = staticCacheImmutable
+		fingerprinted = true
+	case assetStale:
+		h.notFound(w, r)
+		return
+	}
+
+	file, err := fsys.Open(serveName)
 	if err != nil {
 		h.serveOpenError(w, r, fsys, err)
 		return
@@ -302,18 +346,35 @@ func (h *staticHandler) serveFS(w http.ResponseWriter, r *http.Request, fsys fs.
 
 	if info.IsDir() {
 		_ = file.Close()
-		h.serveDir(w, r, fsys, name)
+		if fingerprinted {
+			h.notFound(w, r)
+			return
+		}
+		h.serveDir(w, r, fsys, serveName)
+		return
+	}
+	if fingerprinted && !info.Mode().IsRegular() {
+		_ = file.Close()
+		h.notFound(w, r)
 		return
 	}
 
 	if isIndexHTMLPath(name) {
 		_ = file.Close()
+		if strings.HasSuffix(r.URL.Path, "/") {
+			// "./" against a slash-terminated path resolves back to the same
+			// URL, so redirect to the index file's directory explicitly.
+			target := strings.TrimSuffix(rootedPath(r.URL.Path), "/")
+			target = strings.TrimSuffix(target, "/index.html") + "/"
+			staticRedirect(w, r, target)
+			return
+		}
 		staticRedirect(w, r, "./")
 		return
 	}
 
 	defer func() { _ = file.Close() }()
-	h.serveFile(w, r, name, info, file, false)
+	h.serveFile(w, r, serveName, info, file, false, cacheMode)
 }
 
 // serveDir serves a directory request: redirect missing trailing slashes,
@@ -352,7 +413,7 @@ func (h *staticHandler) serveDir(w http.ResponseWriter, r *http.Request, fsys fs
 	}
 
 	defer func() { _ = indexFile.Close() }()
-	h.serveFile(w, r, indexName, indexInfo, indexFile, false)
+	h.serveFile(w, r, indexName, indexInfo, indexFile, false, h.defaultCacheMode())
 }
 
 // serveNoIndex handles a directory without an index.html.
@@ -369,13 +430,16 @@ func (h *staticHandler) serveNoIndex(w http.ResponseWriter, r *http.Request, fsy
 }
 
 // serveListing delegates directory listing rendering to http.FileServer.
-// Listings are opt-in and are only available to FilesFS and FilesDir.
+// Listings are opt-in and are available to FilesFS, FilesDir, and AssetsFS.
 func (h *staticHandler) serveListing(w http.ResponseWriter, r *http.Request, fsys fs.FS) {
 	req := *r
 	urlCopy := *r.URL
 	urlCopy.Path = h.requestPath(r)
 	urlCopy.RawPath = ""
 	req.URL = &urlCopy
+	if h.assets != nil {
+		w.Header().Set(httpx.HeaderCacheControl, assetRevalidateCacheControl)
+	}
 	http.FileServer(http.FS(fsys)).ServeHTTP(w, &req)
 }
 
@@ -399,7 +463,7 @@ func (h *staticHandler) serveFallback(w http.ResponseWriter, r *http.Request, fs
 		return
 	}
 	defer func() { _ = file.Close() }()
-	h.serveFile(w, r, "index.html", info, file, true)
+	h.serveFile(w, r, "index.html", info, file, true, h.defaultCacheMode())
 }
 
 // serveOpenError handles an error opening a path within a working filesystem.
@@ -436,21 +500,92 @@ func (h *staticHandler) serveRootError(w http.ResponseWriter, r *http.Request, e
 // serveFile sets ETag, Cache-Control, and any configured Content-Type, then
 // lets ServeContent handle ranges, conditional requests, HEAD, content type,
 // and size.
-func (h *staticHandler) serveFile(w http.ResponseWriter, r *http.Request, name string, info fs.FileInfo, file fs.File, fallback bool) {
+func (h *staticHandler) serveFile(w http.ResponseWriter, r *http.Request, name string, info fs.FileInfo, file fs.File, fallback bool, cacheMode staticCacheMode) {
 	content, err := staticContent(file)
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
 
-	if tag := h.etags.get(name, info, content); tag != "" {
+	// A fingerprinted URL is immutable only while the live content still
+	// matches the manifest. A file changed after NewAssets is not served under
+	// its old hash.
+	if cacheMode == staticCacheImmutable && h.assets != nil {
+		valid, err := h.assets.verify(name, content)
+		if err != nil {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		if !valid {
+			h.notFound(w, r)
+			return
+		}
+	}
+
+	if tag := h.etags.get(info, content); tag != "" {
 		w.Header().Set(httpx.HeaderETag, tag)
 	}
-	setStaticCacheControl(w, h.cacheControl, name, fallback)
+	switch cacheMode {
+	case staticCacheImmutable:
+		w.Header().Set(httpx.HeaderCacheControl, assetImmutableCacheControl)
+	case staticCacheRevalidate:
+		w.Header().Set(httpx.HeaderCacheControl, assetRevalidateCacheControl)
+	default:
+		setStaticCacheControl(w, h.cacheControl, name, fallback)
+	}
 	if contentType := h.contentTypes[strings.ToLower(path.Ext(name))]; contentType != "" {
 		w.Header().Set(httpx.HeaderContentType, contentType)
 	}
-	http.ServeContent(w, r, name, info.ModTime(), content)
+	restorer := &staticHeaderRestorer{
+		ResponseWriter: w,
+		cacheControl:   w.Header().Get(httpx.HeaderCacheControl),
+		etag:           w.Header().Get(httpx.HeaderETag),
+	}
+	http.ServeContent(restorer, r, name, info.ModTime(), content)
+}
+
+// staticHeaderRestorer restores ETag and Cache-Control headers that
+// http.ServeContent clears before writing a 416 Range Not Satisfiable error.
+type staticHeaderRestorer struct {
+	http.ResponseWriter
+	cacheControl string
+	etag         string
+	wroteHeader  bool
+}
+
+func (w *staticHeaderRestorer) WriteHeader(code int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	if code == http.StatusRequestedRangeNotSatisfiable {
+		if w.cacheControl != "" {
+			w.ResponseWriter.Header().Set(httpx.HeaderCacheControl, w.cacheControl)
+		}
+		if w.etag != "" {
+			w.ResponseWriter.Header().Set(httpx.HeaderETag, w.etag)
+		}
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *staticHeaderRestorer) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+// ReadFrom forwards to the underlying writer's ReadFrom when available so
+// ServeContent keeps zero-copy file serving optimizations.
+func (w *staticHeaderRestorer) ReadFrom(r io.Reader) (int64, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if rf, ok := w.ResponseWriter.(io.ReaderFrom); ok {
+		return rf.ReadFrom(r)
+	}
+	return io.Copy(struct{ io.Writer }{w}, r)
 }
 
 // staticContent returns the file as an io.ReadSeeker. Files that cannot seek
@@ -494,8 +629,14 @@ func staticRedirect(w http.ResponseWriter, r *http.Request, location string) {
 	// Only same-host absolute paths are redirected. Browsers read a location
 	// beginning with "//" or "/\\" as an absolute URL on another origin. The
 	// explicit "./" index redirect is the one safe relative target.
-	if location != "./" && (len(location) <= 1 || location[0] != '/' || location[1] == '/' || location[1] == '\\') {
-		location = "/"
+	if location != "./" {
+		if len(location) <= 1 || location[0] != '/' || location[1] == '/' || location[1] == '\\' {
+			location = "/"
+		} else {
+			// Callers build paths from decoded URL paths, so re-escape reserved
+			// characters before placing the path in the Location header.
+			location = (&url.URL{Path: location}).EscapedPath()
+		}
 	}
 	if r.URL.RawQuery != "" {
 		location += "?" + r.URL.RawQuery
@@ -525,12 +666,11 @@ func isIndexHTMLPath(name string) bool {
 	return name == "index.html" || strings.HasSuffix(name, "/index.html")
 }
 
-// staticETagCache caches ETags for files that cannot be identified by
-// modification time, such as files in an embed.FS. Those files have a zero
-// modification time, so the ETag is derived from their content.
-type staticETagCache struct {
-	m sync.Map
-}
+// staticETagCache derives ETags for static files. Files with a modification
+// time use it plus size; files with a zero modification time, such as embed.FS
+// entries, derive the ETag from their content on every request because a zero
+// modtime cannot signal a same-size content change.
+type staticETagCache struct{}
 
 func newStaticETagCache() *staticETagCache {
 	return &staticETagCache{}
@@ -538,14 +678,11 @@ func newStaticETagCache() *staticETagCache {
 
 // get returns the ETag for a file. content must be positioned at the start and
 // is left at the start after hashing.
-func (c *staticETagCache) get(name string, info fs.FileInfo, content io.ReadSeeker) string {
+func (c *staticETagCache) get(info fs.FileInfo, content io.ReadSeeker) string {
 	if modTime := info.ModTime(); !modTime.IsZero() {
-		return etag.GenerateFromFile(modTime.Unix(), info.Size(), false)
-	}
-
-	key := name + ":" + strconv.FormatInt(info.Size(), 10)
-	if cached, ok := c.m.Load(key); ok {
-		return cached.(string)
+		// Nanoseconds keep a same-size rewrite within one second from keeping
+		// the previous ETag.
+		return etag.GenerateFromFile(modTime.UnixNano(), info.Size(), false)
 	}
 
 	if _, err := content.Seek(0, io.SeekStart); err != nil {
@@ -559,9 +696,7 @@ func (c *staticETagCache) get(name string, info fs.FileInfo, content io.ReadSeek
 		return ""
 	}
 
-	tag := `"` + strconv.FormatUint(h.Sum64(), 16) + `"`
-	c.m.Store(key, tag)
-	return tag
+	return `"` + strconv.FormatUint(h.Sum64(), 16) + `"`
 }
 
 // setStaticCacheControl applies the configured Cache-Control value before the

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
@@ -260,4 +261,68 @@ func TestRouter_StaticOpensFileOnce(t *testing.T) {
 	rec = getStatic(t, router, "/app.js")
 	zhtest.AssertWith(t, rec).Status(http.StatusOK)
 	zhtest.AssertEqual(t, int64(2), filesystem.opens.Load())
+}
+
+func TestStaticETagCache_SubSecondModTime(t *testing.T) {
+	fsys := fstest.MapFS{
+		"a.txt": &fstest.MapFile{Data: []byte("AAAA"), ModTime: time.Unix(1700000000, 100)},
+		"b.txt": &fstest.MapFile{Data: []byte("BBBB"), ModTime: time.Unix(1700000000, 200)},
+	}
+	infoA, err := fs.Stat(fsys, "a.txt")
+	zhtest.AssertNoError(t, err)
+	infoB, err := fs.Stat(fsys, "b.txt")
+	zhtest.AssertNoError(t, err)
+
+	cache := newStaticETagCache()
+	tagA := cache.get(infoA, nil)
+	tagB := cache.get(infoB, nil)
+	zhtest.AssertNotEmpty(t, tagA)
+	zhtest.AssertNotEqual(t, tagA, tagB)
+}
+
+func TestRouter_StaticRangeNotSatisfiableKeepsHeaders(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.StaticCacheControl = func(string, bool) string { return "custom-cache" }
+	router := newRouterWithConfig(nil, cfg)
+	router.FilesFS("/static/", testFilesFS, "testdata/files")
+
+	req := httptest.NewRequest(http.MethodGet, "/static/test.txt", nil)
+	req.Header.Set("Range", "bytes=100000-100001")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	zhtest.AssertEqual(t, http.StatusRequestedRangeNotSatisfiable, rec.Code)
+	zhtest.AssertEqual(t, "custom-cache", rec.Header().Get("Cache-Control"))
+	zhtest.AssertNotEmpty(t, rec.Header().Get("ETag"))
+}
+
+func TestRouter_FilesIndexTrailingSlashRedirectsToDirectory(t *testing.T) {
+	router := NewRouter()
+	router.FilesFS("/static/", testFilesFS, "testdata/files")
+
+	rec := getStatic(t, router, "/static/index.html/")
+	zhtest.AssertEqual(t, http.StatusMovedPermanently, rec.Code)
+	zhtest.AssertEqual(t, "/static/", rec.Header().Get("Location"))
+}
+
+func TestStaticRedirect_EscapesLocationPath(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/public/h%23sh?x=1", nil)
+	rec := httptest.NewRecorder()
+	staticRedirect(rec, req, rootedPath(req.URL.Path)+"/")
+	zhtest.AssertEqual(t, http.StatusMovedPermanently, rec.Code)
+	zhtest.AssertEqual(t, "/public/h%23sh/?x=1", rec.Header().Get("Location"))
+
+	tests := []struct {
+		target string
+		want   string
+	}{
+		{"/public/100%/", "/public/100%25/"},
+		{"/public/a b/", "/public/a%20b/"},
+		{"/public/h#sh/", "/public/h%23sh/"},
+	}
+	for _, tc := range tests {
+		rec := httptest.NewRecorder()
+		staticRedirect(rec, httptest.NewRequest(http.MethodGet, "/", nil), tc.target)
+		zhtest.AssertEqual(t, tc.want, rec.Header().Get("Location"))
+	}
 }

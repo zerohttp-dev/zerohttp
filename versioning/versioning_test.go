@@ -843,6 +843,78 @@ func TestGroup_StaticDirServesAtRoot(t *testing.T) {
 	zhtest.AssertEqual(t, "dir-index", rec.Body.String())
 }
 
+func TestGroup_AssetsServesAtManifestPrefix(t *testing.T) {
+	fsys := fstest.MapFS{
+		"style.css": &fstest.MapFile{Data: []byte("body{}")},
+	}
+	assets, err := zerohttp.NewAssets(fsys, zerohttp.AssetConfig{Prefix: "/public/"})
+	zhtest.AssertNoError(t, err)
+
+	newApp := func(excludedPaths []string) *zerohttp.Server {
+		v := New(Config{
+			Current:       "v2",
+			Versions:      []Version{{Name: "v1"}, {Name: "v2"}},
+			ExcludedPaths: excludedPaths,
+		})
+		app := zerohttp.New()
+		app.Pre(v.Middleware())
+		v1 := v.Group(app, "v1")
+		v1.(zerohttp.AssetRegisterer).AssetsFS(assets)
+		return app
+	}
+
+	app := newApp([]string{"/public/"})
+
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, assets.URL("style.css"), nil))
+	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
+	zhtest.AssertEqual(t, "body{}", rec.Body.String())
+	zhtest.AssertEqual(t, "public, max-age=31536000, immutable", rec.Header().Get(httpx.HeaderCacheControl))
+
+	rec = httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/public/style.css", nil))
+	zhtest.AssertEqual(t, http.StatusNotFound, rec.Code)
+
+	rec = httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/public/style.css", nil))
+	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
+	zhtest.AssertEqual(t, "no-cache", rec.Header().Get(httpx.HeaderCacheControl))
+
+	// Without ExcludedPaths the middleware rewrites asset requests under the
+	// current version prefix, so generated asset URLs do not resolve.
+	unexcluded := newApp(nil)
+	rec = httptest.NewRecorder()
+	unexcluded.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, assets.URL("style.css"), nil))
+	zhtest.AssertEqual(t, http.StatusNotFound, rec.Code)
+}
+
+// routerWithoutAssets wraps a Router but does not implement AssetRegisterer.
+type routerWithoutAssets struct {
+	zerohttp.Router
+}
+
+func (r routerWithoutAssets) Group(fn func(zerohttp.Router)) {
+	fn(r)
+}
+
+func TestGroup_AssetsFSWithoutAssetRegistererPanics(t *testing.T) {
+	v := newTestVersioning()
+	custom := routerWithoutAssets{Router: zerohttp.NewRouter()}
+	v1 := v.Group(custom, "v1")
+
+	register, ok := v1.(zerohttp.AssetRegisterer)
+	zhtest.AssertTrue(t, ok)
+
+	assets, err := zerohttp.NewAssets(fstest.MapFS{
+		"style.css": &fstest.MapFile{Data: []byte("body{}")},
+	}, zerohttp.AssetConfig{Prefix: "/public/"})
+	zhtest.AssertNoError(t, err)
+
+	zhtest.AssertPanicContains(t, func() {
+		register.AssetsFS(assets)
+	}, "does not implement zerohttp.AssetRegisterer")
+}
+
 func TestMiddleware_CustomErrorHandler(t *testing.T) {
 	var got *Error
 
