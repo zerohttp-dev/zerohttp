@@ -7,6 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/middleware/compress"
+	"go.zerohttp.dev/zerohttp/v2/middleware/etag"
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
 )
 
@@ -37,6 +40,42 @@ func TestHEAD_BodyWritesAreNotBuffered(t *testing.T) {
 	// The framework must not retain the body itself. Writes reach the
 	// underlying writer, where net/http discards them for HEAD.
 	zhtest.AssertEqual(t, len(body), w.written)
+}
+
+func TestHEAD_PreservesETag(t *testing.T) {
+	app := New(Config{Logger: slog.New(slog.DiscardHandler)})
+	app.Use(etag.New())
+	app.GET("/data", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		return Render.JSON(w, http.StatusOK, M{"ok": true})
+	}))
+
+	get := httptest.NewRecorder()
+	app.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/data", nil))
+	zhtest.AssertEqual(t, http.StatusOK, get.Code)
+	getETag := get.Header().Get(httpx.HeaderETag)
+	zhtest.AssertNotEmpty(t, getETag)
+
+	head := httptest.NewRecorder()
+	app.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "/data", nil))
+	zhtest.AssertEqual(t, http.StatusOK, head.Code)
+	zhtest.AssertEqual(t, getETag, head.Header().Get(httpx.HeaderETag))
+}
+
+func TestHEAD_PreservesCompressionHeaders(t *testing.T) {
+	app := New(Config{Logger: slog.New(slog.DiscardHandler)})
+	app.Use(compress.New())
+	app.GET("/data", HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		return Render.JSON(w, http.StatusOK, M{"ok": true})
+	}))
+
+	req := httptest.NewRequest(http.MethodHead, "/data", nil)
+	req.Header.Set(httpx.HeaderAcceptEncoding, httpx.ContentEncodingGzip)
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+
+	zhtest.AssertEqual(t, http.StatusOK, rec.Code)
+	zhtest.AssertEqual(t, httpx.ContentEncodingGzip, rec.Header().Get(httpx.HeaderContentEncoding))
+	zhtest.AssertContains(t, rec.Header().Get(httpx.HeaderVary), httpx.HeaderAcceptEncoding)
 }
 
 type countingResponseWriter struct {

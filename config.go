@@ -169,31 +169,35 @@ type Config struct {
 	SecurityHeaders securityheaders.Config
 
 	// StaticCacheControl configures the Cache-Control header for files served
-	// by FilesFS, FilesDir, StaticFS, and StaticDir. name is the file path relative
-	// to the served directory; fallback reports whether index.html is being
-	// served as the SPA fallback. For a directory index, name is the resolved
-	// index path (for example "docs/index.html"). Return "" to leave the header
-	// unset. The function runs before the response is written, so it also runs
-	// for conditional (304 Not Modified) and range-not-satisfiable (416)
-	// responses, not only for 200 OK.
+	// by FilesFS, FilesDir, StaticFS, and StaticDir. It is not consulted for
+	// routes registered with AssetsFS, which set their own policy: immutable for
+	// fingerprinted URLs and no-cache for logical paths. name is the file path
+	// relative to the served directory; fallback reports whether index.html is
+	// being served as the SPA fallback. For a directory index, name is the
+	// resolved index path (for example "docs/index.html"). Return "" to leave
+	// the header unset. The function runs before the response is written, so it
+	// also runs for conditional (304 Not Modified) and range-not-satisfiable
+	// (416) responses, not only for 200 OK.
 	// Default: nil (no Cache-Control header)
 	StaticCacheControl func(name string, fallback bool) string
 
 	// StaticContentTypes maps file extensions to Content-Type values for
-	// files served by FilesFS, FilesDir, StaticFS, and StaticDir. Keys must
-	// include the leading dot and are matched case-insensitively. Values are
-	// written verbatim, so include any charset parameter. Entries override
-	// both the framework's built-in web-asset mappings (for example
+	// files served by FilesFS, FilesDir, StaticFS, StaticDir, and AssetsFS.
+	// Keys must include the leading dot and are matched case-insensitively.
+	// Values are written verbatim, so include any charset parameter. Entries
+	// override both the framework's built-in web-asset mappings (for example
 	// .webmanifest and .woff2) and the type derived from the file extension
 	// or content sniffing. Set a value to "" to disable a built-in mapping
-	// for that extension.
+	// for that extension. Keys are applied in sorted order, so when keys
+	// differ only by case the lexicographically last one wins (typically the
+	// lowercase key).
 	// Default: nil
 	StaticContentTypes map[string]string
 
 	// StaticDirectoryListings enables directory listings for on-disk and
-	// embedded directories served by FilesFS and FilesDir when the directory
-	// has no index.html. When false, such requests use the router's NotFound
-	// handler.
+	// embedded directories served by FilesFS, FilesDir, and AssetsFS when the
+	// directory has no index.html. When false, such requests use the router's
+	// NotFound handler.
 	//
 	// StaticFS and StaticDir never list directories: they serve index.html, the
 	// SPA fallback, or the NotFound handler.

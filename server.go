@@ -147,9 +147,12 @@ func newDefaultTLSConfig() *tls.Config {
 }
 
 // serverRouter promotes the router's methods to Server without exposing the
-// router as a replaceable field.
+// router as a replaceable field. AssetRegisterer is listed separately because
+// v2 keeps it off Router so existing Router implementations do not break; see
+// TODO(v3) on AssetRegisterer.
 type serverRouter interface {
 	Router
+	AssetRegisterer
 }
 
 // Server represents a zerohttp server instance that wraps Go's standard HTTP server
@@ -351,7 +354,10 @@ type Server struct {
 }
 
 // Ensure Server exposes the promoted router methods.
-var _ Router = (*Server)(nil)
+var (
+	_ Router          = (*Server)(nil)
+	_ AssetRegisterer = (*Server)(nil)
+)
 
 // New creates and configures a new Server instance with the provided Config.
 // It accepts zero or one Config and panics when more than one is supplied.
@@ -417,7 +423,7 @@ func New(cfg ...Config) *Server {
 	lifecycleCtx, cancelLifecycle := context.WithCancel(context.Background())
 
 	s := &Server{
-		serverRouter:    routerImpl,
+		serverRouter:    routerImpl.(serverRouter),
 		server:          server,
 		listener:        wrapListener(c.HTTP.Listener),
 		tlsServer:       tlsServer,

@@ -709,7 +709,10 @@ type group struct {
 	prefix string
 }
 
-var _ zerohttp.Router = (*group)(nil)
+var (
+	_ zerohttp.Router          = (*group)(nil)
+	_ zerohttp.AssetRegisterer = (*group)(nil)
+)
 
 func (g *group) path(path string) string {
 	if path == "" || path == "/" {
@@ -787,6 +790,24 @@ func (g *group) StaticFS(fsys fs.FS, dir string, cfg zerohttp.StaticConfig) {
 // router. Like StaticFS, it serves at the root and is not version-scoped.
 func (g *group) StaticDir(dir string, cfg zerohttp.StaticConfig) {
 	g.Router.StaticDir(dir, cfg)
+}
+
+// AssetsFS registers a fingerprinted asset manifest on the underlying router.
+// Like StaticFS, asset serving is not version-scoped: assets are served at the
+// prefix recorded in the manifest, not under the version prefix, because
+// [zerohttp.Assets.URL] builds URLs without a version prefix. Register it
+// once, and add the asset prefix to Config.ExcludedPaths: when
+// Middleware is installed, any path not excluded is rewritten under the
+// current version prefix, so generated asset URLs would otherwise 404.
+//
+// AssetsFS panics when the underlying Router does not implement
+// [zerohttp.AssetRegisterer].
+func (g *group) AssetsFS(assets *zerohttp.Assets) {
+	register, ok := g.Router.(zerohttp.AssetRegisterer)
+	if !ok {
+		panic("versioning: underlying router does not implement zerohttp.AssetRegisterer")
+	}
+	register.AssetsFS(assets)
 }
 
 func normalizeName(name string) string {
