@@ -182,7 +182,7 @@ func variantGroupKey(key string) (string, bool) {
 // but it includes the body, headers, and key so a large body cannot hide
 // behind a small entry count.
 func entrySize(key string, record Record) int64 {
-	size := int64(len(key) + len(record.Body) + len(record.ETag) + 64)
+	size := int64(len(key) + len(record.Body) + len(record.ETag) + len(record.StaticValidator) + 64)
 	for name, values := range record.Headers {
 		size += int64(len(name))
 		for _, value := range values {

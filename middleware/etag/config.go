@@ -72,18 +72,21 @@ type Config struct {
 	// and If-None-Match against it, and calls the handler without buffering the
 	// response. This lets handlers stream with http.Flusher while still
 	// answering conditional requests. A matching If-None-Match is answered with
-	// 304 without calling the handler.
+	// 304 without calling the handler unless If-Match is absent and a valid
+	// If-Unmodified-Since must be evaluated first.
 	//
 	// The value must be a complete entity-tag, including quotes and an optional
 	// W/ prefix. Return ok only when the handler deterministically produces the
 	// representation the tag identifies; the middleware cannot verify it
 	// against the body without buffering. A weak tag never satisfies If-Match,
-	// per RFC 9110.
+	// per RFC 9110. If compression may encode the response, return a weak or
+	// coding-specific tag: an outer compressor forces a strong tag weak, while
+	// compression inside this middleware is not visible here.
 	//
 	// On this path the validator is authoritative: Weak, Algorithm,
-	// SkipStatusCodes, SkipContentTypes, and MaxBufferSize do not apply, and the
-	// handler must not set a different ETag. Range requests are left to the
-	// handler.
+	// SkipStatusCodes, SkipContentTypes, and MaxBufferSize do not apply (except
+	// compression-forced weakening), and the handler must not set a different
+	// ETag. Range requests are left to the handler.
 	//
 	// Default: nil (generate the validator from the buffered response body)
 	Validator func(r *http.Request) (tag string, ok bool)

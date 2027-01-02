@@ -11,6 +11,7 @@ import (
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 	"go.zerohttp.dev/zerohttp/v2/log"
 )
 
@@ -62,13 +63,49 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, keyBase string, recorde
 		recorder.Header().Set(httpx.HeaderCacheControl, m.cacheControl)
 	}
 
+	owner, hasOwner := mwutil.ETagOwnerFromContext(r.Context())
+	staticTag := ""
+	algorithm := ""
+	if hasOwner {
+		staticTag = owner.StaticValidator()
+		algorithm = owner.Algorithm
+	}
+	encoded := hasContentEncoding(headers)
+	encoding := headers.Get(httpx.HeaderContentEncoding)
+	if !encoded {
+		if info, ok := mwutil.CompressionInfoFromContext(r.Context()); ok &&
+			info.Encoding != "" && info.CanEncode != nil && info.CanEncode(headers) {
+			encoded = true
+			encoding = info.Encoding
+		}
+	}
 	eTag := headers.Get(httpx.HeaderETag)
+	if staticTag != "" {
+		switch {
+		case encoded:
+			eTag = mwutil.StaticCodingETag(staticTag, encoding, algorithm)
+			headers.Set(httpx.HeaderETag, eTag)
+		case eTag == "":
+			eTag = staticTag
+			if hasOwner && (owner.Weak || owner.ForcedWeak) {
+				eTag = weakStaticETag(eTag)
+			}
+			headers.Set(httpx.HeaderETag, eTag)
+		}
+	}
 	if eTag == "" && zconfig.OrDefault(m.cfg.ETag, true) {
 		hash := sha256.Sum256(recorder.Buf.Bytes())
-		eTag = fmt.Sprintf(`"%s"`, hex.EncodeToString(hash[:]))
+		base := fmt.Sprintf(`"%s"`, hex.EncodeToString(hash[:]))
+		if encoded {
+			if algorithm == "" {
+				algorithm = "fnv"
+			}
+			eTag = mwutil.StaticCodingETag(base, encoding, algorithm)
+		} else {
+			eTag = base
+		}
 		headers.Set(httpx.HeaderETag, eTag)
 	}
-
 	lastModified := lastModifiedFrom(headers)
 	if lastModified.IsZero() && zconfig.OrDefault(m.cfg.LastModified, true) {
 		lastModified = now.UTC().Truncate(time.Second)
@@ -76,13 +113,14 @@ func (m *cacheMiddleware) storeBuffered(r *http.Request, keyBase string, recorde
 	}
 
 	record := Record{
-		StatusCode:   recorder.Status,
-		Headers:      recorder.headers,
-		Body:         slices.Clone(recorder.Buf.Bytes()),
-		ETag:         eTag,
-		LastModified: lastModified,
-		StoredAt:     now,
-		VaryHeaders:  extractVaryHeaders(r, vary),
+		StatusCode:      recorder.Status,
+		Headers:         recorder.headers,
+		Body:            slices.Clone(recorder.Buf.Bytes()),
+		ETag:            eTag,
+		StaticValidator: staticTag,
+		LastModified:    lastModified,
+		StoredAt:        now,
+		VaryHeaders:     extractVaryHeaders(r, vary),
 	}
 
 	d := ParseCacheControl(headers.Values(httpx.HeaderCacheControl))

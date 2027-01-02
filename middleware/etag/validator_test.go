@@ -401,3 +401,28 @@ func TestWeakETag_RenderError(t *testing.T) {
 		t.Fatalf("expected %v, got %v", wantErr, err)
 	}
 }
+
+func TestETag_ValidatorIfMatchIgnoresIfUnmodifiedSinceFor304(t *testing.T) {
+	called := false
+	handler := New(Config{
+		Validator: func(r *http.Request) (string, bool) {
+			return `"v1"`, true
+		},
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		_, _ = w.Write([]byte("hello"))
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfMatch, `"v1"`)
+	req.Header.Set(httpx.HeaderIfNoneMatch, `"v1"`)
+	req.Header.Set(httpx.HeaderIfUnmodifiedSince, "Wed, 21 Oct 2015 07:28:00 GMT")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	zhtest.AssertFalse(t, called)
+	zhtest.AssertWith(t, rec).
+		Status(http.StatusNotModified).
+		BodyEmpty()
+	zhtest.AssertEqual(t, `"v1"`, rec.Header().Get(httpx.HeaderETag))
+}

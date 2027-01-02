@@ -14,9 +14,9 @@
 // identity, the response is sent uncompressed.
 //
 // A missing Accept-Encoding header accepts any coding, and the middleware
-// chooses identity. Every response whose content type is eligible for
-// compression announces Vary: Accept-Encoding, whether or not the client
-// accepted a coding, so caches key on the header.
+// chooses identity. Eligible content types always announce Vary:
+// Accept-Encoding. Requests carrying Range are not compressed, even when the
+// handler ignores Range and returns 200.
 //
 // # Encodings
 //

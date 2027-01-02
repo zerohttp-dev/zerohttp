@@ -59,6 +59,22 @@ func StrongMatch(condition, etag string) bool {
 	return false
 }
 
+// DateValue returns a single valid HTTP-date field value. It returns "" when
+// the field is absent, repeated, or malformed.
+func DateValue(values []string) string {
+	if len(values) != 1 {
+		return ""
+	}
+	value := strings.TrimSpace(values[0])
+	if value == "" {
+		return ""
+	}
+	if _, err := http.ParseTime(value); err != nil {
+		return ""
+	}
+	return value
+}
+
 // NotModified evaluates If-None-Match and If-Modified-Since. If-None-Match
 // takes precedence.
 func NotModified(ifNoneMatch, ifModifiedSince, etag string, lastModified time.Time) bool {

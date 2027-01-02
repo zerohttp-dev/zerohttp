@@ -10,6 +10,7 @@ import (
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 	"go.zerohttp.dev/zerohttp/v2/internal/conditional"
 	zconfig "go.zerohttp.dev/zerohttp/v2/internal/config"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
 	"go.zerohttp.dev/zerohttp/v2/log"
 	"go.zerohttp.dev/zerohttp/v2/metrics"
@@ -43,7 +44,7 @@ func hasValidators(record Record) bool {
 // forwarded: they are evaluated against the stored or refreshed record by the
 // cache, never by the origin.
 func conditionalRequest(r *http.Request, record Record) *http.Request {
-	req := r.Clone(r.Context())
+	req := r.Clone(mwutil.WithCacheRevalidation(r.Context()))
 	req.Method = http.MethodGet
 	req.Body = nil
 	req.GetBody = nil
@@ -65,7 +66,7 @@ func conditionalRequest(r *http.Request, record Record) *http.Request {
 func clientNotModified(r *http.Request, record Record) bool {
 	return conditional.NotModified(
 		r.Header.Get(httpx.HeaderIfNoneMatch),
-		r.Header.Get(httpx.HeaderIfModifiedSince),
+		conditional.DateValue(r.Header.Values(httpx.HeaderIfModifiedSince)),
 		recordETag(record),
 		recordLastModified(record),
 	)
@@ -77,7 +78,7 @@ func clientNotModified(r *http.Request, record Record) bool {
 func preconditionsSatisfied(r *http.Request, record Record) bool {
 	return conditional.PreconditionsSatisfied(
 		r.Header.Get(httpx.HeaderIfMatch),
-		r.Header.Get(httpx.HeaderIfUnmodifiedSince),
+		conditional.DateValue(r.Header.Values(httpx.HeaderIfUnmodifiedSince)),
 		recordETag(record),
 		recordLastModified(record),
 	)
@@ -296,9 +297,13 @@ func (m *cacheMiddleware) writeRevalidateOutcome(w http.ResponseWriter, r *http.
 	// could be evaluated against.
 	if outcome.fwdStatus >= http.StatusOK && outcome.fwdStatus < http.StatusMultipleChoices {
 		headers := outcome.recorder.Header()
+		etag := headers.Get(httpx.HeaderETag)
+		if etag == "" {
+			etag = outcome.etag
+		}
 		record := Record{
 			Headers:      headers,
-			ETag:         headers.Get(httpx.HeaderETag),
+			ETag:         etag,
 			LastModified: lastModifiedFrom(headers),
 		}
 		if !preconditionsSatisfied(r, record) {

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 	"go.zerohttp.dev/zerohttp/v2/zhtest"
@@ -224,4 +225,196 @@ func TestETag_IfMatchWildcard_UnsafePassThrough(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 
 	zhtest.AssertWith(t, rec).Status(http.StatusOK)
+}
+
+func TestETag_DatePreconditions(t *testing.T) {
+	modTime := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
+	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(httpx.HeaderLastModified, modTime.Format(http.TimeFormat))
+		_, _ = w.Write([]byte("hello world"))
+	}))
+
+	current := modTime.Format(http.TimeFormat)
+	stale := modTime.Add(-time.Hour).Format(http.TimeFormat)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfModifiedSince, current)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusNotModified).Body("")
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfModifiedSince, stale)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("hello world")
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfUnmodifiedSince, stale)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusPreconditionFailed).Body("")
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfUnmodifiedSince, current)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("hello world")
+
+	// If-None-Match takes precedence over If-Modified-Since.
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfNoneMatch, `"stale"`)
+	req.Header.Set(httpx.HeaderIfModifiedSince, modTime.Add(time.Hour).Format(http.TimeFormat))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("hello world")
+
+	base := httptest.NewRecorder()
+	handler.ServeHTTP(base, httptest.NewRequest(http.MethodGet, "/", nil))
+	tag := base.Header().Get(httpx.HeaderETag)
+	zhtest.AssertNotEmpty(t, tag)
+
+	// If-Match takes precedence over If-Unmodified-Since.
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfMatch, tag)
+	req.Header.Set(httpx.HeaderIfUnmodifiedSince, stale)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("hello world")
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfMatch, `"stale"`)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusPreconditionFailed).Body("")
+}
+
+func TestETag_DatePreconditionsWithoutETag(t *testing.T) {
+	modTime := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
+	current := modTime.Format(http.TimeFormat)
+	stale := modTime.Add(-time.Hour).Format(http.TimeFormat)
+	lastModified := func(w http.ResponseWriter) {
+		w.Header().Set(httpx.HeaderLastModified, current)
+	}
+
+	t.Run("empty body", func(t *testing.T) {
+		handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			lastModified(w)
+			w.WriteHeader(http.StatusOK)
+		}))
+
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(httpx.HeaderIfModifiedSince, current)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		zhtest.AssertWith(t, rec).Status(http.StatusNotModified).Body("")
+
+		req = httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(httpx.HeaderIfModifiedSince, stale)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		zhtest.AssertWith(t, rec).Status(http.StatusOK)
+
+		req = httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(httpx.HeaderIfUnmodifiedSince, stale)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		zhtest.AssertWith(t, rec).Status(http.StatusPreconditionFailed).Body("")
+	})
+
+	t.Run("oversized pass-through", func(t *testing.T) {
+		body := strings.Repeat("x", 100)
+		handler := New(Config{MaxBufferSize: new(int64(10))})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			lastModified(w)
+			_, _ = w.Write([]byte(body))
+		}))
+
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(httpx.HeaderIfModifiedSince, current)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		zhtest.AssertWith(t, rec).Status(http.StatusNotModified).Body("")
+
+		req = httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(httpx.HeaderIfUnmodifiedSince, stale)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		zhtest.AssertWith(t, rec).Status(http.StatusPreconditionFailed).Body("")
+
+		req = httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set(httpx.HeaderIfModifiedSince, stale)
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		zhtest.AssertWith(t, rec).Status(http.StatusOK).Body(body)
+	})
+}
+
+func TestETag_DatePreconditionsIgnoredOnErrorStatus(t *testing.T) {
+	modTime := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
+	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(httpx.HeaderLastModified, modTime.Format(http.TimeFormat))
+		w.WriteHeader(http.StatusGone)
+		_, _ = w.Write([]byte("gone"))
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfModifiedSince, modTime.Format(http.TimeFormat))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusGone).Body("gone")
+}
+
+func TestETag_DuplicateDateHeadersIgnored(t *testing.T) {
+	modTime := time.Date(2026, time.January, 2, 12, 0, 0, 0, time.UTC)
+	current := modTime.Format(http.TimeFormat)
+	stale := modTime.Add(-time.Hour).Format(http.TimeFormat)
+	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(httpx.HeaderLastModified, current)
+		_, _ = w.Write([]byte("hello"))
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Add(httpx.HeaderIfModifiedSince, current)
+	req.Header.Add(httpx.HeaderIfModifiedSince, current)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("hello")
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Add(httpx.HeaderIfModifiedSince, current)
+	req.Header.Add(httpx.HeaderIfModifiedSince, "garbage")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("hello")
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Add(httpx.HeaderIfUnmodifiedSince, stale)
+	req.Header.Add(httpx.HeaderIfUnmodifiedSince, current)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusOK).Body("hello")
+}
+
+func TestETag_PreconditionsOnSuccessfulStatus(t *testing.T) {
+	handler := New()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte("accepted"))
+	}))
+
+	base := httptest.NewRecorder()
+	handler.ServeHTTP(base, httptest.NewRequest(http.MethodGet, "/", nil))
+	tag := base.Header().Get(httpx.HeaderETag)
+	zhtest.AssertNotEmpty(t, tag)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfMatch, `"stale"`)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusPreconditionFailed).Body("")
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(httpx.HeaderIfNoneMatch, tag)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	zhtest.AssertWith(t, rec).Status(http.StatusNotModified).Body("")
 }
