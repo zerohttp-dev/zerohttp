@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -815,9 +816,7 @@ func TestStaticPreconditionFailed_StaysBodylessWithCompression(t *testing.T) {
 				httpx.HeaderAcceptEncoding: httpx.ContentEncodingGzip,
 				httpx.HeaderIfMatch:        `"stale"`,
 			}
-			for k, v := range tt.header {
-				headers[k] = v
-			}
+			maps.Copy(headers, tt.header)
 			rec := doAssetRequest(t, router, http.MethodGet, "/public/style.css", headers)
 			zhtest.AssertEqual(t, http.StatusPreconditionFailed, rec.Code)
 			zhtest.AssertEqual(t, 0, rec.Body.Len())
