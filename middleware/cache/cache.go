@@ -531,6 +531,13 @@ func splitHeaderList(value string) []string {
 	return append(members, b.String())
 }
 
+func weakStaticETag(tag string) string {
+	if strings.HasPrefix(tag, "W/") {
+		return tag
+	}
+	return "W/" + tag
+}
+
 // validStoredStatus reports whether a status read from a cache store can be
 // written to the response. A zero or out-of-range status means the record was
 // written with an incompatible schema or is corrupt.
@@ -543,13 +550,56 @@ func (m *cacheMiddleware) writeRecord(w http.ResponseWriter, r *http.Request, re
 	m.setCacheStatus(w, status)
 	w.Header().Set(httpx.HeaderAge, strconv.FormatInt(int64(max(age.Seconds(), 0)), 10))
 
-	if !preconditionsSatisfied(r, record) {
+	owner, hasOwner := mwutil.ETagOwnerFromContext(r.Context())
+	precomputed := hasOwner && owner.Precomputed
+	staticHint := record.StaticValidator
+	if hasOwner && !precomputed && staticHint != "" {
+		owner.SetStaticValidator(staticHint)
+	}
+	// An outer ETag writer evaluates conditionals against the final content
+	// coding, which this inner cache cannot see. Precomputed validation has no
+	// response writer, so the cache evaluates it against the precomputed tag.
+	deferPreconditions := hasOwner && !precomputed &&
+		(staticHint != "" || recordETag(record) == "")
+
+	encodedRecord := hasContentEncoding(record.Headers)
+	willEncode := encodedRecord
+	encoding := http.Header(record.Headers).Get(httpx.HeaderContentEncoding)
+	if !willEncode {
+		if info, ok := mwutil.CompressionInfoFromContext(r.Context()); ok &&
+			info.Encoding != "" && info.CanEncode != nil && info.CanEncode(http.Header(record.Headers)) {
+			willEncode = true
+			encoding = info.Encoding
+		}
+	}
+	codedRecord := staticHint != "" && record.ETag != "" &&
+		record.ETag != staticHint && record.ETag != weakStaticETag(staticHint)
+
+	effectiveTag := record.ETag
+	if !hasOwner && staticHint != "" {
+		switch {
+		case codedRecord:
+			effectiveTag = record.ETag
+		case willEncode:
+			effectiveTag = mwutil.StaticCodingETag(staticHint, encoding, "fnv")
+		}
+	}
+
+	condRecord := record
+	condRecord.ETag = effectiveTag
+	if precomputed {
+		if tag := w.Header().Get(httpx.HeaderETag); tag != "" {
+			condRecord.ETag = tag
+		}
+	}
+
+	if !deferPreconditions && !preconditionsSatisfied(r, condRecord) {
 		w.Header().Del(httpx.HeaderContentLength)
 		w.WriteHeader(http.StatusPreconditionFailed)
 		return
 	}
 
-	notModified := clientNotModified(r, record)
+	notModified := !deferPreconditions && clientNotModified(r, condRecord)
 
 	// Replay headers from cache, skipping keys already set by other middleware.
 	// Vary is merged instead of skipped so cache hits and misses advertise the
@@ -567,8 +617,12 @@ func (m *cacheMiddleware) writeRecord(w http.ResponseWriter, r *http.Request, re
 			w.Header().Add(k, val)
 		}
 	}
-	if record.ETag != "" {
-		w.Header().Set(httpx.HeaderETag, record.ETag)
+	emittedETag := effectiveTag
+	if precomputed {
+		emittedETag = ""
+	}
+	if emittedETag != "" {
+		w.Header().Set(httpx.HeaderETag, emittedETag)
 	}
 	if !record.LastModified.IsZero() && w.Header().Get(httpx.HeaderLastModified) == "" {
 		w.Header().Set(httpx.HeaderLastModified, record.LastModified.UTC().Format(http.TimeFormat))
@@ -580,6 +634,10 @@ func (m *cacheMiddleware) writeRecord(w http.ResponseWriter, r *http.Request, re
 
 	if notModified {
 		w.Header().Del(httpx.HeaderContentLength)
+		w.Header().Del(httpx.HeaderContentEncoding)
+		if !mwutil.CompressionActive(r.Context()) {
+			w.Header().Del(httpx.HeaderContentType)
+		}
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}

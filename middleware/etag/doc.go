@@ -17,70 +17,78 @@
 //
 // # Conditional requests
 //
-// The middleware buffers GET and HEAD responses and generates an ETag from the
-// bytes that will be sent. If-None-Match uses the weak comparison required for
-// cache validation and produces 304 Not Modified when it matches. If-Match uses
-// the strong comparison required by RFC 9110: a weak validator never satisfies
-// it, and a mismatch produces 412 Precondition Failed.
+// GET and HEAD responses are buffered and receive an ETag from the sent bytes.
+// If-None-Match uses weak comparison and returns 304; If-Match uses strong
+// comparison and returns 412 on mismatch. For successful 2xx responses with
+// Last-Modified, If-Modified-Since and If-Unmodified-Since follow RFC 9110
+// precedence. Entity-tag conditions take precedence; malformed or repeated
+// date headers are ignored. Error and redirect responses are not rewritten.
 //
-// Unsafe methods such as PUT, PATCH, and DELETE are not buffered. The
-// middleware cannot know the current representation's validator before the
-// handler runs, so a conditional write must be enforced by the handler before
-// it mutates state.
+// Unsafe methods are not buffered. Handlers enforce conditional writes before
+// mutating state.
 //
 // # Precomputed validators
 //
-// A streamed response cannot receive a body-derived ETag because the headers
-// are sent before the complete representation is known. Config.Validator
-// supplies a validator that is known before the handler runs. When it returns
-// ok, the middleware sets the ETag, evaluates If-Match and If-None-Match, and
-// calls the handler without buffering, so the handler may stream with
-// http.Flusher. A matching If-None-Match is answered with 304 Not Modified
-// without calling the handler. Return a validator only when the handler
-// deterministically produces the representation it describes.
-//
-//	// Hash each static page once at startup.
-//	homeETag, err := etag.WeakETag(func(w io.Writer) error {
-//	    return homePage.Render(context.Background(), w)
-//	})
-//	if err != nil {
-//	    log.Fatal(err)
-//	}
+// Config.Validator supplies a validator known before the handler runs. When it
+// returns ok, the middleware sets ETag, evaluates If-Match and If-None-Match,
+// and streams without buffering. A matching If-None-Match returns 304 before
+// the handler unless no If-Match is present and a valid If-Unmodified-Since
+// must be evaluated first; then the handler or ServeContent evaluates date
+// precedence. Early 304 responses omit handler-generated headers, so set
+// Config.Vary for selecting headers such as Accept-Encoding. Non-static
+// handlers own date conditionals. If compression may encode the response,
+// return a weak or coding-specific tag: an outer compressor weakens a strong
+// tag, but compression inside this middleware is not visible here.
 //
 //	app.Use(etag.New(etag.Config{
 //	    Validator: etag.ByPath(map[string]string{"/": homeETag}),
 //	    Vary:      []string{httpx.HeaderAcceptEncoding},
 //	}))
 //
-// WeakTag formats a validator known out of band, such as a build version. Set
-// Vary for request headers that select the representation, so that a 304
-// carries the same Vary as the 200 it replaces.
-//
 // # Ranges
 //
-// GET and HEAD responses with a Range header are served as 206 Partial Content
-// when the buffered representation is available and If-Range allows it. If-Range
-// accepts a strong entity tag or a date that is equal to or later than the
-// response's Last-Modified header. A weak tag, a stale date, or a missing
-// Last-Modified header falls back to the full 200 response. Unsatisfiable ranges
-// produce 416 Range Not Satisfiable with a Content-Range header. Multiple ranges
-// are not supported and fall back to the full representation.
+// GET and HEAD with Range are served as 206 when the buffered body is
+// available and If-Range permits it. If-Range accepts a strong ETag or a date
+// no earlier than Last-Modified; weak tags, stale dates, and missing
+// Last-Modified fall back to 200. Unsatisfiable ranges return 416 with
+// Content-Range; multiple ranges fall back to 200. Encoded bodies are never
+// sliced. Compression skips Range requests, even if a handler returns 200.
 //
 // # Streaming and HEAD
 //
-// A Flush commits the response without an ETag because the complete
-// representation is no longer available; hashing only the flushed prefix would
-// produce a validator for the wrong bytes. A precomputed validator from
-// Config.Validator is unaffected by flushes because it is set before the
-// handler runs. A HEAD response whose handler writes
-// the GET body receives the same content ETag as GET. A HEAD handler that writes
-// no body receives a weak ETag derived from the response metadata; write the
-// same body as GET when an exact validator is required.
+// Flush commits without an ETag. A HEAD handler that writes the GET body gets
+// the GET ETag; one that writes no body gets a weak metadata ETag. Static HEAD
+// shares the identity file ETag, or the weak coding-specific ETag when encoded.
 //
 // # Middleware order
 //
-// Place this middleware before compression (etag outer) so the ETag covers the
-// bytes actually sent after content encoding. When compression is outside, the
-// ETag describes the uncompressed representation while the response is
-// compressed.
+// Place ETag before compression so encoded responses get coding-specific weak
+// validators. With compression outside, identity and encoded responses share
+// one weak file ETag, strong tags are forced weak, and Range stays strong.
+//
+// # Static files
+//
+// Static handlers set Content-Type and Cache-Control before conditionals and
+// stream using file metadata. With ETag before compression:
+//
+//   - Identity GET, identity HEAD, and Range share the file ETag (weak when
+//     Weak is enabled).
+//   - Encoded GET and HEAD share a distinct weak ETag derived from the file ETag
+//     and content coding.
+//
+// With compression outside, identity and encoded responses share one weak file
+// ETag and Range stays strong. Compression-only static responses use weak
+// non-range validators. Cache middleware preserves the static validator across
+// hits, including coding-specific validators.
+//
+// Static serving falls back to the file ETag and ServeContent validation for
+// empty files, files over MaxBufferSize, skipped content type or 200 status,
+// and no-store responses. Non-range fallback under compression uses weak
+// validators, coding-derived for encoded requests. Range requests use
+// ServeContent and stay uncompressed.
+//
+// Precomputed validators are not overwritten. ServeContent handles ranges and
+// date precedence, and early precomputed 304s omit static headers unless
+// Config.Vary is set. Without this middleware, static files keep standalone
+// file ETags and ServeContent conditionals.
 package etag

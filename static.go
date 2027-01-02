@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"strings"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
+	"go.zerohttp.dev/zerohttp/v2/internal/conditional"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 	"go.zerohttp.dev/zerohttp/v2/middleware/etag"
 )
 
@@ -522,9 +525,11 @@ func (h *staticHandler) serveFile(w http.ResponseWriter, r *http.Request, name s
 		}
 	}
 
-	if tag := h.etags.get(info, content); tag != "" {
-		w.Header().Set(httpx.HeaderETag, tag)
+	if err := h.setStaticContentType(w, name, content); err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
 	}
+
 	switch cacheMode {
 	case staticCacheImmutable:
 		w.Header().Set(httpx.HeaderCacheControl, assetImmutableCacheControl)
@@ -533,24 +538,198 @@ func (h *staticHandler) serveFile(w http.ResponseWriter, r *http.Request, name s
 	default:
 		setStaticCacheControl(w, h.cacheControl, name, fallback)
 	}
-	if contentType := h.contentTypes[strings.ToLower(path.Ext(name))]; contentType != "" {
-		w.Header().Set(httpx.HeaderContentType, contentType)
+
+	ownerState, etagOwned := mwutil.ETagOwnerFromContext(r.Context())
+	owner := mwutil.ETagOwnerConfig{}
+	if etagOwned {
+		owner = ownerState.ETagOwnerConfig
 	}
+	rangeRequest := r.Header.Get(httpx.HeaderRange) != ""
+	revalidation := mwutil.IsCacheRevalidation(r.Context())
+	compressionActive := mwutil.CompressionActive(r.Context())
+	compressionInfo, hasCompressionInfo := mwutil.CompressionInfoFromContext(r.Context())
+	fileTag := ""
+	if !etagOwned || !owner.Precomputed {
+		fileTag = h.etags.get(info, content)
+	}
+
+	// The ETag middleware owns validation for buffered responses. Static
+	// serving still supplies the identity file validator and falls back to
+	// ServeContent when the middleware cannot produce a validator (empty,
+	// oversized, skipped, or non-cacheable responses). Range requests and
+	// precomputed validators stay with ServeContent.
+	setStaticETag := !etagOwned
+	evaluateConditionals := !etagOwned || owner.Precomputed || rangeRequest || revalidation
+	if etagOwned && !owner.Precomputed {
+		if rangeRequest {
+			setStaticETag = true
+		} else if staticETagFallback(owner, info, w.Header().Get(httpx.HeaderContentType), w.Header().Get(httpx.HeaderCacheControl)) {
+			setStaticETag = true
+			evaluateConditionals = true
+		}
+	}
+	if setStaticETag && fileTag != "" {
+		fileTag = staticValidatorTag(fileTag, owner, rangeRequest, compressionActive, compressionInfo, hasCompressionInfo, w.Header())
+		w.Header().Set(httpx.HeaderETag, fileTag)
+	}
+
+	if etagOwned && !owner.Precomputed && !setStaticETag && fileTag != "" {
+		// The ETag middleware uses this identity validator for uncompressed
+		// responses and derives a weak coding-specific validator for encoded ones.
+		ownerState.SetStaticValidator(fileTag)
+		if revalidation {
+			// Let ServeContent answer the cache's conditional request.
+			w.Header().Set(httpx.HeaderETag, staticValidatorTag(fileTag, owner, false, compressionActive, compressionInfo, hasCompressionInfo, w.Header()))
+		}
+	}
+
+	serveReq := r
+	if !evaluateConditionals && hasConditionalHeaders(r.Header) {
+		// Let the ETag middleware evaluate conditionals against the final
+		// representation instead of ServeContent answering them against the
+		// file's identity metadata.
+		serveReq = r.Clone(r.Context())
+		serveReq.Header.Del(httpx.HeaderIfNoneMatch)
+		serveReq.Header.Del(httpx.HeaderIfModifiedSince)
+		serveReq.Header.Del(httpx.HeaderIfMatch)
+		serveReq.Header.Del(httpx.HeaderIfUnmodifiedSince)
+	} else if evaluateConditionals {
+		serveReq = sanitizeDateConditionals(r)
+	}
+
 	restorer := &staticHeaderRestorer{
-		ResponseWriter: w,
-		cacheControl:   w.Header().Get(httpx.HeaderCacheControl),
-		etag:           w.Header().Get(httpx.HeaderETag),
+		ResponseWriter:    w,
+		cacheControl:      w.Header().Get(httpx.HeaderCacheControl),
+		etag:              w.Header().Get(httpx.HeaderETag),
+		contentType:       w.Header().Get(httpx.HeaderContentType),
+		compressionActive: mwutil.CompressionActive(r.Context()),
 	}
-	http.ServeContent(restorer, r, name, info.ModTime(), content)
+	http.ServeContent(restorer, serveReq, name, info.ModTime(), content)
 }
 
-// staticHeaderRestorer restores ETag and Cache-Control headers that
-// http.ServeContent clears before writing a 416 Range Not Satisfiable error.
+// staticETagFallback reports whether the ETag middleware cannot generate a
+// validator for this static response and ServeContent must own validation.
+func staticETagFallback(owner mwutil.ETagOwnerConfig, info fs.FileInfo, contentType, cacheControl string) bool {
+	if info.Size() == 0 {
+		return true
+	}
+	if owner.MaxBufferSize > 0 && info.Size() > owner.MaxBufferSize {
+		return true
+	}
+	if _, skip := owner.SkipStatusCodes[http.StatusOK]; skip {
+		return true
+	}
+	if contentType != "" {
+		if idx := strings.Index(contentType, ";"); idx != -1 {
+			contentType = strings.TrimSpace(contentType[:idx])
+		}
+		if _, skip := owner.SkipContentTypes[contentType]; skip {
+			return true
+		}
+	}
+	return strings.Contains(cacheControl, httpx.CacheControlNoStore)
+}
+
+func staticValidatorTag(tag string, owner mwutil.ETagOwnerConfig, rangeRequest, compressionActive bool, info mwutil.CompressionInfo, hasInfo bool, h http.Header) string {
+	if rangeRequest {
+		return applyWeakStaticETag(tag, owner.Weak)
+	}
+	if compressionActive {
+		if hasInfo && info.Encoding != "" && info.CanEncode != nil && info.CanEncode(h) {
+			algorithm := owner.Algorithm
+			if algorithm == "" {
+				algorithm = "fnv"
+			}
+			return mwutil.StaticCodingETag(tag, info.Encoding, algorithm)
+		}
+		return applyWeakStaticETag(tag, true)
+	}
+	return applyWeakStaticETag(tag, owner.Weak)
+}
+
+func applyWeakStaticETag(tag string, weak bool) string {
+	if weak && !strings.HasPrefix(tag, "W/") {
+		return "W/" + tag
+	}
+	return tag
+}
+
+func hasConditionalHeaders(h http.Header) bool {
+	return h.Get(httpx.HeaderIfNoneMatch) != "" ||
+		h.Get(httpx.HeaderIfModifiedSince) != "" ||
+		h.Get(httpx.HeaderIfMatch) != "" ||
+		h.Get(httpx.HeaderIfUnmodifiedSince) != ""
+}
+
+// sanitizeDateConditionals removes malformed or repeated date conditionals so
+// http.ServeContent does not evaluate only the first field line.
+func sanitizeDateConditionals(r *http.Request) *http.Request {
+	invalid := func(name string) bool {
+		values := r.Header.Values(name)
+		if len(values) == 0 {
+			return false
+		}
+		if len(values) != 1 {
+			return true
+		}
+		return strings.TrimSpace(values[0]) != "" && conditional.DateValue(values) == ""
+	}
+	modified := invalid(httpx.HeaderIfModifiedSince) || invalid(httpx.HeaderIfUnmodifiedSince)
+	if !modified {
+		return r
+	}
+	clone := r.Clone(r.Context())
+	for _, name := range []string{httpx.HeaderIfModifiedSince, httpx.HeaderIfUnmodifiedSince} {
+		if invalid(name) {
+			clone.Header.Del(name)
+		}
+	}
+	return clone
+}
+
+// setStaticContentType sets Content-Type before ServeContent evaluates
+// conditionals so compression middleware can classify 304 and error responses
+// as well as 200 responses.
+func (h *staticHandler) setStaticContentType(w http.ResponseWriter, name string, content io.ReadSeeker) error {
+	ext := strings.ToLower(path.Ext(name))
+	if contentType := h.contentTypes[ext]; contentType != "" {
+		w.Header().Set(httpx.HeaderContentType, contentType)
+		return nil
+	}
+	if _, haveType := w.Header()[httpx.HeaderContentType]; haveType {
+		return nil
+	}
+	if contentType := mime.TypeByExtension(ext); contentType != "" {
+		w.Header().Set(httpx.HeaderContentType, contentType)
+		return nil
+	}
+
+	if _, err := content.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	var buf [512]byte
+	n, readErr := io.ReadFull(content, buf[:])
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		return readErr
+	}
+	if _, err := content.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	w.Header().Set(httpx.HeaderContentType, http.DetectContentType(buf[:n]))
+	return nil
+}
+
+// staticHeaderRestorer restores headers that http.ServeContent clears before
+// writing a 304 Not Modified or 416 Range Not Satisfiable response. Restoring
+// Content-Type on 304 when compression is active lets it classify the response
+// and add Vary before removing the header again.
 type staticHeaderRestorer struct {
 	http.ResponseWriter
-	cacheControl string
-	etag         string
-	wroteHeader  bool
+	cacheControl      string
+	etag              string
+	contentType       string
+	compressionActive bool
+	wroteHeader       bool
 }
 
 func (w *staticHeaderRestorer) WriteHeader(code int) {
@@ -558,13 +737,22 @@ func (w *staticHeaderRestorer) WriteHeader(code int) {
 		return
 	}
 	w.wroteHeader = true
-	if code == http.StatusRequestedRangeNotSatisfiable {
+	switch code {
+	case http.StatusRequestedRangeNotSatisfiable:
 		if w.cacheControl != "" {
 			w.ResponseWriter.Header().Set(httpx.HeaderCacheControl, w.cacheControl)
 		}
 		if w.etag != "" {
 			w.ResponseWriter.Header().Set(httpx.HeaderETag, w.etag)
 		}
+	case http.StatusNotModified:
+		if w.compressionActive && w.contentType != "" {
+			w.ResponseWriter.Header().Set(httpx.HeaderContentType, w.contentType)
+		}
+	case http.StatusPreconditionFailed:
+		// ServeContent writes a bodyless 412. Removing Content-Type keeps
+		// compression from treating it as a compressible representation.
+		w.ResponseWriter.Header().Del(httpx.HeaderContentType)
 	}
 	w.ResponseWriter.WriteHeader(code)
 }

@@ -195,6 +195,20 @@ func (c *Compressor) Handler(next http.Handler) http.Handler {
 		}
 
 		isHead := r.Method == http.MethodHead
+		info := mwutil.CompressionInfo{
+			Encoding: encoding,
+			CanEncode: func(h http.Header) bool {
+				if encoding == "" ||
+					h.Get(httpx.HeaderContentEncoding) != "" ||
+					strings.Contains(h.Get(httpx.HeaderCacheControl), httpx.CacheControlNoTransform) {
+					return false
+				}
+				return isCompressibleContentType(normalizedContentType(h), c.allowedTypes, c.allowedWildcards)
+			},
+		}
+		ctx := mwutil.WithCompressionEncoding(
+			mwutil.WithCompressionActive(r.Context()), encoding)
+		r = r.WithContext(mwutil.WithCompressionInfo(ctx, info))
 		cw := &compressResponseWriter{
 			ResponseWriter:   w,
 			w:                w,
@@ -203,6 +217,7 @@ func (c *Compressor) Handler(next http.Handler) http.Handler {
 			encoding:         encoding,
 			compressible:     false,
 			isHeadRequest:    isHead,
+			rangeRequest:     r.Header.Get(httpx.HeaderRange) != "",
 		}
 		// Don't use encoder for HEAD requests - it would set incorrect Content-Length
 		if encoder != nil && !isHead {
@@ -383,16 +398,19 @@ type compressResponseWriter struct {
 	wroteHeader      bool
 	compressible     bool
 	isHeadRequest    bool
+	rangeRequest     bool
 }
 
 func (cw *compressResponseWriter) isCompressible() bool {
-	contentType := normalizedContentType(cw.Header())
+	return isCompressibleContentType(normalizedContentType(cw.Header()), cw.contentTypes, cw.contentWildcards)
+}
 
-	if _, ok := cw.contentTypes[contentType]; ok {
+func isCompressibleContentType(contentType string, contentTypes, contentWildcards map[string]struct{}) bool {
+	if _, ok := contentTypes[contentType]; ok {
 		return true
 	}
 	if contentType, _, hadSlash := strings.Cut(contentType, "/"); hadSlash {
-		if _, ok := cw.contentWildcards[contentType]; ok {
+		if _, ok := contentWildcards[contentType]; ok {
 			return true
 		}
 	}
@@ -401,12 +419,12 @@ func (cw *compressResponseWriter) isCompressible() bool {
 	// application/problem+json, application/ld+json, ...). Compress it when the
 	// corresponding base type is allowed.
 	if strings.HasSuffix(contentType, "+json") {
-		_, ok := cw.contentTypes[httpx.MIMEApplicationJSON]
+		_, ok := contentTypes[httpx.MIMEApplicationJSON]
 		return ok
 	}
 	if strings.HasSuffix(contentType, "+xml") {
-		_, application := cw.contentTypes[httpx.MIMEApplicationXML]
-		_, text := cw.contentTypes[httpx.MIMETextXML]
+		_, application := contentTypes[httpx.MIMEApplicationXML]
+		_, text := contentTypes[httpx.MIMETextXML]
 		return application || text
 	}
 	return false
@@ -468,10 +486,16 @@ func (cw *compressResponseWriter) WriteHeader(code int) {
 		addVary(cw.Header(), httpx.HeaderAcceptEncoding)
 	}
 
-	if bodyAllowed && cw.encoding != "" && eligible && !alreadyEncoded && !noTransform {
+	if bodyAllowed && !cw.rangeRequest && cw.encoding != "" && eligible && !alreadyEncoded && !noTransform {
 		cw.Header().Set(httpx.HeaderContentEncoding, cw.encoding)
 		cw.Header().Del(httpx.HeaderContentLength)
 		cw.compressible = isCompressible
+	}
+
+	if code == http.StatusNotModified {
+		// Content-Type was only present to classify the response for Vary and
+		// validation; a 304 does not carry it.
+		cw.Header().Del(httpx.HeaderContentType)
 	}
 
 	cw.ResponseWriter.WriteHeader(code)

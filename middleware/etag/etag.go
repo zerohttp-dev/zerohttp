@@ -57,8 +57,25 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 			// A precomputed validator is known before the handler runs, so the
 			// response can stream and conditional requests can be answered
 			// without calling the handler or buffering the body.
+			configuredWeak := c.Weak != nil && *c.Weak
+			forcedWeak := mwutil.CompressionActive(r.Context()) && r.Header.Get(httpx.HeaderRange) == ""
+			weak := configuredWeak || forcedWeak
+			ownerConfig := mwutil.ETagOwnerConfig{
+				MaxBufferSize:    *c.MaxBufferSize,
+				SkipStatusCodes:  c.SkipStatusCodes,
+				SkipContentTypes: c.SkipContentTypes,
+				Algorithm:        string(c.Algorithm),
+				Weak:             configuredWeak,
+				ForcedWeak:       forcedWeak,
+			}
 			if c.Validator != nil {
 				if tag, ok := c.Validator(r); ok {
+					if forcedWeak && !strings.HasPrefix(tag, "W/") {
+						tag = "W/" + tag
+					}
+					precomputed := ownerConfig
+					precomputed.Precomputed = true
+					r = r.WithContext(mwutil.WithETagOwner(r.Context(), mwutil.NewETagOwner(precomputed)))
 					for _, name := range c.Vary {
 						addVary(w.Header(), name)
 					}
@@ -71,7 +88,13 @@ func New(cfg ...Config) func(http.Handler) http.Handler {
 				}
 			}
 
-			ew := newETagResponseWriter(w, c, r, reg)
+			owner := mwutil.NewETagOwner(ownerConfig)
+			r = r.WithContext(mwutil.WithETagOwner(r.Context(), owner))
+			ewConfig := c
+			if weak {
+				ewConfig.Weak = new(true)
+			}
+			ew := newETagResponseWriter(w, ewConfig, r, reg)
 			defer ew.release()
 
 			next.ServeHTTP(ew, r)
@@ -95,7 +118,14 @@ func applyPrecomputed(w http.ResponseWriter, r *http.Request, tag string, reg me
 		return true
 	}
 
-	if conditional.ETagMatches(r.Header.Get(httpx.HeaderIfNoneMatch), tag) {
+	// If-Unmodified-Since takes precedence over If-None-Match when no
+	// If-Match is present, but the response date is not known before the
+	// handler runs. Leave those requests to the handler or static ServeContent
+	// so a stale date can produce 412 instead of a premature 304.
+	unmodifiedSinceApplies := r.Header.Get(httpx.HeaderIfMatch) == "" &&
+		conditional.DateValue(r.Header.Values(httpx.HeaderIfUnmodifiedSince)) != ""
+	if !unmodifiedSinceApplies &&
+		conditional.ETagMatches(r.Header.Get(httpx.HeaderIfNoneMatch), tag) {
 		metrics.CounterInc(r.Context(), reg.Counter("etag_requests_total", "result").WithLabelValues("hit"))
 		w.WriteHeader(http.StatusNotModified)
 		return true

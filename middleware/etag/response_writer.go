@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5" //nolint:gosec // MD5 ETags are an explicit opt-in algorithm
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
 	"hash/fnv"
@@ -12,9 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"go.zerohttp.dev/zerohttp/v2/httpx"
 	"go.zerohttp.dev/zerohttp/v2/internal/conditional"
+	"go.zerohttp.dev/zerohttp/v2/internal/mwutil"
 	"go.zerohttp.dev/zerohttp/v2/internal/rwutil"
 	"go.zerohttp.dev/zerohttp/v2/metrics"
 )
@@ -37,35 +40,51 @@ var (
 // etagResponseWriter wraps http.ResponseWriter to capture response body for New generation
 type etagResponseWriter struct {
 	*rwutil.ResponseBuffer
-	config          Config
-	hash            hash.Hash
-	skipETag        bool
-	isHeadRequest   bool
-	ifNoneMatch     string
-	ifMatch         string
-	ifRange         string
-	rangeHeader     string
-	contentEncoding string
-	reg             metrics.Registry
-	ctx             context.Context
-	etagGenerated   bool
-	finalized       bool
-	mu              sync.Mutex // protects buffer and state fields
+	config            Config
+	hash              hash.Hash
+	skipETag          bool
+	isHeadRequest     bool
+	ifNoneMatch       string
+	ifMatch           string
+	ifModifiedSince   string
+	ifUnmodifiedSince string
+	ifRange           string
+	rangeHeader       string
+	contentEncoding   string
+	staticETag        string
+	owner             *mwutil.ETagOwner
+	discardBody       bool
+	reg               metrics.Registry
+	ctx               context.Context
+	etagGenerated     bool
+	finalized         bool
+	mu                sync.Mutex // protects buffer and state fields
 }
 
 // newETagResponseWriter creates a new etagResponseWriter
 func newETagResponseWriter(w http.ResponseWriter, cfg Config, r *http.Request, reg metrics.Registry) *etagResponseWriter {
+	owner, _ := mwutil.ETagOwnerFromContext(r.Context())
 	return &etagResponseWriter{
-		ResponseBuffer: rwutil.NewResponseBuffer(w, *cfg.MaxBufferSize),
-		config:         cfg,
-		isHeadRequest:  r.Method == http.MethodHead,
-		ifNoneMatch:    r.Header.Get(httpx.HeaderIfNoneMatch),
-		ifMatch:        r.Header.Get(httpx.HeaderIfMatch),
-		ifRange:        r.Header.Get(httpx.HeaderIfRange),
-		rangeHeader:    r.Header.Get(httpx.HeaderRange),
-		reg:            reg,
-		ctx:            r.Context(),
+		ResponseBuffer:    rwutil.NewResponseBuffer(w, *cfg.MaxBufferSize),
+		config:            cfg,
+		isHeadRequest:     r.Method == http.MethodHead,
+		ifNoneMatch:       r.Header.Get(httpx.HeaderIfNoneMatch),
+		ifMatch:           r.Header.Get(httpx.HeaderIfMatch),
+		ifModifiedSince:   singleDateHeader(r.Header, httpx.HeaderIfModifiedSince),
+		ifUnmodifiedSince: singleDateHeader(r.Header, httpx.HeaderIfUnmodifiedSince),
+		ifRange:           r.Header.Get(httpx.HeaderIfRange),
+		rangeHeader:       r.Header.Get(httpx.HeaderRange),
+		owner:             owner,
+		reg:               reg,
+		ctx:               r.Context(),
 	}
+}
+
+// singleDateHeader returns a date conditional header only when it appears as
+// one field line. RFC 9110 requires ignoring duplicate or list-valued date
+// conditionals.
+func singleDateHeader(h http.Header, name string) string {
+	return conditional.DateValue(h.Values(name))
 }
 
 // release returns the hash to its pool
@@ -92,12 +111,15 @@ func (ew *etagResponseWriter) writeHeaderLocked(status int) {
 		return
 	}
 	ew.ResponseBuffer.WriteHeader(status)
+	if ew.staticETag == "" && ew.owner != nil {
+		ew.staticETag = ew.owner.TakeStaticValidator()
+	}
 
 	if _, skip := ew.config.SkipStatusCodes[status]; skip {
 		ew.skipETag = true
 	}
 
-	if ew.ResponseWriter.Header().Get(httpx.HeaderETag) != "" {
+	if ew.ResponseWriter.Header().Get(httpx.HeaderETag) != "" && ew.staticETag == "" {
 		ew.skipETag = true
 	}
 
@@ -123,10 +145,45 @@ func (ew *etagResponseWriter) writeHeaderLocked(status int) {
 
 	ew.contentEncoding = ew.ResponseWriter.Header().Get(httpx.HeaderContentEncoding)
 
-	if ew.skipETag && !ew.HeaderWritten {
-		ew.CommitHeader()
-		ew.Buffering = false
+	if !ew.skipETag && status == http.StatusOK && ew.staticETag != "" {
+		ew.streamStaticLocked()
+		return
 	}
+
+	if ew.skipETag {
+		if code := ew.datePreconditionStatus(); code != 0 {
+			ew.commitPrecondition(code, "")
+			return
+		}
+		if !ew.HeaderWritten {
+			ew.CommitHeader()
+			ew.Buffering = false
+		}
+	}
+}
+
+// streamStaticLocked commits a static file response with a validator known
+// from the file metadata. Identity and unencoded HEAD responses share the
+// file validator; encoded responses derive a distinct validator from the file
+// validator and content coding so GET and HEAD agree without buffering.
+// Caller must hold ew.mu.
+func (ew *etagResponseWriter) streamStaticLocked() {
+	etag := ew.staticETagForCoding()
+	ew.etagGenerated = true
+	if code := ew.preconditionStatus(etag); code != 0 {
+		ew.commitPrecondition(code, etag)
+		return
+	}
+
+	ew.ResponseWriter.Header().Set(httpx.HeaderETag, etag)
+	if ew.ResponseWriter.Header().Get(httpx.HeaderAcceptRanges) == "" {
+		ew.ResponseWriter.Header().Set(httpx.HeaderAcceptRanges, "bytes")
+	}
+	ew.skipETag = true
+	ew.finalized = true
+	ew.Buffering = false
+	ew.CommitHeader()
+	ew.recordMetrics(http.StatusOK)
 }
 
 // WriteHeader captures the status code and checks if New generation should be skipped
@@ -138,7 +195,21 @@ func (ew *etagResponseWriter) WriteHeader(status int) {
 
 // writeLocked captures the response body for New generation.
 // Caller must hold ew.mu.
+var errBodyDiscarded = errors.New("etag: response body discarded after precondition")
+
 func (ew *etagResponseWriter) writeLocked(p []byte) (int, error) {
+	if ew.discardBody {
+		// Stop body-producing handlers such as ServeContent from reading the
+		// complete representation after a 304 or 412 has been decided.
+		return 0, errBodyDiscarded
+	}
+	if ew.Buffering && !ew.skipETag && ew.MaxBodySize > 0 &&
+		int64(ew.Buf.Len()+len(p)) > ew.MaxBodySize {
+		if code := ew.datePreconditionStatus(); code != 0 {
+			ew.commitPrecondition(code, "")
+			return len(p), nil
+		}
+	}
 	if ew.skipETag {
 		ew.Buffering = false
 	}
@@ -206,13 +277,27 @@ func (ew *etagResponseWriter) generateETag() string {
 		ew.hashMetadata()
 	}
 
+	return ew.formatHash(weak)
+}
+
+// staticETagForCoding returns the validator for a static response. Identity
+// responses use the file validator; encoded responses derive a distinct
+// validator from it and the content coding so GET and HEAD agree.
+func (ew *etagResponseWriter) staticETagForCoding() string {
+	if ew.contentEncoding == "" {
+		return ew.applyWeak(ew.staticETag)
+	}
+	return mwutil.StaticCodingETag(ew.staticETag, ew.contentEncoding, string(ew.config.Algorithm))
+}
+
+// formatHash encodes the current hash in the configured ETag format.
+func (ew *etagResponseWriter) formatHash(weak bool) string {
 	var hashStr string
 	if ew.config.Algorithm == FNV {
 		hashStr = strconv.FormatUint(ew.hash.(hash.Hash64).Sum64(), 16)
 	} else {
 		hashStr = hex.EncodeToString(ew.hash.Sum(nil))
 	}
-
 	if weak {
 		return `W/"` + hashStr + `"`
 	}
@@ -234,25 +319,89 @@ func (ew *etagResponseWriter) hashMetadata() {
 	}
 }
 
-// shouldReturn304 checks if we should return a 304 Not Modified response
-func (ew *etagResponseWriter) shouldReturn304(etag string) bool {
-	if ew.ifNoneMatch == "" {
-		return false
+// lastModified returns the parsed Last-Modified response header when present.
+func (ew *etagResponseWriter) lastModified() (time.Time, bool) {
+	value := ew.Header().Get(httpx.HeaderLastModified)
+	if value == "" {
+		return time.Time{}, false
 	}
-	// 304 only applies to GET and HEAD
-	return conditional.ETagMatches(ew.ifNoneMatch, etag)
+	t, err := http.ParseTime(value)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
 }
 
-// shouldReturn412 checks if we should return a 412 Precondition Failed response
-func (ew *etagResponseWriter) shouldReturn412(etag string) bool {
-	if ew.ifMatch == "" {
-		return false
+// applyWeak applies the configured weak-validator setting to a tag.
+func (ew *etagResponseWriter) applyWeak(tag string) string {
+	if ew.config.Weak != nil && *ew.config.Weak && !strings.HasPrefix(tag, "W/") {
+		return "W/" + tag
 	}
-	// If-Match: * means any existing resource matches
-	if ew.ifMatch == "*" {
-		return false
+	return tag
+}
+
+// evaluatePreconditions reports whether conditional evaluation applies to
+// the response. Error and redirect responses keep their status and body.
+func (ew *etagResponseWriter) evaluatePreconditions() bool {
+	status := ew.Status
+	return status >= http.StatusOK && status < http.StatusMultipleChoices &&
+		status != http.StatusNoContent && status != http.StatusResetContent &&
+		status != http.StatusPartialContent
+}
+
+// preconditionStatus evaluates entity-tag and date preconditions in RFC 9110
+// precedence order and returns 0 to proceed, 304, or 412.
+func (ew *etagResponseWriter) preconditionStatus(etag string) int {
+	if !ew.evaluatePreconditions() {
+		return 0
 	}
-	return !conditional.StrongMatch(ew.ifMatch, etag)
+	if ew.ifMatch != "" {
+		if ew.ifMatch != "*" && !conditional.StrongMatch(ew.ifMatch, etag) {
+			return http.StatusPreconditionFailed
+		}
+	} else if ew.ifUnmodifiedSince != "" {
+		if since, err := http.ParseTime(ew.ifUnmodifiedSince); err == nil {
+			if lm, ok := ew.lastModified(); ok && lm.After(since) {
+				return http.StatusPreconditionFailed
+			}
+		}
+	}
+
+	if ew.ifNoneMatch != "" {
+		if conditional.ETagMatches(ew.ifNoneMatch, etag) {
+			return http.StatusNotModified
+		}
+	} else if ew.ifModifiedSince != "" {
+		if since, err := http.ParseTime(ew.ifModifiedSince); err == nil {
+			if lm, ok := ew.lastModified(); ok && !lm.After(since) {
+				return http.StatusNotModified
+			}
+		}
+	}
+	return 0
+}
+
+// datePreconditionStatus evaluates date preconditions when no entity-tag
+// validator is available, honoring entity-tag precedence.
+func (ew *etagResponseWriter) datePreconditionStatus() int {
+	if !ew.evaluatePreconditions() {
+		return 0
+	}
+	if ew.ifMatch == "" && ew.ifUnmodifiedSince != "" {
+		if since, err := http.ParseTime(ew.ifUnmodifiedSince); err == nil {
+			if lm, ok := ew.lastModified(); ok && lm.After(since) {
+				return http.StatusPreconditionFailed
+			}
+		}
+	}
+	if ew.ifNoneMatch == "" && ew.ifModifiedSince != "" {
+		if since, err := http.ParseTime(ew.ifModifiedSince); err == nil {
+			if lm, ok := ew.lastModified(); ok && !lm.After(since) {
+				return http.StatusNotModified
+			}
+		}
+	}
+	return 0
 }
 
 // ifRangeSatisfied reports whether the If-Range validator allows serving the
@@ -289,12 +438,16 @@ func (ew *etagResponseWriter) Flush() {
 		if !ew.HasWritten {
 			ew.ResponseBuffer.WriteHeader(http.StatusOK)
 		}
-		ew.skipETag = true
-		ew.finalized = true
-		if ew.isHeadRequest {
-			ew.Buf.Reset()
+		if code := ew.datePreconditionStatus(); code != 0 {
+			ew.commitPrecondition(code, "")
+		} else {
+			ew.skipETag = true
+			ew.finalized = true
+			if ew.isHeadRequest {
+				ew.Buf.Reset()
+			}
+			ew.Commit()
 		}
-		ew.Commit()
 	}
 	ew.mu.Unlock()
 
@@ -311,51 +464,43 @@ func (ew *etagResponseWriter) finalizeLocked() {
 	}
 	ew.finalized = true
 
+	if ew.staticETag == "" && ew.owner != nil {
+		ew.staticETag = ew.owner.TakeStaticValidator()
+	}
+
 	// Refresh content encoding from the actual response headers.
 	// This is needed because downstream middleware (e.g., Compress) may have
 	// set Content-Encoding after we initially captured it in writeHeaderLocked.
 	ew.contentEncoding = ew.ResponseWriter.Header().Get(httpx.HeaderContentEncoding)
 
-	etag := ew.generateETag()
+	etag := ""
+	if ew.staticETag != "" {
+		etag = ew.staticETagForCoding()
+	} else {
+		etag = ew.generateETag()
+	}
 
 	if etag != "" {
 		ew.etagGenerated = true
 
-		if ew.ifMatch != "" && ew.shouldReturn412(etag) {
-			ew.ResponseWriter.Header().Set(httpx.HeaderETag, etag)
-			// The 412 response has no body, so a Content-Length describing the
-			// handler's buffered body must not survive.
-			ew.ResponseWriter.Header().Del(httpx.HeaderContentLength)
-			ew.Buf.Reset()
-			if !ew.HeaderWritten {
-				ew.Status = http.StatusPreconditionFailed
-				ew.CommitHeader()
-			}
-			ew.recordMetrics(http.StatusPreconditionFailed)
-			return
-		}
-
-		if ew.shouldReturn304(etag) {
-			ew.ResponseWriter.Header().Set(httpx.HeaderETag, etag)
-			ew.Buf.Reset()
-			if !ew.HeaderWritten {
-				ew.Status = http.StatusNotModified
-				ew.CommitHeader()
-			}
-			ew.recordMetrics(http.StatusNotModified)
+		if code := ew.preconditionStatus(etag); code != 0 {
+			ew.commitPrecondition(code, etag)
 			return
 		}
 
 		ew.ResponseWriter.Header().Set(httpx.HeaderETag, etag)
+	} else if code := ew.datePreconditionStatus(); code != 0 {
+		ew.commitPrecondition(code, "")
+		return
+	}
 
-		if ew.Status == http.StatusOK && ew.Buf.Len() > 0 &&
-			ew.ResponseWriter.Header().Get(httpx.HeaderAcceptRanges) == "" {
-			ew.ResponseWriter.Header().Set(httpx.HeaderAcceptRanges, "bytes")
-		}
+	if ew.Status == http.StatusOK && ew.Buf.Len() > 0 &&
+		ew.ResponseWriter.Header().Get(httpx.HeaderAcceptRanges) == "" {
+		ew.ResponseWriter.Header().Set(httpx.HeaderAcceptRanges, "bytes")
+	}
 
-		if ew.applyRange(etag) {
-			return
-		}
+	if etag != "" && ew.applyRange(etag) {
+		return
 	}
 
 	if ew.isHeadRequest {
@@ -365,11 +510,55 @@ func (ew *etagResponseWriter) finalizeLocked() {
 	ew.recordMetrics(ew.Status)
 }
 
+// commitPrecondition turns the buffered response into a 304 or 412 response.
+// Caller must hold ew.mu.
+func (ew *etagResponseWriter) commitPrecondition(code int, etag string) {
+	if etag != "" {
+		ew.ResponseWriter.Header().Set(httpx.HeaderETag, etag)
+	}
+	switch code {
+	case http.StatusPreconditionFailed:
+		// The 412 response has no body, so representation headers from the
+		// handler's buffered response must not survive.
+		clearPreconditionHeaders(ew.Header())
+	case http.StatusNotModified:
+		ew.clearNotModifiedHeaders()
+	}
+	ew.Buf.Reset()
+	ew.Status = code
+	ew.discardBody = true
+	ew.skipETag = true
+	ew.finalized = true
+	ew.Buffering = false
+	if !ew.HeaderWritten {
+		ew.CommitHeader()
+	}
+	ew.recordMetrics(code)
+}
+
 // finalize processes the buffered response, generates New, and writes the response
 func (ew *etagResponseWriter) finalize() {
 	ew.mu.Lock()
 	defer ew.mu.Unlock()
 	ew.finalizeLocked()
+}
+
+func clearPreconditionHeaders(h http.Header) {
+	h.Del(httpx.HeaderContentType)
+	h.Del(httpx.HeaderContentLength)
+	h.Del(httpx.HeaderContentEncoding)
+}
+
+// clearNotModifiedHeaders removes representation framing from a 304 while
+// retaining Content-Type when an outer compression middleware still needs it
+// to classify the response and add Vary.
+func (ew *etagResponseWriter) clearNotModifiedHeaders() {
+	h := ew.Header()
+	h.Del(httpx.HeaderContentLength)
+	h.Del(httpx.HeaderContentEncoding)
+	if !mwutil.CompressionActive(ew.ctx) {
+		h.Del(httpx.HeaderContentType)
+	}
 }
 
 // recordMetrics records New metrics
@@ -393,6 +582,11 @@ func (ew *etagResponseWriter) recordMetrics(status int) {
 // allows the range to be applied. It reports whether the response is complete.
 func (ew *etagResponseWriter) applyRange(etag string) bool {
 	if ew.rangeHeader == "" || ew.Buf.Len() == 0 || ew.Status != http.StatusOK {
+		return false
+	}
+	if ew.ResponseWriter.Header().Get(httpx.HeaderContentEncoding) != "" {
+		// Byte ranges describe the identity representation and cannot slice
+		// already encoded bytes.
 		return false
 	}
 	if !ew.ifRangeSatisfied(etag) {

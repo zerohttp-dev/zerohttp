@@ -23,12 +23,13 @@ type Store = storage.RecordStore[Record]
 
 // Record represents a cached HTTP response.
 type Record struct {
-	StatusCode   int
-	Headers      map[string][]string
-	Body         []byte
-	ETag         string
-	LastModified time.Time
-	VaryHeaders  map[string]string
+	StatusCode      int
+	Headers         map[string][]string
+	Body            []byte
+	ETag            string
+	StaticValidator string
+	LastModified    time.Time
+	VaryHeaders     map[string]string
 
 	// StoredAt is when the record was written to the cache. It is used to
 	// decide whether the response is fresh or stale. A zero value means the
